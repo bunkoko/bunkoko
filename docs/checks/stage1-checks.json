@@ -1,0 +1,22 @@
+{
+ "r-8ee42c88c9da": {
+  "at": 1795909170116,
+  "fix": {},
+  "joins": true,
+  "k": "r-8ee42c88c9da",
+  "kind": "series",
+  "note": "",
+  "trend": false,
+  "v": "ok"
+ },
+ "r-e077d7251eed": {
+  "at": 1795873536074,
+  "fix": {},
+  "joins": false,
+  "k": "r-e077d7251eed",
+  "kind": "series",
+  "note": "",
+  "trend": false,
+  "v": "ok"
+ }
+}
