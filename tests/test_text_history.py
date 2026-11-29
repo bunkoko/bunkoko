@@ -1385,8 +1385,8 @@ def test_morning_collection_makes_the_reading_list_afterwards(tmp_path, capsys, 
 
 # --------------------------------------------------------------------------- 速さと 1 日の上限（2026-11-28 利用者の決め: 3 秒に 1 件・1 日の上限なし）
 def test_pace_of_the_bulk_fetch_is_the_one_the_user_chose():
-    """利用者の決め（2026-11-28）: まとめて取るときは 3 秒に 1 件・1 日の上限なし（その前は 10 秒に 1 件・1 日 2,000 件。指令役の勧めは、今のままか 10 秒・上限なしだった）。"""
-    assert C.HISTORY_INTERVAL == 3.0 and C.HISTORY_DAY_MAX == 0                            # 0 ＝ 1 日の上限なし
+    """利用者の決め（2026-11-29）: まとめて取るときは 1 秒に 1 件・1 日の上限なし（2026-11-28 は 3 秒。その前は 10 秒に 1 件・1 日 2,000 件。指令役の勧めは、今のままか 10 秒・上限なしだった）。"""
+    assert C.HISTORY_INTERVAL == 1.0 and C.HISTORY_DAY_MAX == 0                            # 0 ＝ 1 日の上限なし
     assert C.HISTORY_INTERVAL >= C.INTERVAL                                               # 毎日の収集の決まり（1 秒に 1 件）より速くはしない
     assert C.day_limit_text() == "1 日の上限なし"
 
