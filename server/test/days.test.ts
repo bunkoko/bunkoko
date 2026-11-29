@@ -153,6 +153,30 @@ describe("computeDay", () => {
     expect(metrics.nextDay).toEqual({ condition: 5, stress: null });
   });
 
+  it("夕食は20時から布団に入るまでの食事だけ。20時より前のおやつは夕食にしない", async () => {
+    seedNight();
+    db.sqlite.prepare(`DELETE FROM user_logs WHERE id = 'M-1'`).run();
+    insertLog("M-3", "meal", at(PREV, "16:29"), { text: "じゃがりこL" });
+    const metrics = await computeDay(db.d1, "me", D, settings, await loadRoles(db.d1, "me", {}));
+    // 20時からの食事がないので、夕食はわからない（16:29 のおやつを夕食として数えない）
+    expect(metrics.behavior.lastMealToBedMin).toBeNull();
+    expect(metrics.behavior.lastMeal).toBeNull();
+    expect(metrics.behavior.eveningKcal).toBeNull();
+    expect(metrics.behavior.lateSnack).toBe(false);
+  });
+
+  it("夜の合計カロリーにも、20時より前の食事は入れない（20時ちょうどからは入れる）", async () => {
+    seedNight();
+    insertLog("M-4", "meal", at(PREV, "19:59"), { text: "おにぎり" }); // 目安なし。20時より前なので数えない
+    insertLog("M-5", "meal", at(PREV, "20:00"), { text: "味噌汁" });
+    db.sqlite
+      .prepare(`INSERT INTO meal_estimates (user_id, log_id, source, model, estimate_json, estimated_at) VALUES ('me', 'M-5', 'ai', 'test', ?, 0)`)
+      .run(JSON.stringify({ kcal: 40, greasiness: 1, spiciness: 1, volume: 1 }));
+    const metrics = await computeDay(db.d1, "me", D, settings, await loadRoles(db.d1, "me", {}));
+    expect(metrics.behavior.eveningKcal).toBe(890); // 味噌汁 40 + 豚骨ラーメン・餃子 850
+    expect(metrics.behavior.lastMealToBedMin).toBe(160); // 最後は 20:30 の夕食
+  });
+
   it("寝る直前の目安のない夜食があれば、最後の食事として扱い「夜食」にする", async () => {
     seedNight();
     insertLog("M-2", "meal", at(PREV, "22:30"), { text: "ポテトチップス" });

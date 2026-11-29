@@ -17,9 +17,11 @@ import {
   type SleepSegment,
 } from "./sleep";
 
-export const ALGO_VERSION = 5;
+export const ALGO_VERSION = 6;
 /** センサーの値を取る間隔（分）。「目安を超えた回数 × 5分」で時間にする */
 export const POLL_INTERVAL_MIN = 5;
+/** 夕食とみなす食事の始まり（その夜の日本時間）。これより前の食事（昼食・おやつ）は、夕食として数えない */
+export const DINNER_FROM = "20:00";
 /** 部屋が暗くなった時刻を探すとき、最後に明るかった時刻を、布団に入る何時間前までさかのぼるか（寝る前の2時間より前に暗くした夜もとらえる） */
 export const DARK_LOOKBACK_MS = 6 * HOUR_MS;
 /** 人感センサー Pro の明るさ（1〜20）がこれ以上なら「明るい」。実測（2026-11-25〜26）: 天井の照明 11、間接照明 2〜4、消灯 1（docs/phase1-design.md の 4.3） */
@@ -489,15 +491,15 @@ export async function computeDay(
   const toBed = (t: number | null | undefined) => (t === null || t === undefined ? null : Math.max(0, minutes(bedRef - t)));
 
   const bath = last(logsOf("bath", bedRef - 6 * HOUR_MS, bedRef + 1));
-  const meals = logsOf("meal", bedRef - 8 * HOUR_MS, bedRef + 1);
-  const lastMealLog = last(meals);
+  // 夕食: 20時から布団に入るまでの食事（20時より前のおやつを、夕食とみなさないため）
+  const dinnerMeals = logsOf("meal", localTimeOn(addDays(date, -1), DINNER_FROM, tz), bedRef + 1);
+  const lastMealLog = last(dinnerMeals);
   const estimateOf = (log: LogRow | null) => {
     const raw = log?.user_est ?? log?.ai_est;
     return raw ? (JSON.parse(raw) as Record<string, number | null>) : null;
   };
   const lastEstimate = estimateOf(lastMealLog);
-  const eveningMeals = logsOf("meal", bedRef - 6 * HOUR_MS, bedRef + 1);
-  const eveningKcalParts = eveningMeals.map((log) => estimateOf(log)?.kcal ?? null);
+  const eveningKcalParts = dinnerMeals.map((log) => estimateOf(log)?.kcal ?? null);
 
   const caffeineLogs = logsOf("caffeine", dayStart, bedRef + 1);
   const dayMeals = logsOf("meal", dayStart, bedRef + 1);
@@ -630,7 +632,8 @@ export async function computeDay(
             estimated: lastEstimate !== null,
           }
         : null,
-      lateSnack: meals.some((log) => log.occurred_at >= bedRef - 2 * HOUR_MS),
+      // 夜食: 布団に入る前の2時間に食べた（夕食かどうかに関係なく）
+      lateSnack: logsOf("meal", bedRef - 2 * HOUR_MS, bedRef + 1).length > 0,
       eveningKcal: eveningKcalParts.length > 0 && eveningKcalParts.every((kcal) => kcal !== null)
         ? eveningKcalParts.reduce((sum: number, kcal) => sum + (kcal as number), 0)
         : null,

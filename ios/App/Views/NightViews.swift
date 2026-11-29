@@ -267,7 +267,7 @@ struct DaySummarySections: View {
         }
         Section("行動") {
             MetricRow(label: "入浴から就寝まで", value: Fmt.duration(m.behavior?.bathToBedMin))
-            MetricRow(label: "最後の食事から就寝まで", value: Fmt.duration(m.behavior?.lastMealToBedMin))
+            MetricRow(label: "夕食から就寝まで", value: Fmt.duration(m.behavior?.lastMealToBedMin))
             MetricRow(label: "カフェイン", value: Fmt.number(m.behavior?.caffeineMg, unit: "mg"))
             MetricRow(label: "お酒", value: Fmt.number(m.behavior?.alcoholDrinks, digits: 1, unit: "杯"))
             MetricRow(label: "スマホを最後に使った", value: Fmt.time(m.behavior?.lastPhoneUseAt))
