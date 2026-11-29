@@ -8,7 +8,7 @@
 
 **Tech Stack:** Python 3.12・sqlite3・typer・pytest・Playwright（確かめのページとカード）。依存は足さない。
 
-**Spec:** docs/superpowers/specs/2026-11-26-stats-first-episodes-design.md（段2 は §6。§2・§3・§5.10・§6.1〜§6.11・§9・§10 が当たる。§6.10・§6.11 はオーナーの承認待ち）。段1 の決めと持ち越しは docs/superpowers/plans/2026-11-26-stage1-ledger.md（末尾の「段2 に持ち越すもの」と parked の行）。
+**Spec:** docs/superpowers/specs/2026-11-26-stats-first-episodes-design.md（段2 は §6。§2・§3・§5.10・§6.1〜§6.11・§9・§10 が当たる。§6.10・§6.11 は 2026-11-29 にオーナーが承認）。段1 の決めと持ち越しは docs/superpowers/plans/2026-11-26-stage1-ledger.md（末尾の「段2 に持ち越すもの」と parked の行）。
 
 **この計画に入れないもの：** §7（あらすじ・人物の状況・背景の事実。段3a）と §8（script_v6・judge_v5・である調・章ごとの書き方。段3b）。S の章を台本に書く所（writer の ROLE_NAMES・ROLE_GUIDE、判定役の見せ方、§8.3 の物語の章での統計の置き直し）も段3。段2 の受け入れは `plan --dry-run` と、保存した S の企画を EpisodeData が読めること（R2-26）。自動の企画で上位5件より先の悩みを探すこと、段1 の parked で「あとで見る」とした行（flush の get→set、抜き出しの括弧、年のセルの年度の字、ページが受けて取り込みが断る label の直し、M4 の秘密の経路のテスト）も入れない。
 
@@ -48,7 +48,7 @@
 - R2-14 比べる文：`{label}は、{期1}の{値1}{単位}から、{期2}には{値2}{単位}に{動き}（{調査名}）`。変わらなかったときは `{label}は、{期1}の{値1}{単位}から、{期2}も{値2}{単位}で、変わらなかった（{調査名}）`（2 つの年と数は並べたまま。Q1 の a。Claude の判断として D-041 でオーナーに見せる）。動き：単位に % かポイント、または label（終わりの （…） を外す）が「割合」「率」で終わる → 上がった・下がった、ほかは 増えた・減った、Decimal で同じなら 変わらなかった。単位が「指数」で始まれば値に単位を付けず、基準の括弧を閉じ括弧の頭へ（「…2018年の96.6から、2025年には106.8に増えた（2020年平均＝100。毎月勤労統計調査）」）。year_notes（§6.11）は閉じ括弧の中に「。1995年は兵庫県を除く」。
 - R2-15 期：format_stat・カードの stat_source・説明欄は系列の period_label。stats.csv の行は「年」のまま。R2-16 承認と todo：unchecked_sources は owner_ok でない系列の ID を返し、sources todo は todo の "series" に書く（割合は割合と分子・分母）。承認は確かめるまで止まる。
 - R2-17 段3a の欄：synopsis_ids・scene_ids は []。あらすじの表が無いうちは安全の除外は何もしない。R2-18 研究のデータ：FN-anger-reappraisal-2019 → intervention・mindset、FN-detachment-offhours-2017 → association・routine、ほか → association・空。text_sha は今のまま。R2-19 臨床の除外：上の言葉を population_ja・title・claim_ja に当て、当たる行は対処法に使わず intervention にもできない。
-- R2-20 段1 の持ち越しは 1 つの task（Task 8）。R2-21 説明欄とグラフ（§5.10）は Task 9。R2-22 §6.10・§6.11 はそれぞれ最後のほうの task で承認待ち。前の task は頼らない。R2-23 受け入れは Mac。CI は合成のデータ、実の台帳のゆるい test は 1 つ（sha を守る確かめは別）。R2-24 テストのデータ：系列は tests/test_stat_series_db.py の作り方、FakePlanLLM は S を覚えるが A〜D の出力は変えない、近さは Planner.encoder と cfg.query_prefix（テストは HashEncoder）で同点を分けるだけ。R2-25 transform_query と llm_select はキーワード引数で広げる。R2-26 §7・§8 は段3。
+- R2-20 段1 の持ち越しは 1 つの task（Task 8）。R2-21 説明欄とグラフ（§5.10）は Task 9。R2-22 §6.10・§6.11 はそれぞれ最後のほうの task（2026-11-29 にオーナーが承認）。前の task は頼らない。R2-23 受け入れは Mac。CI は合成のデータ、実の台帳のゆるい test は 1 つ（sha を守る確かめは別）。R2-24 テストのデータ：系列は tests/test_stat_series_db.py の作り方、FakePlanLLM は S を覚えるが A〜D の出力は変えない、近さは Planner.encoder と cfg.query_prefix（テストは HashEncoder）で同点を分けるだけ。R2-25 transform_query と llm_select はキーワード引数で広げる。R2-26 §7・§8 は段3。
 
 ---
 
@@ -624,11 +624,11 @@ def test_line_chart_leaves_gaps_open():
 - [ ] **Step 4:** Run `uv run pytest tests/test_media_prepare.py tests/test_visuals.py tests/test_publish_kit.py tests/test_produce.py tests/test_estat.py -v` → PASS（Chromium のある環境では render の test も）。続けて `uv run pytest -q` → 失敗 0（件数は前の task より減らない）、`uv run ruff check .` → All checks passed。
 - [ ] **Step 5:** Commit：`git commit -m "段2：説明欄の系列ごとの出典・加工して作成・e-Stat のクレジットと、比べる組の折れ線のカード"`
 
-Task 10・11 はオーナーの承認が出てから行う。承認が無ければ飛ばして Task 12 へ。あとで承認が出たら Task 10・11 を行い、Task 12 の Step 2（全部のテスト）と文書の行をやり直す。
+2026-11-29 にオーナーが §6.10・§6.11 を承認した。Task 10・11 も行う（Task 9 のあと、Task 12 の前）。
 
-### Task 10: 割合の系列（§6.10）— オーナーの承認待ち（§6.10）
+### Task 10: 割合の系列（§6.10。2026-11-29 承認）
 
-承認が出るまで始めない。前の task はこれに頼らない（R2-22）。
+前の task はこれに頼らない（R2-22）。
 
 **Files:**
 - Modify: `src/koten/stats/series.py`（series_problems の derived の決まり・derive_points）、`src/koten/stats/keys.py`（series_entry の inputs）、`src/koten/plan/storyline.py`（分母を外す）、`src/koten/cli.py:4333-4531`（stats fetch）
@@ -678,9 +678,9 @@ def test_a_share_brings_the_processed_line_without_a_chart():
 - [ ] **Step 5:** Commit：`git commit -m "段2：割合の系列（分子÷分母をプログラムが Decimal で出す。§6.10）"`
 - [ ] **Step 6:** 下書き lfs_long_hours_share（分子 lfs_long_hours・分母 lfs_at_work_employees・digits 1・label は Claude の下書き）を docs/research/2026-11-29-source-drafts.json に書き、別の AI の見直し役が label・区切りを確かめ、`uv run koten sources merge --accept-rest` で AI の行として入れて push（`git commit -m "段2：週60時間以上の人の割合の系列を台帳に入れる"`）。Mac の `uv run koten stats fetch` → `uv run koten db init` → push で点ができる。
 
-### Task 11: 年ごとの注（§6.11）— オーナーの承認待ち（§6.11）
+### Task 11: 年ごとの注（§6.11。2026-11-29 承認）
 
-承認が出るまで始めない。前の task はこれに頼らない（R2-22）。
+前の task はこれに頼らない（R2-22）。
 
 **Files:**
 - Modify: `src/koten/stats/series.py:29-34`（SERIES_COLUMNS）・`:144-168`（Series）・`:670-692`（parse_series）・`:463` 以下（series_problems）・`:1158-1179`（check_sha）
