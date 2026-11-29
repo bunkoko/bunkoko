@@ -70,8 +70,41 @@ def not_a_document(kind: str, blob: bytes) -> str | None:
     want, ok = ("PDF", b"%PDF" in blob[:1024]) if kind == "text" else ("zip", blob[:2] == b"PK")
     if ok:
         return None
+    title = page_title(blob)
+    if title:                                                   # ページの題が分かれば、それを言う（メンテナンスのお知らせか、お断りかが分かる）
+        return f"{want} ではないものが返ってきた（ページの題「{title[:40]}」）"
     head = "".join(c if c.isprintable() else " " for c in blob[:50].decode("ascii", "replace"))
     return f"{want} ではないものが返ってきた（{head.strip()}）"
+
+
+PAGE_HEAD = 20000                         # 返ってきたページの、題と中身を見る長さ（バイト）
+MAINTENANCE_WORD = "メンテナンス"          # サイトの定期の休みのお知らせにある言葉（2026-11-29 の朝、東証は「メンテナンスによるサーバ一時停止のお知らせ」のページを返した）
+PAGE_CODECS = ("utf-8", "cp932", "euc_jp")
+
+
+class SiteMaintenance(RuntimeError):
+    """書類の代わりに、サイトのメンテナンスのお知らせのページが返ってきた（断られたのとは別。終わるまで取れない）。"""
+
+
+def page_title(blob: bytes) -> str:
+    """返ってきたものが HTML のページなら、その題（<title>）。無ければ空。"""
+    m = re.search(rb"<title[^>]*>(.*?)</title>", blob[:PAGE_HEAD], re.DOTALL | re.IGNORECASE)
+    if not m:
+        return ""
+    for codec in PAGE_CODECS:
+        try:
+            return re.sub(r"\s+", " ", m.group(1).decode(codec)).strip()
+        except UnicodeDecodeError:
+            continue
+    return re.sub(r"\s+", " ", m.group(1).decode("utf-8", "ignore")).strip()
+
+
+def is_maintenance(blob: bytes) -> bool:
+    """返ってきたページが、サイトのメンテナンスのお知らせか（題か中身に、その言葉がある）。書類（PDF・zip）なら False。"""
+    head = blob[:PAGE_HEAD]
+    if b"%PDF" in head[:1024] or head[:2] == b"PK":
+        return False
+    return any(MAINTENANCE_WORD.encode(codec) in head for codec in PAGE_CODECS)
 
 
 def reason_summary(reasons: list[str]) -> str:
@@ -674,6 +707,11 @@ def _collect_docs(disc, root, pdf, xbrl, max_docs, interval, get, log, done, sle
         try:
             blob = get(url)
             bad = not_a_document(kind, blob)
+            if bad and is_maintenance(blob):                    # サイトの定期の休み。この回は、これ以上取りに行かない（断られたのとは別。覚えない）
+                done["maintenance"] = page_title(blob) or MAINTENANCE_WORD
+                left += len(jobs) - k
+                log(f"  サイトがメンテナンス中（{done['maintenance']}）。今回は、これ以上書類を取りに行かない（次の回に取る。断られたのではない）")
+                break
             if bad:                                             # お断りや不調のページが「成功」として返ってきた。残さない（次の回にもう一度取る）
                 raise ValueError(bad)
         except Exception as e:  # noqa: BLE001
@@ -1080,8 +1118,13 @@ def collect_text_history(disc: pd.DataFrame, root: Path, since: str, max_docs: i
                 try:
                     blob = get(doc_url(r.ticker, f"{r.id}.pdf"))
                     bad = not_a_document("text", blob)
+                    if bad and is_maintenance(blob):
+                        raise SiteMaintenance(page_title(blob) or MAINTENANCE_WORD)
                     if bad:
                         raise ValueError(bad)
+                except SiteMaintenance as e:                    # サイトの定期の休み。何度も試さずに、すぐ止まる（断られたのとは別。覚えない・数えは変わらない）
+                    done["stopped"], done["why"] = "maintenance", str(e)
+                    break
                 except urllib.error.HTTPError as e:
                     blob = None
                     if e.code in REFUSED:

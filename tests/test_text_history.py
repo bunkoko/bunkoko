@@ -1427,3 +1427,64 @@ def test_gate_line_and_status_do_not_name_a_daily_limit_that_is_not_there(tmp_pa
     m.cmd_status(ns(root, out=str(tmp_path / "out")))
     out = capsys.readouterr().out
     assert "自動の取得: 登録してある（毎日 9:00 に、止まっていれば続きを自分で始める" in out and "2,000" not in out
+
+
+# --------------------------------------------------------------------------- サイトのメンテナンス（2026-11-29: 日曜 9:00〜16:30 の予定の休みに当たり、PDF の代わりにお知らせのページが返ってきた）
+def maintenance_page(codec="utf-8"):
+    return ('<!DOCTYPE html>\n<html><head><meta http-equiv="Content-Type" content="text/html"><title>東証 : メンテナンスによるサーバ一時停止のお知らせ</title></head>'
+            "<body>ただいまメンテナンス中です。</body></html>").encode(codec)
+
+
+def test_a_page_that_came_instead_of_a_document_is_named_by_its_title():
+    title = "東証 : メンテナンスによるサーバ一時停止のお知らせ"
+    assert C.page_title(maintenance_page()) == title and C.page_title(maintenance_page("cp932")) == title
+    assert C.page_title(_pdf("a")) == "" and C.page_title(b"") == ""
+    why = C.not_a_document("text", maintenance_page("cp932"))
+    assert "PDF ではないものが返ってきた" in why and "ページの題「東証 : メンテナンスによるサーバ一時停止" in why
+    assert "<html" in C.not_a_document("text", b"<html><body>no title</body></html>")           # 題が無ければ、今までどおり先頭の文字
+    assert C.is_maintenance(maintenance_page()) and C.is_maintenance(maintenance_page("cp932"))
+    assert not C.is_maintenance(b"<html><head><title>Access Denied</title></head></html>") and not C.is_maintenance(_pdf("a"))
+
+
+def test_history_stops_at_once_when_the_site_is_under_maintenance(tmp_path):
+    """サイトの定期の休みのページが返ってきたら、10 回も試さずに、すぐ止まる。断られたのとは別（覚えない・数えは変わらない）。"""
+    root, _ = hdd(tmp_path)
+    clock = noon()
+    calls = []
+
+    def get(url):
+        calls.append(url)
+        return maintenance_page() if len(calls) >= 2 else _pdf("a")
+
+    got = run(root, get, clock=clock)
+    assert got["stopped"] == "maintenance" and len(calls) == 2 and got["text"] == 1 and got["left"] == 2 and got["failed"] == 0
+    assert "メンテナンスによるサーバ一時停止" in got["why"] and clock.slept == []
+    assert C.last_refused(root, clock.t) is None and C.history_gate(root, clock.t) is None
+    assert not (root / ".docs.lock").exists()
+
+
+def test_tool_says_that_it_is_maintenance_and_not_a_refusal(tmp_path, capsys, monkeypatch, fast):
+    root, _, _ = world(tmp_path)
+    monkeypatch.setattr(C, "http_get", lambda url, tries=1: maintenance_page())
+    with pytest.raises(SystemExit) as stop:
+        load_script().cmd_collect(ns(root))
+    said = str(stop.value)
+    assert "サイトがメンテナンス中" in said and "メンテナンスによるサーバ一時停止" in said and "断られたのではない" in said
+    assert "jpx.co.jp/listing/co-search" in said and "--history-max 1" in said
+
+
+def test_daily_collection_stops_asking_when_the_site_is_under_maintenance(tmp_path):
+    """毎朝の収集も、メンテナンスのページが返ってきたら、その回はそれ以上取りに行かない（次の回に取る。断られたとは覚えない）。"""
+    now = datetime(2026, 11, 29, 8, 0)
+    rows = [(f"m{k}", "2026-11-27 15:00:00", "7203.T", "トヨタ", "お知らせ", "", "") for k in range(6)]
+    calls, said = [], []
+
+    def get(url):
+        calls.append(url)
+        return maintenance_page()
+
+    got = C.collect_docs(disc(rows), tmp_path, interval=0, get=get, log=said.append, now=lambda: now)
+    assert len(calls) == 1 and got["text"] == 0 and got["left"] == 6 and not got.get("failed")
+    assert "メンテナンスによるサーバ一時停止" in got["maintenance"]
+    assert any("メンテナンス中" in t and "断られたのではない" in t for t in said)
+    assert C.last_refused(tmp_path, now) is None
