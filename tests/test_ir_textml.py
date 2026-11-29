@@ -246,5 +246,13 @@ def test_tool_does_not_calculate_while_a_warning_stands(tmp_path, monkeypatch, c
     assert "⚠ 見てほしい所" in str(stop.value) and "指令役" in str(stop.value) and not T.MARKER.exists()
 
 
-def test_result_is_recorded():
-    assert T.RESULT == {"date": "2026-11-30", "verdicts": {"T1": "使えない", "T2": "使えない"}, "trials": 103}                                                           # 1 回計算して docs/ir_text.md に書いたら、ここにも書く
+def test_result_is_recorded_and_the_tool_stays_stopped(tmp_path, monkeypatch):
+    recorded = T.RESULT                                                             # 1 回計算して docs/ir_text.md 7 章に書いた結果（2026-11-30）
+    assert recorded == {"date": "2026-11-30", "verdicts": {"T1": "使えない", "T2": "使えない"}, "trials": 103}
+    m, args = tool_world(tmp_path, monkeypatch)                                     # 印のファイルが無い、別の機械
+    monkeypatch.setattr(T, "RESULT", recorded)
+    monkeypatch.setattr(T, "check", lambda *a, **k: pytest.fail("本文を読みに行った"))
+    with pytest.raises(SystemExit) as stop:
+        m.cmd_textml(args)                                                          # 本文も値段も読まずに止まる
+    assert "もう計算した" in str(stop.value) and "動かし直さない" in str(stop.value)
+    assert not T.MARKER.exists() and not (tmp_path / "out").exists()
