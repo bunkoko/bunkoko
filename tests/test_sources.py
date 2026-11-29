@@ -1775,10 +1775,16 @@ def test_ng_on_a_ledger_series_puts_it_on_hold_with_the_owner_note(sconf):
     assert res.rejected == ["work_rate"] and res.series_held == ["work_rate"]
     assert res.series_added == [] and res.series_ai == []
     row = _series_file(sconf)[0]
-    assert row["status"] == "保留" and row["checked_by"] == HUMAN_CHECKER
-    assert row["note"].startswith("前のメモ") and "分類が違う" in row["note"]
-    assert {k: v for k, v in row.items() if k not in ("status", "note")} == {
-        k: v for k, v in owner.items() if k not in ("status", "note")
+    assert row["status"] == "保留" and row["note"].startswith("前のメモ")
+    assert "分類が違う" in row["note"]
+    # オーナーが確かめた行の「違う」は、その確かめを外す（AI の行にし、sha と増え方を消す。I2）
+    checked = (row["checked_by"], row["checked_at"], row["checked_sha"])
+    assert checked == (AI_CHECKER, "2026-11-21", "")
+    assert (row["trend"], row["trend_from"], row["trend_to"], row["trend_note"]) == ("",) * 4
+    changed = ("status", "note", "checked_by", "checked_at", "checked_sha", "trend", "trend_from",
+               "trend_to", "trend_note")  # fmt: skip
+    assert {k: v for k, v in row.items() if k not in changed} == {
+        k: v for k, v in owner.items() if k not in changed
     }
     # 台帳に無い系列の「違う」は、何も書かない
     before = _ledger_bytes(sconf)
@@ -2418,3 +2424,167 @@ def test_cli_merge_says_the_trend_and_unused_joins_were_not_taken_in(sconf, tmp_
     assert res.exit_code == 0, res.output
     assert "使われていないつないだ境は入れなかった：work_rate" in res.output
     assert "印が無いので" not in res.output and "増え方も入れなかった" not in res.output
+
+
+# --- 2回目の全体の見直し：5年ごとの調査（m14）・選び方の文字（I1b）・「違う」と確かめ（I2）・
+# オーナーの行の下書き（m4） ----------------------------------------------------------------
+
+
+def test_a_five_yearly_series_card_draws_no_missing_rows(sconf):
+    years = [str(y) for y in range(1981, 2022, 5)]
+    _write_ledger(sconf, [_prow(period=y, value="1") for y in years])
+    rows = page_items(with_series_data(_sdrafts(API_SERIES), sconf))[0]["points"]
+    assert [p["period"] for p in rows] == years and not any(p["gap"] for p in rows)
+    # 1回抜けると、抜けた年の行が出る（2001 年の回も、そのあいだの年も）
+    _write_ledger(sconf, [_prow(period=y, value="1") for y in years if y != "2001"])
+    rows = page_items(with_series_data(_sdrafts(API_SERIES), sconf))[0]["points"]
+    gaps = [p["period"] for p in rows if p["gap"]]
+    assert "2001" in gaps and "1982" in gaps and len(rows) == 41
+
+
+FIRST_PART = {"statInfId": "000028694620", "fileKind": "0", "sheet": "第３表－４", "values": "E5",
+              "periods": ["2015"], "label_cells": ["B5"]}  # fmt: skip
+SPACED_PART = {"statInfId": "000031547509", "fileKind": "0", "sheet": " 第7表-4", "values": "E9",
+               "periods": ["2016"], "label_cells": ["B9"]}  # fmt: skip
+LOST_SPACE = {**SPACED_PART, "sheet": "第7表-4"}  # 下書きが前の空白を落とした
+NEXT_PART = {"statInfId": "000031632510", "fileKind": "0", "sheet": "労_第01-04", "values": "K11",
+             "periods": ["2017"], "label_cells": ["B11"]}  # fmt: skip
+
+
+def _spaced_ledger(config_dir, by=AI_CHECKER):
+    """file_rate の 2 番目の部分のシートは ' 第7表-4'（前に空白。実データの anzen と同じ）。
+    どちらの部分も数を取った。オーナーの行なら、確かめの sha は今の数のもの。"""
+    pts = [_prow("file_rate", "2015", "5", part="0"), _prow("file_rate", "2016", "6", part="1")]
+    row = _srow(_exp_item([FIRST_PART, SPACED_PART]), checked_by=by, checked_at="2026-11-01")
+    if by == HUMAN_CHECKER:
+        row["checked_sha"] = check_sha(series_from_draft(row), parse_points(pts), None)
+    _write_ledger(config_dir, [_prow(), *pts], [_srow(API_SERIES), row])
+    return row
+
+
+def _ssd_row(config_dir, sid):
+    from koten.db import connect, load_series
+
+    conn = connect(config_dir.parent / "ssd")
+    load_series(conn, config_dir, config_dir.parent / "docs" / "estat")
+    got = conn.execute(
+        "SELECT owner_ok, trend_ok, check_sha FROM stat_series WHERE series_id = ?", (sid,)
+    ).fetchone()
+    return tuple(got)
+
+
+def test_growth_keeps_the_ledger_text_of_the_parts_already_in_the_ledger(sconf):
+    before = _spaced_ledger(sconf)
+    item = _exp_item([FIRST_PART, LOST_SPACE, NEXT_PART])
+    assert with_series_data(_sdrafts(item), sconf)["series"][0]["selector_state"] == "growth"
+    res = merge_checks(_sdrafts(item), {}, sconf, accept_rest=True)
+    assert res.series_ai == ["file_rate"], res.skipped
+    parts = json.loads(_file_row(sconf)["selector"])["parts"]
+    assert parts == [FIRST_PART, SPACED_PART, NEXT_PART]  # ' 第7表-4' のまま、3 番目を足す
+    assert _file_row(sconf)["selector"].startswith(before["selector"][:-2])
+
+
+def test_growth_still_takes_the_fixes_r22_and_r23_allow(sconf):
+    # 数を取った部分の label_cells・updated（R22）と、数を取っていない部分の直し（R23）は下書きから
+    pts = [_prow("file_rate", "2015", "5", part="0")]
+    _write_ledger(sconf, [_prow(), *pts],
+                  [_srow(API_SERIES), _srow(_exp_item([FIRST_PART, SPACED_PART]))])  # fmt: skip
+    fixed0 = {**FIRST_PART, "statInfId": " 000028694620", "label_cells": ["A5"], "updated": "x"}
+    fixed1 = {**SPACED_PART, "values": "E10"}
+    item = _exp_item([fixed0, fixed1, NEXT_PART])
+    res = merge_checks(_sdrafts(item), {}, sconf, accept_rest=True)
+    assert res.series_ai == ["file_rate"], res.skipped
+    parts = json.loads(_file_row(sconf)["selector"])["parts"]
+    # 1 番目：読むセル（statInfId など）は台帳の文字、label_cells・updated は下書き
+    assert parts[0] == {**FIRST_PART, "label_cells": ["A5"], "updated": "x"}
+    assert parts[1:] == [fixed1, NEXT_PART]
+
+
+def test_same_ai_rewrite_keeps_the_ledger_selector_text(sconf):
+    before = _spaced_ledger(sconf)
+    item = {**_exp_item([FIRST_PART, LOST_SPACE]), "note": "直した note"}
+    assert with_series_data(_sdrafts(item), sconf)["series"][0]["selector_state"] == "same"
+    res = merge_checks(_sdrafts(item), {}, sconf, accept_rest=True)
+    assert res.series_ai == ["file_rate"]
+    row = _file_row(sconf)
+    assert row["selector"] == before["selector"] and "直した note" in row["note"]
+
+
+def test_owner_row_keeps_its_selector_text_and_owner_ok(sconf):
+    before = _spaced_ledger(sconf, HUMAN_CHECKER)
+    assert _ssd_row(sconf, "file_rate")[0] == 1
+    item = _exp_item([FIRST_PART, LOST_SPACE])
+    # 下書き全部の取り込み直し（--accept-rest）：オーナーの行は書き換えない
+    res = merge_checks(_sdrafts(item), {}, sconf, accept_rest=True)
+    assert _file_row(sconf) == before and res.series_owner_kept == ["file_rate"]
+    # 空白の違う下書きのカードで押し直しても、選び方の文字も確かめの sha も変わらない
+    it = page_items(with_series_data(_sdrafts(item), sconf))[0]
+    res = merge_checks(_sdrafts(item), {it["k"]: {"v": "ok", "at": _at()}}, sconf)
+    assert res.series_added == ["file_rate"]
+    row = _file_row(sconf)
+    assert row["selector"] == before["selector"]
+    assert row["checked_sha"] == before["checked_sha"] and row["checked_by"] == HUMAN_CHECKER
+    assert _ssd_row(sconf, "file_rate")[0] == 1
+
+
+def _hold_cli(config_dir, *args):
+    shutil.copy(DEFAULT_CONFIG_DIR / "sources.yaml", config_dir / "sources.yaml")
+    settings = config_dir / "s.toml"
+    settings.write_text("[paths]\n", "utf-8")
+    return CliRunner().invoke(app, ["stats", "hold", *args, "--settings", str(settings)])
+
+
+def test_ng_on_an_owner_row_withdraws_the_owner_check_even_after_a_release(sconf):
+    s = series_from_draft(API_SERIES)
+    sha = check_sha(s, parse_points(read_point_rows(sconf)), API_META)
+    owner = _srow(API_SERIES, checked_by=HUMAN_CHECKER, checked_at="2026-11-01", checked_sha=sha)
+    _write_ledger(sconf, read_point_rows(sconf), [owner])
+    assert _ssd_row(sconf, "work_rate")[:2] == (1, 1)  # 確かめ・増え方とも、オーナーの確かめのまま
+    it = page_items(with_series_data(_sdrafts(API_SERIES), sconf))[0]
+    merge_checks(_sdrafts(API_SERIES), {it["k"]: {"v": "ng", "at": _at()}}, sconf)
+    assert _ssd_row(sconf, "work_rate")[:2] == (0, 0)
+    # 保留を外しても AI の行のまま：回で使う前に、オーナーがもう一度確かめる
+    res = _hold_cli(sconf, "--series", "work_rate", "--release")
+    assert res.exit_code == 0, res.output
+    row = _series_file(sconf)[0]
+    assert row["status"] == "" and row["checked_by"] == AI_CHECKER
+    assert _ssd_row(sconf, "work_rate")[:2] == (0, 0)
+
+
+def test_held_former_owner_row_takes_an_ai_fix_and_stays_held(sconf):
+    s = series_from_draft(API_SERIES)
+    sha = check_sha(s, parse_points(read_point_rows(sconf)), API_META)
+    owner = _srow(API_SERIES, checked_by=HUMAN_CHECKER, checked_at="2026-11-01", checked_sha=sha)
+    _write_ledger(sconf, read_point_rows(sconf), [owner])
+    it = page_items(with_series_data(_sdrafts(API_SERIES), sconf))[0]
+    merge_checks(_sdrafts(API_SERIES), {it["k"]: {"v": "ng", "at": _at()}}, sconf)
+    # 下書きを直して --accept-rest：AI の行として入り、保留のまま
+    fixed = {**API_SERIES, "label": "直した言い方"}
+    res = merge_checks(_sdrafts(fixed), {}, sconf, accept_rest=True)
+    assert res.series_ai == ["work_rate"] and res.series_owner_kept == []
+    row = _series_file(sconf)[0]
+    assert (row["label"], row["status"], row["checked_by"]) == ("直した言い方", "保留", AI_CHECKER)
+
+
+def test_cli_says_which_owner_rows_the_drafts_did_not_rewrite(sconf, tmp_path):
+    s = series_from_draft(API_SERIES)
+    sha = check_sha(s, parse_points(read_point_rows(sconf)), API_META)
+    owner = _srow(API_SERIES, checked_by=HUMAN_CHECKER, checked_at="2026-11-01", checked_sha=sha)
+    _write_ledger(sconf, read_point_rows(sconf), [owner])
+    before = _ledger_bytes(sconf)
+    fixed = {**API_SERIES, "label": "直した言い方"}
+    drafts = tmp_path / "d.json"
+    drafts.write_text(json.dumps(_sdrafts(fixed), ensure_ascii=False), "utf-8")
+    checks = tmp_path / "c.json"
+    checks.write_text("{}", "utf-8")
+    shutil.copy(DEFAULT_CONFIG_DIR / "sources.yaml", sconf / "sources.yaml")
+    settings = sconf / "s.toml"
+    settings.write_text("[paths]\n", "utf-8")
+    res = CliRunner().invoke(
+        app,
+        ["sources", "merge", "--drafts", str(drafts), "--from", str(checks), "--accept-rest",
+         "--settings", str(settings)],
+    )  # fmt: skip
+    assert res.exit_code == 0, res.output
+    assert "あなたが確かめた系列なので、下書きでは書き換えなかった：work_rate" in res.output
+    assert _ledger_bytes(sconf) == before

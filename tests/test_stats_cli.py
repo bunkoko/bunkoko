@@ -609,13 +609,15 @@ def test_meta_with_non_string_name_value_is_an_item_failure(env, monkeypatch):
     assert r.exit_code == 1 and "age_rate" in r.output and "文字列" in r.output
 
 
+@pytest.mark.parametrize("command", ["meta", "fetch"])  # fetch --drafts も同じ読み方（m13）
 @pytest.mark.parametrize("body", ["これはJSONでない", "[1, 2]", '{"series": [1]}'])
-def test_meta_refuses_a_bad_drafts_file(env, monkeypatch, body):
+def test_meta_refuses_a_bad_drafts_file(env, monkeypatch, body, command):
     monkeypatch.setenv("KOTEN_ESTAT_APPID", SECRET)
     path = env.tmp / "draft.json"
     path.write_text(body, encoding="utf-8")
-    r = stats(env, "meta", "--drafts", str(path))
+    r = stats(env, command, "--drafts", str(path))
     assert r.exit_code == 2 and "下書き" in r.output and "Traceback" not in r.output
+    assert env.seen == []  # e-Stat には何も聞かない
 
 
 def test_fetch_skips_held_rows_unless_named(env, monkeypatch):
@@ -1256,3 +1258,84 @@ def test_check_prints_the_wording_change_at_a_break_year(env):
     r = stats(env, "fetch", "--check")
     assert r.exit_code == 0, r.output
     assert drift_line("2023", OLD_WORDS, NEW_WORDS) in r.output and "区切り 2 区間" in r.output
+
+
+# --- 2回目の全体の見直し：5年ごとの調査（m14）・見出しの空白だけの変化（m3） --------------------
+
+FIVE_YEARLY = [str(y) for y in range(1981, 2022, 5)]  # 1981・1986・…・2021 の 9 回
+
+
+def _year_points(years, **kw):
+    from koten.stats.series import Point
+
+    return [Point("age_rate", y, "1", "", "", kw.get("label", ""), "", "", "") for y in years]
+
+
+def test_a_survey_every_five_years_has_no_missing_years():
+    from koten.stats import report as rp
+
+    s = parse_series([srow(period_kind="年度")])[0]
+    pts = _year_points(FIVE_YEARLY)
+    assert rp.missing_years(pts) == []
+    head = rp.report_lines(s, pts, units=set(), diffs=[], changed=[])[0]
+    assert "抜けた年 なし（5年ごとの調査）" in head
+    # 1回抜けると、年の間がそろわないので、抜けた年が出る
+    gone = [y for y in FIVE_YEARLY if y != "2001"]
+    missing = rp.missing_years(_year_points(gone))
+    assert "2001" in missing and "1982" in missing and len(missing) == 41 - 8
+    head = rp.report_lines(s, _year_points(gone), units=set(), diffs=[], changed=[])[0]
+    assert "抜けた年 1982・" in head and "ごとの調査" not in head
+
+
+@pytest.mark.parametrize(
+    "years,want",
+    [
+        (["2019", "2021", "2022"], ["2020"]),  # 間がそろわない
+        (["2019", "2021"], ["2020"]),  # 2 点だけでは、何年ごとの調査か分からない
+        (["2019", "2020", "2021"], []),  # 毎年
+    ],
+)
+def test_missing_years_outside_a_survey_cycle(years, want):
+    from koten.stats import report as rp
+
+    assert rp.missing_years(_year_points(years)) == want
+
+
+def test_spacing_labels_lists_only_changes_of_spacing_and_width():
+    from koten.stats import report as rp
+    from koten.stats.series import Point
+
+    def pts(*labels):
+        return [Point("age_rate", y, "1", "", "0", lab, "", "", "")
+                for y, lab in zip(("2021", "2022", "2023"), labels, strict=True)]  # fmt: skip
+
+    old = pts("合計（％）", "合計（％）", "孤独")
+    new = pts("合 計(%)", "合 計(%)", "孤立")
+    assert rp.spacing_labels(old, new) == ["'合計（％）' → '合 計(%)'（2021・2022）"]
+    assert rp.changed_labels(old, new) == ["'孤独' → '孤立'（2023）"]
+    s = parse_series([srow(source_kind="estat_file")])[0]
+    lines = rp.report_lines(s, new, units=set(), diffs=[], changed=[], lapsed=True,
+                            spacing=rp.spacing_labels(old, new))  # fmt: skip
+    want = "  見出しの空白・全角半角だけが変わった：'合計（％）' → '合 計(%)'（2021・2022）"
+    assert want in lines
+    assert lines[-1] == "  オーナーの確かめが外れる（数・名前・表の情報が前の確かめと違う）"
+
+
+def test_fetch_explains_a_lapse_from_a_heading_that_only_changed_its_spacing(env):
+    served_files(env)
+    assert stats(env, "fetch").exit_code == 0
+    rows = read_series_rows(env.config)
+    pts = [p for p in parse_points(read_point_rows(env.config)) if p.series_id == "csv_rate"]
+    for r in rows:
+        if r["series_id"] == "csv_rate":
+            sha = check_sha(parse_series([r])[0], pts, None)
+            r.update(checked_by=HUMAN_CHECKER, checked_at="2026-11-01", checked_sha=sha)
+    write_csv(env.config / SERIES_FILE, SERIES_COLUMNS, rows)
+    body = "表題,,,\n,2021年,2022年,2023年\n孤　独,39.5,40.0,40.1\n"
+    env.state["files"]["000001"] = body.encode()
+    r = stats(env, "fetch", "--refresh", "--series", "csv_rate")
+    assert r.exit_code == 0, r.output
+    # 区切りも数も変わらないが、オーナーの確かめは外れる。そのわけを出す（m3）
+    want = "  見出しの空白・全角半角だけが変わった：'孤独' → '孤 独'（2021・2022・2023）"
+    assert want in r.output
+    assert "オーナーの確かめが外れる" in r.output and "見出しが変わった：" not in r.output

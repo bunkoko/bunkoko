@@ -2476,9 +2476,20 @@ def sources_merge(
         typer.echo(f"{sid}：部分を足した・直したので AI の行に戻した。数を取ってから確かめ直す")
     for sid in res.series_label_kept:
         typer.secho(f"{sid}：ラベルは台帳のまま（オーナーが直した言い方を残す）", fg="yellow")
-    for sid in res.series_held:
+    if res.series_owner_kept:
         typer.secho(
-            f"{sid}：「違う」が押されたので保留にした（台本で使わず、数も取らない）。"
+            "あなたが確かめた系列なので、下書きでは書き換えなかった："
+            + "、".join(res.series_owner_kept),
+            fg="yellow",
+        )
+    for sid in res.series_held:
+        withdrawn = (
+            "あなたの確かめも外した（戻しても、回で使う前にもう一度確かめる）。"
+            if sid in res.series_unconfirmed
+            else ""
+        )
+        typer.secho(
+            f"{sid}：「違う」が押されたので保留にした（台本で使わず、数も取らない）。{withdrawn}"
             f"戻すときは uv run koten stats hold --series {sid} --release",
             fg="yellow",
         )
@@ -4460,11 +4471,12 @@ def stats_fetch(
             removed=removed,
             lapsed=lapsed,
             labels=rp.changed_labels(old, points),
+            spacing=rp.spacing_labels(old, points),
         ):
             typer.echo(line)
         for j, why in join_status(t, points):
-            # 使われなかったつなぎは失敗にしない（年の分け方は joins が無いときと同じ。書くものも
-            # 同じ。R44）
+            # 使われなかったつなぎは失敗にしない（その年は joins が無いときと同じに区切る。書く
+            # ものも同じ。R44）
             if why:
                 todo = "下書きの joins を直す" if drafts else "この行を Claude に伝える"
                 typer.secho(

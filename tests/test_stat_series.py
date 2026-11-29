@@ -1129,3 +1129,33 @@ def test_label_drifts_skip_empty_labels_and_show_the_stored_text():
     # 部分の境で前の点の見出しが空でも、この年の見出しが最後の空でない見出しと違えば出す
     across = lpts(OLD, "", NEW, parts=["0", "0", "1"])
     assert label_drifts(series(), across) == [("2021", OLD, NEW)]
+
+
+# --- 2回目の全体の見直し：年の範囲（m2）・appId の行の点（m8） --------------------------------
+
+
+@pytest.mark.parametrize("period", ["5459", "1867", "0000"])
+def test_a_point_period_that_cannot_be_a_year_is_a_problem(env, period):
+    probs = series_problems([row()], [prow(period=period)], **env)
+    assert has(probs, f"{POINTS_FILE} 2行目：年として考えられない：{period!r}"), probs
+    assert series_problems([row()], [prow(period="1868")], **env) == []
+
+
+def test_explicit_periods_that_cannot_be_a_year_are_a_problem(env):
+    explicit = {k: v for k, v in GOOD_PART.items() if k != "periods_cells"}
+    probs = file_probs(env, {**explicit, "periods": ["2021", "5459", "1586"]})
+    assert has(probs, "parts[1] の periods は年として考えられない：'5459'・'1586'"), probs
+    assert file_probs(env, {**explicit, "periods": ["1868", "2021", "2022"]}) == []
+
+
+def test_an_app_id_row_still_names_its_points_series(env):
+    # 台帳の行の note に API の URL：その行は断るが、点の series_id は「台帳に無い」にしない（m8）
+    fake = "f" * 40
+    url = f"https://api.e-stat.go.jp/rest/3.0/app/json/getStatsData?appId={fake}&statsDataId=1"
+    points = [prow(period=y) for y in ("2019", "2020", "2021")]
+    probs = series_problems([row(note=url)], points, **env)
+    assert has(probs, "note に appId が入っている") and all(fake not in x for x in probs)
+    assert not any("に無い" in x for x in probs), probs
+    # series_id そのものに appId があれば、その点は台帳に無い系列の点
+    bad = series_problems([row(series_id=f"x appid={fake}")], points, **env)
+    assert all(fake not in x for x in bad) and has(bad, "series_id に appId が入っている")

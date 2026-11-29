@@ -668,7 +668,7 @@ def test_xls_bool_date_and_error_cells_are_refused(tmp_path):
 
 def test_xls_sheet_rules(tmp_path):
     x = write_xls(tmp_path / "a.bin", [[1]], sheet="表1")
-    with pytest.raises(SeriesError, match=r"シート '無い' が無い。あるシート：表1"):
+    with pytest.raises(SeriesError, match=r"シート '無い' が無い。あるシート：'表1'"):
         read_grid(x, "無い")
     with pytest.raises(SeriesError, match=r"\.xls は sheet（シートの名前）が要る"):
         read_grid(x, "")
@@ -860,3 +860,130 @@ def test_xlrd_prints_nothing_in_a_fresh_process(tmp_path):
     )
     r = subprocess.run([sys.executable, "-c", code, str(p)], capture_output=True, text=True)
     assert r.returncode == 0 and r.stdout == "" and r.stderr == ""
+
+
+# --- 2回目の全体の見直し：シート名の前後の空白（I1）・xlsx のエラーのセル（m1）・年の範囲（m2）・
+# openpyxl の英語の警告（m7） -----------------------------------------------------------------
+
+
+def _sheets(tmp_path, kind, names, rows=(("", 2021), ("x", 1.5))):
+    """names のシートが並んだ xlsx か .xls（どのシートも同じ rows）。"""
+    path = tmp_path / f"{kind}.bin"
+    if kind == "xlsx":
+        wb = openpyxl.Workbook()
+        wb.remove(wb.active)
+        for name in names:
+            ws = wb.create_sheet(name)
+            for r in rows:
+                ws.append(list(r))
+        wb.save(path)
+    else:
+        wb = xlwt.Workbook()
+        for name in names:
+            ws = wb.add_sheet(name)
+            for i, r in enumerate(rows):
+                for j, v in enumerate(r):
+                    ws.write(i, j, v)
+        wb.save(str(path))
+    return path
+
+
+@pytest.mark.parametrize("kind", ["xlsx", "xls"])
+@pytest.mark.parametrize("stored,asked", [(" S", "S"), (" S", " S"), ("S ", "S"), ("S", " S ")])
+def test_sheet_name_reads_with_or_without_the_spaces_around_it(tmp_path, kind, stored, asked):
+    path = _sheets(tmp_path, kind, ["表紙", stored])
+    assert read_grid(path, asked) == [["", "2021"], ["x", "1.5"]]
+
+
+@pytest.mark.parametrize("kind", ["xlsx", "xls"])
+def test_two_sheets_that_differ_only_in_spaces_are_refused(tmp_path, kind):
+    path = _sheets(tmp_path, kind, [" S", "S "])
+    with pytest.raises(SeriesError, match=r"シート 'S' に当たるシートが2つある.*' S'・'S '"):
+        read_grid(path, "S")
+    # 同じ名前があれば、そのシート
+    assert read_grid(path, " S") == [["", "2021"], ["x", "1.5"]]
+
+
+@pytest.mark.parametrize("kind", ["xlsx", "xls"])
+def test_missing_sheet_lists_the_names_with_their_spaces(tmp_path, kind):
+    path = _sheets(tmp_path, kind, [" 第7表-4", "表1"])
+    with pytest.raises(SeriesError) as e:
+        read_grid(path, "第8表")
+    assert str(e.value) == "シート '第8表' が無い。あるシート：' 第7表-4'・'表1'"
+
+
+def test_file_points_read_a_part_whose_sheet_lost_its_leading_space(tmp_path):
+    path = _sheets(tmp_path, "xlsx", [" 第7表-4"])
+    s = make_series([part(sheet="第7表-4", values="B2:B2", periods_cells="B1:B1")])
+    assert [(p.period, p.value) for p in file_points(s, fetch_local(path))] == [("2021", "1.5")]
+
+
+def test_xlsx_error_cells_are_refused_like_xls(tmp_path):
+    # openpyxl はエラーのセルを '#N/A' の文字（data_type 'e'）で返す。.xls と同じに断る（m1）
+    e = write_xlsx(tmp_path / "e.bin", [["", 2020, 2021, 2022], ["x", 12.5, "#DIV/0!", "#N/A"]])
+    assert read_grid(e, "表1")[1] == ["x", "12.5", "#DIV/0!", "#N/A"]
+    with pytest.raises(SeriesError, match=r"値のセルが Excel のエラー（#DIV/0!）。数のセルを指す"):
+        file_points(
+            make_series([part(sheet="表1", values="B2:D2", periods_cells="B1:D1")]), fetch_local(e)
+        )
+    f = write_xlsx(tmp_path / "f.bin", [["#N/A", 1], ["x", 2]])
+    with pytest.raises(SeriesError, match=r"年の欄が Excel のエラー（#N/A）"):
+        file_points(
+            make_series([part(sheet="表1", values="A2:A2", periods_cells="A1:A1")]), fetch_local(f)
+        )
+
+
+@pytest.mark.parametrize("cell", ["5459", "1867", "9999年", "0000"])
+def test_period_cells_that_cannot_be_a_year_are_refused(tmp_path, cell):
+    # periods_cells が1行ずれて、4 桁の数の行を指したとき（m2）
+    p = write_csv(tmp_path / "a", [["", cell, "2021"], ["x", "1", "2"]], "utf-8-sig")
+    s = make_series([part(values="B2:C2", periods_cells="B1:C1")])
+    with pytest.raises(SeriesError) as e:
+        file_points(s, fetch_local(p))
+    assert f"年として考えられない：{cell!r}。periods_cells の行（列）を見直す" in str(e.value)
+
+
+def test_years_from_1868_to_next_year_are_read(tmp_path):
+    nxt = str(dt.date.today().year + 1)
+    p = write_csv(tmp_path / "a", [["", "1868", nxt], ["x", "1", "2"]], "utf-8-sig")
+    s = make_series([part(values="B2:C2", periods_cells="B1:C1")])
+    assert [p.period for p in file_points(s, fetch_local(p))] == ["1868", nxt]
+
+
+def test_explicit_periods_that_cannot_be_a_year_are_refused_before_any_fetch():
+    s = make_series([part(values="B2:C2", periods=["5459", "2021"])])
+    with pytest.raises(SeriesError, match=r"part の periods は年として考えられない：'5459'"):
+        file_points(s, lambda url, rel: pytest.fail("取りに行かない"))
+
+
+def _unparsable_header(path: Path) -> Path:
+    """openpyxl が「Cannot parse header or footer」と警告する見出し（印刷の）を足す。"""
+    import zipfile
+
+    src = zipfile.ZipFile(path)
+    items = {n: src.read(n) for n in src.namelist()}
+    src.close()
+    xml = items["xl/worksheets/sheet1.xml"].decode()
+    tail = "<headerFooter><oddHeader>abc</oddHeader></headerFooter></worksheet>"
+    items["xl/worksheets/sheet1.xml"] = xml.replace("</worksheet>", tail).encode()
+    with zipfile.ZipFile(path, "w") as z:
+        for n, b in items.items():
+            z.writestr(n, b)
+    return path
+
+
+def test_openpyxl_header_warning_is_not_printed(tmp_path):
+    """openpyxl の英語の警告（site-packages の場所つき）を出さない（m7。新しいプロセスで）。"""
+    import subprocess
+    import sys
+
+    x = _unparsable_header(write_xlsx(tmp_path / "a.bin", [["", 2021], ["x", 1.5]]))
+    code = (
+        "import sys, warnings\n"
+        "warnings.simplefilter('default')\n"
+        "from koten.stats.files import read_grid\n"
+        "print(read_grid(sys.argv[1], '表1'))\n"
+    )
+    r = subprocess.run([sys.executable, "-c", code, str(x)], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.strip() == "[['', '2021'], ['x', '1.5']]" and r.stderr == ""

@@ -18,6 +18,7 @@ from koten.stats.series import (
     parse_points,
     parse_series,
     segments,
+    survey_cycle,
     value_num,
 )
 
@@ -36,9 +37,11 @@ def latest_with_number(points: list[Point]) -> str:
 
 
 def missing_years(points: list[Point]) -> list[str]:
-    """最初と最後の年のあいだで、点が1つも無い年。"""
+    """最初と最後の年のあいだで、点が1つも無い年。
+
+    何年ごとかの調査（年の間がどれも同じ。survey_cycle）なら、あいだの年は抜けた年でない（m14）。"""
     years = sorted(int(p.period) for p in points if len(p.period) == _YEAR_LEN)
-    if len(years) < 2:
+    if len(years) < 2 or survey_cycle(points):
         return []
     have = set(years)
     return [str(y) for y in range(years[0], years[-1] + 1) if y not in have]
@@ -95,6 +98,22 @@ def changed_labels(old: list[Point], new: list[Point]) -> list[str]:
     return [f"{a!r} → {b!r}（{'・'.join(years)}）" for (a, b), years in pairs.items()]
 
 
+def spacing_labels(old: list[Point], new: list[Point]) -> list[str]:
+    """同じ年の見出し（src_label）の文字が、空白か全角・半角だけ変わったところ（m3）。
+
+    見出しの変化（changed_labels）にも区切りにも数えないが（label_key が同じ。R41）、check_sha は
+    見出しの文字のままで作るので、オーナーの確かめは外れる。そのわけを報告に出すため。
+    形は changed_labels と同じ「'前' → '今'（年）」。"""
+    now = {p.period: p for p in new}
+    pairs: dict[tuple[str, str], list[str]] = {}
+    for p in sorted(old, key=lambda p: p.period):
+        q = now.get(p.period)
+        if q is not None and q.src_label != p.src_label:
+            if label_key(q.src_label) == label_key(p.src_label):
+                pairs.setdefault((p.src_label, q.src_label), []).append(p.period)
+    return [f"{a!r} → {b!r}（{'・'.join(years)}）" for (a, b), years in pairs.items()]
+
+
 def units_text(points: list[Point], units: set[str]) -> str:
     return (
         "・".join(sorted({*units, *(p.src_unit for p in points if p.src_unit.strip())})) or "なし"
@@ -112,16 +131,19 @@ def report_lines(
     removed: list[str] | None = None,
     lapsed: bool = False,
     labels: list[str] | None = None,
+    spacing: list[str] | None = None,
 ) -> list[str]:
     """系列1つ分の報告。1行目が要約、続きが気をつける点。
 
     区切りの区間の数は、つないだ境（joins。R44）を当てたあと。使ったつなぎは1つずつ出し、
     joins で消していない見出しの言い方の変化も1つずつ出す（前と後の見出しは台帳の文字のまま）。"""
     seg = segments(s, points)
+    cycle = survey_cycle(points)  # 何年ごとかの調査なら、あいだの年は抜けた年でない（m14）
     head = [
         f"{len(points)} 点",
         f"最新の数のある年 {latest_with_number(points) or 'なし'}",
-        f"抜けた年 {'・'.join(missing_years(points)) or 'なし'}",
+        f"抜けた年 {'・'.join(missing_years(points)) or 'なし'}"
+        + (f"（{cycle}年ごとの調査）" if cycle else ""),
         f"mark {'・'.join(mark_list(points)) or 'なし'}",
         f"区切り {len(set(seg.values()))} 区間",
         f"単位 {units_text(points, units)}",
@@ -140,6 +162,8 @@ def report_lines(
         lines.append("  消えた年：" + "・".join(removed))
     for x in labels or []:
         lines.append(f"  見出しが変わった：{x}")
+    for x in spacing or []:  # 確かめが外れるわけ（区切りは変わらない。m3）
+        lines.append(f"  見出しの空白・全角半角だけが変わった：{x}")
     for j, why in join_status(s, points):  # 使われなかった境は、CLI が黄色で出す
         if not why:
             pair = f"{j.from_label!r} → {j.to_label!r}"

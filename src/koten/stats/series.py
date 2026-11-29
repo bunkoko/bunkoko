@@ -68,6 +68,18 @@ class SeriesError(ValueError):
     """系列・点の読み書き・年の読み取りの失敗。"""
 
 
+FIRST_YEAR = 1868  # 明治元年。統計の年として考えられる最初の年（m2）
+
+
+def plausible_year(year: str) -> bool:
+    """半角 4 桁の年が、統計の年として考えられるか（1868 年から今年の次の年まで。m2）。
+
+    年のセル（periods_cells）が1行ずれて、4 桁の数の行（5459・1586 など）を指したときに断る。"""
+    return bool(_YEAR_RE.fullmatch(year)) and (
+        FIRST_YEAR <= int(year) <= datetime.date.today().year + 1
+    )
+
+
 def norm_unit(text: str) -> str:
     """単位の比べ用：NFKC・％→%・前後の空白を取る（e-Stat と台帳で同じ比べ方）。"""
     return unicodedata.normalize("NFKC", text or "").replace("％", "%").strip()
@@ -359,6 +371,9 @@ def part_problems(part: dict) -> list[str]:
             isinstance(ps, list) and all(isinstance(x, str) and _YEAR_RE.fullmatch(x) for x in ps)
         ):
             out.append(f'の periods は半角 4 桁の年の文字の並び（例 ["2021"]）（{ps!r}）')
+        elif odd := [x for x in ps if not plausible_year(x)]:
+            shown = "・".join(repr(x) for x in odd)
+            out.append(f"の periods は年として考えられない：{shown}。periods を見直す")
     if not (given("periods_cells") or (isinstance(part.get("periods"), list) and part["periods"])):
         out.append("に periods_cells か periods が無い")
     if "label_cells" in part:
@@ -477,6 +492,11 @@ def series_problems(
                 "dbview?sid= の URL にする）"
                 for c in leak
             ]
+            sid = r.get("series_id", "").strip()
+            if "series_id" not in leak and sid:
+                # ID に appId は無い：その系列の点を「台帳に無い」と言わない（理由を隠さない。m8）
+                seen.setdefault(sid, n)
+                ids.add(sid)
             continue
         sid = r.get("series_id", "").strip()
         if not _ID_RE.fullmatch(sid):
@@ -619,6 +639,11 @@ def series_problems(
             out.append(f"{p}series_id {sid!r} が {SERIES_FILE} に無い")
         if not _YEAR_RE.fullmatch(period):
             out.append(f"{p}period は YYYY（{period!r}）")
+        elif not plausible_year(period):
+            out.append(
+                f"{p}年として考えられない：{period!r}。その系列の selector の periods_cells の"
+                "行（列）か periods を見直して、取り直す"
+            )
         if (sid, period) in pseen:
             out.append(f"{p}({sid}, {period}) が重なっている")
         pseen.add((sid, period))
@@ -870,6 +895,43 @@ def _explicit_periods(part: dict) -> set[str]:
     return {str(p).strip() for p in periods if str(p).strip()}
 
 
+def kept_selector(kind: str, draft: dict, ledger: dict, *, points: list[Point]) -> dict:
+    """selection_change が same か growth のとき、台帳に書く選び方（I1b）。
+
+    台帳にある部分は台帳の文字のまま書く（下書きが前後の空白だけ違っても、数を取った部分の文字も
+    check_sha も変えない）。下書きから取るのは、決まりで変えてよい所だけ：台帳の部分のうしろに
+    足した部分、数を取った部分の updated・label_cells・unit_cell（R22。読むセルの欄
+    statInfId・fileKind・sheet・values・periods_cells・periods は台帳の文字のまま）、数を取って
+    いない部分の直し・外し（R23）。points は台帳のその系列の点。"""
+    if kind != "estat_file" or _norm_selector(draft) == _norm_selector(ledger):
+        return ledger
+    dp, lp = draft.get("parts"), ledger.get("parts")
+    if not (isinstance(dp, list) and isinstance(lp, list)):
+        return draft
+    frozen = fetched_parts(points, len(lp))
+    parts: list[Any] = []
+    for i, new in enumerate(dp):
+        old = lp[i] if i < len(lp) else None
+        if not (isinstance(new, dict) and isinstance(old, dict)):
+            parts.append(new)
+        elif _norm_part(new) == _norm_part(old):
+            parts.append(old)  # 空白などだけが違う部分は、台帳の文字のまま
+        elif i in frozen:
+            parts.append(_frozen_part(old, new))
+        else:
+            parts.append(new)
+    return {**ledger, "parts": parts}
+
+
+def _frozen_part(old: dict, new: dict) -> dict:
+    """数を取った部分：読むセルの欄（_PART_IDENTITY）は台帳の文字、ほかの欄は下書きのもの。
+    欄の並びは台帳のまま（下書きで足した欄はうしろ）。"""
+    out = {k: v if k in _PART_IDENTITY else new[k] for k, v in old.items()
+           if k in _PART_IDENTITY or k in new}  # fmt: skip
+    out.update({k: v for k, v in new.items() if k not in out and k not in _PART_IDENTITY})
+    return out
+
+
 def part_overlaps(draft: dict, frozen: set[int], points: list[Point]) -> list[str]:
     """数を取っていない部分（frozen に無い番号）が、ほかの部分と重なる理由。重ならなければ空。
 
@@ -1061,6 +1123,20 @@ def verify_trend(s: Series, points: list[Point]) -> tuple[bool, str]:
         return False, f"数が{word}いない"
     missing = [str(y) for y in range(lo, hi + 1) if f"{y:04d}" not in have]
     return True, ("数が無い年：" + "・".join(missing)) if missing else ""
+
+
+def survey_cycle(points: list[Point]) -> int:
+    """何年ごとの調査か（m14）。点が 3 つ以上あり、続く点の年の間がどれも同じで 1 年より長ければ、
+    その年数（5 年ごとの調査なら 5）。そうでなければ 0。
+
+    その年数ごとの調査なら、あいだの年は抜けた年ではない。1回でも抜けると年の間がそろわないので
+    0 になり、抜けた年として出る。"""
+    years = sorted({int(p.period) for p in points if _YEAR_RE.fullmatch(p.period)})
+    gaps = {b - a for a, b in zip(years, years[1:], strict=False)}
+    if len(years) < 3 or len(gaps) != 1:
+        return 0
+    gap = gaps.pop()
+    return gap if gap > 1 else 0
 
 
 def is_stale(s: Series, points: list[Point]) -> bool:

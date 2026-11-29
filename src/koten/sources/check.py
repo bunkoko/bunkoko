@@ -68,6 +68,7 @@ from koten.stats.series import (
     has_app_id,
     join_note,
     join_status,
+    kept_selector,
     load_meta,
     meta_dir_for,
     norm_unit,
@@ -79,6 +80,7 @@ from koten.stats.series import (
     segments,
     selection_change,
     series_problems,
+    survey_cycle,
     value_num,
     verify_trend,
 )
@@ -602,14 +604,16 @@ def _source_words(
 
 def _point_rows(item: dict[str, Any], points: list[Point]) -> list[dict[str, Any]]:
     """年ごとの数の行。gap は抜けた年、brk は区切りの始まり、join はつないだ境の年（R44。
-    見出しの言い方だけが違い、区切らない）。"""
+    見出しの言い方だけが違い、区切らない）。何年ごとかの調査（survey_cycle）なら、あいだの年の
+    行は出さない（抜けた年ではない。m14）。"""
     s = series_from_draft(item)
     seg = segments(s, points)
     joined = {j.before for j, why in join_status(s, points) if not why}
+    cycle = survey_cycle(points)
     out: list[dict[str, Any]] = []
     prev: Point | None = None
     for p in sorted(points, key=lambda p: p.period):
-        if prev is not None and p.period.isdigit() and prev.period.isdigit():
+        if prev is not None and not cycle and p.period.isdigit() and prev.period.isdigit():
             for y in range(int(prev.period) + 1, min(int(p.period), int(prev.period) + 200)):
                 out.append({"period": f"{y:04d}", "label": period_label(f"{y:04d}", s.period_kind),
                             "value": "", "mark": "", "gap": True, "segment": seg[prev.period],
@@ -840,6 +844,10 @@ class MergeResult:
     series_label_kept: list[str] = field(default_factory=list)
     # 台帳の系列に「違う」が押されて、保留にした
     series_held: list[str] = field(default_factory=list)
+    # そのうち、オーナーが確かめた行だったので、その確かめも外した（AI の行にした。I2）
+    series_unconfirmed: list[str] = field(default_factory=list)
+    # 押していない下書き（--accept-rest）で、台帳の行がオーナーの行なので書き換えなかった（m4）
+    series_owner_kept: list[str] = field(default_factory=list)
     # 人が確かめた系列で、つないだ境の「確かめた」に印が無かった（joins を外して入れた。R44）
     series_joins_dropped: list[str] = field(default_factory=list)
     # 人が確かめた系列で、どのつなぎもカードの数で使っていなかった（印が出ない。joins を外した）
@@ -976,8 +984,12 @@ def _series_row(
     （join_note。N2・M1）。
     つないだ境（joins）は、人の行では、つないだ境の「確かめた」に印があるときだけ残す（無ければ
     つながずに入れ、増え方と check_sha も joins を外したあとで決める）。AI の行は下書きのまま
-    （R44）。"""
+    （R44）。選び方が台帳と same なら、selector は台帳の文字のまま（I1b）。"""
     row = {col: _series_cell(col, d.get(col, "")) for col in SERIES_COLUMNS}
+    if old is not None and d.get("selector_state") == "same":
+        # 選び方が台帳と同じ（前後の空白などだけの違い）なら、台帳の文字のまま書く（check_sha を
+        # 変えない。I1b）
+        row["selector"] = str(old.get("selector") or "")
     fix = c.get("fix") or {}
     if _text(fix.get("label")):
         row["label"] = _text(fix["label"])
@@ -1004,17 +1016,29 @@ def _series_row(
 GROWTH_FROM_DRAFT = ("selector", "latest_known", "breaks", "joins", "where")
 
 
-def _grown_row(prev: dict[str, str], d: dict[str, Any], *, day: str) -> dict[str, str]:
+def _grown_row(
+    prev: dict[str, str], d: dict[str, Any], *, day: str, points: list[Point]
+) -> dict[str, str]:
     """growth の行：台帳の行に、下書きの selector・latest_known・breaks・joins・where を当て、
     note を足す。
 
     label（オーナーが直した言い方）・themes・unit・survey・publisher・table_title・period_kind・
     url・status は台帳のまま。note は台帳の note のうしろに下書きの note を足す（N2）。
+    selector は、台帳にある部分を台帳の文字のまま、足した部分と決まりで直せる所だけを下書きから
+    （kept_selector。points は台帳のその系列の点。I1b）。
     増え方は外し、AI の行にする（数を取ってから確かめ直す）。"""
     row = {col: str(prev.get(col) or "") for col in SERIES_COLUMNS}
     for col in GROWTH_FROM_DRAFT:
         if col in d:
             row[col] = _series_cell(col, d[col])
+    if "selector" in d:
+        kept = kept_selector(
+            "estat_file",
+            series_from_draft(d).selector,
+            series_from_draft(prev).selector,
+            points=points,
+        )
+        row["selector"] = _series_cell("selector", kept)
     if "note" in d:
         row["note"] = join_note(row["note"], _series_cell("note", d["note"]))
     for col in ("trend", "trend_from", "trend_to", "trend_note"):
@@ -1024,9 +1048,17 @@ def _grown_row(prev: dict[str, str], d: dict[str, Any], *, day: str) -> dict[str
 
 
 def _held_row(prev: dict[str, str], c: dict[str, Any], *, day: str) -> dict[str, str]:
-    """台帳の系列に「違う」が押された：保留にして、オーナーのメモを足す（ほかの欄はそのまま）。"""
+    """台帳の系列に「違う」が押された：保留にして、オーナーのメモを足す。
+
+    オーナーが確かめた行なら、その確かめも外す（I2）：AI の行にして checked_sha と増え方を消す
+    （保留を外しても、回で使う前にオーナーがもう一度確かめる）。label・selector・breaks・joins
+    などほかの欄はそのまま。"""
     row = dict(prev)
     row["status"] = "保留"
+    if str(prev.get("checked_by") or "").strip() == HUMAN_CHECKER:
+        row["checked_by"], row["checked_at"], row["checked_sha"] = AI_CHECKER, day, ""
+        for col in ("trend", "trend_from", "trend_to", "trend_note"):
+            row[col] = ""
     note = _text(c.get("note", ""))[:200]
     mark = f"{day} オーナーが「違う」" + (f"：{note}" if note else "")
     row["note"] = join_note(prev.get("note", ""), mark)  # 区切りは「 ／ 」（M4）
@@ -1154,6 +1186,7 @@ def merge_checks(
         r["series_id"] for r in old_series if (r.get("checked_by") or "").strip() == CHECKER
     }
     new_series: list[dict[str, str]] = []
+    point_rows = read_point_rows(config_dir)
 
     new_stats: list[dict[str, str]] = []
     new_findings: list[dict[str, str]] = []
@@ -1190,7 +1223,8 @@ def merge_checks(
                 res.series_downgraded.append(sid)
             if "label" in d and _text(d.get("label")) != _text(prev.get("label")):
                 res.series_label_kept.append(sid)
-            new_series.append(_grown_row(prev, d, day=ai_day))
+            pts = parse_points([r for r in point_rows if r.get("series_id", "").strip() == sid])
+            new_series.append(_grown_row(prev, d, day=ai_day, points=pts))
             res.series_ai.append(sid)
             continue
         if kind == "series" and isinstance(c, dict) and c.get("v") == "ok" and not _has_numbers(d):
@@ -1206,6 +1240,8 @@ def merge_checks(
                 continue
             if kind == "series":
                 if d["series_id"] in human_series:
+                    # オーナーの行は、押していない下書きでは書き換えない。それを言う（m4）
+                    res.series_owner_kept.append(d["series_id"])
                     continue
                 # 数がまだ無くても AI の行として入れる（koten stats fetch は台帳の系列だけ取る）
                 new_series.append(
@@ -1239,6 +1275,8 @@ def merge_checks(
                 # 台帳の系列のカード（台帳の数が出ていた）に「違う」：使わず・取らない（L9）
                 new_series.append(_held_row(ledger_series[sid], c, day=_day(c.get("at"))))
                 res.series_held.append(sid)
+                if sid in human_series:
+                    res.series_unconfirmed.append(sid)
             continue
         day = _day(c.get("at"))
         if kind == "series":
@@ -1307,7 +1345,6 @@ def merge_checks(
     by_new = {r["series_id"]: r for r in new_series}
     series_rows = [by_new.pop(r.get("series_id"), r) for r in old_series]
     series_rows += list(by_new.values())
-    point_rows = read_point_rows(config_dir)
     if series_rows:  # stats だけの取り込みでも、stat_id と series_id がぶつかるのを見る
         _series_check(config_dir, series_rows, point_rows, stats_rows, themes)
 

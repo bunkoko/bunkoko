@@ -11,6 +11,7 @@ import datetime as dt
 import hashlib
 import io
 import re
+import warnings
 from collections.abc import Callable
 from decimal import ROUND_HALF_EVEN, ROUND_HALF_UP, Decimal, InvalidOperation, localcontext
 from pathlib import Path
@@ -24,6 +25,7 @@ from koten.stats.series import (
     SeriesError,
     parse_period_name,
     part_problems,
+    plausible_year,
     strip_period_notes,
     to_decimal,
 )
@@ -40,15 +42,15 @@ _SIGNIFICANT = 15  # 表計算ソフトが数として持つ桁（それより�
 
 
 class _BoolCell(str):
-    """xlsx の真偽値のセル（値の欄に来たら断る）。"""
+    """xlsx・xls の真偽値のセル（値の欄に来たら断る）。"""
 
 
 class _DateCell(str):
-    """xlsx の日付のセル（値の欄・年の欄に来たら断る）。"""
+    """xlsx・xls の日付のセル（値の欄・年の欄に来たら断る）。"""
 
 
 class _ErrorCell(str):
-    """.xls の Excel のエラーのセル（#N/A など。値の欄・年の欄に来たら断る）。"""
+    """xlsx・xls の Excel のエラーのセル（#N/A など。値の欄・年の欄に来たら断る）。"""
 
 
 def _noise_free(v: int | float) -> Decimal:
@@ -185,6 +187,9 @@ def _render_cell(cell) -> str:
         return _DateCell(str(v))
     if isinstance(v, (int, float)):
         return _render_number(v, cell.number_format or "General")
+    if getattr(cell, "data_type", None) == "e":
+        # openpyxl はエラーのセルを '#N/A' などの文字で返す。.xls と同じに断る（m1）
+        return _ErrorCell(str(v).strip())
     return str(v).strip()
 
 
@@ -254,6 +259,27 @@ def _render_xls_cell(book, cell) -> str:
     return _render_number(cell.value, fmt or "General")
 
 
+def _sheet_name(names: list[str], sheet: str) -> str:
+    """読むシートの名前（xlsx・.xls で同じ。I1）。
+
+    同じ名前があればそのシート。無ければ、前後の空白を除いて同じ名前のシート（e-Stat のファイル
+    には ' 第7表-4' のように前後に空白の付いたシート名があり、下書き・台帳ではどちらの形でも読む。
+    取り込みの比べ方も前後の空白を除く）。当たるシートが2つなら断る。文のシート名は repr で
+    出す（前後の空白が見えるように）。"""
+    if sheet in names:
+        return sheet
+    key = sheet.strip()
+    hits = [n for n in names if key and n.strip() == key]
+    if len(hits) == 1:
+        return hits[0]
+    if hits:
+        raise SeriesError(
+            f"シート {sheet!r} に当たるシートが{len(hits)}つある（前後の空白だけが違う）："
+            + "・".join(repr(n) for n in hits)
+        )
+    raise SeriesError(f"シート {sheet!r} が無い。あるシート：" + "・".join(repr(n) for n in names))
+
+
 def _xls_grid(data: bytes, sheet: str) -> list[list[str]]:
     if sheet == "":
         raise SeriesError(".xls は sheet（シートの名前）が要る")
@@ -264,11 +290,7 @@ def _xls_grid(data: bytes, sheet: str) -> list[list[str]]:
     except Exception as e:  # noqa: BLE001 - xlrd は壊れ方ごとに別の例外を出す
         raise SeriesError(f"Excel（.xls）として開けない（{type(e).__name__}：{e}）") from e
     try:
-        if sheet not in book.sheet_names():
-            raise SeriesError(
-                f"シート {sheet!r} が無い。あるシート：{'・'.join(book.sheet_names())}"
-            )
-        ws = book.sheet_by_name(sheet)
+        ws = book.sheet_by_name(_sheet_name(book.sheet_names(), sheet))
         rows = [[_render_xls_cell(book, c) for c in ws.row(r)] for r in range(ws.nrows)]
     finally:
         book.release_resources()
@@ -281,23 +303,28 @@ def read_grid(path: Path, sheet: str) -> list[list[str]]:
     return _grid_from_bytes(data, sheet)
 
 
+def _xlsx_grid(data: bytes, sheet: str) -> list[list[str]]:
+    try:
+        wb = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+    except Exception as e:  # noqa: BLE001 - openpyxl は壊れ方ごとに別の例外を出す
+        raise SeriesError(f"xlsx を開けない：{e}") from e
+    try:
+        ws = wb[_sheet_name(wb.sheetnames, sheet)]
+        rows = [[_render_cell(c) for c in row] for row in ws.iter_rows()]
+    finally:
+        wb.close()
+    return _pad(rows)
+
+
 def _grid_from_bytes(data: bytes, sheet: str) -> list[list[str]]:
     if (problem := file_problem(data)) is not None:
         raise SeriesError(problem)
     if data.startswith(_XLSX_MAGIC):
-        try:
-            wb = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True)
-        except Exception as e:  # noqa: BLE001 - openpyxl は壊れ方ごとに別の例外を出す
-            raise SeriesError(f"xlsx を開けない：{e}") from e
-        try:
-            if sheet not in wb.sheetnames:
-                raise SeriesError(
-                    f"シート {sheet!r} が無い。あるシート：{'・'.join(wb.sheetnames)}"
-                )
-            rows = [[_render_cell(c) for c in row] for row in wb[sheet].iter_rows()]
-        finally:
-            wb.close()
-        return _pad(rows)
+        with warnings.catch_warnings():
+            # 印刷の見出しを読めないときの英語の警告（site-packages の場所つき）は出さない。
+            # 読むのはセルだけ（m7）。ほかの警告はそのまま
+            warnings.filterwarnings("ignore", message="Cannot parse header or footer")
+            return _xlsx_grid(data, sheet)
     if data.startswith(_XLS_MAGIC):
         return _xls_grid(data, sheet)
     if sheet != "":
@@ -354,10 +381,14 @@ def _period(text: str, kind: str) -> str:
         raise SeriesError(f"年の欄が Excel のエラー（{text}）")
     t = strip_period_notes(text)  # 終わりの注の印（1)・※ など）と改行は外す（F10）
     if _BARE_YEAR_RE.fullmatch(t):
-        return t
-    year, k = parse_period_name(t)
-    if k != kind:
-        raise SeriesError(f"時間 {text!r} は{k}だが、系列は{kind}")
+        year = t
+    else:
+        year, k = parse_period_name(t)
+        if k != kind:
+            raise SeriesError(f"時間 {text!r} は{k}だが、系列は{kind}")
+    if not plausible_year(year):
+        # 年のセルが1行（列）ずれて、4 桁の数を指していることが多い（m2）
+        raise SeriesError(f"年として考えられない：{text!r}。periods_cells の行（列）を見直す")
     return year
 
 
