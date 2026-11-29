@@ -119,6 +119,7 @@ E20261124-01（形式B・北原白秋『フレップ・トリップ』）を ch2
 - table_title、url（API は `dbview?sid=…`、ファイルは最新のファイルの file-download の URL）。
 - latest_known：その調査が出している最新の年（e-Stat のファイルの一覧から）。
 - breaks（JSON）：`[{"before": "2020", "note": "令和2年から郵送（面接から）"}]`。根拠は where に書く。
+- （2026-11-27 追記・R44）joins（JSON）：`[{"before": "2023", "from": "前の言い方", "to": "新しい言い方", "note": "同じ問いである根拠"}]`。見出しの言い方だけが違う年の境。breaks の年には書けない。
 - trend・trend_from・trend_to・trend_note：オーナーが確かめたときだけ（今の決まりと同じ）。
 - status（`''`・`保留`）、checked_by（今と同じ「AI（調べ役と見直し役）」「オーナー」）、checked_at、checked_sha、where、note。
 
@@ -127,10 +128,11 @@ series_id、period（YYYY）、value（元の文字のまま。`,` を除いて�
 
 ### 5.5 SSD で計算する値（db init）
 - segment：比べてよい区切り。breaks の年と、ファイルの見出しの文字が前の年と違う年で区切る。
+  （2026-11-27 追記・R41：見出しは NFKC のあと空白を除いて比べる。空白と全角・半角の違いは区切りにしない。部分の境で見出しが空なら区切る（R32））
   （2026-11-27：オーナーの決め。見出しの言い方だけが違う年の境は、下書きの joins に両方の言い方と同じ問いである根拠を書けば区切らない。区切り（breaks）と見出しの分からない部分の境は今までどおり。見直し役が根拠を確かめ、オーナーがカードで確かめる。R44）
 - value_num：数（mark のときは NULL。0 にしない）。period_label：「2004年」「2004年度」。
 - latest_period、stale（latest_period が latest_known より古い）。
-- check_sha：label・unit・selector・表の情報と分類の名前・数と mark・breaks から作る。owner_ok：checked_by が「オーナー」かつ checked_sha が今の check_sha と同じ。取り直して何かが変わると、オーナーの確かめは自動で外れる。
+- check_sha：label・unit・selector・表の情報と分類の名前・数と mark・breaks から作る（2026-11-27 追記：年か年度・調査名・作成機関・点の単位、joins があれば joins も。R44。見出しの文字は台帳のまま入れるので、空白だけが変わってもオーナーの確かめは外れる）。owner_ok：checked_by が「オーナー」かつ checked_sha が今の check_sha と同じ。取り直して何かが変わると、オーナーの確かめは自動で外れる。
 - stats.csv の 53 行は今の stats 表にそのまま入れる。系列の数は stats 表に写さない（Claude の判断：今のテストと A〜D の企画が変わらないように。読むのは §6.2 の resolve_key）。
 - 読み込みは全部か何もしないか（今の load_stats と同じ）。themes の語・除外カテゴリの言葉（label・table_title・分類の名前）・selector の形・年の重なり・value と mark の両方・数として読めない value を確かめる。
 

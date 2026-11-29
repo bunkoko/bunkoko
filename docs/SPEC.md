@@ -514,7 +514,7 @@ yet → planned → script_done → voice_done → image_done → composed → r
 | `koten kit --episode <id>` | 説明欄・チャプター・字幕・サムネイルを作る |
 | `koten review export --date <YYYY-MM-DD>` | 確認画面（HTML）を出す |
 | `koten eval retrieval` | 評価セットで検索の指標を出す |
-| `koten stats meta --drafts <下書き>`（Mac）、`koten stats fetch [--check] [--refresh] [--series ID] [--drafts <下書き>]`、`koten stats list [--theme] [--stale] [--unchecked]` | e-Stat の系列：分類の符号を決める・数を取る・一覧（docs/stat_series.md） |
+| `koten stats meta --drafts <下書き>`（Mac）、`koten stats fetch [--check] [--refresh] [--series ID] [--drafts <下書き>]`、`koten stats list [--theme] [--stale] [--unchecked]`、`koten stats hold --series ID [--note …]`／`--release` | e-Stat の系列：分類の符号を決める・数を取る・一覧・保留にする／外す（docs/stat_series.md） |
 
 **API**（FastAPI、127.0.0.1のみで待ち受ける）
 

@@ -18,7 +18,7 @@
 - e-Stat への取得は必ず net.py の Fetcher を通す。間隔は settings の `[rate_limit.min_interval_sec]` に `"e-stat.go.jp" = 2.0`。
 - API の土台：`https://api.e-stat.go.jp/rest/3.0/app/json`。`lang=J`。取得は `getMetaInfo` と `getStatsData`。`limit=100000`、続きは `RESULT_INF.NEXT_KEY` を `startPosition` に。`metaGetFlg=Y`・`cntGetFlg=N`・`explanationGetFlg=N`・`annotationGetFlg=Y`・`replaceSpChar=0`。
 - STATUS：0〜2 は正常（1 は該当データなし。その系列の失敗として扱う）、100 以上はエラー（控えを消して止める）。
-- ファイル：`https://www.e-stat.go.jp/stat-search/file-download?statInfId={statInfId}&fileKind={fileKind}`（登録なし）。CSV は utf-8-sig、だめなら cp932。xlsx は openpyxl（read_only=True, data_only=True）。.xls は扱わない。
+- ファイル：`https://www.e-stat.go.jp/stat-search/file-download?statInfId={statInfId}&fileKind={fileKind}`（登録なし）。CSV は utf-8-sig、だめなら cp932。xlsx は openpyxl（read_only=True, data_only=True）。.xls は扱わない。（R38 で .xls も読むことにした）
 - 年・年度だけ。月・四半期の時間軸は断る。
 - 数は元の文字のまま（`,` を除いて Decimal で読めること）。特殊文字（mark）は数にせず、0 にしない。
 - 既存の config/stats.csv・`load_stats(conn, csv_path)`・stats 表・tests/test_worries.py の 53 行は変えない。
@@ -43,7 +43,7 @@
 | src/koten/stats/__init__.py（新） | 空 |
 | src/koten/stats/series.py（新） | 系列と点の形、CSV の読み書き、決まりの確かめ、区切り・sha・owner_ok・trend の確かめ |
 | src/koten/stats/estat.py（新） | e-Stat の応答の読み方、名前から符号を決める、ページ送り、元の資料との照らし合わせ |
-| src/koten/stats/files.py（新） | e-Stat のファイル（CSV・xlsx）から点を読む |
+| src/koten/stats/files.py（新） | e-Stat のファイル（CSV・xlsx）から点を読む（R38 で .xls も読むことにした） |
 | src/koten/db.py（変更） | stat_series・stat_points の表、`load_series` |
 | src/koten/cli.py（変更） | `koten stats meta/fetch/list`、`db init` が系列も読む |
 | src/koten/doctor.py（変更） | appId が設定されているか（値は出さない） |
