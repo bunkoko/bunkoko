@@ -44,6 +44,8 @@ textarea { min-height: 5.5em; resize: vertical; }
 .count { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
 main { max-width: 680px; margin: 0 auto; padding: 14px 16px 170px; display: grid; gap: 14px; }
 .card { background: var(--card); border: 1px solid var(--rule); border-radius: 12px; padding: 16px; display: grid; gap: 14px; }
+/* カードの中身は、カードより広くならない（広い表は .scroll の中で横に動かす。スマホの幅を超えない。I3） */
+.card > * { min-width: 0; }
 .kind { font-size: 13px; color: var(--muted); }
 .line { font-size: 18px; font-weight: 600; margin: 0; text-wrap: pretty; }
 .lines p { margin: 0 0 6px; font-size: 16px; }
@@ -143,6 +145,9 @@ const PARTS = [
 const $ = (id) => document.getElementById(id);
 const local = {};   // 押した結果 {キー: 文書}
 let db = null, dbState = "wait", part = "", cur = -1, loaded = false, picked = false;
+// ready：保存先が前に押した結果を返した（か、保存先が無い・10 秒待った）。それまでは押せない。
+// late：保存先はあるが、前に押した結果をまだ読めていない。saved：この画面で1件でも送れた（I4）
+let ready = false, late = false, saved = false;
 const history = [], later = new Set();
 
 // まだ送れていない結果と、書きかけの欄。元の資料を開いて戻ってきたときにページが読み直されても
@@ -164,6 +169,16 @@ function saveLocal() {
   } catch (e) { storeOk = false; }
 }
 const withTimeout = (p, ms) => Promise.race([p, new Promise((_, r) => setTimeout(() => r(new Error("timeout")), ms))]);
+// 押した結果の文書か・押した時刻・保存先の文書の中身（get の答えの形はいくつか読む）
+const isCheck = (d) => !!(d && d.k && (d.v === "ok" || d.v === "ng"));
+const atOf = (d) => Number(d && d.at) || 0;
+function docData(d) {
+  if (!d || d.exists === false) return null;
+  const x = typeof d.data === "function" ? d.data() : (d.data !== undefined ? d.data : d);
+  return x && typeof x === "object" ? x : null;
+}
+// 保存先の新しい結果を取る（欄も保存先の結果に合わせる）
+function take(data) { delete forms[data.k]; local[data.k] = data; }
 
 const verdict = (it) => (local[it.k] && local[it.k].v) || "";
 const inPart = () => ITEMS.map((it, i) => i).filter((i) => !part || ITEMS[i].kind === part);
@@ -250,8 +265,12 @@ function tick(it, path, text) {
   box.addEventListener("change", () => setForm(it, path, box.checked));
   return el("label", { class: "check", for: id }, box, el("span", {}, text));
 }
+// リンクは http(s) だけ（下書きの javascript: などは出さない。m10）
+const webUrl = (u) => (/^https?:\/\//i.test(u || "") ? u : "");
+const firstWeb = (...urls) => urls.map(webUrl).find(Boolean) || "";
 function opener(url, text) {
-  return url ? el("a", { class: "open", href: url, target: "_blank", rel: "noopener noreferrer" }, text) : null;
+  const u = webUrl(url);
+  return u ? el("a", { class: "open", href: u, target: "_blank", rel: "noopener noreferrer" }, text) : null;
 }
 function statLine(f) {
   const v = `${f.value || "〇"}${f.unit || ""}`;
@@ -298,7 +317,7 @@ function cardStat(it) {
       el("figcaption", {}, `ページの中の場所（${it.page} ページ目・PDF の通し番号）。押すと大きくなり、横に動かせます`)));
   }
   kids.push(
-    opener(it.jump || it.url, it.page ? `元の資料の ${it.page} ページを開く` : "元の資料を開く"),
+    opener(firstWeb(it.jump, it.url), it.page ? `元の資料の ${it.page} ページを開く` : "元の資料を開く"),
     el("div", {}, el("span", { class: "label" }, "どこにあるか"), el("p", { class: "small" }, [it.publisher, it.where, it.published && `発表 ${it.published}`].filter(Boolean).join("｜"))),
   );
   if (it.evidence) kids.push(el("details", {}, el("summary", {}, "調べ役が写した行"), el("div", {}, el("pre", { class: "evidence" }, it.evidence))));
@@ -316,7 +335,6 @@ function cardStat(it) {
   return kids;
 }
 
-const webUrl = (u) => (/^https?:\/\//i.test(u || "") ? u : "");
 function seriesLine(it, label) {
   return it.tail ? `${label || "（何の数か）"}は${it.tail}` : "（数がまだ入っていません。Mac で uv run koten stats fetch のあとに作り直す）";
 }
@@ -351,11 +369,12 @@ function cardSeries(it) {
   kids.push(el("div", {}, el("span", { class: "label" }, "元の資料の言葉"), words,
     ...(it.chosen || []).map((c) => el("p", { class: "small" }, `選んだ分類｜${c}`))));
   kids.push(el("div", {}, el("span", { class: "label" }, `年ごとの数（${it.points.filter((p) => !p.gap).length} 件。抜けた年・数でない印・調べ方の変わり目に印）`), pointTable(it)));
-  if ((it.breaks || []).length) kids.push(el("p", { class: "small" }, "決めた区切り：" + it.breaks.map((b) => `${b.before}年から（${b.note}）`).join("、")));
+  const yr = it.period_kind === "年度" ? "年度" : "年";
+  if ((it.breaks || []).length) kids.push(el("p", { class: "small" }, "決めた区切り：" + it.breaks.map((b) => `${b.before}${yr}から（${b.note}）`).join("、")));
   if ((it.joins || []).length) {
     kids.push(el("div", {}, el("span", { class: "label" }, "同じ問いとしてつないだ境（見出しの言い方だけが違う年）"),
       ...it.joins.map((j) => el("div", {},
-        el("p", { class: "small" }, `${j.before}年から：「${j.from}」→「${j.to}」`),
+        el("p", { class: "small" }, `${j.before}${yr}から：「${j.from}」→「${j.to}」`),
         el("p", { class: "small" }, `根拠：${j.note}`),
         j.used ? null : el("p", { class: "note" }, `（使っていない：${j.why}）`)))));
   }
@@ -389,7 +408,7 @@ function cardFinding(it) {
       ...it.passages.map((p) => el("p", { class: "passage" }, el("small", {}, `${ROLE[p.role] || p.role}｜${p.section || ""}`), marked(p.text, p.mark)))));
   }
   kids.push(
-    opener(it.jump || it.url, (it.passages || []).length ? "論文の該当の文を開く（開くと印が付きます）" : "論文を開く"),
+    opener(firstWeb(it.jump, it.url), (it.passages || []).length ? "論文の該当の文を開く（開くと印が付きます）" : "論文を開く"),
     el("div", {}, el("span", { class: "label" }, "書誌"), el("p", { class: "small" }, it.citation)),
     el("div", {}, el("span", { class: "label" }, "ライセンス"), el("p", { class: "small" }, `${it.license}｜${it.license_evidence}`)),
   );
@@ -419,7 +438,7 @@ function cardPrivate(it) {
     el("p", { class: "small" }, [it.publisher, it.date].filter(Boolean).join("｜")),
     it.why ? el("p", { class: "small" }, `合いそうな理由：${it.why}`) : null,
     opener(it.url, "調査のページを開く"),
-    it.terms_url ? el("p", { class: "small" }, "引用の決まり：", el("a", { class: "sub", href: it.terms_url, target: "_blank", rel: "noopener noreferrer" }, it.terms_url)) : el("p", { class: "note" }, "引用の決まりのページは見つかっていません。サイトで探して、見つからなければ「使わない」"),
+    webUrl(it.terms_url) ? el("p", { class: "small" }, "引用の決まり：", el("a", { class: "sub", href: webUrl(it.terms_url), target: "_blank", rel: "noopener noreferrer" }, it.terms_url)) : el("p", { class: "note" }, "引用の決まりのページは見つかっていません。サイトで探して、見つからなければ「使わない」"),
     el("p", { class: "small" }, "決まりに「許可が要る」「非営利だけ」とあれば使いません。表やグラフは写さず、数字を1つだけ書きます。報告書の文はここに貼りません。"),
     tick(it, "terms", "引用の決まりを読んだ（許可が要る・非営利だけ、ではなかった）"),
     input(it, "fix.label", "何の数字か（誰のうちの、何の割合か。あなたの言葉で。数字は入れない）", { long: true, onInput: re }),
@@ -473,11 +492,20 @@ function blocker(it) {
   }
   return "";
 }
+// つないだ境を使った系列で、その印が無いまま「合っている」を押すと、joins を外して入れる（R44）。
+// 止めずに、ボタンの上で知らせる（m9）
+function joinsNote(it) {
+  return it.kind === "series" && (it.joins || []).some((j) => j.used) && !form(it).joins
+    ? "つないだ境の印が無いまま「合っている」を押すと、つながずに入ります" : "";
+}
 function updateButtons() {
   if (cur < 0) return;
-  const why = blocker(ITEMS[cur]);
+  const it = ITEMS[cur];
+  // 保存先が前に押した結果を返すまでは押せない（古い結果で、ほかの所の新しい結果を上書きしない。I4）
+  const why = ready ? blocker(it) : "保存先に接続中…";
   $("yes").disabled = !!why;
-  $("why").textContent = why;
+  $("no").disabled = !ready;
+  $("why").textContent = why || joinsNote(it);
 }
 
 // 全部押したあとも、押したものを開き直して押し直せるように、この種類の1件ずつを並べる
@@ -485,15 +513,19 @@ function updateButtons() {
 function reopenList() {
   const list = inPart();
   if (!list.length) return null;
-  const words = { ok: "合っている", ng: "違う" };
   return el("div", { class: "reopen" },
     el("span", { class: "label" }, "押したものを開き直す（押し直せます）"),
     ...list.map((i) => {
       const it = ITEMS[i], v = verdict(it);
-      let name = String(it.label || it.line || it.title || it.id || it.k);
+      // カードと同じ言葉（民間の調査・有料の論文は「入れる／使わない」）。ID を先に出して、
+      // 同じ言い方の系列も見分けられるようにする（m6）
+      const words = isLead(it) ? { ok: "入れる", ng: "使わない" } : { ok: "合っている", ng: "違う" };
+      const id = String(it.id || it.k);
+      let name = String(it.label || it.line || it.title || (it.lines || [])[0] || "");
       const cut = name.lastIndexOf("のうち、");  // 系列の label は「誰のうち、何の数か」：何の数かの所を出す
       if (it.kind === "series" && cut >= 0) name = name.slice(cut + 4);
-      const b = el("button", { type: "button" }, `${words[v] || "まだ"}｜${name.length > 70 ? name.slice(0, 70) + "…" : name}`);
+      const short = name.length > 70 ? name.slice(0, 70) + "…" : name;
+      const b = el("button", { type: "button" }, [words[v] || "まだ", id, name !== id ? short : ""].filter(Boolean).join("｜"));
       b.addEventListener("click", () => { history.push(-1); cur = i; render(); });
       return b;
     }));
@@ -530,7 +562,7 @@ function render() {
   $("no").textContent = lead ? "使わない" : "違う";
   $("yes").classList.toggle("chosen", v === "ok");
   $("no").classList.toggle("chosen", v === "ng");
-  $("no").disabled = false; $("skip").disabled = false;
+  $("skip").disabled = false;
   $("back").disabled = !history.length;
   updateButtons();
   window.scrollTo(0, 0);
@@ -540,31 +572,48 @@ function setSave(text, cls) { const s = $("save"); s.textContent = text; s.class
 function showStatus() {
   const n = Object.keys(pending).length;
   const lose = storeOk ? "" : "。この画面を閉じると消えます";
+  if (!ready) { setSave("保存先に接続中…"); return; }
   if (!db) {
-    if (dbState === "wait") { setSave("保存先に接続中…"); return; }
     setSave(n ? `未送信 ${n} 件：電波のある所で開き直すと送ります${lose}` : "保存先につながっていません（押した結果はこのスマホに置きます）", "ng");
     return;
   }
   if (n && navigator.onLine === false) setSave(`圏外です。未送信 ${n} 件は電波が戻ると送ります${lose}`, "ng");
   else if (flushing && n) setSave(`送信中…（未送信 ${n} 件）`);
   else if (n) setSave(`未送信 ${n} 件：電波が戻ると送ります${lose}`, "ng");
-  else setSave("保存しました", "ok");
+  else if (late) setSave("前に押した結果をまだ読めていません（押した結果は保存します）", "ng");
+  else setSave(saved ? "保存しました" : "保存できます", "ok");
 }
 async function flush() {
   if (!db) { showStatus(); return; }
   if (flushing) { again = true; return; }
   flushing = true; showStatus();
   let failed = false;
+  const took = new Set();  // 保存先のほうが新しかったので、送らずに取ったキー
   try {
     let keys;
     while ((keys = Object.keys(pending)).length) {
       const doc = pending[keys[0]];
-      await withTimeout(db.doc("checks/" + doc.k).set(doc), 10000);
-      if (pending[doc.k] && pending[doc.k].at === doc.at) delete pending[doc.k];
+      const ref = db.doc("checks/" + doc.k);
+      // 送る前に保存先の結果を見る。ほかの所であとから押した結果があれば、送らずにそちらを取る（I4）
+      const stored = typeof ref.get === "function" ? docData(await withTimeout(ref.get(), 10000)) : null;
+      if (pending[doc.k] !== doc) continue;  // 読むあいだに押し直した：新しいほうで見直す
+      if (isCheck(stored) && stored.k === doc.k && atOf(stored) > atOf(doc)) {
+        delete pending[doc.k];
+        take(stored);
+        took.add(doc.k);
+      } else {
+        await withTimeout(ref.set(doc), 10000);
+        if (pending[doc.k] && pending[doc.k].at === doc.at) delete pending[doc.k];
+        saved = true;
+      }
       saveLocal();
     }
   } catch (e) { failed = true; }
   flushing = false; showStatus();
+  if (took.size) {
+    // 取った結果を出す（今の1件か、全部押した画面の一覧が変わったときだけ描き直す）
+    if (cur < 0 || took.has(ITEMS[cur].k)) render(); else { renderSelect(); renderCounts(); }
+  }
   clearTimeout(retryTimer);
   if (again) { again = false; flush(); return; }
   if (failed) retryTimer = setTimeout(flush, 15000);
@@ -572,7 +621,7 @@ async function flush() {
 window.addEventListener("online", () => flush());
 
 function answer(v) {
-  if (cur < 0) return;
+  if (cur < 0 || !ready) return;
   const it = ITEMS[cur];
   if (v === "ok" && blocker(it)) return;
   const f = form(it);
@@ -599,25 +648,31 @@ function docsOf(snap) {
   if (!snap) return [];
   let list = Array.isArray(snap) ? snap : (snap.docs || snap.documents || snap.items || snap.results || []);
   if (!Array.isArray(list)) list = Object.values(list);
-  return list.map((d) => (typeof d.data === "function" ? d.data() : (d.data !== undefined ? d.data : d)));
+  return list.map(docData).filter(Boolean);
 }
 function applyChecks(snap) {
-  let mine = false;  // 今の1件が、ほかの所で押されて変わったか
+  let mine = false, any = false;  // 今の1件が、ほかの所で押されて変わったか・どれかが変わったか
   for (const data of docsOf(snap)) {
-    if (data && data.k && (data.v === "ok" || data.v === "ng") && !pending[data.k]) {
-      if (local[data.k] && local[data.k].at === data.at) continue;
-      // 保存先に新しい結果があれば、欄も保存先の結果に合わせる
-      delete forms[data.k];
-      local[data.k] = data;
-      if (cur >= 0 && ITEMS[cur].k === data.k) mine = true;
-    }
+    if (!isCheck(data)) continue;
+    // 新しいほうを残す：このスマホの結果（まだ送れていないものも）より新しいときだけ取る。
+    // 保存先のほうが新しい未送信の結果は、送らずに捨てる（古い結果で上書きしない。I4）
+    const have = local[data.k];
+    if (have && atOf(data) <= atOf(have)) continue;
+    if (pending[data.k]) { delete pending[data.k]; saveLocal(); }
+    take(data);
+    any = true;
+    if (cur >= 0 && ITEMS[cur].k === data.k) mine = true;
   }
   if (!loaded) {
     loaded = true;
     if (!history.length && !picked) { cur = nextOpen(-1); mine = true; }
   }
-  // 書いている途中の欄を消さないように、今の1件が変わらなければ数だけを直す
-  if (mine) render(); else { renderSelect(); renderCounts(); }
+  if (!ready || late) { ready = true; late = false; clearTimeout(timer); }
+  // 全部押した画面の一覧は書きかけの欄が無いので、結果が変われば描き直す（m6）
+  if (cur < 0 && any) mine = true;
+  // 書いている途中の欄を消さないように、今の1件が変わらなければ数とボタンだけを直す
+  if (mine) render(); else { renderSelect(); renderCounts(); updateButtons(); }
+  showStatus();
 }
 
 $("yes").addEventListener("click", () => answer("ok"));
@@ -626,22 +681,32 @@ $("skip").addEventListener("click", () => { if (cur < 0) return; later.add(cur);
 $("back").addEventListener("click", () => { if (!history.length) return; cur = history.pop(); render(); });
 $("part").addEventListener("change", (e) => { part = e.target.value; picked = true; history.length = 0; later.clear(); cur = nextOpen(-1); render(); });
 
+// 保存先が前に押した結果を返すまで「合っている」「違う」は押せない。保存先が答えないまま 10 秒
+// たったら押せるようにする（前に押した結果が出ていないことがある、と出す。I4）
+function readFailed() {
+  if (!ready) { ready = true; clearTimeout(timer); render(); }
+  late = true;
+  setSave("結果を読めませんでした（押した結果は保存されます）", "ng");
+}
 loadLocal();
 cur = nextOpen(-1);
 render();
-const timer = setTimeout(() => { if (dbState === "wait") { dbState = "none"; showStatus(); render(); } }, 10000);
+showStatus();
+const timer = setTimeout(() => {
+  if (dbState === "wait") dbState = "none";
+  if (!ready) { ready = true; late = !!db; showStatus(); render(); }
+}, 10000);
 (async () => {
   try { db = window.claude && window.claude.use ? await window.claude.use("db") : null; } catch (e) { db = null; }
-  clearTimeout(timer);
-  if (!db) { dbState = "none"; showStatus(); render(); return; }
+  if (!db) { clearTimeout(timer); dbState = "none"; ready = true; late = false; showStatus(); render(); return; }
   dbState = "ok";
-  if (Object.keys(pending).length) flush(); else setSave("保存できます", "ok");
+  if (Object.keys(pending).length) flush();
   const col = db.collection("checks");
   try {
-    if (typeof col.onSnapshot === "function") col.onSnapshot(applyChecks, () => setSave("結果を読めませんでした（押した結果は保存されます）", "ng"));
+    if (typeof col.onSnapshot === "function") col.onSnapshot(applyChecks, readFailed);
     else if (typeof col.get === "function") applyChecks(await col.get());
-  } catch (e) { setSave("結果を読めませんでした（押した結果は保存されます）", "ng"); }
-  if (!loaded) render();
+    else readFailed();
+  } catch (e) { readFailed(); }
 })();
 </script>
 </body>
