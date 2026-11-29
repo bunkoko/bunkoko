@@ -17,7 +17,7 @@
 - 企画の版：A〜D は `PLAN_SCHEMA_VERSION = "1.3"` のまま、S は新しい `PLAN_SCHEMA_VERSION_S = "1.4"`。refresh_facts は版を書き換えない。1.3 を確かめる今のテスト（test_plan.py:91・test_facts.py:302・test_script_refs.py:184・:365）は変えない（R2-1）。
 - 形式の文字は A・B・C・D・S だけ。ほかは PlanError（D に回さない。R2-2）。自動の企画の形式は settings の `[episode] default_format`（config/settings.toml は `"S"`）、鍵が無ければ今の A〜D の回し方（テストの settings には無い。R2-3）。
 - 1 回は 720 秒（EPISODE_TOTAL_SEC）。stats_now＋stats_past の秒 ≥ story＋story_short の秒（§6.1）。
-- 統計の「点」は記号 1 つ（比べる組も今の値も 1）。既定 2 組＋3 点。最大（3 組・4 点）は片方が足りずに 5 に届かないときだけ。最低 1 組＋2 点、足りなければ PlanError「統計が足りない」で CLI は次の悩みへ（R2-4）。
+- 統計の数字の個数＝今の値の数＋昔と比べる組の数×2（組は 2 つの年の数字。設計 §2 の数え方）。既定は組 2・今の値 3（7 個）。最大（組 3・今の値 4）は片方が足りずに 7 個に届かないときだけ。最低は 5 個で、組 1 つ以上・今の値 2 つ以上（2026-11-29 オーナー：案C。統計の 2 章の 4 分半〜6 分半を、1 つ 1 分以内で話せる数）。足りなければ PlanError「統計が足りない」で CLI は次の悩みへ（R2-4）。
 - 「6 年以内」＝最新の年 ≥ 企画の now の年 − 6。昔の点は最新の点の 5 年以上前（R2-5）。調査ごとの上限（組 1・今の値 2）は norm_survey の名前で、2 つの台帳をまたいで数える（R2-6）。
 - 数は series.to_decimal か value_num で読み、文と画面は value の文字のまま（段1 の持ち越し・R6）。Decimal(value) にも float にも直接しない。
 - LLM に数・年・増え方を書かせない。brief に値・期（年・年度）を入れない（R2-9）。比べる文はコードが書く（§6.3）。続く動き（増え続け・年々）は trend_ok の隣だけ（D-035）。
@@ -280,10 +280,10 @@ def test_allowed_findings_by_format():  # run.py:190 の S の許す章
 **Interfaces:**
 - Consumes: Task 1 の `resolve_key`・`parse_key`、`koten.worries.master.keyword_block`、`koten.db.human_checked`、`koten.embed.encoder.Encoder`。
 - Produces:
-  - 定数 `WINDOW_YEARS = 6`・`PAST_GAP_YEARS = 5`・`PAIRS = (1, 2, 3)`・`NOW = (2, 3, 4)`（最低・既定・最大）・`TOTAL = 5`・`PAIR_PER_SURVEY = 1`・`NOW_PER_SURVEY = 2`・`BRIEF_MAX = 600`・`LABEL_MAX = 80`
+  - 定数 `WINDOW_YEARS = 6`・`PAST_GAP_YEARS = 5`・`PAIRS = (1, 2, 3)`・`NOW = (2, 3, 4)`（最低・既定・最大）・`NUMBERS = (5, 7)`（数字の個数の最低・既定。今の値＋組×2）・`PAIR_PER_SURVEY = 1`・`NOW_PER_SURVEY = 2`・`BRIEF_MAX = 600`・`LABEL_MAX = 80`
   - `class StorylineError(ValueError)`（planner.py を import しない。_plan_s が PlanError にする）
   - `@dataclass(frozen=True) class Item: key: str; kind: str; source_id: str; label: str; years: str; move: str; survey: str; reason: str`（kind は "now"・"past"。label は short_label、years は period_label（組は「2018年→2025年」）、survey は norm_survey）
-  - `@dataclass class Storyline: themes: list[str]; brief: str; items: list[Item]; stats: dict[str, dict]`（stats は記号 → resolve_key の答え）と `now_keys() -> list[str]`・`past_keys() -> list[str]`・`as_json() -> dict`（`{"themes", "brief", "items": [Item の dict]}`）
+  - `@dataclass class Storyline: themes: list[str]; brief: str; items: list[Item]; stats: dict[str, dict]`（stats は記号 → resolve_key の答え）と `now_keys() -> list[str]`・`past_keys() -> list[str]`・`numbers() -> int`（今の値の数＋組の数×2）・`as_json() -> dict`（`{"themes", "brief", "items": [Item の dict]}`）
   - `norm_survey(text: str) -> str`・`short_label(label: str) -> str`（最後の「のうち、」より後ろ。そこに 4 桁の数（`[0-9０-９]{4}`）と「、」があり、最初の「、」までの頭の句に 4 桁の数があれば、その句を「、」ごと外す。そのあと LABEL_MAX で切る）・`make_brief(items: list[Item]) -> str`
   - `choose(conn, worry_text: str, themes: list[str], *, encoder: Encoder, query_prefix: str, recent: set[str], blocked: dict[str, list[str]], skip_series: set[str], now: datetime) -> Storyline`
   - tests/s_fixture.py：`S_SERIES`・`S_POINTS`・`S_STATS` と `load_s(conn, tmp_path, *, only: set[str] | None = None, extra_series: Iterable[dict] = (), extra_points: Iterable[tuple[str, str, str]] = (), stats=S_STATS) -> Path`（extra_series は S_SERIES と同じ形の行、extra_points は (series_id, 年, 値) で同じ年は置き換える。tmp の config に書いて load_series。themes.yaml・blocked_keywords.yaml は DEFAULT_CONFIG_DIR から。stats が None でなければ load_stats。オーナーの行の checked_sha は check_sha。系列は estat_file）。test 側の `sdb_of(tmp_path, **kw)` は load_s した SSD、`choose_s(sdb, **kw)` は Step 1 の既定で choose を呼ぶ。
@@ -300,9 +300,9 @@ def test_allowed_findings_by_format():  # run.py:190 の S の許す章
 組：系列の最新の点 P2 と、同じ区切り（segment）で P2 より 5 年以上前の数のある点のうちいちばん古い P1 → f"{sid}@{P1}~{P2}"。調査ごとに 1 組、まず 2 組。
 今の値：組に使わなかった系列の f"{sid}@{P2}" を先に、そのあと stats.csv の行（記号は stat_id）。調査ごとに 2 点、まず 3 点。
   stats.csv の行は、選んだ系列の記号と同じ調査・同じ年（組は 2 つの年とも）なら飛ばす（R2-6）。
-足す：合計 < 5 なら、今の値が 3 未満のときだけ組を 3 まで、組が 2 未満のときだけ今の値を 4 まで（R2-4）。
+足す：数字が 7 個に届かないなら、今の値が 3 未満のときだけ組を 3 まで、組が 2 未満のときだけ今の値を 4 まで（R2-4）。
   組を足すときは、今の値に使っていない系列から選ぶ（同じ系列を今の値と組の両方に使わない）。
-足りない：組 < 1 か今の値 < 2 なら StorylineError(f"統計が足りない（昔と比べる組 {p}・今の値 {n}。1組と2点が要る。テーマ：{'、'.join(themes)}）")。 記号はどれも resolve_key で読み、問題があればその候補を飛ばす。
+足りない：組 < 1・今の値 < 2・数字 < 5 のどれかなら StorylineError(f"統計が足りない（数字 {m} 個：昔と比べる組 {p}・今の値 {n}。組 1 つ以上・今の値 2 つ以上で 5 個が要る。テーマ：{'、'.join(themes)}）")（m は numbers()）。 記号はどれも resolve_key で読み、問題があればその候補を飛ばす。
 理由：「テーマ「{テーマ}」」・「オーナーが確かめた」か「AI が確かめた」・最近なら「最近の5回で使った（後ろに回した）」・組で trend_ok なら「増え方を確かめてある」を「・」で。
 brief：今の値ごとに「今の値：{label}」、組ごとに「昔と比べる：{label}は{move}」を改行でつなぐ。600 字を超える行からあとは入れない。
 ```
@@ -350,7 +350,7 @@ def test_real_ledgers_give_enough_for_work_themes(tmp_path):  # 実の台帳の�
     line = choose_s(real, skip_series={"lfs_at_work_employees"}, now=datetime(2026, 11, 29, tzinfo=UTC))
     assert len(line.past_keys()) >= 1 and len(line.now_keys()) >= 2 and not any(k.startswith("lfs_at_work_employees") for k in line.stats)
 ```
-  ほかに：test_three_pairs_when_now_values_are_short（only={"s_long", "s_leave"}・stats=() に、今の値だけの c1・c2（架空の調査C）と組の c_pair（架空の調査C・テーマの順位 1）を足す → 組 3・今の値 2。c_pair の今の値は調査Cの2点で止まる）、test_closeness_only_breaks_ties（同じ順位の2系列は悩みの文と bigram の重なる label が先。オーナーの行は近さに関係なく先）、test_norm_survey（「毎月勤労統計調査（2025年分結果確報）」→「毎月勤労統計調査」・「就労条件総合調査(令和7年)」→「就労条件総合調査」・「労働安全衛生調査（実態調査）」→「労働安全衛生調査」・「日本財団18歳意識調査 第78回」→「日本財団18歳意識調査第78回」）。
+  ほかに：test_four_numbers_are_not_enough（only={"s_long", "s_week", "s_stress"}・stats=() → 組 1・今の値 2 の数字 4 個で `StorylineError` の「統計が足りない（数字 4 個」。案C）、test_three_pairs_when_now_values_are_short（only={"s_long", "s_leave"}・stats=() に、今の値だけの c1・c2（架空の調査C）と組の c_pair（架空の調査C・テーマの順位 1）を足す → 組 3・今の値 2。c_pair の今の値は調査Cの2点で止まる）、test_closeness_only_breaks_ties（同じ順位の2系列は悩みの文と bigram の重なる label が先。オーナーの行は近さに関係なく先）、test_norm_survey（「毎月勤労統計調査（2025年分結果確報）」→「毎月勤労統計調査」・「就労条件総合調査(令和7年)」→「就労条件総合調査」・「労働安全衛生調査（実態調査）」→「労働安全衛生調査」・「日本財団18歳意識調査 第78回」→「日本財団18歳意識調査第78回」）。
 
 - [ ] **Step 2:** Run `uv run pytest tests/test_storyline.py -v` → FAIL。
 - [ ] **Step 3: Implement** storyline.py と tests/s_fixture.py（上の選び方のとおり）。
@@ -438,7 +438,7 @@ def test_plan_refuses_unknown_letters_and_s_until_its_planner_exists(s_env):  # 
   - `Planner._chapters_s(self, worries, line, picks, *, themes) -> list[dict]`：S の章の順に、どの章にも stat_ids・candidate_ids・worry_ids・finding_ids・ref_ids（cli.py:1381・:1384 が直に引く）。stats_now＝`line.now_keys()`・finding_ids は stats_association の1件（coping の ID を除く）。stats_past＝`line.past_keys()`。story＝candidate_ids [picks[0]]・synopsis_ids []・scene_ids []・_attach_facts。story_short は 2 つ選んだときだけ（candidate_ids [picks[1]]・synopsis_ids []）。coping＝`coping {"mindset", "routine"}` と、その空でない ID の finding_ids。summary に human_take。秒は formats.yaml の範囲と fact_sec だけ（refresh_facts と同じ計算）で `_assign_seconds(chapters, 720)`、章の ID は ch0〜。
   - `Planner.story_picks`（Task 6）：self.llm に `stats`（Counter。OllamaLLM）があれば、選ぶ呼び出し（llm_select）の前後の `llm.stats["prompt_tokens"]` の差を、同じ前後の `llm.stats["calls"]` の差で割った整数（1 回の入力のトークン。選び役が書き直すと同じプロンプトを何度か送るので、足した数では比べない）を `self.last_select_tokens` に残す（stats の無い LLM は None。`Planner.last_select_tokens: int | None` は初め None）。R2-10。
   - `run_script`（run.py:116）：始めに、企画の形式が S なら ScriptStateError「形式 S の台本は段3 で作れるようになります（今 台本まで作るなら --format A〜D で企画する）」。LLM は呼ばない。段3 で外す。
-  - CLI plan：`--format` があればその文字。無くて `--theme` か `--work` があれば `p.allowed_formats()`（今どおり）。どちらも無ければ `s.section("episode").get("default_format")`、その鍵が無ければ `p.allowed_formats()`（R2-3）。help は「A〜D・S（省くと settings の episode.default_format。--theme・--work のときと、その鍵が無いときは A〜D を続かないように選ぶ）」。S の表示は `  統計 {n} 点（今の値 {a}・昔と比べる {b} 組）`、項目ごとに `    今の値 {key}　{years}　{label}　理由：{reason}`・`    昔と比べる {key}　{years} {move}　{label}　理由：{reason}`、`  要約：{brief の行を「／」で}`、章の行は今の形、最後に `  対処法：考え方 {枠}／習慣 {枠}`（枠は `{id}（{USE_JA[use]}）` か「語り手の提案」）。dry run で `p.last_select_tokens` が None でなければ「  選び役の入力 {n} トークン（num_ctx 4096 − 出力 1024 = 3072 まで）」。自動の企画で試した悩みが全部「統計が足りない」なら最後に「  形式 S は、統計の系列があるテーマの悩みで作れます（uv run koten stats list と uv run koten worries list --status active で選び、--worry で渡す）」。
+  - CLI plan：`--format` があればその文字。無くて `--theme` か `--work` があれば `p.allowed_formats()`（今どおり）。どちらも無ければ `s.section("episode").get("default_format")`、その鍵が無ければ `p.allowed_formats()`（R2-3）。help は「A〜D・S（省くと settings の episode.default_format。--theme・--work のときと、その鍵が無いときは A〜D を続かないように選ぶ）」。S の表示は `  統計の数字 {n} 個（今の値 {a}・昔と比べる組 {b}）`（n は line.numbers()）、項目ごとに `    今の値 {key}　{years}　{label}　理由：{reason}`・`    昔と比べる {key}　{years} {move}　{label}　理由：{reason}`、`  要約：{brief の行を「／」で}`、章の行は今の形、最後に `  対処法：考え方 {枠}／習慣 {枠}`（枠は `{id}（{USE_JA[use]}）` か「語り手の提案」）。dry run で `p.last_select_tokens` が None でなければ「  選び役の入力 {n} トークン（num_ctx 4096 − 出力 1024 = 3072 まで）」。自動の企画で試した悩みが全部「統計が足りない」なら最後に「  形式 S は、統計の系列があるテーマの悩みで作れます（uv run koten stats list と uv run koten worries list --status active で選び、--worry で渡す）」。
   - settings：`[episode] default_format = "S"`、`[recency] stat_episodes = 5`、`[storyline] skip_series = ["lfs_at_work_employees"]`（R2-8）。_planner が読む。
 
 - [ ] **Step 1: Write the failing tests**（s_env・NOW・make_planner は tests/test_plan.py と同じ。make_planner に `cfg: PlanConfig | None = None` のキーワードを足す（今は無い）。この file の Planner は `cfg=S_CFG`（`S_CFG = PlanConfig(skip_series=("s_deno",))`）で作り、CLI の test の settings には `[storyline] skip_series = ["s_deno"]` を足す。`planned_s(s_env)` は W0007 の S の企画）
@@ -471,7 +471,7 @@ def test_refusals_and_versions(s_env):
 def test_cli_default_format_s_and_the_dry_run(s_env, settings_file, monkeypatch):
     # test_cli_retrieve_and_plan と同じ書き換え（hash の model・bigram・偽の LLM）に [episode] default_format = "S" と [storyline] skip_series = ["s_deno"]
     r = CliRunner().invoke(app, ["plan", "--worry", "W0007", "--dry-run", *st])
-    assert r.exit_code == 0 and "形式S 統計から考える" in r.output and re.search(r"統計 \d+ 点（今の値 \d・昔と比べる \d 組）", r.output)
+    assert r.exit_code == 0 and "形式S 統計から考える" in r.output and re.search(r"統計の数字 \d+ 個（今の値 \d・昔と比べる組 \d）", r.output)
     assert "s_long@2018~2025　2018年→2025年 減った" in r.output
     assert "対処法：考え方 FN-s-mind（試して確かめた研究）／習慣 FN-s-route（関係を調べた研究）" in r.output
 def test_cli_auto_s_moves_on_when_stats_are_short(env, settings_file, monkeypatch):  # Review Focus 3
@@ -736,4 +736,4 @@ uv run koten findings build
 for w in W0007 W0005 W0009 W0013 W0008; do uv run koten plan --worry $w --format S --dry-run --force; done
 ```
   悩みは W0007 と、W0005（休日も仕事のことが頭から離れない）・W0009（職場の人間関係がつらい）・W0013（将来が不安で何も手につかない）・W0008（仕事でミスをして上司に叱られ、引きずっている）（ID は config/worries_seed.csv の順）。どの回にもその悩みのテーマが出る（作れた回は見出しの行の「テーマ」、作れなかった回は「統計が足りない（…テーマ：…）」）。受け入れは W0007 と、Step 5 を満たすほかの 2 つ。「統計が足りない」と出た悩みは数えないだけ。--force は 30 日の間隔のため（W0007・W0008・W0013 は 2026-12-24 ごろまで要る）。dry-run は何も保存しない。
-- [ ] **Step 5:** 出力で確かめること（W0007 を含む 3 つ）：見出しの行に「（保存していません） 形式S 統計から考える」／「統計 N 点（今の値 a・昔と比べる b 組）」で N が 5 以上／項目ごとに記号・期（年度の系列は「年度」）・組の動きの言葉・理由／ch3 story に作品1つ（理由つき。2つ目があれば story_short）／「対処法：考え方 …／習慣 …」の行／「選び役の入力 n トークン」の n がどの悩みも 3072 以下／受け入れに数える 3 つの回には「作れません」が出ない（数えない悩みには「形式S は作れません：統計が足りない（…）」が出てよい）。W0007 なら、組に lfs_long_hours@2018~2025（2018年→2025年 減った・オーナーが確かめた）、習慣の枠に FN-detachment-offhours-2017（関係を調べた研究）、考え方の枠は語り手の提案になるはず。5 点に届かない悩み（将来への不安だけの悩みは 4 点になりやすい）は使わず、別の悩みを選ぶ。オーナーが貼った出力で合格を決め、decisions.md の状況の表に書いて push（`git commit -m "段2 形式 S の企画：受け入れの合格を記録する"`）。
+- [ ] **Step 5:** 出力で確かめること（W0007 を含む 3 つ）：見出しの行に「（保存していません） 形式S 統計から考える」／「統計の数字 N 個（今の値 a・昔と比べる組 b）」で N が 5 以上／項目ごとに記号・期（年度の系列は「年度」）・組の動きの言葉・理由／ch3 story に作品1つ（理由つき。2つ目があれば story_short）／「対処法：考え方 …／習慣 …」の行／「選び役の入力 n トークン」の n がどの悩みも 3072 以下／受け入れに数える 3 つの回には「作れません」が出ない（数えない悩みには「形式S は作れません：統計が足りない（…）」が出てよい）。W0007 なら、組に lfs_long_hours@2018~2025（2018年→2025年 減った・オーナーが確かめた）、習慣の枠に FN-detachment-offhours-2017（関係を調べた研究）、考え方の枠は語り手の提案になるはず。数字が 5 個に届かない悩みは「統計が足りない」で作られないので数えない（将来への不安の W0013「将来が不安で何も手につかない」は 5〜6 個の見込み）。オーナーが貼った出力で合格を決め、decisions.md の状況の表に書いて push（`git commit -m "段2 形式 S の企画：受け入れの合格を記録する"`）。
