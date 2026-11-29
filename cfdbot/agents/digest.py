@@ -32,9 +32,14 @@ _NUMBER = re.compile(r"\d[\d,.]*")
 _WORD = re.compile(r"[一-鿿々]{2,}|[ァ-ヺー]{3,}")
 
 
+def normalize(text: str) -> str:
+    """本文のそろえ方: 全角と半角をそろえ、空白を除き、数字は 0 にする（数字だけが変わった書類を、同じに見るため）。"""
+    return _NUMBER.sub("0", re.sub(r"\s+", "", unicodedata.normalize("NFKC", text)))
+
+
 def shingles(text: str) -> frozenset[str]:
-    """文字 2 つ組の集まり。空白を除き、数字は 0 にそろえる（数字だけが変わった書類を、同じに見るため）。"""
-    t = _NUMBER.sub("0", re.sub(r"\s+", "", unicodedata.normalize("NFKC", text)))
+    """文字 2 つ組の集まり（そろえた後の本文から）。"""
+    t = normalize(text)
     return frozenset(t[i:i + 2] for i in range(len(t) - 1))
 
 
