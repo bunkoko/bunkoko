@@ -43,7 +43,7 @@ SHORT = W.SHORT                    # 「数が足りない（判定しない）�
 WORDS_SHOWN = 20
 KINDS = [name for name, _ in E.KEYWORDS] + ["その他"]
 MARKER = Path("data") / "agents" / "T_DONE.json"   # 1 回だけの印（リポジトリの根から）
-RESULT: dict = {}                  # 1 回計算して docs/ir_text.md に書いたら、ここにも書く（{"date":…, "verdicts": {...}, "trials": 103}）。
+RESULT: dict = {"date": "2026-11-30", "verdicts": {"T1": "使えない", "T2": "使えない"}, "trials": 103}  # 1 回計算して docs/ir_text.md に書いたら、ここにも書く（{"date":…, "verdicts": {...}, "trials": 103}）。
 #                                    書いてあれば、印のファイルが無い別の機械でも動かさない
 _MULT = np.uint64(1000003)
 

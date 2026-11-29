@@ -215,6 +215,7 @@ def tool_world(tmp_path, monkeypatch):
     m = load_script("agents_textml")
     monkeypatch.setattr(m, "prices", lambda d: (close, close))
     monkeypatch.setattr(T, "MARKER", tmp_path / "T_DONE.json")
+    monkeypatch.setattr(T, "RESULT", {})                     # 記録した結果（本物）は、作り物の世界では空にする
     monkeypatch.setattr(T, "PLACEBO", 20)
     monkeypatch.setattr(T, "FLIPS", 200)
     return m, Namespace(root=str(root), data=str(data), out=str(tmp_path / "out"), check=False, warnings_seen=False)
@@ -245,5 +246,5 @@ def test_tool_does_not_calculate_while_a_warning_stands(tmp_path, monkeypatch, c
     assert "⚠ 見てほしい所" in str(stop.value) and "指令役" in str(stop.value) and not T.MARKER.exists()
 
 
-def test_nothing_has_been_calculated_yet():
-    assert T.RESULT == {}                                                           # 1 回計算して docs/ir_text.md に書いたら、ここにも書く
+def test_result_is_recorded():
+    assert T.RESULT == {"date": "2026-11-30", "verdicts": {"T1": "使えない", "T2": "使えない"}, "trials": 103}                                                           # 1 回計算して docs/ir_text.md に書いたら、ここにも書く
