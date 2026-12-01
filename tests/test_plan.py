@@ -20,7 +20,7 @@ from koten.eval.retrieval import (
     recall_at_k,
 )
 from koten.index.search import Hit, HotIndex
-from koten.plan.planner import PlanError, Planner
+from koten.plan.planner import PlanConfig, PlanError, Planner
 from koten.retrieve.search import apply_rerank, rrf_fuse, transform_query
 from tests.m4_corpus import MODEL, FakePlanLLM, build
 
@@ -35,7 +35,8 @@ def env(settings_file):
     return s
 
 
-def make_planner(s, llm=None, reranker=None):
+def make_planner(s, llm=None, reranker=None, *, cfg: PlanConfig | None = None):
+    """config_dir は settings の config（env は DEFAULT_CONFIG_DIR、形式 S の s_env は写し）。"""
     return Planner(
         conn=connect(s.ssd_root),
         index=HotIndex(s.ssd_root, MODEL),
@@ -43,8 +44,9 @@ def make_planner(s, llm=None, reranker=None):
         llm=llm or FakePlanLLM(),
         reranker=reranker,
         prompts_dir=REPO_ROOT / "prompts",
-        config_dir=DEFAULT_CONFIG_DIR,
+        config_dir=s.config_dir,
         vocab=load_themes(DEFAULT_CONFIG_DIR),
+        cfg=cfg or PlanConfig(),
     )
 
 

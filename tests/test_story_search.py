@@ -181,6 +181,7 @@ def test_story_pick_is_one_with_what_the_scene_shows(s_env):  # R2-27・R2-35
     for bad in (
         FakePlanLLM(broken_select=True),
         FakePlanLLM(story_reason="2025年の統計と重なる"),
+        FakePlanLLM(story_reason="三割の人と同じ重さに重なる"),  # 漢数字の数も（裁き R7-9）
         FakePlanLLM(story_shows="研究でも確かめられた重さ"),
         FakePlanLLM(story_shows="病院に通う姿"),  # 除外の言葉は config の blocked_keywords.yaml で
         TwoPicks(),
@@ -233,13 +234,11 @@ def test_format_s_puts_the_story_last():  # R2-43。config/formats.yaml の S
     assert stats_low >= ch["story"]["target_sec"][1] + ch["story"]["fact_sec"][1]
 
 
-def test_plan_refuses_unknown_letters_and_s_until_its_planner_exists(s_env):
-    # R2-2。Task 7 で S の行を消し、名前を test_plan_refuses_unknown_letters にする
+def test_plan_refuses_unknown_letters(s_env):  # R2-2（S は _plan_s に届く。tests/test_plan_s.py）
     p = make_planner(s_env)
     p.formats["E"] = p.formats["D"]
-    for fmt, why in (("E", "形式 E はありません"), ("S", "形式 S の企画は、まだ作れません")):
-        with pytest.raises(PlanError, match=why):
-            p.plan(fmt, worry_id="W0007", now=NOW)
+    with pytest.raises(PlanError, match="形式 E はありません"):
+        p.plan("E", worry_id="W0007", now=NOW)
 
 
 def test_story_never_picks_a_work_ending_and_rotates_kinds(s_env, monkeypatch):  # R2-36・R2-37

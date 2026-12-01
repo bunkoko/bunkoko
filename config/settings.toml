@@ -172,13 +172,20 @@ device = "auto"
 min_sec = 600
 max_sec = 900
 chars_per_min = 300           # 話す速さ 1.0 のときの1分あたりの字数。台本の目安は、これに voicevox.speed_scale を掛けた数
-same_format_in_row_max = 2
+same_format_in_row_max = 2    # 形式A〜D を自動で選ぶとき（default_format が無いとき）、同じ形式を続ける上限
+# koten plan で --format を省いたときの形式（D-040）。S＝統計から考える回。A〜D は --format で指定する
+# （--theme は形式C、--work は形式B）。この鍵を消すと、A〜D を続かないように選ぶ
+default_format = "S"
 
 [recency]
 work_episodes = 10
 author_episodes = 5
 photo_episodes = 5
 worry_cluster_days = 30
+stat_episodes = 5             # 形式 S：最近この回数で使った統計の系列・的・研究は後ろに回す（D-040）
+
+[storyline]                   # 形式 S の統計の流れ（設計 §6.4）
+skip_series = ["lfs_at_work_employees"]  # 単独で選ばない系列（割合の分母。R2-8）
 
 [voicevox]
 endpoint = "http://127.0.0.1:50021"

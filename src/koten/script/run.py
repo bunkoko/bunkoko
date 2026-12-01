@@ -128,9 +128,16 @@ def run_script(
     log: Callable[[str], None] = lambda _: None,
     now: datetime | None = None,
 ) -> ScriptResult:
-    row = conn.execute("SELECT state FROM episodes WHERE episode_id = ?", (episode_id,)).fetchone()
+    row = conn.execute(
+        "SELECT state, format FROM episodes WHERE episode_id = ?", (episode_id,)
+    ).fetchone()
     if row is None:
         raise ScriptStateError(f"{episode_id} という回はありません")
+    if row["format"] == "S":  # 段2 は企画まで。S の章の書き方と検査は段3（段3 で外す）
+        raise ScriptStateError(
+            "形式 S の台本は段3 で作れるようになります"
+            "（今 台本まで作るなら --format A〜D で企画する）"
+        )
     if row["state"] not in RUNNABLE_STATES and not force:
         raise ScriptStateError(
             f"{episode_id} は {row['state']} です（台本を作れるのは planned か error。"

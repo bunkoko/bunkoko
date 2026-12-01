@@ -49,7 +49,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS worries_text_raw ON worries(text_raw);
 
 CREATE TABLE IF NOT EXISTS episodes (
     episode_id TEXT PRIMARY KEY,         -- E20261101-01
-    format TEXT NOT NULL,                -- A / B / C / D
+    format TEXT NOT NULL,                -- A / B / C / D / S（統計から考える回）
     theme TEXT,                          -- JSON 配列
     worry_ids TEXT NOT NULL,             -- JSON 配列
     -- yet / planned / script_done / voiced / rendered / reviewed / published / error / discarded

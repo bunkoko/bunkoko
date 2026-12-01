@@ -1,0 +1,627 @@
+"""形式 S の企画（設計 §6.1・§6.6・§6.7・§6.9・§6.12。R2-1〜R2-3・R2-7・R2-28〜R2-32・R2-37・
+R2-38・R2-41・R2-43・R2-46、裁き R7-2・R7-3）。
+
+統計の流れ → 回の的と研究 → 物語の順に決め、章は opening・stats_now・stats_past・study（研究が
+あるときだけ）・coping・story・ending（版 1.4）。dry-run の 4 行と、既定の形式 S の自動の企画も。
+試しの作品・統計・研究・的の一覧は tests/s_fixture.py と tests/m4_corpus.py のもの。
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import re
+from collections import Counter
+from dataclasses import replace
+
+import pyarrow.parquet as pq
+import pytest
+import yaml
+from typer.testing import CliRunner
+
+from koten.cli import app
+from koten.config import DEFAULT_CONFIG_DIR, load_settings
+from koten.index.build import cache_path
+from koten.plan.planner import (
+    NoTargetError,
+    PlanConfig,
+    PlanError,
+    refresh_facts,
+    s_range,
+    spill_to_stats,
+)
+from koten.script.data import EpisodeData
+from koten.script.run import ScriptStateError, schema_errors
+from tests.m4_corpus import MODEL, FakePlanLLM, build
+from tests.s_fixture import (
+    PROPOSAL,
+    QUESTIONS,
+    T_AFTER,
+    T_LONELY,
+    T_OTHER,
+    TRY_TEXT,
+    write_targets,
+)
+from tests.s_fixture import s_env as make_s_env
+from tests.test_plan import NOW, make_planner
+from tests.test_script import FakeScriptLLM, run
+
+S_CFG = PlanConfig(skip_series=("s_deno",))  # 割合の分母の試しの系列は外す（R2-8）
+ROLES = ["opening", "stats_now", "stats_past", "study", "coping", "story", "ending"]
+# schema.json の必須の鍵だけの台本（章 3 つ・段落 1 つずつ）
+MINIMAL_SCRIPT = {
+    "schema_version": "1.4",
+    "episode_id": "E20261101-01",
+    "format": "A",
+    "title": "仕事の量が多すぎて業務が終わらないとき",
+    "theme": ["仕事の量"],
+    "worries": [{"worry_id": "W0007", "text": "仕事の量が多すぎて業務が終わらない"}],
+    "chapters": [
+        {
+            "chapter_id": f"ch{i}",
+            "role": "opening",
+            "title": "はじめ",
+            "target_sec": 60,
+            "segments": [
+                {
+                    "seg_id": f"ch{i}-s1",
+                    "kind": "narration",
+                    "text": "語り",
+                    "visual": {"type": "photo", "ref": None},
+                }
+            ],
+        }
+        for i in range(3)
+    ],
+    "human_take": {"chapter_id": "ch1", "text": None, "audio_path": None},
+    "comment_prompt": "",
+    "featured_books": [],
+    "ad_break_candidates_sec": None,
+    "review_required": False,
+    "verification": None,
+    "timings": None,
+}
+
+
+@pytest.fixture
+def s_env(settings_file, tmp_path):
+    return make_s_env(settings_file, tmp_path)
+
+
+@pytest.fixture
+def env(settings_file):
+    """m4 の作品と悩み（嫉妬・比較・孤独。統計の系列は無い）。"""
+    s = load_settings(settings_file)
+    build(s.require_hdd(), s.ssd_root, DEFAULT_CONFIG_DIR)
+    return s
+
+
+def planned_s(s):
+    """W0007 の形式 S の企画（保存しない）。"""
+    return make_planner(s, cfg=S_CFG).plan("S", worry_id="W0007", now=NOW)
+
+
+def secs(plan) -> dict[str, int]:
+    return {c["role"]: c["target_sec"] for c in plan["chapters"]}
+
+
+def cli_args(path, monkeypatch, llm=None) -> list[str]:
+    """settings に test_cli_retrieve_and_plan と同じ書き換え（hash の model・bigram・偽の LLM）と、
+    [episode] default_format = "S"・[storyline] skip_series = ["s_deno"] をして、--settings を
+    返す。"""
+    text = path.read_text("utf-8").replace(
+        'model = "intfloat/multilingual-e5-large"', f'model = "{MODEL}"'
+    )
+    text += (
+        '\n[bm25]\ntokenizer = "bigram"\n'
+        '\n[episode]\ndefault_format = "S"\n'
+        '\n[storyline]\nskip_series = ["s_deno"]\n'
+    )
+    path.write_text(text, "utf-8")
+    monkeypatch.setattr("koten.llm.make_llm", lambda conf, model=None: llm or FakePlanLLM())
+    return ["--settings", str(path)]
+
+
+class CountingLLM(FakePlanLLM):
+    """OllamaLLM の形の stats（Counter）を持つ偽の LLM。呼ぶたびに calls に 1、prompt_tokens に、
+    選ぶ呼び出し（候補の並びがある）なら 100、ほか（言い換え）なら 7 を足す（言い換えを数えると
+    1 回あたりが 100 にならない）。"""
+
+    def __init__(self, **kw):
+        super().__init__(**kw)
+        self.stats: Counter[str] = Counter()
+
+    def complete(self, system, user, schema=None):
+        self.stats["calls"] += 1
+        self.stats["prompt_tokens"] += 100 if "候補：" in user else 7
+        return super().complete(system, user, schema)
+
+
+class CallsOnlyLLM(FakePlanLLM):
+    """ClaudeCLILLM の形の stats：calls だけを数え、prompt_tokens は数えない。"""
+
+    def __init__(self, **kw):
+        super().__init__(**kw)
+        self.stats: Counter[str] = Counter()
+
+    def complete(self, system, user, schema=None):
+        self.stats["calls"] += 1
+        return super().complete(system, user, schema)
+
+
+def test_plan_s_shape(s_env):  # R2-43：物語は最後のまとめの章（2026-12-01 オーナー：a）
+    plan = make_planner(s_env, cfg=S_CFG).plan("S", worry_id="W0007", now=NOW)
+    assert [c["role"] for c in plan["chapters"]] == ROLES
+    assert [c["chapter_id"] for c in plan["chapters"]] == [f"ch{i}" for i in range(7)]
+    assert (plan["schema_version"], plan["format"], plan["format_name"]) == (
+        "1.4",
+        "S",
+        "統計から考える",
+    )
+    sec = secs(plan)
+    assert plan["target_total_sec"] == sum(sec.values()) == 720
+    assert sec["stats_now"] + sec["stats_past"] >= sec["story"]
+    assert set(plan["stats"]) == {k for c in plan["chapters"] for k in c["stat_ids"]}
+    assert plan["storyline"]["brief"]
+    story = next(c for c in plan["chapters"] if c["role"] == "story")
+    lo, hi = (150, 200) if story["fact_ids"] else (130, 170)  # 事実が付けば 150〜200 秒
+    assert lo <= sec["story"] <= hi
+    assert len(story["candidate_ids"]) == 1 and story["shows"] and story["kind"]
+    assert (
+        story["synopsis_ids"] == story["scene_ids"] == []
+        and plan["synopses"] == plan["scenes"] == {}
+    )
+    keys = {"stat_ids", "candidate_ids", "worry_ids", "finding_ids", "ref_ids"}
+    assert all(keys <= set(c) for c in plan["chapters"])
+    assert all(c["worry_ids"] == ["W0007"] for c in plan["chapters"])
+    # 統計の記号は stats_now と stats_past だけ（物語と対処法は []。設計 §6.7）
+    now_keys = [i["key"] for i in plan["storyline"]["items"] if i["kind"] == "now"]
+    past_keys = [i["key"] for i in plan["storyline"]["items"] if i["kind"] == "past"]
+    stats = {c["role"]: c["stat_ids"] for c in plan["chapters"] if c["stat_ids"]}
+    assert stats == {"stats_now": now_keys, "stats_past": past_keys}
+    assert story["candidate_ids"] == [plan["selection"][0]["candidate_id"]]
+    assert [c["role"] for c in plan["chapters"] if c["candidate_ids"]] == ["story"]
+    # summary の章は無く、人の一言の枠は物語の章
+    assert [c["role"] for c in plan["chapters"] if c.get("human_take")] == ["story"]
+    assert plan["notes"] == []  # 研究も的の確かめも物語も索引の印もそろっている
+
+
+def test_thesis_and_research_come_from_the_list(s_env):  # R2-29〜R2-32・R2-41
+    plan = planned_s(s_env)
+    th, ch = plan["thesis"], {c["role"]: c for c in plan["chapters"]}
+    assert (th["target_id"], th["question_no"], th["howto_no"], th["question_first"]) == (
+        "t_after",
+        1,
+        1,
+        QUESTIONS[0]["first"],
+    )
+    assert (th["target"], th["question_second"], th["answer"]) == (
+        T_AFTER["target"],
+        QUESTIONS[0]["second"],
+        T_AFTER["answer"],
+    )
+    assert th["proposal"] == {
+        "kind": "tested",
+        "tested": "FN-s-try",
+        "why": "FN-s-why",
+        "text": TRY_TEXT,
+    }
+    assert "{howto_note}" not in th["howto"] and T_AFTER["howto_note"] in th["howto"]
+    assert re.fullmatch(r"[0-9a-f]{16}", th["sha"])
+    assert ch["coping"]["basis"] == {"why": "FN-s-why", "tested": "FN-s-try", "differs": None}
+    assert ch["coping"]["finding_ids"] == ["FN-s-why", "FN-s-try"]
+    assert ch["study"]["finding_ids"] == ["FN-s-study1", "FN-s-study2"]
+    assert ch["study"]["heading"] == "今の働く人では"
+    assert all(
+        ch[r]["finding_ids"] == []
+        for r in ("opening", "stats_now", "stats_past", "story", "ending")
+    )
+    assert set(plan["findings"]) == {"FN-s-why", "FN-s-try", "FN-s-study1", "FN-s-study2"}
+
+
+def test_study_never_repeats_the_coping_research(s_env):  # §6.6：1 つの研究は 1 回に 1 度だけ
+    p = make_planner(s_env, cfg=S_CFG)
+    with p.conn:  # 「今の働く人では」の研究を AI が確かめた行に（なぜの研究が並びの先になる）
+        p.conn.execute(
+            "UPDATE findings SET status = 'ai_checked' WHERE finding_id LIKE 'FN-s-study%'"
+        )
+    ch = {c["role"]: c for c in p.plan("S", worry_id="W0007", now=NOW)["chapters"]}
+    assert ch["coping"]["finding_ids"] == ["FN-s-why", "FN-s-try"]
+    assert ch["study"]["finding_ids"] == ["FN-s-study1", "FN-s-study2"]
+
+
+def test_coping_without_research_is_short_and_the_rest_goes_to_stats(s_env):
+    # R2-31・R2-38・R2-43。的は t_other だけ（仕事の量・why 空・tested なし。台帳に行が無い）
+    write_targets(s_env.config_dir, [T_OTHER])
+    plan = make_planner(s_env, cfg=S_CFG).plan("S", worry_id="W0007", now=NOW)
+    assert [c["role"] for c in plan["chapters"]] == [r for r in ROLES if r != "study"]
+    sec = secs(plan)
+    assert "study" not in sec and 45 <= sec["coping"] <= 75 and plan["target_total_sec"] == 720
+    # 統計の 2 章は上の端（180＋150）を超えて回る（上の端の和は、事実が付いても 680 秒）
+    assert sec["stats_now"] + sec["stats_past"] > 180 + 150
+    assert sec["stats_now"] + sec["stats_past"] >= sec["story"]
+    assert plan["thesis"]["proposal"]["kind"] == "untested" and "試した研究なし" in plan["notes"]
+    assert plan["thesis"]["proposal"]["text"] == T_OTHER["proposal"]["untested"]
+    # 的 t_other はオーナーがまだ確かめていない（注を出し、企画には使う）
+    assert (
+        "的 t_other の文は、オーナーがまだ確かめていない（uv run koten targets list）"
+        in plan["notes"]
+    )
+
+
+def test_coping_keeps_its_range_when_only_the_study_has_research(s_env):  # 裁き R7-2
+    """なぜの研究が使えず（SSD の行を使えない状態に）、試した研究の組も無くても、「今の働く人では」
+    の章があれば、対処法は target_sec（90〜120 秒）のまま（bare_sec にしない）。refresh_facts も
+    同じ。"""
+    t_after = {**T_AFTER, "proposal": {**PROPOSAL, "tested": []}}
+    write_targets(s_env.config_dir, [t_after], owner=["t_after"])
+    p = make_planner(s_env, cfg=S_CFG)
+    with p.conn:
+        p.conn.execute("UPDATE findings SET usable = 0 WHERE finding_id = 'FN-s-why'")
+    plan = p.plan("S", worry_id="W0007", now=NOW)
+    assert "なぜの研究 FN-s-why が使えない（台帳で使える行でない）" in plan["notes"]
+    for got in (plan, refresh_facts(p.conn, copy.deepcopy(plan), p.formats)):
+        ch = {c["role"]: c for c in got["chapters"]}
+        assert ch["coping"]["basis"] == {"why": None, "tested": None, "differs": None}
+        assert ch["study"]["finding_ids"] == ["FN-s-study1", "FN-s-study2"]
+        assert 90 <= ch["coping"]["target_sec"] <= 120 and got["target_total_sec"] == 720
+
+
+def test_s_range_and_spill_to_stats():  # R2-38・裁き R7-2
+    spec = {
+        c["role"]: c
+        for c in yaml.safe_load((DEFAULT_CONFIG_DIR / "formats.yaml").read_text("utf-8"))[
+            "formats"
+        ]["S"]["chapters"]
+    }
+
+    def coping(why=None, tested=None):
+        return {"role": "coping", "basis": {"why": why, "tested": tested, "differs": None}}
+
+    assert s_range(spec["coping"], coping("W", "T"), study=False) == (120, 150)  # 試した研究
+    assert s_range(spec["coping"], coping("W", "T"), study=True) == (120, 150)
+    assert s_range(spec["coping"], coping("W"), study=False) == (90, 120)  # なぜの研究
+    assert s_range(spec["coping"], coping(), study=True) == (90, 120)  # 今の働く人では の章
+    assert s_range(spec["coping"], coping(), study=False) == (45, 75)  # 研究なし（bare_sec）
+    story = {"role": "story", "fact_ids": ["F-1"]}
+    assert s_range(spec["story"], story, study=False) == (150, 200)
+    assert s_range(spec["story"], {**story, "fact_ids": []}, study=False) == (130, 170)
+    assert s_range(spec["stats_now"], {"role": "stats_now"}, study=True) == (150, 180)
+    chapters = [
+        {"role": r, "target_sec": n}
+        for r, n in (("opening", 45), ("stats_now", 180), ("stats_past", 150), ("ending", 30))
+    ]
+    spill_to_stats(chapters, 410)  # 5 秒足りない：半分ずつ、端数は stats_now
+    assert [c["target_sec"] for c in chapters] == [45, 183, 152, 30]
+    spill_to_stats(chapters, 409)  # 丸めで 1 秒多い
+    assert [c["target_sec"] for c in chapters] == [45, 182, 152, 30]
+    spill_to_stats(chapters, 409)
+    assert [c["target_sec"] for c in chapters] == [45, 182, 152, 30]
+
+
+def test_question_rotates_and_can_be_chosen(s_env):  # R2-30
+    p = make_planner(s_env, cfg=S_CFG)
+    p.save(p.plan("S", worry_id="W0007", now=NOW), now=NOW)  # t_after・言い回し 1・確かめ方 1
+    # 最近の 5 回の的は後ろ
+    assert p.plan("S", worry_id="W0007", now=NOW, force=True)["thesis"]["target_id"] == "t_other"
+    th = p.plan("S", worry_id="W0007", now=NOW, force=True, question="t_after")["thesis"]
+    assert (th["target_id"], th["question_no"], th["howto_no"]) == ("t_after", 2, 2)
+    assert th["question_first"] == QUESTIONS[1]["first"]
+    th = p.plan("S", worry_id="W0007", now=NOW, force=True, question="3")["thesis"]
+    assert (th["target_id"], th["question_no"]) == ("t_other", 3)
+    for bad, why in (
+        ("4", "1〜3"),
+        ("0", "1〜3"),
+        ("t_lonely", "テーマ"),
+        ("nope", "一覧に無い"),
+        ("After", "一覧に無い"),
+    ):
+        with pytest.raises(PlanError, match=why):  # 鍵の形でない文字も「一覧に無い」
+            p.plan("S", worry_id="W0007", now=NOW, force=True, question=bad)
+    with pytest.raises(PlanError, match="形式 S だけ"):
+        p.plan("A", worry_id="W0001", now=NOW, question="2")
+    with p.conn:  # 取り消した回は数えない（言い回しと確かめ方の形は 1 つ目に戻る）
+        p.conn.execute("UPDATE episodes SET state = 'discarded'")
+    th = p.plan("S", worry_id="W0007", now=NOW, question="t_after")["thesis"]
+    assert (th["question_no"], th["howto_no"]) == (1, 1)
+
+
+def test_no_target_is_refused(s_env):  # R2-30
+    write_targets(s_env.config_dir, [T_LONELY])
+    with pytest.raises(NoTargetError, match="的が無い") as e:
+        make_planner(s_env, cfg=S_CFG).plan("S", worry_id="W0007", now=NOW)
+    assert "「仕事の量が多すぎて業務が終わらないとき、何ができるのか」" in str(e.value)
+    assert "テーマ：仕事の量、時間・忙しさ" in str(e.value)
+    assert "config/coping_targets.yaml" in str(e.value) and isinstance(e.value, PlanError)
+
+
+def test_a_broken_target_list_is_refused(s_env):  # 読み込みは全部か何もしないか（R2-29）
+    write_targets(s_env.config_dir, [{**T_AFTER, "answer": "2025年には終わる"}])
+    with pytest.raises(PlanError, match="的の一覧に問題がある"):
+        make_planner(s_env, cfg=S_CFG).plan("S", worry_id="W0007", now=NOW)
+
+
+def test_refusals_and_versions(s_env):
+    p = make_planner(s_env, cfg=S_CFG)
+    p.formats["E"] = p.formats["D"]
+    for fmt, wid, why in (("S", "W0001", "統計が足りない"), ("E", "W0007", "形式 E はありません")):
+        with pytest.raises(PlanError, match=why):
+            p.plan(fmt, worry_id=wid, now=NOW)
+    assert refresh_facts(p.conn, planned_s(s_env), p.formats)["schema_version"] == "1.4"
+    a_plan = p.plan("A", worry_id="W0001", now=NOW)
+    assert refresh_facts(p.conn, a_plan, p.formats)["schema_version"] == "1.3"
+
+
+def test_refresh_facts_keeps_the_s_plan(s_env):  # R2-38・R2-43
+    p = make_planner(s_env, cfg=S_CFG)
+    plan = p.plan("S", worry_id="W0007", now=NOW)
+    work = plan["selection"][0]["work_id"]
+    with p.conn:  # 企画のあとで、物語の作品に事実を足す
+        p.conn.execute(
+            "INSERT INTO facts(fact_id, subject_type, subject_id, scope, kind, text_ja, slots, "
+            "origin, status, interest, text_sha) VALUES ('A-s-story', 'work', ?, 'work', "
+            "'first_pub', '試しの作品は、ある年に出た。', '{}', 'auto', 'auto', 2, 'x')",
+            (work,),
+        )
+    after = refresh_facts(p.conn, copy.deepcopy(plan), p.formats)
+    for key in ("storyline", "stats", "thesis", "notes", "selection", "synopses", "scenes"):
+        assert after[key] == plan[key], key
+    assert [c["role"] for c in after["chapters"]] == ROLES
+    assert [c["role"] for c in after["chapters"] if c.get("human_take")] == ["story"]
+    before, ch = {c["role"]: c for c in plan["chapters"]}, {c["role"]: c for c in after["chapters"]}
+    assert ch["coping"]["basis"] == before["coping"]["basis"]
+    assert (ch["story"]["shows"], ch["story"]["kind"]) == (
+        before["story"]["shows"],
+        before["story"]["kind"],
+    )
+    assert ch["story"]["fact_ids"] == ["A-s-story"] and after["facts"] == {"A-s-story": "x"}
+    sec = secs(after)
+    assert 150 <= sec["story"] <= 200 and sec["story"] > secs(plan)["story"]
+    assert after["target_total_sec"] == sum(sec.values()) == 720
+    assert sec["stats_now"] + sec["stats_past"] >= sec["story"]
+    # 事実があれば、企画のときにも物語の章に付き、150〜200 秒になる
+    again = p.plan("S", worry_id="W0007", now=NOW)
+    story = next(c for c in again["chapters"] if c["role"] == "story")
+    assert story["fact_ids"] == ["A-s-story"] and 150 <= story["target_sec"] <= 200
+    assert again["target_total_sec"] == 720 and again["facts"] == {"A-s-story": "x"}
+
+
+def drop_index_marks(s):
+    """候補表から ndc と ending の列を外す（作品の終わりと種類の印の無い、古い索引）。"""
+    path = cache_path(s.ssd_root)
+    pq.write_table(pq.read_table(path).drop_columns(["ndc", "ending"]), path)
+
+
+def test_notes_come_in_order(s_env):  # R2-31・R2-35・R2-37・R2-41
+    write_targets(s_env.config_dir, [T_OTHER])  # 試した研究なし・オーナーがまだ確かめていない
+    drop_index_marks(s_env)
+    plan = make_planner(s_env, llm=FakePlanLLM(broken_select=True), cfg=S_CFG).plan(
+        "S", worry_id="W0007", now=NOW
+    )
+    assert plan["notes"] == [
+        "試した研究なし",
+        "物語の当たりが弱い（選び役が選べず、検索の 1 位を使った。"
+        "作り直すか、悩みを替えるかを決める）",
+        "的 t_other の文は、オーナーがまだ確かめていない（uv run koten targets list）",
+        "索引に作品の終わり・種類の印が無い（uv run koten index build で作り直す）",
+    ]
+    story = next(c for c in plan["chapters"] if c["role"] == "story")
+    assert plan["selected_by"] == "search_rank" and story["shows"] == "" and story["kind"] == ""
+
+
+def test_saved_s_plan_reads_in_episode_data(s_env):  # R2-26
+    p = make_planner(s_env, cfg=S_CFG)
+    plan = p.plan("S", worry_id="W0007", now=NOW)
+    data = EpisodeData.load(p.conn, s_env.ssd_root, p.save(plan, now=NOW))
+    assert set(data.stats) == set(plan["stats"]) and data.stat_issues == []
+    assert set(data.findings) == set(plan["findings"]) and data.finding_issues == []
+
+
+def test_recent_stat_sources_reads_old_and_new_plans(s_env):  # R2-7
+    p = make_planner(s_env, cfg=S_CFG)
+    assert p.recent_stat_sources() == set()
+    p.save(p.plan("S", worry_id="W0007", now=NOW), now=NOW)
+    old = {"schema_version": "1.3", "format": "A", "chapters": [{"stat_ids": ["anzen_r7_amount"]}]}
+    bad_key = {"format": "A", "chapters": [{"stat_ids": ["zz_bad@２０２５"]}]}  # 形の違う記号
+    gone = {"format": "A", "chapters": [{"stat_ids": ["zz_gone"]}]}
+    bodies = (
+        (json.dumps(old), "planned"),
+        (json.dumps(bad_key), "planned"),
+        ("{", "planned"),  # 読めない JSON
+        (json.dumps(gone), "discarded"),
+    )
+    with p.conn:
+        for i, (body, state) in enumerate(bodies):
+            p.conn.execute(
+                "INSERT INTO episodes(episode_id, format, worry_ids, state, plan_json, created_at) "
+                "VALUES (?, 'A', '[]', ?, ?, ?)",
+                (f"E2026110{i + 2}-01", state, body, f"2026-11-0{i + 2} 00:00:00"),
+            )
+    got = p.recent_stat_sources()
+    assert {"s_long", "s_stress", "anzen_r7_amount"} <= got
+    assert not {"zz_bad", "zz_gone"} & got  # 読めない記号と取り消した回は数えない
+    # 「最近」は取り消していない回の新しい 3 つ（読めない回も 1 回）。S の企画はその外
+    p.cfg = replace(p.cfg, stat_episodes=3)
+    assert p.recent_stat_sources() == {"anzen_r7_amount"}
+
+
+def test_recent_findings_and_kinds_go_back(s_env, monkeypatch):  # R2-32・R2-37
+    write_targets(s_env.config_dir, [T_AFTER], owner=["t_after"])
+    p = make_planner(s_env, cfg=S_CFG)
+    kinds: list = []
+    real = p.story_pick
+
+    def spy(*args, recent_kinds=(), **kw):
+        kinds.append(recent_kinds)
+        return real(*args, recent_kinds=recent_kinds, **kw)
+
+    monkeypatch.setattr(p, "story_pick", spy)
+    first = p.plan("S", worry_id="W0007", now=NOW)
+    p.save(first, now=NOW)
+    second = p.plan("S", worry_id="W0007", now=NOW, force=True)
+    study = next(c for c in second["chapters"] if c["role"] == "study")
+    assert study["finding_ids"] == ["FN-s-study3", "FN-s-study1"]  # 最近の 5 回で使った研究は後ろ
+    kind = next(c for c in first["chapters"] if c["role"] == "story")["kind"]
+    assert kind and list(kinds[0]) == [] and list(kinds[1]) == [kind]
+
+
+def test_recent_story_kinds_are_the_last_two_s_plans(s_env):  # R2-37・裁き R6-7
+    p = make_planner(s_env, cfg=S_CFG)
+
+    def plan_of(fmt, kind):
+        return {"format": fmt, "chapters": [{"role": "story", "kind": kind}]}
+
+    rows = (  # 古い順
+        ("S", plan_of("S", "小説")),
+        ("S", plan_of("S", "詩")),  # 3 つ前の S の企画は見ない
+        ("S", plan_of("S", "")),  # 種類の分からない物語（古い索引）は入れない
+        ("A", plan_of("A", "日記")),  # A〜D の企画は数えない
+        ("S", plan_of("S", "随筆")),
+    )
+    with p.conn:
+        for i, (fmt, body) in enumerate(rows):
+            p.conn.execute(
+                "INSERT INTO episodes(episode_id, format, worry_ids, state, plan_json, created_at) "
+                "VALUES (?, ?, '[]', 'planned', ?, ?)",
+                (f"E2026110{i + 1}-01", fmt, json.dumps(body), f"2026-11-0{i + 1} 00:00:00"),
+            )
+    assert p._recent_story_kinds() == ("随筆",)  # 直近 2 つの S の企画（随筆と ""）だけ
+
+
+def test_cli_default_format_s_and_the_dry_run(s_env, monkeypatch):
+    st = cli_args(s_env.path, monkeypatch, llm=CountingLLM())
+    r = CliRunner().invoke(app, ["plan", "--worry", "W0007", "--dry-run", *st])
+    assert r.exit_code == 0, r.output
+    out = r.output
+    assert "（保存していません） 形式S 統計から考える" in out
+    assert re.search(r"統計の数字 \d+ 個（今の値 \d・昔と比べる組 \d）", out)
+    assert "  統計の数字 7 個（今の値 3・昔と比べる組 2）" in out
+    assert "s_long@2018~2025　2018年→2025年 減った" in out
+    assert (
+        "    今の値 s_stress@2025　2025年　強いストレスの内容に仕事の量を挙げた人の割合　理由："
+        in out
+    )
+    assert "区切りの一文：この数は、2024年の調査で問いの形が一部変わったので" in out
+    assert "  要約：今の値：強いストレスの内容に仕事の量を挙げた人の割合／今の値：" in out
+    assert (
+        f"問い：{QUESTIONS[0]['first']}。{QUESTIONS[0]['second']}。"
+        f"（答え：{T_AFTER['answer']}。的 t_after・言い回し 1）" in out
+    )
+    assert "この場面が見せること：" in out and "研究とその強さ：なぜ FN-s-why（" in out
+    assert "／試した方法 FN-s-try（" in out and "／違う結果 なし" in out
+    assert (
+        "  研究とその強さ：なぜ FN-s-why（テスト大学の、関係を調べた調査（2019年））"
+        "／試した方法 FN-s-try（テスト大学が、組に分けて試した実験（2019年）。"
+        "手：考え方（マインドセット））"
+        "／違う結果 なし（台帳に当たる行が無い。§6.6）"
+        "／今の働く人では FN-s-study1（テスト大学の、関係を調べた調査（2019年））"
+        "・FN-s-study2（テスト大学の、同じ人を長く追いかけて関係を調べた調査（2019年））\n"
+    ) in out
+    assert f"提案とその根拠：{TRY_TEXT}（試した研究 FN-s-try の手）" in out
+    # 章の行と 4 行は、回の章の順（R2-43・R2-46）。物語の章（ch5）に人の一言の枠
+    assert (
+        out.index("  ch3 study（")
+        < out.index("  ch4 coping（")
+        < out.index("  ch5 story（")
+        < out.index("  ch6 ending（")
+    )
+    assert re.search(r"  ch5 story（\d+秒）.*※人の一言", out) and "summary（" not in out
+    assert re.search(r"  ch3 study（\d+秒）　研究 FN-s-study1, FN-s-study2\n", out)
+    assert re.search(r"  ch4 coping（\d+秒）　研究 FN-s-why, FN-s-try\n", out)
+    assert (
+        out.index("  問い：")
+        < out.index("  研究とその強さ：")
+        < out.index("  提案とその根拠：")
+        < out.index("  この場面が見せること：")
+    )
+    assert out.index("  ch6 ending（") < out.index("  問い：")
+    assert "  選び役の入力 100 トークン（num_ctx 4096 − 出力 1024 = 3072 まで）" in out
+    assert "※" not in out.split("  この場面が見せること：")[1]  # 注は無い
+
+
+def test_cli_question_and_the_notes_of_a_weak_story(s_env, monkeypatch):  # R2-30・R2-35
+    drop_index_marks(s_env)
+    st = cli_args(s_env.path, monkeypatch, llm=FakePlanLLM(broken_select=True))
+    args = ["plan", "--worry", "W0007", "--dry-run", *st]
+    r = CliRunner().invoke(app, [*args, "--question", "2"])
+    assert r.exit_code == 0, r.output
+    assert f"問い：{QUESTIONS[1]['first']}。" in r.output and "的 t_after・言い回し 2）" in r.output
+    assert (
+        "  この場面が見せること：（無い。物語の当たりが弱い）\n  ※物語の当たりが弱い（" in r.output
+    )
+    assert (
+        "  ※索引に作品の終わり・種類の印が無い（uv run koten index build で作り直す）" in r.output
+    )
+    assert "選び役の入力" not in r.output  # stats の無い LLM
+    r = CliRunner().invoke(app, [*args, "--question", "4"])
+    assert r.exit_code == 2 and "形式S は作れません：--question の番号は 1〜3" in r.output
+
+
+def test_cli_auto_s_moves_on_when_stats_are_short(env, settings_file, monkeypatch):
+    # Review Focus 3。m4 の悩み（嫉妬・比較・孤独。系列なし）で default_format = "S" の自動の企画
+    st = cli_args(settings_file, monkeypatch)
+    r = CliRunner().invoke(app, ["plan", "--dry-run", *st])
+    assert (
+        r.exit_code == 2 and r.output.count("統計が足りない") == 5 and "--worry で渡す" in r.output
+    )
+    assert "形式S は作れません：統計が足りない" in r.output
+    assert "的の一覧に無いテーマの悩みは" not in r.output  # 的が無い悩みは無かった
+
+
+def test_cli_auto_s_moves_on_when_a_target_is_missing(s_env, monkeypatch):  # Review Focus 3
+    write_targets(s_env.config_dir, [T_LONELY])
+    st = cli_args(s_env.path, monkeypatch)
+    r = CliRunner().invoke(app, ["plan", "--dry-run", *st])
+    assert r.exit_code == 2 and "W0007：形式S は作れません：的が無い" in r.output
+    assert "config/coping_targets.yaml に的を下書き" in r.output
+    assert "--worry で渡す" in r.output and "  的の一覧に無いテーマの悩みは、Claude が" in r.output
+
+
+def test_cli_theme_without_format_means_format_c(env, settings_file, monkeypatch):  # 裁き R7-3
+    # test_cli_auto_s_moves_on_when_stats_are_short と同じ settings
+    # （[episode] default_format = "S"）
+    st = cli_args(settings_file, monkeypatch)
+    r = CliRunner().invoke(app, ["plan", "--theme", "孤独", "--dry-run", *st])
+    assert r.exit_code == 0, r.output
+    assert "形式C" in r.output and "形式A は作れません" not in r.output
+    r = CliRunner().invoke(
+        app, ["plan", "--worry", "W0001", "--work", "aozora:001", "--dry-run", *st]
+    )
+    assert r.exit_code == 0 and "（保存していません） 形式B" in r.output, r.output
+
+
+def test_script_refuses_an_s_plan_until_stage_3(s_env):  # 段3 で外す
+    p = make_planner(s_env, cfg=S_CFG)
+    eid = p.save(p.plan("S", worry_id="W0007", now=NOW), now=NOW)
+    writer = FakeScriptLLM()
+    with pytest.raises(ScriptStateError) as e:
+        run(s_env, eid, writer_llm=writer)
+    assert str(e.value) == (
+        "形式 S の台本は段3 で作れるようになります（今 台本まで作るなら --format A〜D で企画する）"
+    )
+    assert writer.calls == 0
+    state = p.conn.execute("SELECT state FROM episodes WHERE episode_id = ?", (eid,)).fetchone()[0]
+    assert state == "planned"
+
+
+def test_story_pick_records_the_select_tokens(s_env):  # R2-10
+    p = make_planner(s_env, llm=CountingLLM(), cfg=S_CFG)
+    assert p.last_select_tokens is None
+    p.plan("S", worry_id="W0007", now=NOW)
+    assert p.last_select_tokens == 100  # 選ぶ呼び出しの分だけ（言い換えは数えない）
+    p = make_planner(s_env, llm=CountingLLM(broken_select=True), cfg=S_CFG)
+    p.plan("S", worry_id="W0007", now=NOW)
+    assert p.last_select_tokens == 100  # 3 回書き直しても 1 回分
+    p = make_planner(s_env, llm=FakePlanLLM(), cfg=S_CFG)
+    p.plan("S", worry_id="W0007", now=NOW)
+    assert p.last_select_tokens is None  # stats の無い LLM
+    p = make_planner(s_env, llm=CallsOnlyLLM(), cfg=S_CFG)  # ClaudeCLILLM の形
+    p.plan("S", worry_id="W0007", now=NOW)
+    assert p.last_select_tokens is None  # prompt_tokens を数えない LLM は 0 でなく None
+
+
+def test_script_schema_accepts_format_s():
+    assert schema_errors(MINIMAL_SCRIPT) == []
+    script = {**MINIMAL_SCRIPT, "format": "S"}
+    assert not [e for e in schema_errors(script) if e.startswith("format")]
+    assert [e for e in schema_errors({**MINIMAL_SCRIPT, "format": "E"}) if e.startswith("format")]

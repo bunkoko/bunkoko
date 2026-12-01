@@ -1247,6 +1247,8 @@ def _planner(s: Settings, *, log=None):
         story_query_prompt=ret.get("story_query_prompt", "story_query_v1"),
         story_select_prompt=ret.get("story_select_prompt", "story_select_v1"),
         story_shortlist=ret.get("story_shortlist", 6),
+        stat_episodes=rec.get("stat_episodes", 5),
+        skip_series=tuple(s.section("storyline").get("skip_series", ())),
     )
     try:
         index = HotIndex(s.ssd_root, emb["model"])
@@ -1308,16 +1310,92 @@ def retrieve(
         typer.echo(f"    理由：{score}／{h.provenance()}")
 
 
+def _echo_storyline(line: dict) -> None:
+    """形式 S の企画の統計の流れ（dry-run）：数字の個数・項目ごとの記号と期と理由・区切りの一文・
+    数の無い要約（CLI は企画の JSON だけを持つので、storyline の numbers と items から数える）。"""
+    items = line.get("items") or []
+    n_now = sum(i["kind"] == "now" for i in items)
+    n_past = sum(i["kind"] == "past" for i in items)
+    typer.echo(f"  統計の数字 {line['numbers']} 個（今の値 {n_now}・昔と比べる組 {n_past}）")
+    for i in items:
+        if i["kind"] == "now":
+            typer.echo(f"    今の値 {i['key']}　{i['years']}　{i['label']}　理由：{i['reason']}")
+        else:
+            typer.echo(
+                f"    昔と比べる {i['key']}　{i['years']} {i['move']}　{i['label']}"
+                f"　理由：{i['reason']}"
+            )
+    for b in line.get("breaks") or []:
+        typer.echo(f"    区切りの一文：{b['text']}")
+    typer.echo(f"  要約：{'／'.join(line['brief'].splitlines())}")
+
+
+def _echo_thesis(conn, result: dict) -> None:
+    """形式 S の企画の 4 行（設計 §6.7。回の章の順：問い → 研究とその強さ → 提案とその根拠 →
+    この場面が見せること。R2-46）。研究の強さは SSD の研究の表から（strength_label）。"""
+    from koten.findings import APPROACH_JA, load_findings, strength_label
+
+    th = result["thesis"]
+    ch = {c["role"]: c for c in result["chapters"]}
+    basis = (ch.get("coping") or {}).get("basis") or {}
+    study = (ch.get("study") or {}).get("finding_ids") or []
+    ids = [x for x in (basis.get("why"), basis.get("tested"), basis.get("differs")) if x]
+    rows = load_findings(conn, [*ids, *study])
+
+    def strength(fid: str) -> str:
+        return strength_label(rows[fid]) if fid in rows else "研究の表に無い"
+
+    typer.echo(
+        f"  問い：{th['question_first']}。{th['question_second']}。"
+        f"（答え：{th['answer']}。的 {th['target_id']}・言い回し {th['question_no']}）"
+    )
+    parts = [f"なぜ {w}（{strength(w)}）" if (w := basis.get("why")) else "なぜ なし"]
+    if t := basis.get("tested"):
+        approach = APPROACH_JA.get((rows.get(t) or {}).get("approach") or "") or "なし"
+        parts.append(f"試した方法 {t}（{strength(t)}。手：{approach}）")
+    else:
+        parts.append("試した方法 なし（試した研究なし）")
+    if (d := basis.get("differs")) is not None:
+        parts.append(f"違う結果 {d}（{strength(d)}）")
+    else:
+        parts.append("違う結果 なし（台帳に当たる行が無い。§6.6）")
+    if study:
+        parts.append("今の働く人では " + "・".join(f"{f}（{strength(f)}）" for f in study))
+    else:
+        parts.append("今の働く人では なし（章を作らない）")
+    typer.echo("  研究とその強さ：" + "／".join(parts))
+    pr = th["proposal"]
+    if pr.get("tested"):
+        ground = f"試した研究 {pr['tested']} の手"
+    elif pr.get("why"):
+        ground = f"関係の研究 {pr['why']} から考えた手"
+    else:
+        ground = "研究なし"
+    typer.echo(f"  提案とその根拠：{pr['text']}（{ground}）")
+    shows = (ch.get("story") or {}).get("shows") or "（無い。物語の当たりが弱い）"
+    typer.echo(f"  この場面が見せること：{shows}")
+
+
 @app.command()
 def plan(
     worry: Annotated[
         str | None, typer.Option(help="悩みの ID（形式C ではテーマの代わりにも使える）")
     ] = None,
     format: Annotated[
-        str | None, typer.Option(help="A〜D（省略すると、続かないように選ぶ）")
+        str | None,
+        typer.Option(
+            help="A〜D・S（省くと settings の episode.default_format。--theme は形式C、--work は"
+            "形式B。その鍵が無いときは A〜D を続かないように選ぶ）"
+        ),
     ] = None,
     theme: Annotated[str | None, typer.Option(help="形式C のテーマ")] = None,
     work: Annotated[str | None, typer.Option(help="形式B の作品（例：aozora:001914）")] = None,
+    question: Annotated[
+        str | None,
+        typer.Option(
+            help="形式 S の問い：言い回しの番号（1〜3）か的の鍵（uv run koten targets list）"
+        ),
+    ] = None,
     dry_run: Annotated[bool, typer.Option(help="DB に保存しない")] = False,
     force: Annotated[bool, typer.Option(help="同じクラスタの悩みの30日の間隔を無視する")] = False,
     show_json: Annotated[bool, typer.Option("--json", help="plan_json をそのまま出す")] = False,
@@ -1329,12 +1407,28 @@ def plan(
     """
     import json
 
-    from koten.plan.planner import PlanError, WorryIntervalError
+    from koten.plan.planner import (
+        NoTargetError,
+        PlanError,
+        StatsShortError,
+        WorryIntervalError,
+    )
     from koten.worries.master import WorriesConfig, load_theme_weights, ranked_worries
 
     s = _settings(settings)
     p = _planner(s)
-    formats = [format.upper()] if format else p.allowed_formats()
+    # 形式（裁き R7-3）：--format、無ければ --theme は C・--work は B、どちらも無ければ settings の
+    # episode.default_format（config は S）。その鍵が無ければ A〜D を続かないように選ぶ
+    if format:
+        formats = [format.upper()]
+    elif theme is not None:
+        formats = ["C"]
+    elif work is not None:
+        formats = ["B"]
+    elif default := s.section("episode").get("default_format"):
+        formats = [str(default).upper()]
+    else:
+        formats = p.allowed_formats()
     auto = worry is None and theme is None
     worry_ids: list[str | None] = [worry]
     if auto:
@@ -1342,14 +1436,16 @@ def plan(
         ranked = ranked_worries(p.conn, load_theme_weights(s.config_dir), wcfg.novelty_days)
         worry_ids = [w["worry_id"] for w in ranked[:AUTO_PLAN_WORRIES]]
     result = None
-    interval_hit = False
+    errors: list[PlanError] = []
     for wid in worry_ids:
         for fmt in formats:
             try:
-                result = p.plan(fmt, worry_id=wid, theme=theme, work_id=work, force=force)
+                result = p.plan(
+                    fmt, worry_id=wid, theme=theme, work_id=work, force=force, question=question
+                )
                 break
             except PlanError as e:
-                interval_hit |= isinstance(e, WorryIntervalError)
+                errors.append(e)
                 typer.echo(f"  {wid + '：' if auto else ''}形式{fmt} は作れません：{e}")
         if result is not None:
             break
@@ -1358,11 +1454,21 @@ def plan(
         if auto:
             msg = f"優先度の上位{len(worry_ids)}件の悩みで、企画を作れませんでした"
         typer.secho(msg, fg="red", err=True)
-        if interval_hit and not auto:
+        if any(isinstance(e, WorryIntervalError) for e in errors) and not auto:
             typer.echo(
                 "  試しの回で使った悩みなら、koten episode discard でその回を取り消すか、"
                 "--force で間隔を無視できます"
             )
+        if auto and errors and all(isinstance(e, StatsShortError | NoTargetError) for e in errors):
+            typer.echo(
+                "  形式 S は、統計の系列があるテーマの悩みで作れます（uv run koten stats list と "
+                "uv run koten worries list --status active で選び、--worry で渡す）"
+            )
+            if any(isinstance(e, NoTargetError) for e in errors):
+                typer.echo(
+                    "  的の一覧に無いテーマの悩みは、Claude が config/coping_targets.yaml に的を"
+                    "下書きし、オーナーが確かめてから作れます（uv run koten targets list）"
+                )
         raise typer.Exit(2)
     if not dry_run:
         result["episode_id"] = p.save(result)
@@ -1379,11 +1485,17 @@ def plan(
     )
     for w in result["worries"]:
         typer.echo(f"  悩み {w['worry_id']}：{w['text']}")
+    s_plan = result["format"] == "S"
+    if s_plan:
+        _echo_storyline(result["storyline"])
     for c in result["chapters"]:
         extra = "　※人の一言" if c.get("human_take") else ""
         stats = f"　統計 {', '.join(c['stat_ids'])}" if c["stat_ids"] else ""
         refs = f"　語釈・解釈 {', '.join(c['ref_ids'])}" if c.get("ref_ids") else ""
-        typer.echo(f"  {c['chapter_id']} {c['role']}（{c['target_sec']}秒）{stats}{refs}{extra}")
+        research = f"　研究 {', '.join(c['finding_ids'])}" if s_plan and c["finding_ids"] else ""
+        typer.echo(
+            f"  {c['chapter_id']} {c['role']}（{c['target_sec']}秒）{stats}{refs}{research}{extra}"
+        )
         for cid in c["candidate_ids"]:
             x = rows[cid]
             side = f"[{x['side']}] " if x["side"] else ""
@@ -1391,6 +1503,17 @@ def plan(
             typer.echo(f"      {side}{x['title']}（{who}）→ {x['worry_id']}：{x['reason']}")
     if result.get("question"):
         typer.echo(f"  問いかけ：{result['question']}")
+    if s_plan:
+        _echo_thesis(p.conn, result)
+        for note in result.get("notes") or []:
+            typer.secho(f"  ※{note}", fg="yellow")
+        if dry_run and p.last_select_tokens is not None:
+            llm = s.section("llm.retrieve")
+            ctx, out = llm.get("num_ctx", 4096), llm.get("num_predict", 1024)
+            typer.echo(
+                f"  選び役の入力 {p.last_select_tokens} トークン"
+                f"（num_ctx {ctx} − 出力 {out} = {ctx - out} まで）"
+            )
 
 
 eval_app = typer.Typer(no_args_is_help=True, help="検索の評価（SPEC §12）")
