@@ -6,7 +6,13 @@ from __future__ import annotations
 import pytest
 
 from koten.db import AI_CHECKER, HUMAN_CHECKER
-from koten.script.placeholders import format_stat, index_base, move_word
+from koten.script.placeholders import (
+    _strip_tail_notes,
+    format_stat,
+    index_base,
+    is_ratio_unit,
+    move_word,
+)
 from koten.stats.keys import (
     KeyFormatError,
     StatKey,
@@ -126,17 +132,54 @@ def test_move_words():
     assert move_word("差", "ポイント", "1", "2") == "上がった"
     assert move_word("人の数（年平均）", "万人", "2", "1") == "減った"
     assert move_word("人の数（年平均）", "万人", "1", "2") == "増えた"
-    # 終わりの括弧は何度でも外す（全角・半角）。数は Decimal で比べる（, と .0 は同じ数）
+    assert move_word("人の数", "％", "1", "2") == "上がった"  # 単位は norm_unit のあとで見る
+    # 終わりの括弧は何度でも外す（全角・半角・入れ子）。数は Decimal で比べる（, と .0 は同じ数）
     assert move_word("…の割合（年平均）(推計)", "人", "2", "1") == "下がった"
+    assert move_word("…人の割合（労働安全衛生調査（実態調査））", "人", "1", "2") == "上がった"
     assert move_word("人の数", "万人", "1,398", "1398.0") == "変わらなかった"
     with pytest.raises(ValueError):
         move_word("人の数", "万人", "1", "…")
 
 
+def test_is_ratio_unit_needs_the_whole_unit():
+    assert is_ratio_unit("％") is True and is_ratio_unit("ポイント") is True
+    assert is_ratio_unit("%ポイント") is False and is_ratio_unit("人") is False
+
+
+def test_tail_notes_are_balanced_groups_at_the_end():
+    assert _strip_tail_notes("人の割合") == "人の割合"  # 括弧の無い label はそのまま
+    assert _strip_tail_notes("…人の割合（労働安全衛生調査（実態調査））") == "…人の割合"
+    assert _strip_tail_notes("…の割合（年平均）(推計）") == "…の割合"  # 全角・半角が混ざっても
+    assert _strip_tail_notes("割合（年平均）の人数") == "割合（年平均）の人数"  # 終わりでない括弧
+    assert _strip_tail_notes("人の数）") == "人の数）"  # 釣り合わない閉じ括弧は外さない
+
+
 def test_index_base():
+    assert index_base("指数") == ""
     assert index_base("指数（2020年平均＝100）") == "2020年平均＝100"
     assert index_base("指数(2015年=100)") == "2015年=100"
+    assert index_base("指数（2020年＝100）（季節調整値）") is None
     assert index_base("万人") is None and index_base("％") is None
+    # 基準を読めない指数の単位は、ふつうの単位として値のあとに付ける
+    d = {
+        "kind": "point",
+        "label": "所定外労働時間の指数",
+        "value": "106.8",
+        "unit": "指数（2020年＝100）（季節調整値）",
+        "survey": "毎月勤労統計調査",
+        "period_label": "2025年",
+    }
+    assert format_stat(d) == (
+        "所定外労働時間の指数は106.8指数（2020年＝100）（季節調整値）（毎月勤労統計調査、2025年）"
+    )
+
+
+def test_an_unchanged_index_keeps_the_base_in_the_closing_bracket(kdb):
+    rewrite(kdb, value={("idx", "2025"): "96.60"})
+    assert say(kdb.conn, "idx@2018~2025") == (
+        "所定外労働時間の指数は、2018年の96.6から、2025年も96.60で、変わらなかった"
+        "（2020年平均＝100。毎月勤労統計調査）"
+    )
 
 
 def test_trend_only_inside_the_checked_range(kdb):
@@ -184,7 +227,8 @@ def test_compare_answer_lists_the_points_of_the_same_segment(kdb):
 
 def test_series_entry_reads_the_same_from_rows_outside_the_ssd(kdb):
     row = kdb.conn.execute("SELECT * FROM stat_series WHERE series_id = 'work_rate'").fetchone()
-    s = series_from_ssd(dict(row))
+    s = series_from_ssd(row)  # sqlite3.Row のまま
+    assert s == series_from_ssd(dict(row))
     assert (s.themes, s.unit, [b.before for b in s.breaks]) == (("仕事の量",), "％", ["2019"])
     pts = parse_points(
         [

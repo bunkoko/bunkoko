@@ -71,13 +71,15 @@ def _text(v: Any) -> str:
     return "" if v is None else str(v)
 
 
-def series_from_ssd(row: Mapping[str, Any]) -> Series:
-    """SSD の stat_series の1行を Series にする。
+def series_from_ssd(row: Mapping[str, Any] | sqlite3.Row) -> Series:
+    """SSD の stat_series の1行（dict でも sqlite3.Row でもよい。列は row.keys() で見る）を
+    Series にする。
 
     themes は JSON の配列（台帳の ; 区切りではない）なので parse_series に渡さず、あとで入れる。
     selector・breaks・joins は台帳と同じ JSON の文字なので parse_series が読む。"""
-    cells = {c: _text(row.get(c)) for c in SERIES_COLUMNS if c != "themes"}
-    themes = json.loads(row.get("themes") or "[]")
+    have = set(row.keys())
+    cells = {c: _text(row[c]) for c in SERIES_COLUMNS if c != "themes" and c in have}
+    themes = json.loads(row["themes"] or "[]") if "themes" in have else []
     return replace(parse_series([cells])[0], themes=tuple(str(t) for t in themes))
 
 
@@ -189,7 +191,7 @@ def resolve_key(conn: sqlite3.Connection, key: str) -> tuple[dict[str, Any] | No
     points = parse_points([{c: _text(r[c]) for c in POINTS_COLUMNS} for r in rows])
     return series_entry(
         k,
-        series_from_ssd(dict(srow)),
+        series_from_ssd(srow),
         points,
         owner_ok=bool(srow["owner_ok"]),
         trend_ok=bool(srow["trend_ok"]),

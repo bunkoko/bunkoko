@@ -55,8 +55,9 @@ def format_stat(s: dict[str, Any]) -> str:
     """統計の記号の答え（koten.stats.keys）の文。数・期・動きの言葉はコードが書く（R6）。
 
     kind の無い行（stats.csv の行）は今の文。系列の1点（point）は
-    「{label}は{値}（{調査名}、{期}）」、比べる2点（compare）は format_compare。単位が「指数」で
-    始まれば、値に単位を付けず、基準を閉じ括弧の頭に置く（format_compare と同じ）。"""
+    「{label}は{値}（{調査名}、{期}）」、比べる2点（compare）は format_compare。単位が「指数」か
+    「指数（基準）」なら（index_base）、値に単位を付けず、基準を閉じ括弧の頭に置く
+    （format_compare と同じ）。"""
     if s.get("kind") == "compare":
         return format_compare(s)
     if s.get("kind") == "point":
@@ -100,40 +101,70 @@ def _closing(*parts: str | None) -> str:
     return f"（{inner}）" if inner else ""
 
 
-# label の終わりの注の括弧（「（年平均）」「(推計)」）
-_TAIL_NOTE_RE = re.compile(r"\s*[（(][^（）()]*[）)]\s*$")
+_OPENS, _CLOSES = "（(", "）)"  # 括弧（全角・半角。1 組の中で混ざってもよい）
+
+
+def _tail_group_start(text: str) -> int | None:
+    """text の終わりの閉じ括弧と釣り合う開き括弧の位置。後ろから深さを数えるので、入れ子の
+    括弧も1組として見る。閉じ括弧で終わらないか、釣り合う開き括弧が無ければ None。"""
+    if not text or text[-1] not in _CLOSES:
+        return None
+    depth = 0
+    for i in range(len(text) - 1, -1, -1):
+        if text[i] in _CLOSES:
+            depth += 1
+        elif text[i] in _OPENS:
+            depth -= 1
+            if depth == 0:
+                return i
+    return None
+
+
+def _strip_tail_notes(label: str) -> str:
+    """label の終わりの括弧の注を何度でも外す（「…の割合（年平均）(推計)」→「…の割合」、
+    「…の割合（労働安全衛生調査（実態調査））」→「…の割合」）。終わりが括弧でなければそのまま。"""
+    head = label.strip()
+    while (i := _tail_group_start(head)) is not None:
+        head = head[:i].rstrip()
+    return head
+
+
+def is_ratio_unit(unit: str) -> bool:
+    """割合の単位か：単位が % かポイント（norm_unit のあと。同じ文字のときだけで、「%ポイント」の
+    ように、ほかの字が付いた単位は違う）。"""
+    return norm_unit(unit) in {"%", "ポイント"}
 
 
 def move_word(label: str, unit: str, value1: str, value2: str) -> str:
     """value1 から value2 への動きの言葉（R2-14。コードが書く。2026-11-26 オーナー：Q1 の a）。
 
-    数は Decimal で比べ、同じ（11.0 と 11 も）なら「変わらなかった」。単位（norm_unit）に % か
-    ポイントがあるか、label の終わりの（…）・(…) を何度でも外した残りが「割合」「率」で終われば
-    「上がった・下がった」、ほかは「増えた・減った」。数として読めなければ ValueError。"""
+    数は Decimal で比べ、同じ（11.0 と 11 も）なら「変わらなかった」。単位が % かポイント
+    （is_ratio_unit。norm_unit のあと）か、label の終わりの括弧の注（入れ子も）を何度でも外した
+    残りが「割合」「率」で終われば「上がった・下がった」、ほかは「増えた・減った」。
+    数として読めなければ ValueError。"""
     a, b = to_decimal(value1), to_decimal(value2)
     if a is None or b is None:
         raise ValueError(f"数として読めない（{value1!r}・{value2!r}）")
     if a == b:
         return UNCHANGED
-    head = label.strip()
-    while (shorter := _TAIL_NOTE_RE.sub("", head)) != head:
-        head = shorter
-    u = norm_unit(unit)
-    if "%" in u or "ポイント" in u or head.endswith(("割合", "率")):
+    if is_ratio_unit(unit) or _strip_tail_notes(label).endswith(("割合", "率")):
         return "上がった" if b > a else "下がった"
     return "増えた" if b > a else "減った"
 
 
 def index_base(unit: str) -> str | None:
-    """単位が「指数」で始まれば、その基準（「指数（2020年平均＝100）」→「2020年平均＝100」。
-    基準の書いていない「指数」は ""）。指数で始まらなければ None。"""
+    """指数の単位の基準。単位が「指数」だけなら ""、「指数」のあとが釣り合う括弧 1 組だけなら
+    その中（「指数（2020年平均＝100）」→「2020年平均＝100」）。ほかは None（指数で始まらない
+    単位も、「指数（2020年＝100）（季節調整値）」も、ふつうの単位として値のあとに付ける）。"""
     u = (unit or "").strip()
     if not u.startswith("指数"):
         return None
     rest = u.removeprefix("指数").strip()
-    if len(rest) >= 2 and rest[0] in "（(" and rest[-1] in "）)":
-        rest = rest[1:-1].strip()
-    return rest
+    if not rest:
+        return ""
+    if _tail_group_start(rest) == 0:
+        return rest[1:-1].strip()
+    return None
 
 
 SECTION_MAX = 30  # 出典に入れる章の名前の上限（本文が混ざった長い章名を語らせない）
