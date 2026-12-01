@@ -21,7 +21,8 @@ from typer.testing import CliRunner
 
 import koten.cli as cli
 from koten.cli import app
-from koten.db import HUMAN_CHECKER, connect
+from koten.config import DEFAULT_CONFIG_DIR
+from koten.db import HUMAN_CHECKER, connect, load_series
 from koten.embed.encoder import HashEncoder
 from koten.media.prepare import kit_input
 from koten.media.produce import unchecked_parts
@@ -35,6 +36,7 @@ from koten.stats.series import (
     SERIES_COLUMNS,
     SERIES_FILE,
     derive_points,
+    meta_dir_for,
     parse_points,
     parse_series,
     read_point_rows,
@@ -246,6 +248,54 @@ def test_derived_rows_follow_the_rules():
         DEN,
         {**SHARE, "selector": {"digits": 1}},
     )
+
+
+NET19 = {"year": "2019", "note": "一部の地域ではネットでも答えられる", "from": True}
+NET20 = {"year": "2020", "note": "全国でネットでも答えられる", "from": True}
+HYOGO = {"year": "2018", "note": "兵庫県を除く"}
+
+
+def test_a_share_carries_the_notes_of_its_inputs(tmp_path):  # 最後の見直し（progress 238）
+    def problems(*rows):
+        return series_problems(
+            [series_row(**r) for r in rows],
+            [],
+            themes=set(THEMES),
+            legacy_ids=set(),
+            blocked={},
+            metas=METAS,
+        )
+
+    p = "stat_series.csv 4行目："  # SHARE の行
+    # 分子と分母の注（同じ year・note・from）を全部含めば、割合だけの注を足してよい
+    num, den = {**NUM, "year_notes": [NET19, NET20]}, {**DEN, "year_notes": [NET19]}
+    assert problems(num, den, {**SHARE, "year_notes": [NET19, NET20]}) == []
+    assert problems(num, den, {**SHARE, "year_notes": [NET19, NET20, HYOGO]}) == []
+    got = problems({**NUM, "year_notes": [NET20]}, {**DEN, "year_notes": [HYOGO, NET19]}, SHARE)
+    assert [m for m in got if m.startswith(p)] == [
+        f"{p}year_notes に分子・分母の num の 2020 年の注が無い",
+        f"{p}year_notes に分子・分母の den の 2018 年の注が無い",
+        f"{p}year_notes に分子・分母の den の 2019 年の注が無い",
+    ]
+    # 同じ年でも、note か from が違えば無いのと同じ
+    for other in (
+        {**NET19, "note": "ネットでも答えられる"},
+        {"year": "2019", "note": NET19["note"]},
+    ):
+        got = problems(num, den, {**SHARE, "year_notes": [other, NET20]})
+        assert [m for m in got if m.startswith(p)] == [
+            f"{p}year_notes に分子・分母の num の 2019 年の注が無い",
+            f"{p}year_notes に分子・分母の den の 2019 年の注が無い",
+        ], other
+    # 分子か分母の行に appId があれば、それだけを言う（裁き R10-1。注は比べない）
+    url = "https://api.e-stat.go.jp/x?appId=SECRETSECRET&statsDataId=1"
+    leaked = {**den, "selector": {"statsDataId": url, "cdCat04": "03"}}
+    got = problems(num, leaked, SHARE)
+    assert [m for m in got if m.startswith(p)] == [
+        f"{p}分子・分母の den の欄に appId が入っている（その行を直すまで割合を確かめない）"
+    ]
+    # 実の台帳はこの決まりでも読める（lfs_long_hours_share は分母の 2019・2020 年の注を持つ）
+    load_series(connect(tmp_path / "ssd"), DEFAULT_CONFIG_DIR, meta_dir_for(DEFAULT_CONFIG_DIR))
 
 
 def test_a_share_never_prints_an_input_rows_app_id(fenv):  # 裁き R10-1
@@ -489,6 +539,51 @@ def test_storyline_skips_a_share_whose_input_is_held(tmp_path):  # 裁き R10-2
     load_s(held, tmp_path / "b", only=only, extra_series=extra, extra_points=S_SHARE_POINTS)
     line = choose(held, worry, themes, **args)
     assert "s_share" not in {parse_key(k).ident for k in line.stats}
+
+
+def test_storyline_counts_the_inputs_of_a_share_for_the_owner_check(tmp_path):  # 最後の見直し M4
+    # 割合の行はオーナーの印でも、分母 s_deno が AI の行なら、答えの unchecked が空でない：
+    # オーナーが確かめたとして並べず、理由にも書かない。a_rival は同じ label（近さが同じ）の AI の
+    # 行で、ID が先。分子 s_long（オーナーの行）は skip_series で単独では選ばない
+    deno = next(r for r in S_SERIES if r["series_id"] == "s_deno")
+    share = {**S_SHARE, "checked_by": HUMAN_CHECKER}
+    rival = {
+        "series_id": "a_rival",
+        "themes": "仕事の量",
+        "label": S_SHARE["label"],
+        "unit": "%",
+        "survey": "架空の調査R",
+        "publisher": "架空の役所",
+    }
+    points = [*S_SHARE_POINTS, ("a_rival", "2018", "7.0"), ("a_rival", "2025", "5.0")]
+    args = {"encoder": HashEncoder(), "query_prefix": "query: ", "recent": set(), "blocked": {}}
+    args |= {"skip_series": {"s_long"}, "now": NOW}
+
+    def chosen(name, extra):
+        conn = connect(tmp_path / name / "ssd")
+        load_s(
+            conn,
+            tmp_path / name,
+            only={"s_long", "s_deno"},
+            extra_series=[share, rival, *extra],
+            extra_points=points,
+        )
+        row = conn.execute("SELECT owner_ok FROM stat_series WHERE series_id = 's_share'")
+        assert row.fetchone()[0] == 1  # 割合の行そのものはオーナーが確かめた
+        line = choose(
+            conn, "仕事の量が多すぎて業務が終わらない", ["仕事の量", "時間・忙しさ"], **args
+        )
+        return line, {i.key: i for i in line.items}
+
+    line, items = chosen("ai", [])
+    d, _ = resolve_key(connect(tmp_path / "ai" / "ssd"), "s_share@2025")
+    assert d["unchecked"] == ["s_deno"]
+    assert line.past_keys() == ["a_rival@2018~2025", "s_share@2018~2025"]
+    assert items["s_share@2018~2025"].reason == "テーマ「仕事の量」・AI が確かめた"
+    # 分母もオーナーの行なら、割合はオーナーが確かめた（先に並ぶ）
+    line, items = chosen("owner", [{**deno, "checked_by": HUMAN_CHECKER}])
+    assert line.past_keys() == ["s_share@2018~2025", "a_rival@2018~2025"]
+    assert items["s_share@2018~2025"].reason == "テーマ「仕事の量」・オーナーが確かめた"
 
 
 # --- stats fetch（偽の e-Stat。tests/test_stats_cli.py と同じ作り） -------------------------------

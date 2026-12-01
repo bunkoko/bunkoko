@@ -198,7 +198,7 @@ class _Cand:
     survey: str  # norm_survey
     rank: int  # テーマの順位（その行のテーマに当たる themes の最初の番号）
     theme: str
-    owner: bool
+    owner: bool  # 系列は記号の答えの unchecked が空、stats.csv の行は checked_by がオーナー
     recent: bool
     label: str  # short_label
     now_key: str  # 系列は f"{sid}@{P2}"、stats.csv の行は stat_id
@@ -218,6 +218,12 @@ class _Pick:
     key: str
     years: tuple[str, ...]
     entry: dict[str, Any]  # resolve_key の答え
+
+
+def _owner_checked(d: dict[str, Any] | None) -> bool:
+    """系列の記号の答えで、オーナーが確かめたか：unchecked が空（割合の系列は割合・分子・分母の
+    どの行も。設計 §6.10）。答えが無ければ確かめていない。"""
+    return d is not None and d.get("unchecked") == []
 
 
 def _blocked(blocked: dict[str, list[str]], *texts: str) -> bool:
@@ -274,13 +280,15 @@ def _series_cands(
         )
         p1 = next((y for y in olds if not year_notes_for(s, y, p2)), olds[0] if olds else "")
         rank = min(themes.index(t) for t in mine)
+        # オーナーの確かめは記号の答えの unchecked で見る（割合の系列は分子・分母の行も。§6.10）
+        d, _why = resolve_key(conn, f"{sid}@{p2}")
         out.append(
             _Cand(
                 source_id=sid,
                 survey=norm_survey(row["survey"] or ""),
                 rank=rank,
                 theme=themes[rank],
-                owner=bool(row["owner_ok"]),
+                owner=_owner_checked(d),
                 recent=sid in recent,
                 label=label,
                 now_key=f"{sid}@{p2}",
@@ -367,7 +375,9 @@ def _take(
 
 def _item(p: _Pick) -> Item:
     c, d = p.cand, p.entry
-    why = [f"テーマ「{c.theme}」", "オーナーが確かめた" if c.owner else "AI が確かめた"]
+    # 系列は選んだ記号の答えの unchecked（割合は分子・分母も）、stats.csv の行は checked_by
+    owner = _owner_checked(d) if c.series is not None else c.owner
+    why = [f"テーマ「{c.theme}」", "オーナーが確かめた" if owner else "AI が確かめた"]
     if c.recent:
         why.append(RECENT)
     if p.kind == "past" and c.trend_ok:

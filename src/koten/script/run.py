@@ -137,6 +137,7 @@ def run_script(
         raise ScriptStateError(
             "形式 S の台本は段3 で作れるようになります"
             "（今 台本まで作るなら --format A〜D で企画する）"
+            f"（この回を取り消すなら uv run koten episode discard --episode {episode_id}）"
         )
     if row["state"] not in RUNNABLE_STATES and not force:
         raise ScriptStateError(

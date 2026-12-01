@@ -10,22 +10,28 @@ from __future__ import annotations
 import json
 import random
 import re
+import shutil
 from dataclasses import replace
+from pathlib import Path
 
 import pyarrow.parquet as pq
 import pytest
 import yaml
+from typer.testing import CliRunner
 
+from koten.cli import app
 from koten.config import DEFAULT_CONFIG_DIR
 from koten.facts.store import text_sha
-from koten.index.build import cache_path, ending_chunks
+from koten.index.build import CHUNK_MARK_COLUMNS, build_index, cache_path, ending_chunks
 from koten.index.search import Filter
+from koten.ingest.aozora import WORKS_SCHEMA
+from koten.parquet import read_rows, write_rows
 from koten.plan.planner import PlanError, Planner, story_kind, unsafe_story_works
 from koten.plan.storyline import choose
 from koten.plan.targets import read_targets, shows_problem
 from koten.retrieve.search import Scored, context_window
 from koten.worries.master import load_blocked_keywords
-from tests.m4_corpus import FakePlanLLM
+from tests.m4_corpus import MODEL, FakePlanLLM
 from tests.s_fixture import S_FINDINGS
 from tests.s_fixture import s_env as make_s_env
 from tests.test_plan import NOW, make_planner
@@ -335,6 +341,81 @@ def test_an_old_index_has_no_marks(s_env, monkeypatch):  # R2-36・R2-37・裁�
         monkeypatch.setattr(p, "search", lambda q, flt, two=first_two, **kw: two)
         pick, _ = p.story_pick(w, line, t, q, recent_kinds={"小説"})
         assert pick["candidate_id"] == "aozora:101#1/q1", drop  # 印が無ければ種類を回さない
+
+
+NO_CHUNKS = (
+    "チャンクのファイルが無いので、作品の終わりの印を付けられなかった"
+    "（物語の検索は作品の終わりを外せない）"
+)
+
+
+def index_settings(s) -> list[str]:
+    """s_env の settings を index build に合わせる（m4_corpus の augment/fake・hash の model・
+    bigram）。--settings を返す。"""
+    text = (
+        s.path.read_text("utf-8")
+        .replace('model = "local"', 'model = "fake"')
+        .replace('model = "intfloat/multilingual-e5-large"', f'model = "{MODEL}"')
+    )
+    s.path.write_text(text + '\n[bm25]\ntokenizer = "bigram"\n', "utf-8")
+    return ["--settings", str(s.path)]
+
+
+def test_index_build_counts_the_ending_marks(s_env):  # R2-36・最後の見直し（progress 144）
+    st = index_settings(s_env)
+    r = CliRunner().invoke(app, ["index", "build", *st])
+    assert r.exit_code == 0, r.output
+    # 小説の 101・103 の 3 つ目の一節（第3章）。随筆の 102 と m4 の作品（NDC 159）は外さない
+    lines = r.output.splitlines()
+    assert lines[1] == "作品の終わりの印 2 件（2 作品）", r.output
+    assert lines[0].startswith("候補 ")  # 候補の数の行のすぐ後ろ
+    assert NO_CHUNKS not in r.output
+    rows = pq.read_table(cache_path(s_env.ssd_root)).to_pylist()
+    assert {(c["chunk_id"], c["section"]) for c in rows if c["ending"]} == {
+        ("aozora:101#3", "第3章"),
+        ("aozora:103#3", "第3章"),
+    }
+
+
+def test_index_build_warns_without_chunk_files(s_env):  # 最後の見直し（progress 144）
+    st = index_settings(s_env)
+    hdd = s_env.require_hdd()
+    shutil.rmtree(hdd / "chunks")
+    r = CliRunner().invoke(app, ["index", "build", *st])
+    assert r.exit_code == 0, r.output
+    assert "作品の終わりの印 0 件（0 作品）" in r.output and NO_CHUNKS in r.output
+    # 使える小説が無ければ言わない（m4 の作品は NDC 159。101・103 は使えない権利にする）
+    path = hdd / "clean/aozora/works.parquet"
+    works = read_rows(path)
+    for w in works:
+        if w["work_id"] in ("aozora:101", "aozora:103"):
+            w["license"] = "COPYRIGHTED"
+    write_rows(path, works, WORKS_SCHEMA)
+    logs: list[str] = []
+    warns: list[str] = []
+    adir = hdd / "augment/fake/augment_v1"
+    build_index(
+        hdd, s_env.ssd_root, adir, MODEL, tokenizer="bigram", log=logs.append, warn=warns.append
+    )
+    assert warns == [] and "作品の終わりの印 0 件（0 作品）" in logs
+
+
+def test_index_build_reads_only_the_mark_columns_of_chunks(s_env, monkeypatch):  # R2-36
+    hdd = s_env.require_hdd()
+    chunks = (hdd / "chunks").resolve()
+    seen: list[tuple[Path, object]] = []
+    real = pq.read_table
+
+    def spy(source, **kw):
+        seen.append((Path(source).resolve(), kw.get("columns")))
+        return real(source, **kw)
+
+    monkeypatch.setattr(pq, "read_table", spy)
+    adir = hdd / "augment/fake/augment_v1"
+    build_index(hdd, s_env.ssd_root, adir, MODEL, tokenizer="bigram")
+    reads = [cols for path, cols in seen if chunks in path.parents]
+    assert reads, seen  # チャンクのファイルを読んだ
+    assert all(cols == CHUNK_MARK_COLUMNS for cols in reads), reads  # 本文の列は読まない
 
 
 def test_context_window():  # R2-10

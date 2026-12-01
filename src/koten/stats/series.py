@@ -533,8 +533,9 @@ def _derived_problems(r: dict[str, str], ledger: dict[str, dict[str, str]]) -> l
     unit は %・joins は空。分子と分母は台帳にあって割合の系列でない別の行で、period_kind と
     単位（norm_unit）が同じ・同じ表（source_kind が同じで、estat_api なら statsDataId も同じ）。
     割合の period_kind は分子と同じ、survey・publisher は分子と同じ（norm_name）、breaks は分子と
-    分母の breaks の before を全部含む。表の情報（docs/estat）は要らない。selector の形の問題は
-    _selector_problems が言うので、ここでは分子と分母を読めたときだけ見る。
+    分母の breaks の before を全部含む。year_notes は分子と分母の year_notes（同じ year・note・
+    from）を全部含む（割合だけの注は足してよい）。表の情報（docs/estat）は要らない。selector の
+    形の問題は _selector_problems が言うので、ここでは分子と分母を読めたときだけ見る。
 
     分子か分母の行のどこかの欄に appId があれば（series_problems と同じ has_app_id）、その行の
     値を文に出さないよう、それだけを言ってほかは比べない（裁き R10-1）。"""
@@ -603,6 +604,12 @@ def _derived_problems(r: dict[str, str], ledger: dict[str, dict[str, str]]) -> l
             f"breaks に分子・分母の区切りの {'・'.join(missing)} が無い"
             "（割合の区切りは、分子と分母の区切りを合わせたもの）"
         )
+    # 割合の注は、分子と分母の注（同じ year・note・from）を全部含む（割合だけの注は足してよい）
+    mine_notes = set(_parse_year_notes(r.get("year_notes", "")))
+    for sid, row in ((nid, num), (did, den)):
+        theirs = _parse_year_notes(row.get("year_notes", ""))
+        lacks = sorted({n.year for n in theirs if n not in mine_notes})
+        out += [f"year_notes に分子・分母の {sid} の {year} 年の注が無い" for year in lacks]
     return out
 
 
@@ -653,12 +660,18 @@ YEAR_NOTES_SHAPE = (
 )
 
 
+# 注に書かない字（NFKC で見る：全角の「（」「）」と半角の「｡」も当たる）。注は文の終わりの括弧の
+# 中で読むので、「。」や括弧があると「…。）」「））」になる
+_NOTE_MARKS = frozenset("。()")
+
+
 def _year_note_problems(cell: str) -> list[str]:
     """year_notes の欄（JSON）の問題（設計 §6.11・R2-40）。文の前に行の名前を付けて使う。
 
     空か JSON の配列。項目はオブジェクトで、year は半角 4 桁の年（重ならない）、note は空でない
-    文字で、年を入れない（label と同じ _LABEL_YEAR_RE。年は year で持つ）、from は true か
-    書かない。appId は行の確かめ（series_problems）が見る。"""
+    文字で、年を入れない（label と同じ _LABEL_YEAR_RE。年は year で持つ）、「。」と括弧
+    （_NOTE_MARKS）を書かない、from は true か書かない。appId は行の確かめ（series_problems）が
+    見る。"""
     items = _json_or_none(cell)
     if not isinstance(items, list):
         return [YEAR_NOTES_SHAPE]
@@ -681,8 +694,12 @@ def _year_note_problems(cell: str) -> list[str]:
             out.append(f"year_notes の {year} の note は文字にする（{note!r}）")
         elif not note.strip():
             out.append(f"year_notes の {year} の note が空")
-        elif _LABEL_YEAR_RE.search(unicodedata.normalize("NFKC", note)):
-            out.append(f"year_notes の {year} の note に年を入れない（年は year で持つ）")
+        else:
+            plain = unicodedata.normalize("NFKC", note)
+            if _LABEL_YEAR_RE.search(plain):
+                out.append(f"year_notes の {year} の note に年を入れない（年は year で持つ）")
+            if _NOTE_MARKS & set(plain):
+                out.append(f"year_notes の {year} の注に「。」や括弧を書かない")
         if "from" in n and n["from"] is not True:
             out.append(f"year_notes の {year} の from は true か書かない（{n['from']!r}）")
     return out

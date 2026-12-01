@@ -539,6 +539,39 @@ def test_cli_default_format_s_and_the_dry_run(s_env, monkeypatch):
     assert "※" not in out.split("  この場面が見せること：")[1]  # 注は無い
 
 
+class HeavySelectLLM(CountingLLM):
+    """選ぶ呼び出しの入力を、CountingLLM の 100 に extra だけ足して数える。"""
+
+    def __init__(self, extra: int, **kw):
+        super().__init__(**kw)
+        self.extra = extra
+
+    def complete(self, system, user, schema=None):
+        if "候補：" in user:
+            self.stats["prompt_tokens"] += self.extra
+        return super().complete(system, user, schema)
+
+
+OVER_LIMIT = (
+    "  ※選び役の入力が上限を超えている（前の部分が切れる）。settings の story_shortlist を減らす"
+)
+
+
+def test_cli_dry_run_warns_when_the_select_input_is_over_the_limit(s_env, monkeypatch):  # M1
+    args = ["plan", "--worry", "W0007", "--dry-run"]
+    st = cli_args(s_env.path, monkeypatch, llm=HeavySelectLLM(3001))
+    r = CliRunner().invoke(app, [*args, *st])
+    assert r.exit_code == 0, r.output
+    assert (
+        "  選び役の入力 3101 トークン（num_ctx 4096 − 出力 1024 = 3072 まで）\n" + OVER_LIMIT + "\n"
+    ) in r.output
+    # ちょうど上限までなら言わない
+    monkeypatch.setattr("koten.llm.make_llm", lambda conf, model=None: HeavySelectLLM(2972))
+    r = CliRunner().invoke(app, [*args, *st])
+    assert r.exit_code == 0, r.output
+    assert "  選び役の入力 3072 トークン（" in r.output and OVER_LIMIT not in r.output
+
+
 def test_cli_question_and_the_notes_of_a_weak_story(s_env, monkeypatch):  # R2-30・R2-35
     drop_index_marks(s_env)
     st = cli_args(s_env.path, monkeypatch, llm=FakePlanLLM(broken_select=True))
@@ -607,10 +640,36 @@ def test_script_refuses_an_s_plan_until_stage_3(s_env):  # 段3 で外す
         run(s_env, eid, writer_llm=writer)
     assert str(e.value) == (
         "形式 S の台本は段3 で作れるようになります（今 台本まで作るなら --format A〜D で企画する）"
+        f"（この回を取り消すなら uv run koten episode discard --episode {eid}）"
     )
     assert writer.calls == 0
     state = p.conn.execute("SELECT state FROM episodes WHERE episode_id = ?", (eid,)).fetchone()[0]
     assert state == "planned"
+
+
+def test_attach_commands_do_not_send_an_s_plan_to_the_script(s_env):  # 段3 で外す（M3）
+    p = make_planner(s_env, cfg=S_CFG)
+    s_id = p.save(p.plan("S", worry_id="W0007", now=NOW), now=NOW)
+    a_id = p.save(p.plan("A", worry_id="W0001", now=NOW), now=NOW)
+    st = ["--settings", str(s_env.path)]
+    for eid, hint in (
+        (s_id, "形式 S の台本は段3 で作れるようになります\n"),
+        (a_id, f"台本を作る：uv run koten script --episode {a_id}\n"),
+    ):
+        facts = CliRunner().invoke(app, ["facts", "attach", "--episode", eid, *st])
+        ch = json.loads(
+            p.conn.execute(
+                "SELECT plan_json FROM episodes WHERE episode_id = ?", (eid,)
+            ).fetchone()[0]
+        )["chapters"][0]["chapter_id"]
+        ref = CliRunner().invoke(
+            app,
+            ["ref", "attach", "--episode", eid, "--chapter", ch, "--id", "I-x", "--remove", *st],
+        )
+        for r in (facts, ref):
+            assert r.exit_code == 0, r.output
+            assert r.output.endswith(hint), r.output
+            assert ("台本を作る：" in r.output) == (eid == a_id), r.output
 
 
 def test_story_pick_records_the_select_tokens(s_env):  # R2-10

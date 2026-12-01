@@ -1329,6 +1329,27 @@ def test_year_notes_rules(env, tmp_path):
     assert json.loads(srow["year_notes"]) == []
 
 
+def test_year_notes_have_no_full_stop_or_brackets(env):  # 最後の見直し（progress 239）
+    # 注は閉じ括弧の中で読むので、「。」や括弧があると「…。）」「））」になる
+    p = f"{SERIES_FILE} 2行目："
+    for bad in (
+        "兵庫県を除く。",
+        "兵庫県を除く。岩手県も除く",
+        "兵庫県を除く｡",  # 半角の「。」
+        "兵庫県（神戸市）を除く",
+        "兵庫県(神戸市)を除く",
+        "兵庫県を除く）",
+        "（兵庫県を除く",
+        "兵庫県を除く)",
+        "(兵庫県を除く",
+    ):
+        probs = series_problems([notes_row({**HYOGO, "note": bad})], [], **env)
+        assert probs == [f"{p}year_notes の 1995 の注に「。」や括弧を書かない"], (bad, probs)
+    # 「、」「・」は書いてよい
+    ok = {**HYOGO, "note": "岩手県・宮城県、福島県を除く"}
+    assert series_problems([notes_row(ok)], [], **env) == []
+
+
 def test_check_sha_without_year_notes_is_unchanged():
     """year_notes の無い系列の sha は、year_notes を足す前（3e1027c）の版で計算した値のまま
     （R2-22。区切りの say と joins のある系列でも）。注を足すと変わり、from も入る（R2-40）。"""

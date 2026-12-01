@@ -125,10 +125,16 @@ def ending_chunks(
     return out
 
 
-def _chunk_marks(hdd_root: Path) -> Iterator[dict[str, Any]]:
+def _chunk_marks(files: Iterable[Path]) -> Iterator[dict[str, Any]]:
     """HDD のチャンクの、作品の終わりを決める列だけ（本文は読まない）。"""
-    for p in data_files(hdd_root / "chunks", "*.parquet"):
+    for p in files:
         yield from pq.read_table(p, columns=CHUNK_MARK_COLUMNS).to_pylist()
+
+
+NO_CHUNK_FILES = (
+    "チャンクのファイルが無いので、作品の終わりの印を付けられなかった"
+    "（物語の検索は作品の終わりを外せない）"
+)
 
 
 def build_index(
@@ -139,12 +145,17 @@ def build_index(
     *,
     tokenizer: str = "sudachi",
     log: Callable[[str], None] = lambda _: None,
+    warn: Callable[[str], None] = lambda _: None,
 ) -> dict:
+    """warn は、知らせたいが止めない文（CLI は黄色で出す）。"""
     works = _works(hdd_root)
     ids, vecs = load_embeddings(emb_dir(hdd_root, model))
     row_of = {cid: i for i, cid in enumerate(ids)}
     # 古典の一節（canon）と HDD にチャンクの無い作品は、終わりの印を付けない
-    ending = ending_chunks(_chunk_marks(hdd_root), works)
+    chunk_files = data_files(hdd_root / "chunks", "*.parquet")
+    marks = list(_chunk_marks(chunk_files))
+    ending = ending_chunks(marks, works)
+    ending_works = {c["work_id"] for c in marks if c["chunk_id"] in ending}
 
     from koten.canon.build import iter_canon
 
@@ -164,6 +175,11 @@ def build_index(
         row["ending"] = c.get("chunk_id") in ending
         cache.append(row)
     log(f"候補 {len(cache)} 件（権利で除外 {dropped_license}、埋め込み未作成 {missing_emb}）")
+    log(f"作品の終わりの印 {len(ending)} 件（{len(ending_works)} 作品）")
+    if not chunk_files and any(
+        is_usable(w["license"]) and ndc_kind(w.get("ndc") or "") == "小説" for w in works.values()
+    ):
+        warn(NO_CHUNK_FILES)
 
     order = [row_of[c["candidate_id"]] for c in cache]
     dense = vecs[order] if order else np.zeros((0, vecs.shape[1] if vecs.ndim == 2 else 0))

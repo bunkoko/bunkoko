@@ -80,6 +80,14 @@ def _episode_id(episode: str, conn) -> str:
     return row[0]
 
 
+def _echo_script_hint(plan: dict, episode: str, force: bool) -> None:
+    """企画に付け直したあとの次の一手。形式 S は段2 では台本を作れない（段3 で外す）。"""
+    if plan.get("format") == "S":
+        typer.echo("形式 S の台本は段3 で作れるようになります")
+        return
+    typer.echo(f"台本を作る：uv run koten script --episode {episode}{' --force' if force else ''}")
+
+
 def _check_source(source: str) -> None:
     if source not in SUPPORTED_SOURCES:
         typer.secho(
@@ -1033,6 +1041,7 @@ def index_build(
         model or s.section("embed")["model"],
         tokenizer=s.section("bm25").get("tokenizer", "sudachi"),
         log=typer.echo,
+        warn=lambda m: typer.secho(m, fg="yellow"),
     )
     typer.echo(f"索引 {meta['count']} 件（{meta['model']}・{meta['tokenizer']}）")
 
@@ -1531,6 +1540,12 @@ def plan(
                 f"  選び役の入力 {p.last_select_tokens} トークン"
                 f"（num_ctx {ctx} − 出力 {out} = {ctx - out} まで）"
             )
+            if p.last_select_tokens > ctx - out:  # Ollama は入力の前の部分を切る（R2-10）
+                typer.secho(
+                    "  ※選び役の入力が上限を超えている（前の部分が切れる）。"
+                    "settings の story_shortlist を減らす",
+                    fg="yellow",
+                )
 
 
 eval_app = typer.Typer(no_args_is_help=True, help="検索の評価（SPEC §12）")
@@ -2155,7 +2170,7 @@ def facts_attach(
     for c in plan["chapters"]:
         facts = "、".join(c["fact_ids"]) or "なし"
         typer.echo(f"  {c['chapter_id']} {c['role']}（{c['target_sec']}秒）背景の事実：{facts}")
-    typer.echo(f"台本を作る：uv run koten script --episode {episode}{' --force' if force else ''}")
+    _echo_script_hint(plan, episode, force)
 
 
 @facts_app.command("draft")
@@ -3200,7 +3215,7 @@ def ref_attach(
         )
     refs = "、".join(ch["ref_ids"]) or "なし"
     typer.echo(f"  {chapter} {ch['role']}（{ch['target_sec']}秒）語釈・解釈：{refs}")
-    typer.echo(f"台本を作る：uv run koten script --episode {episode}{' --force' if force else ''}")
+    _echo_script_hint(plan, episode, force)
 
 
 @ref_app.command("ndl-snapshot")
