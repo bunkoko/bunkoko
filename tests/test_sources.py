@@ -48,6 +48,9 @@ FINDING = {
     "limits_ja": "ある時点の調査で、交流が孤独を生むかどうかまでは分かっていません",
     "effect_ja": "小さい",
     "design": "survey",
+    "use": "association",
+    "approach": "",
+    "target": "",
     "population_ja": "イギリスの成人5万人",
     "country": "UK",
     "affiliation_ja": "マンチェスター大学",
@@ -157,7 +160,33 @@ def test_page_shows_the_sentence_as_narrated_and_only_bibliography_for_leads():
 def test_keys_change_when_the_draft_changes():
     assert stat_key(STAT) != stat_key({**STAT, "value": "43.3"})
     assert finding_key(FINDING) != finding_key({**FINDING, "claim_ja": "別の一文"})
+    # 研究の使い方・手の種類・的を分け直したら、押し直す（設計 §6.6）
+    for change in ({"use": "intervention"}, {"approach": "routine"}, {"target": "after_work_mind"}):
+        assert finding_key(FINDING) != finding_key({**FINDING, **change}), change
     assert lead_key(PRIVATE) == lead_key({**PRIVATE, "why": "理由"})
+
+
+def test_finding_item_shows_use_approach_target_and_the_s_source():
+    tried = {
+        **FINDING,
+        "design": "experiment",
+        "use": "intervention",
+        "approach": "mindset",
+        "target": "after_work_mind",
+    }
+    (item,) = [x for x in page_items({**_drafts(), "findings": [tried]}) if x["kind"] == "finding"]
+    assert (item["use"], item["approach"], item["target"]) == (
+        "試して確かめた研究",
+        "考え方（マインドセット）",
+        "after_work_mind",
+    )
+    assert item["src_s"] == "マンチェスター大学が、組に分けて試した実験（2021年）"
+    assert item["src"] == "マンチェスター大学の実験（2021年）"  # 形式 A〜D の言い方は今のまま
+    # use の無い下書き（前の形）でも止まらない
+    old = {k: v for k, v in FINDING.items() if k not in ("use", "approach", "target")}
+    (item,) = [x for x in page_items({**_drafts(), "findings": [old]}) if x["kind"] == "finding"]
+    assert (item["use"], item["approach"], item["target"]) == ("", "", "")
+    assert item["src_s"] == item["src"] == "マンチェスター大学の調査（2021年）"
 
 
 def test_merge_writes_only_checked_rows(config_dir):
@@ -236,6 +265,35 @@ def test_paid_paper_takes_the_owner_words_and_stays_copyrighted(config_dir):
     assert res.findings_added == ["FN-paid-envy"]
     f = read_findings(config_dir)[0]
     assert f.license == "COPYRIGHTED" and f.usable and f.authors == "Doe, A."
+    # 研究の種類を選ばなければ関係を調べた研究・手の種類なし。的は下書き（lead）のまま
+    assert (f.use, f.approach, f.target) == ("association", "", "")
+    lead = {**PAID, "target": "after_work_mind"}
+    tried = {**entry, "design": "experiment", "use": "intervention", "approach": "mindset"}
+    checks = {lead_key(lead): {"v": "ok", "at": _at(), "read": True, "retr": True, "entry": tried}}
+    merge_checks({**_drafts(), "leads": [lead]}, checks, config_dir)
+    f = read_findings(config_dir)[0]
+    assert (f.use, f.approach, f.target) == ("intervention", "mindset", "after_work_mind")
+
+
+def test_merge_trial_reads_the_blocked_keywords(config_dir):
+    """取り込みの前の試しの読み込みも、除外の言葉（blocked_keywords.yaml）で臨床の研究を見る。"""
+    clinical = {
+        **FINDING,
+        "design": "experiment",
+        "use": "intervention",
+        "approach": "mindset",
+        "population_ja": "心療内科に通う会社員40人",  # 心療内科は除外の言葉の表にだけある
+    }
+    drafts = {**_drafts(), "findings": [clinical]}
+    checks = {
+        stat_key(STAT): {"v": "ok", "at": _at()},
+        finding_key(clinical): {"v": "ok", "at": _at(), "read": True, "retr": True},
+    }
+    before = (config_dir / "stats.csv").read_text("utf-8")
+    with pytest.raises(SourcesError, match="臨床"):
+        merge_checks(drafts, checks, config_dir)
+    assert (config_dir / "stats.csv").read_text("utf-8") == before
+    assert not (config_dir / "findings.csv").exists()
 
 
 def test_merge_writes_nothing_when_a_row_breaks_the_rules(config_dir):
@@ -255,6 +313,19 @@ def test_merge_writes_nothing_when_a_row_breaks_the_rules(config_dir):
             {stat_key({**STAT, "theme": "仕事"}): {"v": "ok", "at": _at()}},
             config_dir,
         )
+    # 研究の使い方・手の種類・的が決まりの言葉でない下書きも、何も書かない
+    for change, word in (
+        ({"use": "cause"}, "use・approach"),
+        ({"use": ""}, "use・approach"),
+        ({"approach": "habit"}, "use・approach"),
+        ({"target": "After-Work"}, "target"),
+    ):
+        odd = {**FINDING, **change}
+        checks = {finding_key(odd): {"v": "ok", "at": _at(), "read": True, "retr": True}}
+        with pytest.raises(SourcesError, match=word):
+            merge_checks({**_drafts(), "findings": [odd]}, checks, config_dir)
+    assert (config_dir / "stats.csv").read_text("utf-8") == before
+    assert not (config_dir / "findings.csv").exists()
 
 
 def test_cli_page_and_merge(config_dir, tmp_path):

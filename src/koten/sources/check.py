@@ -5,9 +5,11 @@
     {"made": "2026-11-21",
      "stats": [{stat_id, theme, label, value, unit, survey, year, url, publisher, published,
                 where, evidence, trend, trend_note, replaces, check_note}],
-     "findings": [{findings.csv の列（status などを除く）, license_evidence, where, check_note}],
+     "findings": [{findings.csv の列（status などを除く。use・approach・target も）,
+                   license_evidence, where, check_note}],
      "leads": [{lead_id, kind: private_survey か paid_paper, theme, title, publisher, date, url,
-                terms_url, doi, authors, year, journal, volume, issue, pages, why}],
+                terms_url, doi, authors, year, journal, volume, issue, pages, why,
+                target（有料の論文の的の鍵。任意）}],
      "series": [{stat_series.csv の列（status・checked_* を除く）, selector_names, stats_data_id,
                  evidence, check_note}]}
 
@@ -17,9 +19,11 @@
      fix: {人が直した列}, trend: 増え方も確かめたか,
      joins: つないだ境（統計の系列）の根拠も読んで、同じ問いだと確かめたか,
      read: 本文の結果の節で確かめたか, retr: 取り下げ・訂正を確かめたか,
-     terms: 引用の決まりを読んだか, entry: {人が書いた列}}
+     terms: 引用の決まりを読んだか, entry: {人が書いた列（有料の論文は use・approach も）}}
 
-キーは下書きの中身から作る（下書きを直したら、確かめ直してもらうため）。
+キーは下書きの中身から作る（下書きを直したら、確かめ直してもらうため）。研究のキーには
+use・approach・target も入る（分け直したら押し直し。この変更の前に作ったページの研究の結果は、
+キーが合わないので取り込まれない。ページを作り直して押す）。
 """
 
 from __future__ import annotations
@@ -42,17 +46,23 @@ from zoneinfo import ZoneInfo
 import yaml
 
 from koten.db import AI_CHECKER, HUMAN_CHECKER, STATS_COLUMNS, TRENDS, stats_problems
-from koten.findings import COLUMNS as FINDING_COLUMNS
 from koten.findings import (
+    APPROACH_JA,
+    APPROACHES,
     DESIGNS,
     EFFECTS,
     FINDINGS_FILE,
     REPLICATION,
     REPLICATION_JA,
+    TARGET_KEY,
+    USE_JA,
+    USES,
     Finding,
     FindingsError,
     read_findings,
+    strength_label,
 )
+from koten.findings import COLUMNS as FINDING_COLUMNS
 from koten.script.placeholders import format_stat, is_ratio_unit
 from koten.stats.estat import OFFICIAL_LABELS
 from koten.stats.files import FILE_URL, cell_pos, read_grid
@@ -108,6 +118,8 @@ LEAD_FINDING = (
     "population_ja",
     "effect_ja",
     "design",
+    "use",
+    "approach",
     "replication",
     "replication_note",
     "affiliation_ja",
@@ -136,6 +148,8 @@ def finding_key(d: dict[str, Any]) -> str:
         "f",
         *(str(d.get(c, "")) for c in ("finding_id", "claim_ja", "limits_ja", "population_ja")),
         str(d.get("doi", "")),
+        # 研究の使い方・手の種類・的（設計 §6.6）。分け直したら押し直す
+        *(str(d.get(c, "")) for c in ("use", "approach", "target")),
     )
 
 
@@ -810,6 +824,12 @@ def page_items(
                 "jump": d.get("jump") or (f"https://doi.org/{f.doi}" if f.doi else f.url),
                 "where": d.get("where", ""),
                 "design": DESIGNS.get(f.design, f.design),
+                # 研究の種類・手の種類・的と、形式 S の出典の言い方（設計 §6.6）。use の無い
+                # 下書き・古い台帳の行でも止めない（空と、source_label と同じ言い方）
+                "use": USE_JA.get(d.get("use", ""), ""),
+                "approach": APPROACH_JA.get(d.get("approach", ""), ""),
+                "target": d.get("target", ""),
+                "src_s": strength_label(d),
                 "replication": REPLICATION_JA.get(f.replication, f.replication),
                 "replication_note": f.replication_note,
                 "effect": f.effect_ja,
@@ -990,6 +1010,9 @@ def _finding_row(
                 row[col] = _text(c["entry"][col])
         if not row["replication"]:
             row["replication"] = "not_tested"
+        # 研究の種類を選ばなければ、関係を調べた研究（手の種類なし）。的は下書きのまま
+        if not row["use"]:
+            row["use"] = "association"
     else:
         for col in FINDING_FIX:
             if _text((c.get("fix") or {}).get(col)):
@@ -1388,6 +1411,10 @@ def merge_checks(
             raise SourcesError(f"{r['finding_id']}：design・effect_ja が決まりの言葉でない")
         if r["replication"] not in REPLICATION:
             raise SourcesError(f"{r['finding_id']}：replication が決まりの言葉でない")
+        if r["use"] not in USES or r["approach"] not in APPROACHES:
+            raise SourcesError(f"{r['finding_id']}：use・approach が決まりの言葉でない")
+        if not TARGET_KEY.match(r["target"]):
+            raise SourcesError(f"{r['finding_id']}：target が的の鍵の形でない（{r['target']}）")
 
     columns = [*cols, *(c for c in STATS_FILE_COLUMNS if c not in cols)]
     added = {r["stat_id"] for r in new_stats}
@@ -1419,8 +1446,10 @@ def merge_checks(
         with tempfile.TemporaryDirectory() as tmp:
             trial = Path(tmp)
             (trial / "findings.csv").write_text(find_text, "utf-8")
-            if (config_dir / "themes.yaml").exists():
-                shutil.copy(config_dir / "themes.yaml", trial / "themes.yaml")
+            # 臨床の研究の除外は、除外カテゴリの言葉も見る（koten findings build と同じ）
+            for name in ("themes.yaml", "blocked_keywords.yaml"):
+                if (config_dir / name).exists():
+                    shutil.copy(config_dir / name, trial / name)
             try:
                 read_findings(trial)
             except FindingsError as e:

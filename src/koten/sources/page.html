@@ -441,6 +441,9 @@ function cardFinding(it) {
   const kids = [
     el("div", { class: "kind" }, `研究｜${it.theme}｜${it.design}｜${it.id}`),
     el("div", { class: "lines" }, el("span", { class: "label" }, "台本に入る形"), ...it.lines.map((t) => el("p", {}, t))),
+    // 形式 S で対処法・「今の働く人では」の章に使う分け方（設計 §6.6）。違えば「違う」
+    el("p", { class: "small" }, `研究の種類：${it.use || "（下書きに無い）"}／手の種類：${it.approach || "なし"}／的：${it.target || "なし"}`),
+    el("p", { class: "small" }, `形式 S の出典の言い方：${it.src_s || it.src}`),
   ];
   if ((it.passages || []).length) {
     const ROLE = { claim: "結果", limits: "限界", population: "調べた人" };
@@ -505,6 +508,8 @@ function cardPaid(it) {
     input(it, "fix.affiliation_ja", "語りで言う機関（「〇〇大学」）"),
     input(it, "fix.authors_ja", "語りで言う著者（機関を言わないとき。「〇〇ら」）"),
     choice(it, "fix.design", "研究の形", [["survey", "調査"], ["longitudinal", "長く追いかけた調査"], ["experiment", "実験"], ["field_experiment", "現場での実験"], ["meta_analysis", "多くの研究をまとめた分析"], ["review", "研究のまとめ"]]),
+    choice(it, "fix.use", "研究の種類（形式 S の対処法で使う分け方）", [["association", "関係を調べた研究"], ["intervention", "試して確かめた研究（組に分けて試した実験と、そのまとめだけ）"]]),
+    choice(it, "fix.approach", "手の種類（試して確かめた研究のとき）", [["", "なし"], ["mindset", "考え方（マインドセット）"], ["routine", "習慣・仕組み（ルーティン）"]]),
     choice(it, "fix.effect_ja", "効果の大きさ（論文に書いてあれば）", [["", "分からない"], ["わずか", "わずか"], ["小さい", "小さい"], ["中くらい", "中くらい"], ["大きい", "大きい"]]),
     choice(it, "fix.replication", "追試", [["not_tested", "まだ・分からない"], ["replicated", "再現した"], ["mixed", "まちまち"], ["failed", "再現しなかった（使わない）"]]),
     input(it, "fix.replication_note", "追試をどこで確かめたか（再現した・まちまちのとき）"),
@@ -513,6 +518,8 @@ function cardPaid(it) {
   ];
 }
 
+// 試して確かめた研究（use が intervention）にできる研究の形（findings.py の INTERVENTION_DESIGNS）
+const INTERVENTION_DESIGNS = ["experiment", "field_experiment", "meta_analysis"];
 // 「合っている」「入れる」を押せるか。押せなければ理由を出す
 function blocker(it) {
   const f = form(it), x = f.fix || {};
@@ -528,6 +535,7 @@ function blocker(it) {
     if (!(x.affiliation_ja || "").trim() && !(x.authors_ja || "").trim()) return "語りで言う機関か著者を書くと押せます";
     if (["mixed", "not_tested"].includes(x.replication) && !(x.limits_ja || "").trim()) return "追試がまちまち・まだのときは、限界を書くと押せます";
     if (x.replication === "failed") return "再現しなかった研究は使いません（「使わない」を押す）";
+    if (x.use === "intervention" && !INTERVENTION_DESIGNS.includes(x.design)) return "試して確かめた研究にできるのは、実験・現場での実験・メタ分析だけ";
     if (!(f.read && f.retr)) return "本文の結果と、取り下げ・訂正の2つに印を付けると押せます";
   }
   return "";

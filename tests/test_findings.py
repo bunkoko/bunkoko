@@ -31,6 +31,9 @@ GOOD = {
     "limits_ja": "アメリカの大学生を調べたもので、働く人にも当てはまるかは分かっていません",
     "effect_ja": "小さい",
     "design": "survey",
+    "use": "association",
+    "approach": "",
+    "target": "",
     "population_ja": "アメリカの大学生300人",
     "country": "US",
     "affiliation_ja": "ミシガン大学",
@@ -107,16 +110,64 @@ def test_read_findings_rules(tmp_path):
         ({"population_ja": "アメリカの大学生300人。働く人は調べていない"}, "population_ja"),
         ({"population_ja": "US undergraduates (N=300) via MTurk"}, "日本語"),
     ]
+    # 研究の使い方（use）・手の種類（approach）・的（target）と、臨床の研究の除外
+    # （設計 §6.6。R2-18・R2-19）
+    bad_cases += [
+        ({"use": ""}, "use"),
+        ({"use": "cause"}, "use"),
+        ({"approach": "habit"}, "approach"),
+        ({"target": "After-Work"}, "target"),
+        ({"target": "3"}, "target"),
+        # survey は試して確かめていない
+        ({"use": "intervention", "approach": "mindset"}, "intervention"),
+        ({"design": "meta_analysis", "claim_ja": "比べることが不満の原因になりました"}, "原因"),
+        (
+            {
+                "design": "experiment",
+                "use": "intervention",
+                "approach": "mindset",
+                "population_ja": "うつ病の患者40人",
+            },
+            "臨床",
+        ),
+        ({"approach": "routine", "title": "Therapy for clinical depression"}, "臨床"),
+        # 英字は大文字・小文字を問わない
+        ({"target": "after_work_mind", "title": "Patients With Major Depressive Disorder"}, "臨床"),
+        # association でも的には付けない
+        ({"target": "after_work_mind", "population_ja": "うつ病の患者40人"}, "臨床"),
+    ]
     for change, word in bad_cases:
         write(tmp_path, {**GOOD, **change})
         with pytest.raises(FindingsError, match=word):
             read_findings(tmp_path)
-    # 限界の「必ずしも」は打ち消しなので通す。実験なら原因と書ける
+    # 限界の「必ずしも」は打ち消しなので通す
     write(tmp_path, {**GOOD, "limits_ja": "働く人に必ずしも当てはまるとは限りません"})
     assert read_findings(tmp_path)[0].usable
-    caused = {"design": "experiment", "claim_ja": "比べる場面が不満の原因になりました"}
+    # 試して確かめた研究（intervention）なら原因と書ける
+    caused = {
+        "design": "experiment",
+        "use": "intervention",
+        "approach": "mindset",
+        "claim_ja": "比べる場面が不満の原因になりました",
+    }
     write(tmp_path, {**GOOD, **caused})
     assert read_findings(tmp_path)[0].usable
+    # 臨床の言葉の無い行には、関係の研究でも的と手の種類を付けられる（除外の言葉の表が
+    # 無ければ、臨床の言葉だけを見る）
+    write(tmp_path, {**GOOD, "target": "after_work_mind", "approach": "routine"})
+    (f,) = read_findings(tmp_path)
+    assert (f.use, f.approach, f.target) == ("association", "routine", "after_work_mind")
+    # 除外の言葉（blocked_keywords.yaml）も臨床の言葉と同じに見る
+    (tmp_path / "blocked_keywords.yaml").write_text(
+        "categories:\n  医療・診断・服薬:\n    - 通院\n", "utf-8"
+    )
+    write(tmp_path, {**GOOD, "target": "after_work_mind", "population_ja": "通院中の会社員40人"})
+    with pytest.raises(FindingsError, match="臨床"):
+        read_findings(tmp_path)
+    # 的も手も無い関係の研究は読める
+    write(tmp_path, {**GOOD, "population_ja": "通院中の会社員40人"})
+    assert read_findings(tmp_path)[0].usable
+    (tmp_path / "blocked_keywords.yaml").unlink()
     # 一文の終わりの「。」は外す。DOI は https://doi.org/ や doi: を外す
     write(tmp_path, {**GOOD, "claim_ja": GOOD["claim_ja"] + "。", "doi": "https://doi.org/10.1002/x"})
     (f,) = read_findings(tmp_path)

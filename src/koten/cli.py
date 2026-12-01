@@ -2288,6 +2288,100 @@ def findings_list(
         typer.echo(f"    {r['citation']}")
 
 
+targets_app = typer.Typer(
+    no_args_is_help=True,
+    help="的の一覧（config/coping_targets.yaml。形式 S の回の問い・答え・提案・確かめ方の文。"
+    "Claude が下書きし、オーナーが一度確かめる。設計 §6.12）",
+)
+app.add_typer(targets_app, name="targets")
+
+
+@targets_app.command("list")
+def targets_list(settings: SettingsOpt = None) -> None:
+    """的の一覧を読み、回で読む文のまま見る（○ はオーナーが確かめた行、△ はまだの行）。
+
+    一覧に問題があれば、全部を赤で出して止まる（終わりの値 2）。SSD があれば、人名の表の名前が
+    文に無いかも見る。
+    """
+    from koten.db import HUMAN_CHECKER, connect, db_path
+    from koten.plan.targets import (
+        HOWTO_SLOT,
+        TARGETS_FILE,
+        TargetsError,
+        owner_ok,
+        person_names,
+        read_targets,
+        target_sha,
+    )
+
+    s = _settings(settings)
+    names = person_names(connect(s.ssd_root)) if db_path(s.ssd_root).exists() else []
+    try:
+        ts = read_targets(s.config_dir, names=names)
+    except TargetsError as e:
+        typer.secho(str(e), fg="red", err=True)
+        raise typer.Exit(2) from e
+    if not ts.targets:
+        typer.echo(
+            f"的の一覧がまだありません（config/{TARGETS_FILE}。Claude が下書きし、"
+            "オーナーが一度確かめる）"
+        )
+        return
+    for t in ts.targets:
+        ok = owner_ok(t, ts.howto_forms)
+        typer.echo(f"{'○' if ok else '△'} {t.target_id}［{'・'.join(t.themes)}］{t.target}")
+        for i, q in enumerate(t.questions, start=1):
+            typer.echo(f"    問い {i}：{q.first}。{q.second}。")
+        typer.echo(f"    答え：{t.answer}")
+        typer.echo(f"    なぜ：{t.why or 'なし（台帳にこの的の関係の研究が無い）'}")
+        typer.echo(f"    提案（試した研究が無いとき）：{t.untested}")
+        for x in t.tested:
+            typer.echo(f"    提案（{x.finding} を試したとき）：{x.text}")
+        for i, form in enumerate(ts.howto_forms, start=1):
+            typer.echo(f"    確かめ方 {i}：{form.replace(HOWTO_SLOT, t.howto_note)}")
+        typer.echo(f"    見出し：{t.study_heading}")
+        state = (
+            f"オーナーが確かめた（{t.checked_at}）"
+            if ok
+            else "文が変わったので、オーナーが確かめ直す"
+            if t.checked_by == HUMAN_CHECKER
+            else "オーナーがまだ確かめていない"
+        )
+        typer.echo(f"    sha：{target_sha(t, ts.howto_forms)}（{state}）")
+    typer.echo(
+        "○ はオーナーが確かめた行、△ はまだの行。確かめたら uv run koten targets accept --id 鍵"
+    )
+
+
+@targets_app.command("accept")
+def targets_accept(
+    target_id: Annotated[
+        list[str],
+        typer.Option(
+            "--id", help="オーナーが確かめた的の鍵（何度でも渡せる。uv run koten targets list）"
+        ),
+    ],
+    settings: SettingsOpt = None,
+) -> None:
+    """オーナーが確かめた的に印を付ける（checked_by・checked_at・checked_sha の 3 行だけを書き換え、
+    コメントと並びは残す。日付は Asia/Tokyo の今日）。"""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from koten.plan.targets import TARGETS_FILE, TargetsError, accept_targets
+
+    s = _settings(settings)
+    day = datetime.now(ZoneInfo("Asia/Tokyo")).date().isoformat()
+    try:
+        got = accept_targets(s.config_dir, target_id, day=day)
+    except TargetsError as e:
+        typer.secho(str(e), fg="red", err=True)
+        raise typer.Exit(2) from e
+    for tid, sha in got.items():
+        typer.echo(f"{tid}：オーナーが確かめた印を付けた（{day}・sha {sha}）")
+    typer.echo(f"config/{TARGETS_FILE} を git add・commit・push する")
+
+
 sources_app = typer.Typer(
     no_args_is_help=True,
     help="統計と研究の候補を、人がスマホで元の資料と見比べて台帳に入れる（D-034・D-035）",

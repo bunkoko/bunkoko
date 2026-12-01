@@ -479,3 +479,50 @@ def test_the_card_and_the_narration_pick_the_same_movement_word(browser, conf, t
             want = [format_stat({**resolve_key(conn, k)[0], "label": label}) for k in keys]
             assert got == want, (unit, label)
     assert not page.errors
+
+
+def test_finding_card_shows_the_use_and_the_paid_card_refuses_an_untried_intervention(
+    browser, conf, tmp_path
+):
+    # 研究のカードに研究の種類・手の種類・的と、形式 S の出典の言い方を出す。有料の論文で
+    # 「試して確かめた研究」を選べるのは、実験・現場での実験・メタ分析のときだけ（設計 §6.6）
+    tried = {**FINDING, "design": "experiment", "use": "intervention", "approach": "mindset",
+             "target": "after_work_mind"}  # fmt: skip
+    html, _ = _page(conf, tmp_path, stats=(), findings=(tried, {**FINDING, "finding_id": "FN-b"}),
+                    leads=(PAID,), series=())  # fmt: skip
+    page = _open(browser, html)
+    page.wait_for_function("() => !document.getElementById('no').disabled")
+    _show(page, FINDING["finding_id"])
+    text = page.inner_text("#main .card")
+    assert (
+        "研究の種類：試して確かめた研究／手の種類：考え方（マインドセット）／的：after_work_mind"
+        in text
+    )
+    assert "形式 S の出典の言い方：マンチェスター大学が、組に分けて試した実験（2021年）" in text
+    _show(page, "FN-b")
+    text = page.inner_text("#main .card")
+    assert "研究の種類：関係を調べた研究／手の種類：なし／的：なし" in text
+    assert "形式 S の出典の言い方：マンチェスター大学の、関係を調べた調査（2021年）" in text
+    for _ in range(6):
+        if page.inner_text("#main .kind").startswith("有料の論文"):
+            break
+        page.click("#skip")
+    entry = {
+        "claim_ja": "人と比べる人ほど、満足しにくい傾向がありました",
+        "limits_ja": "一度だけ調べたもので、原因かどうかは分かっていません",
+        "population_ja": "アメリカの会社員300人",
+        "affiliation_ja": "テスト大学",
+    }
+    for box, value in entry.items():
+        page.fill(f"#in-fix_{box}", value)
+    assert page.input_value("#in-fix_use") == "association"  # 選ばなければ関係を調べた研究
+    assert page.input_value("#in-fix_approach") == ""
+    page.select_option("#in-fix_use", "intervention")
+    assert (
+        page.inner_text("#why")
+        == "試して確かめた研究にできるのは、実験・現場での実験・メタ分析だけ"
+    )
+    assert page.is_disabled("#yes")
+    page.select_option("#in-fix_design", "experiment")
+    assert page.inner_text("#why") == "本文の結果と、取り下げ・訂正の2つに印を付けると押せます"
+    assert not page.errors

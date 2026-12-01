@@ -21,7 +21,7 @@ from typing import Any
 from jsonschema import Draft202012Validator
 
 from koten.facts.store import text_sha
-from koten.findings import FINDING_ROLES, REPLICATION_JA
+from koten.findings import REPLICATION_JA, allowed_findings
 from koten.script import gates
 from koten.script.data import EpisodeData
 from koten.script.placeholders import Resolver
@@ -186,8 +186,11 @@ def run_script(
         offered_r = set(chapter.get("ref_ids") or []) if use_refs else set()
         allowed_r = set(used_refs) | offered_r
         offered_fn = set(chapter.get("finding_ids") or []) if use_findings else set()
-        # 研究は脇役。古典の章などでは、前の章で使った研究も指せない（D-034）
-        allowed_fn = set(used_findings) | offered_fn if chapter["role"] in FINDING_ROLES else set()
+        # 研究は脇役。古典の章などでは、前の章で使った研究も指せない（D-034）。形式 S で研究を
+        # 指せるのは、今の働く人では（study）と対処法（coping）の章だけ（R2-11）
+        allowed_fn = allowed_findings(
+            chapter["role"], data.plan["format"], set(used_findings), offered_fn
+        )
         # 語りで指せる統計は、企画のこの章に渡した記号だけ（A〜D も。R2-42）
         offered_st = set(chapter.get("stat_ids") or [])
         feedback: list[str] | None = None

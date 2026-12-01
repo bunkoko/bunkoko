@@ -11,6 +11,9 @@ config/findings.csv（人が書く）→ koten findings build → SSD の findin
   追試で再現しなかった（failed）ものでない行だけ。要旨や発表文だけで確かめた行は draft のまま
 - 追試がまちまち・まだの研究は、限界（limits_ja）を必ず書く。判定役が、語りがそれを越えて
   いないか（言いすぎ・相関を原因と言う・調べた人より広く言う）を見る
+- 形式 S（設計 §6.6）：use（関係を調べた研究か、試して確かめた研究か）・approach（試した手が
+  考え方か習慣か）・target（的の一覧 config/coping_targets.yaml の鍵）で、対処法と「今の働く人では」
+  の章の研究を選ぶ。臨床の集団の研究は、試した研究にも、手・的の付いた行にもしない
 """
 
 from __future__ import annotations
@@ -19,12 +22,15 @@ import csv
 import hashlib
 import re
 import sqlite3
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 from typing import Any
 
 import yaml
+
+from koten.worries.master import keyword_block, load_blocked_keywords
 
 FINDINGS_FILE = "findings.csv"
 COLUMNS = [
@@ -34,6 +40,9 @@ COLUMNS = [
     "limits_ja",  # 限界（「大学生を調べたもので、働く人にも当てはまるかは分かっていません」など）
     "effect_ja",  # 効果の大きさ：わずか・小さい・中くらい・大きい（分からなければ空）
     "design",  # theory・experiment・field_experiment・survey・longitudinal・meta_analysis・review
+    "use",  # association（関係を調べた）・intervention（試して確かめた。設計 §6.6）
+    "approach",  # 試した手：空・mindset（考え方）・routine（習慣・仕組み）
+    "target",  # 的の鍵（config/coping_targets.yaml の id。空は的なし）
     "population_ja",  # 調べた人（「アメリカの会社員245人」など）
     "country",
     "affiliation_ja",  # 語りで言う機関（「ハーバード大学など」）。authors_ja とどちらかが要る
@@ -84,6 +93,8 @@ OPEN_LICENSES = ("CC_BY", "CC0")
 LICENSES = ("CC0", "CC_BY", "COPYRIGHTED")
 # 研究の一文を渡す章（古典の章には渡さない。企画と G1 の両方で使う）
 FINDING_ROLES = {"context", "research", "summary", "worry_block", "compare"}
+# 形式 S で研究の一文を渡す章：今の働く人では（study）と対処法（coping）だけ（設計 §6.6。R2-11）
+S_FINDING_ROLES = {"study", "coping"}
 # 研究の一文と限界（台帳の決まった文。書き手が短くできない）を読む秒の目安（1件あたり）。
 # G7 で、研究を使った章の長さの上の端に足す（formats.yaml の章に finding_sec があればそれ）
 FINDING_SEC = (30, 60)
@@ -101,10 +112,48 @@ OVERCLAIM = re.compile(r"証明|必ず|絶対|間違いなく|誰でも|すべ�
 CLAIM_OVERCLAIM = re.compile(
     r"誰もが|例外なく|確実に|[0-9０-９]+\s*[%％]の人|科学的|医学的|明らかにな|判明"
 )
-# 原因と結果の言い方。人を割り振る実験（experiment・field_experiment）と、それをまとめた
-# メタ分析でない研究（調査・追いかけた調査・考え方・まとめ）では、関係を原因とは書かない
+# 原因と結果の言い方。試して確かめた研究（use が intervention）でなければ、関係を原因とは
+# 書かない（調べの寄せ集めのメタ分析も、関係を調べたものなら原因と書かない。設計 §6.6）
 CAUSAL = re.compile(r"原因|せいで|引き起こ|もたら")
 CAUSAL_DESIGNS = {"experiment", "field_experiment", "meta_analysis"}
+# 研究の使い方（設計 §6.6）。intervention にできるのは、人を組に分けて試した実験と、それをまとめた
+# メタ分析だけ。対処法の研究は approach ではなく target（的の鍵）で選ぶ
+USES = ("association", "intervention")
+USE_JA = {"association": "関係を調べた研究", "intervention": "試して確かめた研究"}
+APPROACHES = ("", "mindset", "routine")
+APPROACH_JA = {"mindset": "考え方（マインドセット）", "routine": "習慣・仕組み（ルーティン）"}
+INTERVENTION_DESIGNS = CAUSAL_DESIGNS
+# 的の鍵（的の一覧の id と同じ形。英小文字で始める。空は的なし。match で使う。R2-29）
+TARGET_KEY = re.compile(r"(?:[a-z][a-z0-9_]*)?$")
+# 臨床の集団・診断・治療・薬の研究は使わない（SPEC）。調べた人・題・一文に当て、英字は小文字で
+# 比べる。除外カテゴリの言葉（blocked_keywords.yaml）も同じに当てる。treatment・健康は入れない
+# （R2-19）
+CLINICAL_WORDS = (
+    "患者",
+    "診断",
+    "うつ病",
+    "治療",
+    "服薬",
+    "薬物療法",
+    "臨床",
+    "patient",
+    "clinical",
+    "diagnos",
+    "depress",
+    "therapy",
+)
+CLINICAL_FIELDS = ("population_ja", "title", "claim_ja")
+# 形式 S の出典の言い方（研究の強さ。R2-33）。ここに無い組は source_label と同じ
+STRENGTH_FORMS = {
+    ("association", "meta_analysis"): (
+        "{who}による、関係を調べた多くの研究をまとめた分析（{year}年）"
+    ),
+    ("association", "survey"): "{who}の、関係を調べた調査（{year}年）",
+    ("association", "longitudinal"): "{who}の、同じ人を長く追いかけて関係を調べた調査（{year}年）",
+    ("intervention", "experiment"): "{who}が、組に分けて試した実験（{year}年）",
+    ("intervention", "field_experiment"): "{who}が、職場などで組に分けて試した実験（{year}年）",
+    ("intervention", "meta_analysis"): "{who}による、試した研究を多くまとめた分析（{year}年）",
+}
 ASCII_WORDS = re.compile(r"[A-Za-z]")
 # 限界と調べた人は、台本の決まった形にそのまま入る（「ただ、この研究は、{限界}。」
 # 「この研究で調べたのは、{調べた人}です。」）。その形で読めるように書く
@@ -119,6 +168,62 @@ class FindingsError(ValueError):
     pass
 
 
+def finding_roles(fmt: str) -> set[str]:
+    """研究の一文を渡す章（形式 S は study・coping、ほかは FINDING_ROLES）。"""
+    return set(S_FINDING_ROLES if fmt == "S" else FINDING_ROLES)
+
+
+def allowed_findings(role: str, fmt: str, used: set[str], offered: set[str]) -> set[str]:
+    """台本の章で指せる研究（前の章で使った研究と、この章に渡した研究）。渡さない章は空。"""
+    return set(used) | set(offered) if role in finding_roles(fmt) else set()
+
+
+def _field(row: Any, key: str) -> str:
+    """dict・Finding の row()・SSD の行（sqlite3.Row）から、列の値を文字で（無い列は空）。"""
+    try:
+        value = row[key]
+    except (KeyError, IndexError):
+        return ""
+    return str(value or "")
+
+
+def clinical_hit(row: Mapping[str, Any], blocked: dict[str, list[str]]) -> str | None:
+    """調べた人・題・一文に臨床の言葉か除外カテゴリの言葉があれば、その言葉を返す。"""
+    for col in CLINICAL_FIELDS:
+        text = _field(row, col)
+        low = text.lower()
+        for word in CLINICAL_WORDS:
+            if word in low:
+                return word
+        if hit := keyword_block(text, blocked):
+            return hit[1]
+    return None
+
+
+def _source_label(who: str, design: str, year: str) -> str:
+    word = DESIGNS.get(design, "研究")
+    if design == "theory":
+        return f"{who}が示した{word}（{year}年）"
+    if design == "meta_analysis":
+        return f"{who}による、{word}（{year}年）"
+    if design == "review":
+        return f"{who}による{word}（{year}年）"
+    return f"{who}の{word}（{year}年）"
+
+
+def strength_label(row: Mapping[str, Any]) -> str:
+    """形式 S の出典の言い方。use と design から研究の強さを入れる（R2-33）。
+
+    例「…による、関係を調べた多くの研究をまとめた分析（2017年）」「…が、組に分けて試した実験
+    （2020年）」。ほかの組（考え方・まとめ・use の無い古い行など）は source_label と同じ。
+    text_sha には入れない（A〜D の台本と、企画のあとの確かめは今のまま）。
+    """
+    who = _field(row, "affiliation_ja") or _field(row, "authors_ja")
+    design, year = _field(row, "design"), _field(row, "year")
+    form = STRENGTH_FORMS.get((_field(row, "use"), design))
+    return form.format(who=who, year=year) if form else _source_label(who, design, year)
+
+
 @dataclass(frozen=True)
 class Finding:
     finding_id: str
@@ -127,6 +232,9 @@ class Finding:
     limits_ja: str
     effect_ja: str
     design: str
+    use: str
+    approach: str
+    target: str
     population_ja: str
     country: str
     affiliation_ja: str
@@ -171,15 +279,7 @@ class Finding:
         考え方・まとめ・メタ分析を「〇〇大学の」でつなぐと、大学の公式の考えや、まとめた研究が
         全部その大学のもののように聞こえるので、「が示した」「による」でつなぐ。
         """
-        who = self.affiliation_ja or self.authors_ja
-        word = DESIGNS.get(self.design, "研究")
-        if self.design == "theory":
-            return f"{who}が示した{word}（{self.year}年）"
-        if self.design == "meta_analysis":
-            return f"{who}による、{word}（{self.year}年）"
-        if self.design == "review":
-            return f"{who}による{word}（{self.year}年）"
-        return f"{who}の{word}（{self.year}年）"
+        return _source_label(self.affiliation_ja or self.authors_ja, self.design, self.year)
 
     def citation(self) -> str:
         """説明欄の書誌（著者 (年). 題. 雑誌, 巻(号), ページ. DOI）。"""
@@ -218,6 +318,16 @@ def _themes(config_dir: Path) -> set[str]:
     return set(yaml.safe_load(path.read_text("utf-8")).get("themes") or [])
 
 
+def _blocked(config_dir: Path) -> dict[str, list[str]]:
+    """除外カテゴリの言葉（blocked_keywords.yaml）。無ければ臨床の言葉だけで見る（空）。"""
+    if not (config_dir / "blocked_keywords.yaml").exists():
+        return {}
+    try:
+        return load_blocked_keywords(config_dir)
+    except (OSError, KeyError, TypeError, AttributeError, yaml.YAMLError) as e:
+        raise FindingsError(f"blocked_keywords.yaml を読めない（{type(e).__name__}）") from e
+
+
 def _day(text: str, today: date) -> date | None:
     """2026-11-05 の形の、ありうる日付（先の日付でない）。"""
     if not DATE.match(text):
@@ -235,6 +345,7 @@ def read_findings(config_dir: Path) -> list[Finding]:
     if not path.exists():
         return []
     known = _themes(config_dir)
+    blocked = _blocked(config_dir)
     with path.open(encoding="utf-8-sig", newline="") as f:
         reader = csv.DictReader(f)
         cols = list(reader.fieldnames or [])
@@ -275,10 +386,10 @@ def read_findings(config_dir: Path) -> list[Finding]:
             problems.append(f"{where}：claim_ja は1文で書く（途中に「。」を入れない）")
         if m := OVERCLAIM.search(claim) or CLAIM_OVERCLAIM.search(claim):
             problems.append(f"{where}：claim_ja に「{m.group(0)}」のような言いすぎを書かない")
-        elif v["design"] not in CAUSAL_DESIGNS and (m := CAUSAL.search(claim)):
+        elif v["use"] != "intervention" and (m := CAUSAL.search(claim)):
             problems.append(
-                f"{where}：claim_ja の「{m.group(0)}」：実験でない研究は、関係を原因とは書かない"
-                "（「〜な人ほど、〜な傾向がありました」のように書く）"
+                f"{where}：claim_ja の「{m.group(0)}」：試して確かめた研究（use が intervention）"
+                "でなければ、関係を原因とは書かない（「〜な人ほど、〜な傾向がありました」のように書く）"
             )
         if re.search(r"[。．！？!?]", limits):
             problems.append(f"{where}：limits_ja は1文で書く（途中に「。」を入れない）")
@@ -323,6 +434,8 @@ def read_findings(config_dir: Path) -> list[Finding]:
                 )
         for col, allowed in (
             ("design", tuple(DESIGNS)),
+            ("use", USES),
+            ("approach", APPROACHES),
             ("replication", REPLICATION),
             ("effect_ja", EFFECTS),
             ("verified_from", VERIFIED_FROM),
@@ -333,6 +446,23 @@ def read_findings(config_dir: Path) -> list[Finding]:
                 problems.append(
                     f"{where}：{col} は {'・'.join(a or '空' for a in allowed)} のどれか"
                 )
+        if not TARGET_KEY.match(v["target"]):
+            problems.append(
+                f"{where}：target は英小文字で始め、英小文字・数字・_ だけで書く的の鍵"
+                f"（after_work_mind の形。空は的なし。{v['target']}）"
+            )
+        if v["use"] == "intervention" and v["design"] not in INTERVENTION_DESIGNS:
+            problems.append(
+                f"{where}：use を intervention（試して確かめた研究）にできるのは、design が "
+                f"{'・'.join(sorted(INTERVENTION_DESIGNS))} の行だけ"
+            )
+        if (v["use"] == "intervention" or v["approach"] or v["target"]) and (
+            hit := clinical_hit(v, blocked)
+        ):
+            problems.append(
+                f"{where}：臨床の集団・診断・治療の研究（「{hit}」）は、試して確かめた研究"
+                "（intervention）にも、手の種類（approach）・的（target）の付いた行にもしない"
+            )
         if not re.fullmatch(r"[0-9]{4}", v["year"]) or not 1800 <= int(v["year"]) <= today.year:
             problems.append(f"{where}：year は西暦4桁（半角の数字）")
         for col in ("authors", "title"):
