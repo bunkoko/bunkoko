@@ -123,10 +123,44 @@ def join_note(old: str, new: str) -> str:
 
 @dataclass(frozen=True)
 class Break:
-    """時系列の区切り。before の年から前とは比べられない。"""
+    """時系列の区切り。before の年から前とは比べられない。
+
+    say は区切りの短い言い方（任意。R2-34）。昔と比べられない今の値のあとに、コードが
+    「この数は、{before の年}の調査で{say}ので、それより前の年とは比べない」と添える
+    （無ければ「調べ方が変わった」）。"""
 
     before: str
     note: str
+    say: str = ""
+
+
+SAY_MAX = 30  # 区切りの言い方（say）の長さ。「た」で終わり、数字と「。」を入れない（R2-34）
+_DIGIT_RE = re.compile(r"[0-9]")  # NFKC のあとに当てる（全角の数字・丸数字なども数字）
+
+
+def _say_problems(item: dict) -> list[str]:
+    """breaks の項目1つの say の問題（文は「breaks の {before} の say …」。前に行の名前を付ける）。
+
+    say は任意。空（前後の空白だけも）は無いのと同じ。"""
+    if "say" not in item:
+        return []
+    say, at = item["say"], f"breaks の {item.get('before', '')} の say"
+    if not isinstance(say, str):
+        return [f"{at} は文字にする（{say!r}）"]
+    say = say.strip()
+    if not say:
+        return []
+    out = []
+    if len(say) > SAY_MAX:
+        out.append(f"{at} は{SAY_MAX}字まで（{len(say)}字）")
+    if not say.endswith("た"):
+        out.append(f"{at} は「た」で終える（「{say}ので」と続けて読む）")
+    norm = unicodedata.normalize("NFKC", say)
+    if _DIGIT_RE.search(norm):
+        out.append(f"{at} に数字を入れない（区切りの年は before から言う）")
+    if "。" in norm:
+        out.append(f"{at} に「。」を入れない")
+    return out
 
 
 @dataclass(frozen=True)
@@ -603,6 +637,9 @@ def series_problems(
                     if not ok or not str(b.get("note", "")).strip():
                         out.append(f"{p}breaks の各項目は before（YYYY）と空でない note が要る")
                         break
+                for b in br:
+                    if isinstance(b, dict):
+                        out += [f"{p}{m}" for m in _say_problems(b)]
         if r.get("joins", "").strip():
             out += [f"{p}{m}" for m in _join_problems(r["joins"], r.get("breaks", ""))]
         trend = r.get("trend", "").strip()
@@ -676,7 +713,10 @@ def parse_series(rows: list[dict[str, str]]) -> list[Series]:
         if isinstance(br, list):
             for b in br:
                 if isinstance(b, dict):
-                    breaks.append(Break(str(b.get("before", "")), str(b.get("note", ""))))
+                    # say は任意。文字でなければ無いのと同じ（断るのは series_problems）
+                    say = b.get("say")
+                    say = say.strip() if isinstance(say, str) else ""
+                    breaks.append(Break(str(b.get("before", "")), str(b.get("note", "")), say))
         jn = _json_or_none(r.get("joins", ""))
         joins: list[Join] = []
         if isinstance(jn, list):  # breaks と同じに寛容に（オブジェクトでない項目は飛ばす）
@@ -1160,6 +1200,8 @@ def check_sha(s: Series, points: list[Point], meta: dict | None) -> str:
 
     カードに出る年か年度か（period_kind）・調査名・作成機関・点の単位（src_unit）も入れる。
     joins（R44）は、あるときだけ入れる（joins の無い系列の指紋は、joins を足す前と同じ）。
+    区切りの言い方（say。R2-34）も、say のある区切りがあるときだけ入れる（say の無い系列の
+    指紋は、say を足す前と同じ）。
     """
     meta_names = [meta.get("title"), meta.get("chosen")] if meta is not None else None
     body: list[Any] = [
@@ -1175,6 +1217,9 @@ def check_sha(s: Series, points: list[Point], meta: dict | None) -> str:
     ]
     if s.joins:
         body.append([(j.before, j.from_label, j.to_label, j.note) for j in s.joins])
+    says = [(b.before, b.say) for b in s.breaks if b.say]
+    if says:
+        body.append(says)
     text = json.dumps(body, ensure_ascii=False, sort_keys=True)
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
 

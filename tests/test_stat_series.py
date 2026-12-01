@@ -9,7 +9,9 @@ from decimal import Decimal
 
 import pytest
 
-from koten.db import AI_CHECKER, HUMAN_CHECKER
+from koten.db import AI_CHECKER, HUMAN_CHECKER, connect, load_series
+from koten.sources.check import page_items
+from koten.stats.keys import series_from_ssd
 from koten.stats.series import (
     POINTS_COLUMNS,
     POINTS_FILE,
@@ -39,6 +41,7 @@ from koten.stats.series import (
     value_num,
     verify_trend,
     write_points,
+    write_series_rows,
 )
 
 META = {
@@ -1159,3 +1162,61 @@ def test_an_app_id_row_still_names_its_points_series(env):
     # series_id そのものに appId があれば、その点は台帳に無い系列の点
     bad = series_problems([row(series_id=f"x appid={fake}")], points, **env)
     assert all(fake not in x for x in bad) and has(bad, "series_id に appId が入っている")
+
+
+# --- 区切りの短い言い方 say（R2-34） ----------------------------------------------------------
+
+SAID = {"before": "2024", "note": "設問の形が変わった", "say": "問いの形が一部変わった"}
+
+
+def say_row(*breaks, **kw):
+    return row(breaks=json.dumps(list(breaks), ensure_ascii=False), **kw)
+
+
+def test_break_say_rules(env, tmp_path):
+    # say は任意。30 字まで・「た」で終わる・数字と「。」を入れない（「{say}ので」と読む）
+    for bad, why in (
+        ("あ" * 30 + "た", "30字まで（31字）"),
+        ("問いの形が一部変わる", "「た」で終える"),
+        ("問いが2つ増えた", "数字を入れない"),
+        ("問いが２つ増えた", "数字を入れない"),
+        ("問いが変わった。形も変わった", "「。」を入れない"),
+        (3, "文字にする"),
+    ):
+        probs = series_problems([say_row({**SAID, "say": bad})], [], **env)
+        assert has(probs, f"{SERIES_FILE} 2行目：breaks の 2024 の say", why), (bad, probs)
+    assert series_problems([say_row({"before": "2022", "note": "郵送"}, SAID)], [], **env) == []
+    assert series_problems([say_row({**SAID, "say": "あ" * 29 + "た"})], [], **env) == []
+    assert series_problems([say_row({**SAID, "say": ""})], [], **env) == []
+    assert parse_series([say_row(SAID)])[0].breaks == (
+        Break("2024", "設問の形が変わった", "問いの形が一部変わった"),
+    )
+    # check_sha：say の無い系列は今のまま（test_check_sha_of_a_series_without_joins_is_the_same_
+    # as_before）で、say を足すと変わる
+    pts = [point(period="2024"), point(period="2025", value="2")]
+    plain = series(breaks=(Break("2024", "設問の形が変わった"),))
+    said = series(breaks=(Break("2024", "設問の形が変わった", "問いの形が一部変わった"),))
+    other = series(breaks=(Break("2024", "設問の形が変わった", "問いの文が変わった"),))
+    assert len({check_sha(s, pts, META) for s in (plain, said, other)}) == 3
+    # load_series → SSD → series_from_ssd を通っても残る（say の無い区切りの JSON に say は無い）
+    config = tmp_path / "config"
+    config.mkdir()
+    (config / "themes.yaml").write_text("themes:\n  - 仕事\n", encoding="utf-8")
+    (config / "blocked_keywords.yaml").write_text("categories: {}\n", encoding="utf-8")
+    meta_dir = meta_dir_for(config)
+    meta_dir.mkdir(parents=True)
+    (meta_dir / "work_rate.json").write_text(json.dumps(META, ensure_ascii=False), "utf-8")
+    write_series_rows(config, [say_row({"before": "2022", "note": "郵送"}, SAID)])
+    write_points(config, {"work_rate"}, pts)
+    conn = connect(tmp_path / "ssd")
+    load_series(conn, config, meta_dir)
+    srow = conn.execute("SELECT * FROM stat_series WHERE series_id = 'work_rate'").fetchone()
+    assert json.loads(srow["breaks"]) == [{"before": "2022", "note": "郵送"}, SAID]
+    assert series_from_ssd(srow).breaks == (
+        Break("2022", "郵送"),
+        Break("2024", "設問の形が変わった", "問いの形が一部変わった"),
+    )
+    # 確かめのカードの「決めた区切り」に言い方（ページは tests/test_sources_page.py）
+    rows = [say_row({"before": "2022", "note": "郵送"}, SAID)]
+    item = page_items({"stats": [], "findings": [], "leads": [], "series": rows})[0]
+    assert item["breaks"] == [{"before": "2022", "note": "郵送", "say": ""}, SAID]

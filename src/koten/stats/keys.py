@@ -76,7 +76,8 @@ def series_from_ssd(row: Mapping[str, Any] | sqlite3.Row) -> Series:
     Series にする。
 
     themes は JSON の配列（台帳の ; 区切りではない）なので parse_series に渡さず、あとで入れる。
-    selector・breaks・joins は台帳と同じ JSON の文字なので parse_series が読む。"""
+    selector・breaks・joins は台帳と同じ JSON の文字なので parse_series が読む（breaks の項目の
+    区切りの言い方 say も。R2-34）。"""
     have = set(row.keys())
     cells = {c: _text(row[c]) for c in SERIES_COLUMNS if c != "themes" and c in have}
     themes = json.loads(row["themes"] or "[]") if "themes" in have else []

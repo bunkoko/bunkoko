@@ -744,7 +744,8 @@ def _series_item(
         "held": d.get("ledger_status") == "保留",
         "has_numbers": _newest_numeric(points) is not None,
         "points": _point_rows(d, points),
-        "breaks": [{"before": b.before, "note": b.note} for b in s.breaks],
+        # 区切りの言い方（say。R2-34）。カードの「決めた区切り」に「言い方「…」」で出す
+        "breaks": [{"before": b.before, "note": b.note, "say": b.say} for b in s.breaks],
         # つないだ境（R44）。used はカードの数で区切りを消したか、why は消さなかったわけ
         "joins": [
             {

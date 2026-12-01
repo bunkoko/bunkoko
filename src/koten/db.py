@@ -551,8 +551,13 @@ def load_series(conn: sqlite3.Connection, config_dir: Path, meta_dir: Path) -> t
             **{c: getattr(s, c) for c in ss.SERIES_COLUMNS},
             "themes": json.dumps(list(s.themes), ensure_ascii=False),
             "selector": json.dumps(s.selector, ensure_ascii=False),
+            # 区切りの言い方（say。R2-34）は、あるときだけ書く（say の無い区切りは前と同じ JSON）
             "breaks": json.dumps(
-                [{"before": b.before, "note": b.note} for b in s.breaks], ensure_ascii=False
+                [
+                    {"before": b.before, "note": b.note, **({"say": b.say} if b.say else {})}
+                    for b in s.breaks
+                ],
+                ensure_ascii=False,
             ),
             "joins": json.dumps(
                 [

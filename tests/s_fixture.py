@@ -1,13 +1,15 @@
-"""形式 S のテスト用：研究の台帳の行と、的の一覧（config/coping_targets.yaml）の試しのデータ。
+"""形式 S のテスト用：研究の台帳の行と、的の一覧（config/coping_targets.yaml）と、統計（系列の
+台帳と stats.csv の行）の試しのデータ。
 
-tests/test_targets.py が使い、段2 のほかの task（統計の流れ・物語・形式 S の企画）のテストも
-import して足す。研究と的の文は試しのもの（実の台帳・実の一覧の文ではない）。
+tests/test_targets.py・tests/test_storyline.py が使い、段2 のほかの task（物語・形式 S の企画）の
+テストも import して足す。研究と的の文・系列と数は試しのもの（実の台帳・実の一覧の文ではない）。
 """
 
 from __future__ import annotations
 
 import csv
 import shutil
+import sqlite3
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
@@ -15,9 +17,20 @@ from typing import Any
 import yaml
 
 from koten.config import DEFAULT_CONFIG_DIR, REPO_ROOT
-from koten.db import HUMAN_CHECKER
+from koten.db import AI_CHECKER, HUMAN_CHECKER, STATS_COLUMNS, load_series, load_stats
 from koten.findings import COLUMNS, FINDINGS_FILE
 from koten.plan.targets import TARGETS_FILE, Question, Target, Tested, target_sha
+from koten.stats.series import (
+    POINTS_COLUMNS,
+    POINTS_FILE,
+    SERIES_COLUMNS,
+    SERIES_FILE,
+    check_sha,
+    meta_dir_for,
+    parse_points,
+    parse_series,
+)
+from tests.stat_keys_fixture import point_row, series_row
 
 # tests/test_findings.py の GOOD と同じ形（人が本文で確かめた、台本で使える行）。
 # 研究の行はこれを元に作る
@@ -265,3 +278,193 @@ def settings_in(config_dir: Path, settings_file: Path) -> Path:
     path = config_dir / "settings.toml"
     path.write_text(Path(settings_file).read_text("utf-8"), "utf-8")
     return path
+
+
+# --- 統計の流れ（Task 5）：系列の台帳と stats.csv の行 ---------------------------------------
+
+# 系列の台帳の行（tests/stat_keys_fixture.series_row の欄。書かない欄はその既定：AI が確かめた
+# ファイルの系列・年）。label に 4 桁の数と値の文字を入れない（要約に数が無いことを確かめるため）
+S_SERIES = (
+    {  # オーナーの行。昔と比べる組は 2018〜2025（2021 より古い 2018 から）
+        "series_id": "s_long",
+        "themes": "仕事の量;時間・忙しさ",
+        "label": "週60時間以上働いた人の数",
+        "unit": "万人",
+        "survey": "労働力調査",
+        "publisher": "総務省統計局",
+        "checked_by": HUMAN_CHECKER,
+    },
+    {  # 組にできるが、労働力調査の組は s_long が先に取る（今の値へ）
+        "series_id": "s_week",
+        "themes": "時間・忙しさ",
+        "label": "働く人が週に働いた時間の平均",
+        "unit": "時間",
+        "survey": "労働力調査",
+        "publisher": "総務省統計局",
+    },
+    {
+        "series_id": "s_leave",
+        "themes": "時間・忙しさ;仕事の量",
+        "label": "年次有給休暇を取った日数の割合",
+        "unit": "%",
+        "survey": "就労条件総合調査",
+        "publisher": "厚生労働省",
+    },
+    {  # 2024 年の区切りから始まる（昔と比べられない今の値。区切りの言い方 say がある）
+        "series_id": "s_stress",
+        "themes": "仕事の量",
+        "label": "強いストレスの内容に仕事の量を挙げた人の割合",
+        "unit": "%",
+        "survey": "労働安全衛生調査（実態調査）",
+        "publisher": "厚生労働省",
+        "breaks": [
+            {"before": "2024", "note": "設問の形が変わった", "say": "問いの形が一部変わった"}
+        ],
+    },
+    {  # 昔と比べられないが、区切りは台帳に無い
+        "series_id": "s_over",
+        "themes": "時間・忙しさ",
+        "label": "1か月の残業時間の平均",
+        "unit": "時間",
+        "survey": "毎月勤労統計調査",
+        "publisher": "厚生労働省",
+    },
+    {  # 保留（外さなければ、テーマの順位 0 の組か今の値になる）
+        "series_id": "s_held",
+        "themes": "仕事の量",
+        "label": "仕事が多すぎると感じる人の割合",
+        "unit": "%",
+        "survey": "架空の調査H",
+        "publisher": "架空の役所",
+        "status": "保留",
+    },
+    {  # 元の資料に新しい年がある（latest_known 2026・最新の数は 2025）
+        "series_id": "s_stale",
+        "themes": "仕事の量",
+        "label": "仕事を家に持ち帰る人の割合",
+        "unit": "%",
+        "survey": "架空の調査S",
+        "publisher": "架空の役所",
+        "latest_known": "2026",
+    },
+    {  # 割合の分母（企画の skip_series で外す）
+        "series_id": "s_deno",
+        "themes": "仕事の量;時間・忙しさ",
+        "label": "就業者の数（年平均）",
+        "unit": "万人",
+        "survey": "労働力調査",
+        "publisher": "総務省統計局",
+    },
+    {  # 最新の数が 2019 年（2026 年の企画では 6 年より古い）。2016 と 2019 は組にならない
+        "series_id": "s_old",
+        "themes": "仕事の量",
+        "label": "仕事の量に不満のある人の割合",
+        "unit": "%",
+        "survey": "架空の調査O",
+        "publisher": "架空の役所",
+    },
+)
+# (series_id, 年, 数の文字)
+S_POINTS = (
+    ("s_long", "2018", "398"),
+    ("s_long", "2021", "300"),
+    ("s_long", "2025", "253"),
+    ("s_week", "2015", "42.0"),
+    ("s_week", "2025", "39.0"),
+    ("s_leave", "2015", "47.6"),
+    ("s_leave", "2025", "66.9"),
+    ("s_stress", "2024", "42.0"),
+    ("s_stress", "2025", "39.5"),
+    ("s_over", "2024", "13.5"),
+    ("s_over", "2025", "13.2"),
+    ("s_held", "2015", "20.0"),
+    ("s_held", "2025", "25.0"),
+    ("s_stale", "2015", "30.0"),
+    ("s_stale", "2025", "31.0"),
+    ("s_deno", "2018", "5758"),
+    ("s_deno", "2025", "5954"),
+    ("s_old", "2016", "5"),
+    ("s_old", "2019", "6"),
+)
+# stats.csv の行（STATS_COLUMNS の欄）。l_stress は s_stress@2025 と同じ調査・同じ年の同じ数
+S_STATS = (
+    {
+        "stat_id": "l_stress",
+        "theme": "仕事の量",
+        "label": "強いストレスがある労働者のうち、その内容に仕事の量を挙げた人の割合",
+        "value": "39.5",
+        "unit": "%",
+        "survey": "労働安全衛生調査（実態調査）",
+        "year": "2025",
+        "url": "https://www.mhlw.go.jp/toukei/list/49-23.html",
+        "checked_by": HUMAN_CHECKER,
+        "checked_at": "2026-11-23",
+    },
+    {
+        "stat_id": "l_busy",
+        "theme": "時間・忙しさ",
+        "label": "仕事が忙しくて学ぶ余裕がない人の割合",
+        "value": "58.5",
+        "unit": "%",
+        "survey": "能力開発基本調査（令和7年度）",
+        "year": "2025",
+        "url": "https://www.mhlw.go.jp/toukei/list/104-1.html",
+        "checked_by": AI_CHECKER,
+        "checked_at": "2026-11-23",
+    },
+)
+
+
+def _write_rows(path: Path, columns: Iterable[str], rows: Iterable[Mapping[str, Any]]) -> None:
+    cols = list(columns)
+    with path.open("w", encoding="utf-8", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=cols, lineterminator="\n")
+        w.writeheader()
+        for r in rows:
+            w.writerow({c: r.get(c, "") or "" for c in cols})
+
+
+def load_s(
+    conn: sqlite3.Connection,
+    tmp_path: Path,
+    *,
+    only: set[str] | None = None,
+    extra_series: Iterable[Mapping[str, Any]] = (),
+    extra_points: Iterable[tuple[str, str, str]] = (),
+    stats: Iterable[Mapping[str, Any]] | None = S_STATS,
+) -> Path:
+    """S_SERIES・S_POINTS（only があればその系列だけ）と extra_series・extra_points を
+    tmp_path / "series" / "config" の台帳に書いて、SSD に読み込む（load_series）。
+
+    表の情報の場所は meta_dir_for のとおり tmp_path / "series" / "docs" / "estat"（系列は
+    estat_file なので無くてよい）。config_copy の tmp_path / "repo" / "config" とは別の所。
+    themes.yaml・blocked_keywords.yaml は DEFAULT_CONFIG_DIR から写す。
+    - extra_series：S_SERIES と同じ形の行（同じ series_id の行は置き換える）
+    - extra_points：(series_id, 年, 数の文字)（同じ年の点は置き換える）
+    - stats：stats.csv の行。None でなければ stats.csv に書いて load_stats（() なら行は無し）
+    オーナーの行の checked_sha は、そのときの点の check_sha。返すのは config の Path。"""
+    config = tmp_path / "series" / "config"
+    config.mkdir(parents=True, exist_ok=True)
+    for name in ("themes.yaml", "blocked_keywords.yaml"):
+        shutil.copy(DEFAULT_CONFIG_DIR / name, config / name)
+    series = {
+        r["series_id"]: series_row(**r) for r in S_SERIES if only is None or r["series_id"] in only
+    }
+    for cells in extra_series:
+        row = series_row(**cells)
+        series[row["series_id"]] = row
+    points = {(sid, y): point_row(sid, y, v) for sid, y, v in S_POINTS if sid in series}
+    for sid, y, v in extra_points:
+        points[(sid, y)] = point_row(sid, y, v)
+    for row in series.values():
+        if row["checked_by"] == HUMAN_CHECKER and not row["checked_sha"]:
+            s = parse_series([row])[0]
+            pts = parse_points([p for p in points.values() if p["series_id"] == s.series_id])
+            row["checked_sha"] = check_sha(s, pts, None)
+    _write_rows(config / SERIES_FILE, SERIES_COLUMNS, series.values())
+    _write_rows(config / POINTS_FILE, POINTS_COLUMNS, points.values())
+    if stats is not None:
+        _write_rows(config / "stats.csv", STATS_COLUMNS, stats)
+        load_stats(conn, config / "stats.csv")
+    load_series(conn, config, meta_dir_for(config))
+    return config

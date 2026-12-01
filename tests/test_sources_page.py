@@ -371,6 +371,23 @@ def test_fiscal_year_series_card_says_nendo_in_breaks_and_joins(browser, conf, t
     assert "2020年から" not in text and "2021年から" not in text
 
 
+def test_a_break_with_a_say_shows_how_it_is_said(browser, conf, tmp_path):
+    # 区切りの短い言い方（say。R2-34）は、決めた区切りの注のあとに「言い方「…」」で出る
+    breaks = [
+        {"before": "2019", "note": "郵送に変わった"},
+        {"before": "2020", "note": "設問の形が変わった。", "say": "問いの形が一部変わった"},
+    ]
+    html, _ = _page(conf, tmp_path, stats=(), findings=(), leads=(),
+                    series=({**WORK, "breaks": breaks},))  # fmt: skip
+    page = _open(browser, html)
+    page.wait_for_function("() => !document.getElementById('no').disabled")
+    assert (
+        "決めた区切り：2019年から（郵送に変わった）、"
+        "2020年から（設問の形が変わった。言い方「問いの形が一部変わった」）"
+    ) in page.inner_text("#main .card")
+    assert not page.errors
+
+
 # --- 回の確かめのページ：この回で読む文（段2） ------------------------------------------
 
 READ_KEYS = ["work_rate@2019~2021", "work_rate@2021"]

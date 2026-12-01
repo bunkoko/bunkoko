@@ -410,7 +410,9 @@ function cardSeries(it) {
     ...(it.chosen || []).map((c) => el("p", { class: "small" }, `選んだ分類｜${c}`))));
   kids.push(el("div", {}, el("span", { class: "label" }, `年ごとの数（${it.points.filter((p) => !p.gap).length} 件。抜けた年・数でない印・調べ方の変わり目に印）`), pointTable(it)));
   const yr = it.period_kind === "年度" ? "年度" : "年";
-  if ((it.breaks || []).length) kids.push(el("p", { class: "small" }, "決めた区切り：" + it.breaks.map((b) => `${b.before}${yr}から（${b.note}）`).join("、")));
+  // 区切りの言い方（say。R2-34）は注のあとに「言い方「…」」。台本で「{say}ので」と読む
+  const brk = (b) => `${b.before}${yr}から（${b.say ? `${b.note.replace(/。+$/, "")}。言い方「${b.say}」` : b.note}）`;
+  if ((it.breaks || []).length) kids.push(el("p", { class: "small" }, "決めた区切り：" + it.breaks.map(brk).join("、")));
   if ((it.joins || []).length) {
     kids.push(el("div", {}, el("span", { class: "label" }, "同じ問いとしてつないだ境（見出しの言い方だけが違う年）"),
       ...it.joins.map((j) => el("div", {},
