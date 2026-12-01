@@ -386,7 +386,9 @@ function pointTable(it) {
     return el("tr", { class: (p.gap ? "gap " : "") + (p.brk ? "brk" : p.join ? "join" : "") }, el("td", {}, p.label),
       ...(ins.length ? [el("td", {}, cell(p.num)), el("td", {}, cell(p.den))] : []),
       el("td", {}, val, p.brk ? el("div", { class: "tag" }, "▼ここから前と調べ方が変わる")
-        : p.join ? el("div", { class: "tag" }, "▲ここから見出しの言い方が変わる（同じ問いとしてつないだ）") : null));
+        : p.join ? el("div", { class: "tag" }, "▲ここから見出しの言い方が変わる（同じ問いとしてつないだ）") : null,
+        // 年ごとの注（§6.11）。台本では、この年を使う文の終わりの括弧に添える
+        p.note ? el("div", { class: "tag" }, `注：${p.note}`) : null));
   });
   const head = ins.length
     ? [el("th", {}, `分子（${ins[0].unit}）`), el("th", {}, `分母（${ins[1].unit}）`), el("th", {}, `割合（${it.unit}）`)]
@@ -415,7 +417,9 @@ function cardSeries(it) {
   for (const [name, value] of it.source || []) words.append(el("dt", {}, name), el("dd", {}, value));
   kids.push(el("div", {}, el("span", { class: "label" }, "元の資料の言葉"), words,
     ...(it.chosen || []).map((c) => el("p", { class: "small" }, `選んだ分類｜${c}`))));
-  kids.push(el("div", {}, el("span", { class: "label" }, `年ごとの数（${it.points.filter((p) => !p.gap).length} 件。抜けた年・数でない印・調べ方の変わり目に印）`), pointTable(it)));
+  kids.push(el("div", {}, el("span", { class: "label" }, `年ごとの数（${it.points.filter((p) => !p.gap).length} 件。抜けた年・数でない印・調べ方の変わり目・年ごとの注に印）`), pointTable(it)));
+  // 年ごとの注のうち、表に行の無い年のもの（§6.11。表の行の注は表の中）
+  if ((it.year_notes || []).length) kids.push(el("p", { class: "small" }, "表に無い年の注：" + it.year_notes.join("、")));
   const yr = it.period_kind === "年度" ? "年度" : "年";
   // 区切りの言い方（say。R2-34）は注のあとに「言い方「…」」。台本で「{say}ので」と読む
   const brk = (b) => `${b.before}${yr}から（${b.say ? `${b.note.replace(/。+$/, "")}。言い方「${b.say}」` : b.note}）`;

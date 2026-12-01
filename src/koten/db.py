@@ -319,6 +319,7 @@ CREATE TABLE IF NOT EXISTS stat_series (
     latest_known TEXT,
     breaks TEXT,                         -- JSON
     joins TEXT,                          -- JSON（見出しの言い方だけが違う年の境。R44）
+    year_notes TEXT,                     -- JSON（年ごとの注。設計 §6.11）
     trend TEXT,
     trend_from TEXT,
     trend_to TEXT,
@@ -377,7 +378,7 @@ def connect(ssd_root: Path) -> sqlite3.Connection:
         },
     )
     _add_missing_columns(conn, "checks", {"shiyaku_id": "TEXT"})
-    _add_missing_columns(conn, "stat_series", {"joins": "TEXT"})
+    _add_missing_columns(conn, "stat_series", {"joins": "TEXT", "year_notes": "TEXT"})
     conn.execute(
         "INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', ?)", (SCHEMA_VERSION,)
     )
@@ -563,6 +564,14 @@ def load_series(conn: sqlite3.Connection, config_dir: Path, meta_dir: Path) -> t
                 [
                     {"before": j.before, "from": j.from_label, "to": j.to_label, "note": j.note}
                     for j in s.joins
+                ],
+                ensure_ascii=False,
+            ),
+            # 年ごとの注（§6.11）。from はずっと当てはまる注にだけ書く（R2-40）
+            "year_notes": json.dumps(
+                [
+                    {"year": n.year, "note": n.note, **({"from": True} if n.since else {})}
+                    for n in s.year_notes
                 ],
                 ensure_ascii=False,
             ),

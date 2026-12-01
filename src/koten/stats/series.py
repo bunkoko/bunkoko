@@ -31,7 +31,7 @@ from koten.worries.master import keyword_block
 SERIES_COLUMNS = [
     "series_id", "themes", "label", "unit", "survey", "publisher", "source_kind",
     "period_kind", "selector", "table_title", "url", "latest_known", "breaks", "joins",
-    "trend", "trend_from", "trend_to", "trend_note", "status", "checked_by",
+    "year_notes", "trend", "trend_from", "trend_to", "trend_note", "status", "checked_by",
     "checked_at", "checked_sha", "where", "note",
 ]  # fmt: skip
 POINTS_COLUMNS = [
@@ -186,6 +186,20 @@ class Join:
 
 
 @dataclass(frozen=True)
+class YearNote:
+    """年ごとの注（設計 §6.11）。その年の数にだけ当てはまる注（例：1995 年は兵庫県を除く）。
+    区切りと違い、比べてよいが、その年を使う比べる文と今の値の文の終わりの括弧に添える。
+
+    since は台帳の JSON の from（R2-40）：その年から後もずっと当てはまる注（例：2021 年から、
+    友達とのメール・SNS でのやり取りも入る）。比べる 2 つの年のあいだにその年が入るとき
+    （年1 < その年 ≤ 年2）と、今の値の文でその年の点を読むときに添える。"""
+
+    year: str
+    note: str
+    since: bool = False
+
+
+@dataclass(frozen=True)
 class Series:
     series_id: str
     themes: tuple[str, ...]
@@ -211,6 +225,9 @@ class Series:
     checked_sha: str
     where: str
     note: str
+    # 年ごとの注（§6.11）。台帳の列は joins の後だが、既定値が要るので最後に置く（Series を
+    # 全部の欄のキーワードで作るところが、この欄を書かなくても作れる）
+    year_notes: tuple[YearNote, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -631,6 +648,46 @@ def _join_problems(cell: str, breaks_cell: str) -> list[str]:
     return [shape, *out] if bad_shape else out
 
 
+YEAR_NOTES_SHAPE = (
+    'year_notes は [{"year":"YYYY","note":"…"}] の JSON（ずっと当てはまる注は "from": true を足す）'
+)
+
+
+def _year_note_problems(cell: str) -> list[str]:
+    """year_notes の欄（JSON）の問題（設計 §6.11・R2-40）。文の前に行の名前を付けて使う。
+
+    空か JSON の配列。項目はオブジェクトで、year は半角 4 桁の年（重ならない）、note は空でない
+    文字で、年を入れない（label と同じ _LABEL_YEAR_RE。年は year で持つ）、from は true か
+    書かない。appId は行の確かめ（series_problems）が見る。"""
+    items = _json_or_none(cell)
+    if not isinstance(items, list):
+        return [YEAR_NOTES_SHAPE]
+    out: list[str] = []
+    seen: set[str] = set()
+    for n in items:
+        if not isinstance(n, dict):
+            shape = "year_notes の各項目は year（YYYY）と note のオブジェクト"
+            if shape not in out:
+                out.append(shape)
+            continue
+        year = str(n.get("year", ""))
+        if not _YEAR_RE.fullmatch(year):
+            out.append(f"year_notes の year は半角 4 桁の年（{year!r}）")
+        elif year in seen:
+            out.append(f"year_notes の {year} が2つある")
+        seen.add(year)
+        note = n.get("note", "")
+        if not isinstance(note, str):
+            out.append(f"year_notes の {year} の note は文字にする（{note!r}）")
+        elif not note.strip():
+            out.append(f"year_notes の {year} の note が空")
+        elif _LABEL_YEAR_RE.search(unicodedata.normalize("NFKC", note)):
+            out.append(f"year_notes の {year} の note に年を入れない（年は year で持つ）")
+        if "from" in n and n["from"] is not True:
+            out.append(f"year_notes の {year} の from は true か書かない（{n['from']!r}）")
+    return out
+
+
 def series_problems(
     series_rows: list[dict[str, str]],
     point_rows: list[dict[str, str]],
@@ -786,6 +843,8 @@ def series_problems(
                         out += [f"{p}{m}" for m in _say_problems(b)]
         if r.get("joins", "").strip():
             out += [f"{p}{m}" for m in _join_problems(r["joins"], r.get("breaks", ""))]
+        if r.get("year_notes", "").strip():
+            out += [f"{p}{m}" for m in _year_note_problems(r["year_notes"])]
         trend = r.get("trend", "").strip()
         if trend:
             if trend not in TRENDS:
@@ -876,8 +935,25 @@ def parse_series(rows: list[dict[str, str]]) -> list[Series]:
         vals["selector"] = sel if isinstance(sel, dict) else {}
         vals["breaks"] = tuple(breaks)
         vals["joins"] = tuple(joins)
+        vals["year_notes"] = _parse_year_notes(r.get("year_notes", ""))
         out.append(Series(**vals))
     return out
+
+
+def _parse_year_notes(cell: str) -> tuple[YearNote, ...]:
+    """year_notes の欄を YearNote の並び（台帳の順）に読む。breaks と同じに寛容に読む（オブジェクト
+    でない項目は飛ばし、note が文字でなければ空、from は true のときだけ since。断るのは
+    series_problems）。"""
+    items = _json_or_none(cell or "")
+    if not isinstance(items, list):
+        return ()
+    out = []
+    for n in items:
+        if isinstance(n, dict):
+            note = n.get("note")
+            note = note.strip() if isinstance(note, str) else ""
+            out.append(YearNote(str(n.get("year", "")).strip(), note, n.get("from") is True))
+    return tuple(out)
 
 
 def parse_points(rows: list[dict[str, str]]) -> list[Point]:
@@ -913,6 +989,32 @@ def value_num(p: Point) -> Decimal | None:
 
 def period_label(period: str, period_kind: str) -> str:
     return f"{period}{period_kind}"
+
+
+def year_note_text(n: YearNote, period_kind: str) -> str:
+    """年ごとの注の文（設計 §6.11）：「{期}は{注}」。from の注（since）は「{期}から、{注}」
+    （R2-40）。比べる文・今の値の文の終わりの括弧と、確かめのカードの年ごとの表で同じ文。"""
+    label = period_label(n.year, period_kind)
+    return f"{label}から、{n.note}" if n.since else f"{label}は{n.note}"
+
+
+def year_notes_for(s: Series, year1: str, year2: str = "") -> list[str]:
+    """記号で読む年の注の文（年の順。設計 §6.11・R2-40）。year2 が空なら今の値（year1 の点）。
+
+    今の値は、その年の注（from の注も）。比べる 2 点（year1 < year2）は、year1 か year2 の
+    注（from でない）と、year1 < その年 ≤ year2 の from の注（2 つの年がどちらもその年から後
+    なら添えない）。あいだの年の from でない注は添えない（その年の数は読まない）。"""
+    out = []
+    for n in sorted(s.year_notes, key=lambda n: n.year):
+        if not year2:
+            hit = n.year == year1
+        elif n.since:
+            hit = year1 < n.year <= year2
+        else:
+            hit = n.year in (year1, year2)
+        if hit:
+            out.append(year_note_text(n, s.period_kind))
+    return out
 
 
 def parse_year(text: str) -> tuple[str, str]:
@@ -1391,6 +1493,8 @@ def check_sha(s: Series, points: list[Point], meta: dict | None) -> str:
     joins（R44）は、あるときだけ入れる（joins の無い系列の指紋は、joins を足す前と同じ）。
     区切りの言い方（say。R2-34）も、say のある区切りがあるときだけ入れる（say の無い系列の
     指紋は、say を足す前と同じ）。
+    年ごとの注（year_notes。§6.11）も、あるときだけ入れる（注の無い系列の指紋は、注を足す前と
+    同じ。R2-22）。欄の名前ごと・年の順に入れ、from は from の注にだけ足す（R2-40）。
     """
     meta_names = [meta.get("title"), meta.get("chosen")] if meta is not None else None
     body: list[Any] = [
@@ -1409,6 +1513,9 @@ def check_sha(s: Series, points: list[Point], meta: dict | None) -> str:
     says = [(b.before, b.say) for b in s.breaks if b.say]
     if says:
         body.append(says)
+    if s.year_notes:
+        notes = sorted(s.year_notes, key=lambda n: (n.year, n.note, n.since))
+        body.append({"year_notes": [[n.year, n.note, *([True] if n.since else [])] for n in notes]})
     text = json.dumps(body, ensure_ascii=False, sort_keys=True)
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
 

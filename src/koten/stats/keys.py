@@ -36,6 +36,7 @@ from koten.stats.series import (
     segments,
     survey_cycle,
     value_num,
+    year_notes_for,
 )
 
 # 系列の記号。年は半角 4 桁、~ は半角だけ（\d は全角などの数字にも当たるので使わない）
@@ -78,8 +79,8 @@ def series_from_ssd(row: Mapping[str, Any] | sqlite3.Row) -> Series:
     Series にする。
 
     themes は JSON の配列（台帳の ; 区切りではない）なので parse_series に渡さず、あとで入れる。
-    selector・breaks・joins は台帳と同じ JSON の文字なので parse_series が読む（breaks の項目の
-    区切りの言い方 say も。R2-34）。"""
+    selector・breaks・joins・year_notes は台帳と同じ JSON の文字なので parse_series が読む
+    （breaks の項目の区切りの言い方 say も。R2-34。年ごとの注は YearNote の並び。§6.11）。"""
     have = set(row.keys())
     cells = {c: _text(row[c]) for c in SERIES_COLUMNS if c != "themes" and c in have}
     themes = json.loads(row["themes"] or "[]") if "themes" in have else []
@@ -106,7 +107,11 @@ def series_entry(
     割合の系列（derived。設計 §6.10）の inputs は、分子・分母の ID → (owner_ok, source_kind)。
     series_ids は [割合, 分子, 分母]、unchecked はそのうちオーナーが確かめていない行（確かめ済みの
     行は並べない。§5.6。inputs に無い入力は確かめていない行）、uses_api は分子か分母が
-    estat_api。checked_by は unchecked が空のときだけオーナー。ほかの系列は inputs を見ない。"""
+    estat_api。checked_by は unchecked が空のときだけオーナー。ほかの系列は inputs を見ない。
+
+    年ごとの注（設計 §6.11・R2-40）：使う年に注があれば、year_notes に注の文（「{期}は{注}」、
+    from の注は「{期}から、{注}」。series.year_notes_for）を年の順に入れる（無ければ入れない）。
+    format_stat・format_compare が閉じ括弧の終わりに添える。"""
     if key.kind not in ("point", "compare"):
         raise ValueError(f"系列の記号ではない：{key.text}")
     if s.status:
@@ -154,6 +159,8 @@ def series_entry(
         d["notes"].append(
             f"元の資料に新しい年がある（{s.latest_known}。uv run koten stats fetch --refresh）"
         )
+    if notes := year_notes_for(s, y1, y2 if key.kind == "compare" else ""):
+        d["year_notes"] = notes
     if key.kind == "point":
         return d, ""
     if trend_ok and s.trend_from <= y1 and y2 <= s.trend_to:

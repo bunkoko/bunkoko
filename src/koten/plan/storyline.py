@@ -35,6 +35,7 @@ from koten.stats.series import (
     period_label,
     segments,
     value_num,
+    year_notes_for,
 )
 from koten.worries.master import keyword_block
 
@@ -235,7 +236,11 @@ def _series_cands(
     """系列の候補：themes と重なる・保留でない・古くない（stale）・skip_series に無い・割合の
     系列（derived）の分母でない（skip_series に無くても、単独では選ばない。設計 §6.10）・label と
     調査名が除外カテゴリに当たらない・最新の数のある年が floor 以上・short_label に 4 桁の数が
-    残らない。"""
+    残らない。
+
+    組の昔の点（P1）は、最新の点（P2）と同じ区切りで PAST_GAP_YEARS 年以上前の数のある点のうち、
+    年ごとの注の無い組（year_notes_for が空。設計 §6.11・R2-40）になるいちばん古い点。どの組にも
+    注があれば、いちばん古い点（注は比べる文に添える）。"""
     out = []
     rows = conn.execute("SELECT * FROM stat_series ORDER BY series_id").fetchall()
     denominators = {
@@ -262,12 +267,12 @@ def _series_cands(
             continue
         s = series_from_ssd(row)
         seg = segments(s, points)
-        olds = [
+        olds = sorted(
             p.period
             for p in nums
             if seg[p.period] == seg[p2] and int(p.period) <= int(p2) - PAST_GAP_YEARS
-        ]
-        p1 = min(olds) if olds else ""
+        )
+        p1 = next((y for y in olds if not year_notes_for(s, y, p2)), olds[0] if olds else "")
         rank = min(themes.index(t) for t in mine)
         out.append(
             _Cand(

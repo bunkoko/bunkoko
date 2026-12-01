@@ -63,7 +63,8 @@ def format_stat(s: dict[str, Any]) -> str:
     kind の無い行（stats.csv の行）は今の文。系列の1点（point）は
     「{label}は{値}（{調査名}、{期}）」、比べる2点（compare）は format_compare。単位が「指数」か
     「指数（基準）」なら（index_base）、値に単位を付けず、基準を閉じ括弧の頭に置く
-    （format_compare と同じ）。"""
+    （format_compare と同じ）。年ごとの注（答えの year_notes。設計 §6.11）は閉じ括弧の終わりに
+    「。」でつなぐ（「（国民生活基礎調査、1995年。1995年は兵庫県を除く）」）。"""
     if s.get("kind") == "compare":
         return format_compare(s)
     if s.get("kind") == "point":
@@ -71,7 +72,7 @@ def format_stat(s: dict[str, Any]) -> str:
         base = index_base(unit)
         value = f"{s['value']}{'' if base is not None else unit}"
         when = "、".join(x for x in (s.get("survey") or "", s.get("period_label") or "") if x)
-        return f"{s['label']}は{value}{_closing(base, when)}"
+        return f"{s['label']}は{value}{_closing(base, when, *_year_notes(s))}"
     unit = s.get("unit") or ""
     value = f"{s['value']}{unit}"
     survey = s.get("survey") or ""
@@ -88,6 +89,8 @@ def format_compare(s: dict[str, Any]) -> str:
 
     「{label}は、{期1}の{値1}{単位}から、{期2}には{値2}{単位}に{動き}（{調査名}）」。2 つの数が
     同じなら「{label}は、{期1}の{値1}{単位}から、{期2}も{値2}{単位}で、変わらなかった（{調査名}）」。
+    閉じ括弧の中は、指数の基準・調査名・年ごとの注（答えの year_notes。設計 §6.11）の順に「。」で
+    つなぐ（「（国民生活基礎調査。1995年は兵庫県を除く）」）。
     """
     unit = s.get("unit") or ""
     base = index_base(unit)
@@ -95,10 +98,15 @@ def format_compare(s: dict[str, Any]) -> str:
     v1, v2 = str(s["value1"]), str(s["value2"])
     p1, p2 = s["period_label1"], s["period_label2"]
     move = move_word(s["label"], unit, v1, v2)
-    where = _closing(base, s.get("survey") or "")
+    where = _closing(base, s.get("survey") or "", *_year_notes(s))
     if move == UNCHANGED:
         return f"{s['label']}は、{p1}の{v1}{shown}から、{p2}も{v2}{shown}で、{move}{where}"
     return f"{s['label']}は、{p1}の{v1}{shown}から、{p2}には{v2}{shown}に{move}{where}"
+
+
+def _year_notes(s: dict[str, Any]) -> list[str]:
+    """答えの年ごとの注の文（koten.stats.keys.series_entry が入れる。無ければ []）。"""
+    return [str(x) for x in s.get("year_notes") or [] if str(x)]
 
 
 def _closing(*parts: str | None) -> str:

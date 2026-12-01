@@ -22,6 +22,7 @@ from koten.stats.series import (
     Point,
     Series,
     SeriesError,
+    YearNote,
     check_sha,
     comparable,
     is_stale,
@@ -106,14 +107,15 @@ def env():
 
 
 def test_columns_and_files():
-    assert SERIES_COLUMNS[0] == "series_id" and len(SERIES_COLUMNS) == 24
+    assert SERIES_COLUMNS[0] == "series_id" and len(SERIES_COLUMNS) == 25
     assert SERIES_COLUMNS.index("joins") == SERIES_COLUMNS.index("breaks") + 1
+    assert SERIES_COLUMNS.index("year_notes") == SERIES_COLUMNS.index("joins") + 1  # §6.11
     assert POINTS_COLUMNS[-1] == "src_sha"
     assert SERIES_FILE == "stat_series.csv" and POINTS_FILE == "stat_points.csv"
 
 
 def test_the_repo_ledgers_have_the_current_columns():
-    """config の台帳の見出しは、決まりの列と同じ（R44 で joins を足した）。"""
+    """config の台帳の見出しは、決まりの列と同じ（R44 で joins、§6.11 で year_notes を足した）。"""
     from koten.config import DEFAULT_CONFIG_DIR
 
     for name, cols in ((SERIES_FILE, SERIES_COLUMNS), (POINTS_FILE, POINTS_COLUMNS)):
@@ -1245,3 +1247,117 @@ def test_break_say_rules(env, tmp_path):
     rows = [say_row({"before": "2022", "note": "郵送"}, SAID)]
     item = page_items({"stats": [], "findings": [], "leads": [], "series": rows})[0]
     assert item["breaks"] == [{"before": "2022", "note": "郵送", "say": ""}, SAID]
+
+
+# --- 年ごとの注（year_notes。設計 §6.11・R2-40） ----------------------------------------------
+
+HYOGO = {"year": "1995", "note": "兵庫県を除く"}
+SNS = {"year": "2021", "note": "友達とのメール・SNSでのやり取りも入る", "from": True}
+
+
+def notes_row(*notes, **kw):
+    return row(year_notes=json.dumps(list(notes), ensure_ascii=False), **kw)
+
+
+def test_year_notes_rules(env, tmp_path):
+    # 空か JSON の配列。year は半角 4 桁で重ならない・note は空でなく年を入れない・from は true か
+    # 書かない・appId なし（値は出さない）
+    for good in (notes_row(HYOGO, SNS), row(year_notes=""), row(year_notes="[]")):
+        assert series_problems([good], [], **env) == [], good["year_notes"]
+    p = f"{SERIES_FILE} 2行目："
+    shape = 'year_notes は [{"year":"YYYY","note":"…"}] の JSON'
+    item = "year_notes の各項目は year（YYYY）と note のオブジェクト"
+    for cell, why in (
+        ('{"year": "1995", "note": "兵庫県を除く"}', shape),
+        ("1995年は兵庫県を除く", shape),
+        (json.dumps(["1995"]), item),
+        (json.dumps([{**HYOGO, "year": "95"}]), "year_notes の year は半角 4 桁の年（'95'）"),
+        (json.dumps([{**HYOGO, "year": "１９９５"}]), "year_notes の year は半角 4 桁の年"),
+        (json.dumps([{"note": "兵庫県を除く"}]), "year_notes の year は半角 4 桁の年（''）"),
+        (json.dumps([HYOGO, {**HYOGO, "note": "岩手県を除く"}]), "year_notes の 1995 が2つある"),
+        (json.dumps([{**HYOGO, "note": " "}]), "year_notes の 1995 の note が空"),
+        (json.dumps([{"year": "1995"}]), "year_notes の 1995 の note が空"),
+        (json.dumps([{**HYOGO, "note": 3}]), "year_notes の 1995 の note は文字にする（3）"),
+        (
+            json.dumps([{**HYOGO, "note": "1994年と同じく兵庫県を除く"}], ensure_ascii=False),
+            "year_notes の 1995 の note に年を入れない（年は year で持つ）",
+        ),
+        (
+            json.dumps([{**HYOGO, "note": "平成7年は兵庫県を除く"}], ensure_ascii=False),
+            "year_notes の 1995 の note に年を入れない",
+        ),
+        (
+            json.dumps([{**SNS, "from": False}]),
+            "year_notes の 2021 の from は true か書かない（False）",
+        ),
+        (json.dumps([{**SNS, "from": "true"}]), "year_notes の 2021 の from は true か書かない"),
+    ):
+        probs = series_problems([row(year_notes=cell)], [], **env)
+        assert has(probs, p, why), (cell, probs)
+    # 年の無い 4 桁の数は注に入れてよい（label と同じ決まり）
+    ok = {**HYOGO, "note": "従業員1000人以上の事業所だけ"}
+    assert series_problems([notes_row(ok)], [], **env) == []
+    # appId：値は出さず、その行のほかを確かめない
+    leak = notes_row({**HYOGO, "note": "https://api.e-stat.go.jp/x?appId=SECRET1"})
+    probs = series_problems([leak], [], **env)
+    assert has(probs, p, "year_notes に appId が入っている") and not has(probs, "SECRET1")
+    # 読み込み：YearNote の並び（from は since。文字でない・空の欄は寛容に読む）
+    assert parse_series([notes_row(HYOGO, SNS)])[0].year_notes == (
+        YearNote("1995", "兵庫県を除く"),
+        YearNote("2021", "友達とのメール・SNSでのやり取りも入る", since=True),
+    )
+    assert parse_series([row()])[0].year_notes == ()
+    assert parse_series([row(year_notes="壊れた")])[0].year_notes == ()
+    # load_series → SSD → series_from_ssd を通っても残る（from は true のときだけ書く）
+    config = tmp_path / "config"
+    config.mkdir()
+    (config / "themes.yaml").write_text("themes:\n  - 仕事\n", encoding="utf-8")
+    (config / "blocked_keywords.yaml").write_text("categories: {}\n", encoding="utf-8")
+    meta_dir = meta_dir_for(config)
+    meta_dir.mkdir(parents=True)
+    (meta_dir / "work_rate.json").write_text(json.dumps(META, ensure_ascii=False), "utf-8")
+    write_series_rows(config, [notes_row(HYOGO, {**SNS, "from": True})])
+    write_points(config, {"work_rate"}, [point(period="1995"), point(period="2021", value="2")])
+    conn = connect(tmp_path / "ssd")
+    load_series(conn, config, meta_dir)
+    srow = conn.execute("SELECT * FROM stat_series WHERE series_id = 'work_rate'").fetchone()
+    assert json.loads(srow["year_notes"]) == [HYOGO, SNS]
+    assert series_from_ssd(srow).year_notes == parse_series([notes_row(HYOGO, SNS)])[0].year_notes
+    write_series_rows(config, [row()])
+    load_series(conn, config, meta_dir)
+    srow = conn.execute("SELECT year_notes FROM stat_series").fetchone()
+    assert json.loads(srow["year_notes"]) == []
+
+
+def test_check_sha_without_year_notes_is_unchanged():
+    """year_notes の無い系列の sha は、year_notes を足す前（3e1027c）の版で計算した値のまま
+    （R2-22。区切りの say と joins のある系列でも）。注を足すと変わり、from も入る（R2-40）。"""
+    s = series(
+        breaks=(Break("2020", "郵送に変わった", "問いの形が一部変わった"),),
+        joins=(Join("2022", "合計", "総数", "同じ問いの見出しの言い方だけが変わった"),),
+        period_kind="年度",
+    )
+    pts = [
+        point(period="2019", value="1,234", src_label="合計", src_unit="千人"),
+        point(period="2020", value="", mark="…", src_label="合計"),
+        point(period="2021", value="12.5", src_label="合計", src_unit="千人"),
+        point(period="2022", value="13", src_label="総数", src_unit="千人"),
+    ]
+    assert check_sha(s, pts, META) == "304a65a9273426a7"
+    assert check_sha(s, pts, None) == "92905a48b9a237b5"
+    one = replace(s, year_notes=(YearNote("2019", "兵庫県を除く"),))
+    since = replace(s, year_notes=(YearNote("2019", "兵庫県を除く", since=True),))
+    other = replace(s, year_notes=(YearNote("2019", "岩手県を除く"),))
+    moved = replace(s, year_notes=(YearNote("2021", "兵庫県を除く"),))
+    assert len({check_sha(x, pts, META) for x in (s, one, since, other, moved)}) == 5
+    # 注の並びの順は指紋を変えない（同じ注の集まり）
+    two = (YearNote("2019", "兵庫県を除く"), YearNote("2021", "岩手県を除く"))
+    a, b = replace(s, year_notes=two), replace(s, year_notes=two[::-1])
+    assert check_sha(a, pts, META) == check_sha(b, pts, META)
+    # say を注に動かしても、同じ指紋にならない（欄の名前ごと入れる）
+    plain = series(breaks=(Break("2020", "郵送に変わった", "郵送でも答えられた"),))
+    noted = series(
+        breaks=(Break("2020", "郵送に変わった"),),
+        year_notes=(YearNote("2020", "郵送でも答えられた"),),
+    )
+    assert check_sha(plain, pts, META) != check_sha(noted, pts, META)

@@ -101,6 +101,7 @@ from koten.stats.series import (
     to_decimal,
     value_num,
     verify_trend,
+    year_note_text,
 )
 from koten.stats.series import POINTS_COLUMNS as POINT_COLUMNS
 from koten.worries.master import load_blocked_keywords
@@ -726,8 +727,10 @@ def _source_words(
 
 def _point_rows(item: dict[str, Any], points: list[Point]) -> list[dict[str, Any]]:
     """年ごとの数の行。gap は抜けた年、brk は区切りの始まり、join はつないだ境の年（R44。
-    見出しの言い方だけが違い、区切らない）。何年ごとかの調査（survey_cycle）なら、刻みの年の
-    抜けだけを行にする（あいだの年は抜けた年ではない。m14・R2-20）。
+    見出しの言い方だけが違い、区切らない）、note はその年の年ごとの注の文（台本で読む文と同じ
+    「{期}は{注}」、from の注は「{期}から、{注}」。無ければ ""。設計 §6.11・R2-40）。何年ごとかの
+    調査（survey_cycle）なら、刻みの年の抜けだけを行にする（あいだの年は抜けた年ではない。
+    m14・R2-20）。
 
     割合の系列（inputs がある）は、どの行にも num・den（その年の分子・分母の台帳の点の
     {"value", "mark"}。点が無い年は None）を足す（年ごとの「分子・分母・割合」。設計 §6.10）。"""
@@ -737,8 +740,10 @@ def _point_rows(item: dict[str, Any], points: list[Point]) -> list[dict[str, Any
     cycle = survey_cycle(points)
     first = min((int(p.period) for p in points if p.period.isdigit()), default=0)
     inputs = [{p.period: p for p in _points_of(x)} for x in item.get("inputs") or []]
+    notes = {n.year: year_note_text(n, s.period_kind) for n in s.year_notes}
 
     def with_inputs(row: dict[str, Any]) -> dict[str, Any]:
+        row = {**row, "note": notes.get(row["period"], "")}
         if not inputs:
             return row
         cells = [by.get(row["period"]) for by in inputs]
@@ -774,6 +779,17 @@ def _point_rows(item: dict[str, Any], points: list[Point]) -> list[dict[str, Any
     return out
 
 
+def _notes_off_table(s: Series, rows: list[dict[str, Any]]) -> list[str]:
+    """年ごとの注のうち、年ごとの表の行（_point_rows）に無い年の注の文（年の順）。指紋
+    （check_sha）に入る注は、どれもカードに出す。"""
+    shown = {r["period"] for r in rows}
+    return [
+        year_note_text(n, s.period_kind)
+        for n in sorted(s.year_notes, key=lambda n: n.year)
+        if n.year not in shown
+    ]
+
+
 def _series_item(
     d: dict[str, Any], excerpt: Callable[[dict[str, Any]], dict[str, Any] | None] | None
 ) -> dict[str, Any]:
@@ -783,6 +799,7 @@ def _series_item(
     ok_trend = bool(s.trend) and bool(s.trend_note.strip()) and verify_trend(s, points)[0]
     meta = {k: v for k, v in (d.get("meta") or {}).items() if k != "times"} or None
     newest = _newest_numeric(points)
+    rows = _point_rows(d, points)
     return {
         "k": series_key(d),
         "kind": "series",
@@ -814,7 +831,9 @@ def _series_item(
             {"role": x["role"], "id": x["series_id"], "label": x["label"], "unit": x["unit"]}
             for x in d.get("inputs") or []
         ],
-        "points": _point_rows(d, points),
+        "points": rows,
+        # 年ごとの注（§6.11）のうち、年ごとの表に行の無い年の文（表の行の注は points の note）
+        "year_notes": _notes_off_table(s, rows),
         # 区切りの言い方（say。R2-34）。カードの「決めた区切り」に「言い方「…」」で出す
         "breaks": [{"before": b.before, "note": b.note, "say": b.say} for b in s.breaks],
         # つないだ境（R44）。used はカードの数で区切りを消したか、why は消さなかったわけ
@@ -1168,16 +1187,16 @@ def _series_row(
     return row
 
 
-# 部分を足した・直した下書き（growth）から台帳に取る欄（R28・R44）。ほかは台帳の行のまま。
-# note は置き換えず、台帳の note に足す（保留・「違う」の理由を残す。N2・join_note）
-GROWTH_FROM_DRAFT = ("selector", "latest_known", "breaks", "joins", "where")
+# 部分を足した・直した下書き（growth）から台帳に取る欄（R28・R44・年ごとの注は §6.11）。ほかは
+# 台帳の行のまま。note は置き換えず、台帳の note に足す（保留・「違う」の理由を残す。N2・join_note）
+GROWTH_FROM_DRAFT = ("selector", "latest_known", "breaks", "joins", "year_notes", "where")
 
 
 def _grown_row(
     prev: dict[str, str], d: dict[str, Any], *, day: str, points: list[Point]
 ) -> dict[str, str]:
-    """growth の行：台帳の行に、下書きの selector・latest_known・breaks・joins・where を当て、
-    note を足す。
+    """growth の行：台帳の行に、下書きの selector・latest_known・breaks・joins・year_notes・where を
+    当て、note を足す。
 
     label（オーナーが直した言い方）・themes・unit・survey・publisher・table_title・period_kind・
     url・status は台帳のまま。note は台帳の note のうしろに下書きの note を足す（N2）。
@@ -1289,7 +1308,7 @@ def merge_checks(
     - 人が確かめた行を、AI が確かめた行で上書きしない。ただし統計の系列で部分を足した・直した
       下書き（growth）は、accept_rest のとき人の行も AI の行に戻して入れる（series_downgraded。
       人は前の部分の数だけを確かめたので）。growth で下書きから取るのは selector・
-      latest_known・breaks・joins・where だけ（label などは台帳のまま。R28）
+      latest_known・breaks・joins・year_notes・where だけ（label などは台帳のまま。R28）
     - つないだ境（joins。R44）：人が「合っている」を押した系列は、つないだ境の「確かめた」にも
       印があるときだけ joins を残す。印が無ければ joins を外して入れる（series_joins_dropped。
       どのつなぎもカードの数で使っていなかった系列は、印が出ないので series_joins_unused）。
