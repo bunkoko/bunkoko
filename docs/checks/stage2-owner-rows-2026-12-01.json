@@ -1,0 +1,4 @@
+{
+ "r-1eb4f8dbfb77": {"at": 1796136420295, "fix": {}, "joins": false, "k": "r-1eb4f8dbfb77", "kind": "series", "note": "", "trend": false, "v": "ok"},
+ "r-62c286bbb5a0": {"at": 1796136424371, "fix": {}, "joins": true, "k": "r-62c286bbb5a0", "kind": "series", "note": "", "trend": false, "v": "ok"}
+}
