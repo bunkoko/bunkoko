@@ -1365,7 +1365,7 @@
    "design": "survey",
    "use": "association",
    "approach": "",
-   "target": "",
+   "target": "no_coworker_to_talk",
    "population_ja": "アメリカの中高年（平均60歳）の働く人5,040人と、ネットで集めたフルタイムで働く人626人",
    "country": "US",
    "affiliation_ja": "ミシガン州立大学",
