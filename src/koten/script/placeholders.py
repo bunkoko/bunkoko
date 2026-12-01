@@ -29,6 +29,7 @@ from typing import Any
 
 from koten.authors import author_label, translator_label
 from koten.ref.store import ref_source_label, ref_text
+from koten.stats.series import norm_unit, to_decimal
 
 PLACEHOLDER = re.compile(
     r"\{\{(quote|quote_ja|source|author|title|stat|worry|fact|def|def_src|interp|interp_src"
@@ -51,12 +52,88 @@ class UnresolvedPlaceholder(KeyError):
 
 
 def format_stat(s: dict[str, Any]) -> str:
+    """統計の記号の答え（koten.stats.keys）の文。数・期・動きの言葉はコードが書く（R6）。
+
+    kind の無い行（stats.csv の行）は今の文。系列の1点（point）は
+    「{label}は{値}（{調査名}、{期}）」、比べる2点（compare）は format_compare。単位が「指数」で
+    始まれば、値に単位を付けず、基準を閉じ括弧の頭に置く（format_compare と同じ）。"""
+    if s.get("kind") == "compare":
+        return format_compare(s)
+    if s.get("kind") == "point":
+        unit = s.get("unit") or ""
+        base = index_base(unit)
+        value = f"{s['value']}{'' if base is not None else unit}"
+        when = "、".join(x for x in (s.get("survey") or "", s.get("period_label") or "") if x)
+        return f"{s['label']}は{value}{_closing(base, when)}"
     unit = s.get("unit") or ""
     value = f"{s['value']}{unit}"
     survey = s.get("survey") or ""
     year = f"、{s['year']}年" if s.get("year") else ""
     where = f"（{survey}{year}）" if survey else ""
     return f"{s['label']}は{value}{where}"
+
+
+UNCHANGED = "変わらなかった"  # 2 つの数が同じときの動きの言葉
+
+
+def format_compare(s: dict[str, Any]) -> str:
+    """比べる2点の文（設計 §6.3・R2-14。2 つの期と数を必ず並べる。動きの言葉は move_word）。
+
+    「{label}は、{期1}の{値1}{単位}から、{期2}には{値2}{単位}に{動き}（{調査名}）」。2 つの数が
+    同じなら「{label}は、{期1}の{値1}{単位}から、{期2}も{値2}{単位}で、変わらなかった（{調査名}）」。
+    """
+    unit = s.get("unit") or ""
+    base = index_base(unit)
+    shown = "" if base is not None else unit
+    v1, v2 = str(s["value1"]), str(s["value2"])
+    p1, p2 = s["period_label1"], s["period_label2"]
+    move = move_word(s["label"], unit, v1, v2)
+    where = _closing(base, s.get("survey") or "")
+    if move == UNCHANGED:
+        return f"{s['label']}は、{p1}の{v1}{shown}から、{p2}も{v2}{shown}で、{move}{where}"
+    return f"{s['label']}は、{p1}の{v1}{shown}から、{p2}には{v2}{shown}に{move}{where}"
+
+
+def _closing(*parts: str | None) -> str:
+    """文の終わりの括弧。空でない部分を「。」でつなぐ（どれも空なら括弧を付けない）。"""
+    inner = "。".join(p for p in parts if p)
+    return f"（{inner}）" if inner else ""
+
+
+# label の終わりの注の括弧（「（年平均）」「(推計)」）
+_TAIL_NOTE_RE = re.compile(r"\s*[（(][^（）()]*[）)]\s*$")
+
+
+def move_word(label: str, unit: str, value1: str, value2: str) -> str:
+    """value1 から value2 への動きの言葉（R2-14。コードが書く。2026-11-26 オーナー：Q1 の a）。
+
+    数は Decimal で比べ、同じ（11.0 と 11 も）なら「変わらなかった」。単位（norm_unit）に % か
+    ポイントがあるか、label の終わりの（…）・(…) を何度でも外した残りが「割合」「率」で終われば
+    「上がった・下がった」、ほかは「増えた・減った」。数として読めなければ ValueError。"""
+    a, b = to_decimal(value1), to_decimal(value2)
+    if a is None or b is None:
+        raise ValueError(f"数として読めない（{value1!r}・{value2!r}）")
+    if a == b:
+        return UNCHANGED
+    head = label.strip()
+    while (shorter := _TAIL_NOTE_RE.sub("", head)) != head:
+        head = shorter
+    u = norm_unit(unit)
+    if "%" in u or "ポイント" in u or head.endswith(("割合", "率")):
+        return "上がった" if b > a else "下がった"
+    return "増えた" if b > a else "減った"
+
+
+def index_base(unit: str) -> str | None:
+    """単位が「指数」で始まれば、その基準（「指数（2020年平均＝100）」→「2020年平均＝100」。
+    基準の書いていない「指数」は ""）。指数で始まらなければ None。"""
+    u = (unit or "").strip()
+    if not u.startswith("指数"):
+        return None
+    rest = u.removeprefix("指数").strip()
+    if len(rest) >= 2 and rest[0] in "（(" and rest[-1] in "）)":
+        rest = rest[1:-1].strip()
+    return rest
 
 
 SECTION_MAX = 30  # 出典に入れる章の名前の上限（本文が混ざった長い章名を語らせない）
