@@ -27,8 +27,16 @@ import yaml
 
 from koten.db import HUMAN_CHECKER
 from koten.facts.store import text_sha
-from koten.findings import TARGET_KEY, FindingsError, clinical_hit, read_findings
-from koten.worries.master import keyword_block, load_blocked_keywords
+from koten.findings import (
+    TARGET_KEY,
+    FindingsError,
+    clinical_hit,
+    read_blocked,
+    read_findings,
+    read_themes,
+)
+from koten.number_words import KANJI_NUM, NUM, NUMBER_CLAIM
+from koten.worries.master import keyword_block
 
 TARGETS_FILE = "coping_targets.yaml"
 HOWTO_SLOT = "{howto_note}"  # 確かめ方の形に、見る人が書き留めることを入れる所
@@ -58,8 +66,12 @@ DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}$")
 
 # 一覧の文に書かない言葉（R2-29。台本の検査が止める言葉を、読み込みで先に止める。段3b の検査と、
 # 物語の「この場面が見せること」の確かめも同じ並びを使う）
-# 数・年：算用数字・元号・漢数字の年数（「〇十年」「三年」）
-NUMBER_WORDS = re.compile(r"[0-9０-９]|明治|大正|昭和|平成|令和|[〇一二三四五六七八九十百千数]+年")
+# 数・年：算用数字・元号・漢数字の年数と数え方（年・日・回・度・人・倍・割。「一言」「一つ」は
+# 数えない）と、台本の G1 が止める割合・人数の言い方（NUMBER_CLAIM：大半・半数・二倍など）
+NUMBER_WORDS = re.compile(
+    rf"[{NUM}]|明治|大正|昭和|平成|令和|[{KANJI_NUM}数]+(?:年|日|回|度|人|倍|割)"
+    rf"|{NUMBER_CLAIM.pattern}"
+)
 CHANGE_WORDS = (  # 増え方と移り変わり
     "増え",
     "減っ",
@@ -110,7 +122,9 @@ RESEARCH_WORDS = (  # 研究と調査（研究の話は研究の記号の文で�
     "学者",
     "医師",
 )
-POLITE_END = re.compile(r"(?:です|ます|でした|ました|ません|ましょう|でしょう)(?:か|ね|よ)?$")
+POLITE_END = re.compile(
+    r"(?:です|ます|でした|ました|ません|ましょう|でしょう)(?:か|ね|よ|よね|かね)?$"
+)
 OLD_TABLE_NOTE = (
     "研究の表に use の列が無い（古い表か、表が無い。uv run koten findings build で作り直す）"
 )
@@ -188,7 +202,7 @@ def text_problem(
         return f"除外カテゴリの言葉（「{found[1]}」。{found[0]}）を書かない"
     if name := next((n for n in names if n and n in text), None):
         return f"人名（「{name}」）を書かない"
-    if POLITE_END.search(text.rstrip("。．. ")):
+    if POLITE_END.search(text.rstrip("。．. ？?！!")):
         return "です・ますで終えない（である調の形で書く）"
     return None
 
@@ -227,30 +241,17 @@ def _s(value: Any) -> str:
     return "" if value is None else str(value).strip()
 
 
-def _themes(config_dir: Path) -> set[str]:
-    path = config_dir / "themes.yaml"
-    if not path.exists():
-        return set()
-    return set((yaml.safe_load(path.read_text("utf-8")) or {}).get("themes") or [])
-
-
-def _blocked(config_dir: Path) -> dict[str, list[str]]:
-    if not (config_dir / "blocked_keywords.yaml").exists():
-        return {}
-    try:
-        return load_blocked_keywords(config_dir)
-    except (OSError, KeyError, TypeError, AttributeError, yaml.YAMLError) as e:
-        raise TargetsError(f"blocked_keywords.yaml を読めない（{type(e).__name__}）") from e
-
-
 class _Reader:
     """1 つの一覧を読む（問題を集める）。"""
 
     def __init__(self, config_dir: Path, names: Iterable[str]) -> None:
         self.problems: list[str] = []
-        self.blocked = _blocked(config_dir)
         self.names = [n for n in names if n]
-        self.themes = _themes(config_dir)
+        self.themes = read_themes(config_dir)
+        try:
+            self.blocked = read_blocked(config_dir)
+        except FindingsError as e:
+            raise TargetsError(str(e)) from e
         try:
             self.ledger = {f.finding_id: f for f in read_findings(config_dir)}
         except FindingsError as e:
@@ -478,18 +479,20 @@ def _quoted(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
 
 
-def accept_targets(config_dir: Path, ids: list[str], *, day: str) -> dict[str, str]:
+def accept_targets(
+    config_dir: Path, ids: list[str], *, day: str, names: Iterable[str] = ()
+) -> dict[str, str]:
     """オーナーが確かめた的に印を付ける（id → 書いた sha）。何度でも書ける。
 
     名前の的の checked_by（オーナー）・checked_at・checked_sha の 3 行だけを書き換え、コメントと
     並びは残す（YAML を作り直さない）。checked_at・checked_sha の行が無い的は、無い行を
     checked_by の行のすぐ後に同じ字下げで足す。値は '…' で囲む（日付・数に読まないように）。
-    一覧が読めない・一覧に無い id・checked_by の行も無い的（入れる場所が決まらない）なら、何も
-    書かずに TargetsError。
+    一覧が読めない（names は targets list と同じ人名の表の名前）・一覧に無い id・checked_by の
+    行も無い的（入れる場所が決まらない）なら、何も書かずに TargetsError。
     """
     if not DAY.match(day):
         raise TargetsError(f"日付は 2026-11-30 の形（{day}）")
-    targets = read_targets(config_dir)
+    targets = read_targets(config_dir, names=names)
     want = list(dict.fromkeys(i.strip() for i in ids if i.strip()))
     if not want:
         raise TargetsError("印を付ける的の鍵を 1 つ以上渡す（--id）")
@@ -595,6 +598,12 @@ def coping_basis(conn: sqlite3.Connection, t: Target, *, blocked: dict[str, list
             notes.append(f"なぜの研究 {t.why} が使えない（台帳で使える行でない）")
     pairs = {x.finding: x.text for x in t.tested}
     tried = [r for r in rows if r["use"] == "intervention"]
+    usable = {r["finding_id"] for r in tried}
+    # 一覧が組の提案を書いた研究が、SSD で使えない（無い・使えない状態・臨床の言葉・
+    # 試した研究でない）
+    notes += [
+        f"試した研究 {fid} が使えない（台帳で使える行でない）" for fid in pairs if fid not in usable
+    ]
     paired = sorted(
         (r for r in tried if r["finding_id"] in pairs),
         key=lambda r: (r["status"] != "verified", r["finding_id"]),
@@ -605,7 +614,7 @@ def coping_basis(conn: sqlite3.Connection, t: Target, *, blocked: dict[str, list
     if tried:
         ids = "・".join(r["finding_id"] for r in tried)
         notes.append(f"的の一覧に、この試した研究の提案が無い（{ids}）")
-    else:
+    elif not pairs:
         notes.append("試した研究なし")
     return Basis(why, None, None, "untested", t.untested, tuple(notes))
 
@@ -642,8 +651,10 @@ def choose_target(
 ) -> Target | None:
     """悩みのテーマと重なる的を 1 つ選ぶ（R2-30）。合う的が無ければ None。
 
-    並びは (テーマの順位, 最近の回で使った, 研究の段, 鍵)。研究の段は台帳を見る coping_basis の
-    答え：試した研究まで 0、なぜの研究だけ 1、どちらも無い 2（研究で支えられる回を先に）。"""
+    並びは (テーマの順位, 最近の回で使った, 研究の段, 鍵)。研究の段は台帳を見る（研究で支えられる
+    回を先に）：coping_basis に試した研究があれば 0、なぜの研究か「今の働く人では」の研究
+    （study_findings。対処法で使わない同じ的の関係の研究）があれば 1、どちらも無ければ 2
+    （裁き P11。なぜの研究が隠れても、関係の研究が残れば章ができるので段 1）。"""
     order: dict[str, int] = {}
     for i, theme in enumerate(themes):
         order.setdefault(theme, i)
@@ -653,7 +664,9 @@ def choose_target(
         if not ranks:
             continue
         b = coping_basis(conn, t, blocked=blocked)
-        tier = 0 if b.tested else 1 if b.why else 2
+        used = {x for x in (b.why, b.tested) if x}
+        study = study_findings(conn, t.target_id, blocked=blocked, exclude=used, recent=set())
+        tier = 0 if b.tested else 1 if (b.why or study) else 2
         key = (min(ranks), t.target_id in recent, tier, t.target_id)
         if best is None or key < best[0]:
             best = (key, t)

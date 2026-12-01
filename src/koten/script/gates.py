@@ -40,6 +40,7 @@ from typing import Any
 
 from koten.license import is_usable
 from koten.llm import ChatLLM, fill, load_prompt, parse_json_object
+from koten.number_words import KANJI_DIGIT, KANJI_NUM, NUM, NUMBER_CLAIM
 from koten.ref.store import ref_source_label, ref_text
 from koten.script.data import EpisodeData
 from koten.script.placeholders import FINDING_FIELDS, PLACEHOLDER, Resolver
@@ -48,9 +49,6 @@ from koten.textnorm import normalize_for_match
 
 QUOTED = re.compile(r"「([^「」]*)」")
 FACT_REF = re.compile(r"\{\{fact:\s*([^{}.\s]+)\s*(?:\.\s*([^{}\s]+)\s*)?\}\}")
-NUM = "0-9０-９"
-KANJI_DIGIT = "〇一二三四五六七八九"
-KANJI_NUM = KANJI_DIGIT + "十百千"
 NOT_ERA = r"(?!\s*(?:代|時代))"  # 「2020年代」「人生100年時代」は年の主張ではない
 # 背景の主張に当たる年の言い方（語りに直接書かず、事実の項目の記号で書く）
 HISTORICAL = [
@@ -261,19 +259,8 @@ PERSONAL_TREND = re.compile(
     r"(?:(?:私|わたし|自分|あなた|僕|ぼく)の[一-龥ァ-ヴー]{1,6}(?:が|は|も)[、,]?"
     rf"{_PACE}|(?:喜び|楽しさ|嬉しさ|うれしさ|幸せ|楽しみ|おいしさ)(?:は|が|も))$"
 )
-# 割合・倍・「○人に1人」・「半数」・人数（語りに直接書かない。統計は {{stat:ID}} で差し込む）
-NUMBER_CLAIM = re.compile(
-    rf"[{NUM}]+(?:[.．][{NUM}]+)?\s*(?:%|％|パーセント|ポイント|割|倍)"
-    rf"|(?!百\s*(?:%|％|パーセント))[{KANJI_NUM}]+\s*(?:%|％|パーセント|ポイント)"
-    rf"|(?<![{KANJI_NUM}人])[一二三四五六七八九十]+(?:割|倍)(?!り)"
-    rf"|[{NUM}{KANJI_NUM}]+\s*人\s*(?:に|中)\s*[{NUM}{KANJI_NUM}]+\s*人"
-    rf"|[{NUM}{KANJI_NUM}]+\s*人\s*のうち\s*[{NUM}{KANJI_NUM}]+\s*人"
-    rf"|[{NUM}{KANJI_NUM}]+\s*分の\s*[{NUM}{KANJI_NUM}]+"
-    rf"|(?:[{NUM}]+|[{KANJI_NUM}]+)\s*[万千]\s*人"
-    rf"|[{NUM}]{{3,}}\s*人(?:が|も|以上|近く|を超)|(?:数|何)[十百]?[千万]\s*人"
-    r"|何割|数割|倍以上|数倍|過半数|半数|大半|大多数|大部分|約半分|半分(?:の人|以上|近く)"
-    r"|ほぼ全員|ほとんど全員"
-)
+# 割合・倍・「○人に1人」・「半数」・人数の NUMBER_CLAIM は koten.number_words にある（的の一覧の
+# 確かめも同じものを使う）
 # タイトル・章タイトル・問いかけ（統計の隣に置けない短い文）では、言葉だけで止める
 HEADLINE_EVIDENCE = re.compile(
     r"科学|心理学|医学|研究|実験|論文|学会|調査|統計|データ|アンケート|医師|専門家|精神科医"

@@ -143,6 +143,7 @@ CLINICAL_WORDS = (
     "therapy",
 )
 CLINICAL_FIELDS = ("population_ja", "title", "claim_ja")
+CLINICAL = "臨床"  # clinical_hit が臨床の言葉に当たったときのカテゴリ（ほかは除外カテゴリの名前）
 # 形式 S の出典の言い方（研究の強さ。R2-33）。ここに無い組は source_label と同じ
 STRENGTH_FORMS = {
     ("association", "meta_analysis"): (
@@ -187,16 +188,20 @@ def _field(row: Any, key: str) -> str:
     return str(value or "")
 
 
-def clinical_hit(row: Mapping[str, Any], blocked: dict[str, list[str]]) -> str | None:
-    """調べた人・題・一文に臨床の言葉か除外カテゴリの言葉があれば、その言葉を返す。"""
+def clinical_hit(row: Mapping[str, Any], blocked: dict[str, list[str]]) -> tuple[str, str] | None:
+    """調べた人・題・一文に臨床の言葉か除外カテゴリの言葉があれば、（カテゴリ, 言葉）を返す。
+
+    臨床の言葉のカテゴリは CLINICAL（「臨床」）、除外カテゴリの言葉は blocked_keywords.yaml の
+    カテゴリの名前（「お金の判断」など）。
+    """
     for col in CLINICAL_FIELDS:
         text = _field(row, col)
         low = text.lower()
         for word in CLINICAL_WORDS:
             if word in low:
-                return word
+                return CLINICAL, word
         if hit := keyword_block(text, blocked):
-            return hit[1]
+            return hit
     return None
 
 
@@ -311,15 +316,19 @@ class Finding:
         return out
 
 
-def _themes(config_dir: Path) -> set[str]:
+def read_themes(config_dir: Path) -> set[str]:
+    """テーマの語（config_dir の themes.yaml）。無い・空なら空（テーマの語は確かめない）。"""
     path = config_dir / "themes.yaml"
     if not path.exists():
         return set()
-    return set(yaml.safe_load(path.read_text("utf-8")).get("themes") or [])
+    return set((yaml.safe_load(path.read_text("utf-8")) or {}).get("themes") or [])
 
 
-def _blocked(config_dir: Path) -> dict[str, list[str]]:
-    """除外カテゴリの言葉（blocked_keywords.yaml）。無ければ臨床の言葉だけで見る（空）。"""
+def read_blocked(config_dir: Path) -> dict[str, list[str]]:
+    """除外カテゴリの言葉（blocked_keywords.yaml）。無ければ臨床の言葉だけで見る（空）。
+
+    読めなければ FindingsError（的の一覧の読み込みも同じものを使う）。
+    """
     if not (config_dir / "blocked_keywords.yaml").exists():
         return {}
     try:
@@ -344,8 +353,8 @@ def read_findings(config_dir: Path) -> list[Finding]:
     path = config_dir / FINDINGS_FILE
     if not path.exists():
         return []
-    known = _themes(config_dir)
-    blocked = _blocked(config_dir)
+    known = read_themes(config_dir)
+    blocked = read_blocked(config_dir)
     with path.open(encoding="utf-8-sig", newline="") as f:
         reader = csv.DictReader(f)
         cols = list(reader.fieldnames or [])
@@ -459,9 +468,15 @@ def read_findings(config_dir: Path) -> list[Finding]:
         if (v["use"] == "intervention" or v["approach"] or v["target"]) and (
             hit := clinical_hit(v, blocked)
         ):
+            category, word = hit
+            what = (
+                f"臨床の集団・診断・治療の研究（「{word}」）"
+                if category == CLINICAL
+                else f"除外カテゴリ『{category}』の言葉（「{word}」）がある研究"
+            )
             problems.append(
-                f"{where}：臨床の集団・診断・治療の研究（「{hit}」）は、試して確かめた研究"
-                "（intervention）にも、手の種類（approach）・的（target）の付いた行にもしない"
+                f"{where}：{what}は、試して確かめた研究（intervention）にも、"
+                "手の種類（approach）・的（target）の付いた行にもしない"
             )
         if not re.fullmatch(r"[0-9]{4}", v["year"]) or not 1800 <= int(v["year"]) <= today.year:
             problems.append(f"{where}：year は西暦4桁（半角の数字）")

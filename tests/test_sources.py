@@ -290,7 +290,8 @@ def test_merge_trial_reads_the_blocked_keywords(config_dir):
         finding_key(clinical): {"v": "ok", "at": _at(), "read": True, "retr": True},
     }
     before = (config_dir / "stats.csv").read_text("utf-8")
-    with pytest.raises(SourcesError, match="臨床"):
+    word = "除外カテゴリ『医療・診断・服薬』の言葉（「心療内科」）"
+    with pytest.raises(SourcesError, match=word):
         merge_checks(drafts, checks, config_dir)
     assert (config_dir / "stats.csv").read_text("utf-8") == before
     assert not (config_dir / "findings.csv").exists()

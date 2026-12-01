@@ -2,9 +2,11 @@
 
 import json
 import re
+import shutil
 
 import pytest
 
+from koten.config import DEFAULT_CONFIG_DIR
 from koten.db import connect
 from koten.findings import (
     COLUMNS,
@@ -157,13 +159,15 @@ def test_read_findings_rules(tmp_path):
     write(tmp_path, {**GOOD, "target": "after_work_mind", "approach": "routine"})
     (f,) = read_findings(tmp_path)
     assert (f.use, f.approach, f.target) == ("association", "routine", "after_work_mind")
-    # 除外の言葉（blocked_keywords.yaml）も臨床の言葉と同じに見る
-    (tmp_path / "blocked_keywords.yaml").write_text(
-        "categories:\n  医療・診断・服薬:\n    - 通院\n", "utf-8"
-    )
+    # 除外の言葉（blocked_keywords.yaml）も臨床の言葉と同じに見る。どのカテゴリの言葉かを言う
+    shutil.copy(DEFAULT_CONFIG_DIR / "blocked_keywords.yaml", tmp_path / "blocked_keywords.yaml")
     write(tmp_path, {**GOOD, "target": "after_work_mind", "population_ja": "通院中の会社員40人"})
-    with pytest.raises(FindingsError, match="臨床"):
+    with pytest.raises(FindingsError, match="除外カテゴリ『医療・診断・服薬』の言葉（「通院」）"):
         read_findings(tmp_path)
+    write(tmp_path, {**GOOD, "target": "after_work_mind", "population_ja": "株式会社の社員300人"})
+    with pytest.raises(FindingsError, match="除外カテゴリ『お金の判断』の言葉（「株」）") as e:
+        read_findings(tmp_path)
+    assert "臨床" not in str(e.value)  # 臨床の研究ではない
     # 的も手も無い関係の研究は読める
     write(tmp_path, {**GOOD, "population_ja": "通院中の会社員40人"})
     assert read_findings(tmp_path)[0].usable

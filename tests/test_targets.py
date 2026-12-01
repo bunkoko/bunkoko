@@ -36,7 +36,9 @@ from koten.plan.targets import (
     read_targets,
     study_findings,
     target_sha,
+    text_problem,
 )
+from koten.plan.targets import Tested as Pair  # 名前が Test で始まると pytest が集めようとする
 from tests.s_fixture import (
     FORMS,
     PROPOSAL,
@@ -69,7 +71,8 @@ def tconf(tmp_path):
 def conn(tconf, tmp_path):
     c = connect(tmp_path / "ssd")
     build_findings(c, read_findings(tconf))
-    return c
+    yield c
+    c.close()
 
 
 def test_coping_basis_by_target(tconf, conn):  # R2-31・R2-32
@@ -117,11 +120,29 @@ def test_study_chapter_does_not_wait_for_why_or_tested(tconf, conn):  # 裁き P
 
 def test_coping_basis_without_a_tried_row_and_with_an_old_table(tconf, conn):
     t = read_targets(tconf).get("t_after")
-    # 台帳から試した研究を外す → 試した研究なし（なぜの研究と、試していない提案）
+    # 一覧の組の研究が SSD で使えなければ、その ID を言う（ほかの組が使えれば、そちらの手で
+    # 提案する）
+    gone = replace(t, tested=(Pair("FN-gone", "仕事が終わったら、少し歩く"), *t.tested))
+    assert coping_basis(conn, gone, blocked={}) == Basis(
+        "FN-s-why",
+        "FN-s-try",
+        None,
+        "tested",
+        TRY_TEXT,
+        ("試した研究 FN-gone が使えない（台帳で使える行でない）",),
+    )
+    # 台帳から試した研究を外す → 一覧の組の研究が使えない（なぜの研究と、試していない提案）
     build_findings(conn, [f for f in read_findings(tconf) if f.finding_id != "FN-s-try"])
     b = coping_basis(conn, t, blocked={})
-    assert b == Basis("FN-s-why", None, None, "untested", PROPOSAL["untested"], ("試した研究なし",))
-    # 研究の無い的
+    assert b == Basis(
+        "FN-s-why",
+        None,
+        None,
+        "untested",
+        PROPOSAL["untested"],
+        ("試した研究 FN-s-try が使えない（台帳で使える行でない）",),
+    )
+    # 一覧に試した研究の組が無く、台帳にも無い的は「試した研究なし」
     assert coping_basis(conn, read_targets(tconf).get("t_other"), blocked={}).notes == (
         "試した研究なし",
     )
@@ -167,6 +188,16 @@ def test_read_targets_rules(tconf, tmp_path):
         ({"answer": "終わりを決めれば楽になる"}, "効き目"),
         ({"answer": "研究では、終わりは決められる"}, "研究"),
         ({"answer": "終わりは決められます"}, "です・ます"),
+        (
+            {"questions": [{**QUESTIONS[0], "second": "何ができますか？"}, *QUESTIONS[1:]]},
+            "です・ます",
+        ),
+        ({"answer": "決められますよね"}, "です・ます"),
+        # G1 の割合・人数の言い方（NUMBER_CLAIM）と、漢数字の数え方（日・回・度・人・倍・割）
+        ({"answer": "仕事の大半は、終わりを決められる"}, "数"),
+        ({"answer": "半数の人と同じように、終わりを決める"}, "数"),
+        ({"answer": "量が二倍になっても、終わりは決められる"}, "数"),
+        ({"answer": "三日だけ、仕事の終わりを決めてみる"}, "数"),
         ({"target": "あ" * 41}, "40字"),
         ({"proposal": {**PROPOSAL, "why": "FN-s-try"}}, "association"),
         (
@@ -200,6 +231,20 @@ def test_read_targets_rules(tconf, tmp_path):
     assert read_targets(tconf) == Targets((), ())
     (tconf / "coping_targets.yaml").write_text("# まだ的は無い\n", "utf-8")
     assert read_targets(tconf) == Targets((), ())
+    # 年でない「一言」「一つ」は数として止めない（確かめ方の形の「一言ずつ」）
+    assert text_problem("一言ずつ書いて、一つだけ比べる", blocked={}) is None
+
+
+def test_read_targets_wraps_keyword_and_ledger_errors(tconf):
+    """除外の言葉の表・研究の台帳が読めなければ、TargetsError（全部か何もしないか）。"""
+    good = (tconf / "blocked_keywords.yaml").read_text("utf-8")
+    (tconf / "blocked_keywords.yaml").write_text("categories: [\n", "utf-8")
+    with pytest.raises(TargetsError, match="blocked_keywords"):
+        read_targets(tconf)
+    (tconf / "blocked_keywords.yaml").write_text(good, "utf-8")
+    write_findings(tconf, [{**S_FINDINGS[0], "use": "cause"}])
+    with pytest.raises(TargetsError, match="研究の台帳"):
+        read_targets(tconf)
 
 
 def test_owner_check_follows_the_text(tconf):
@@ -261,6 +306,12 @@ def test_owner_check_follows_the_text(tconf):
     with pytest.raises(TargetsError, match="checked_by"):
         accept_targets(tconf, ["t_after", "t_other"], day="2026-11-30")
     assert path.read_text("utf-8") == stripped
+    # 印を付ける前にも、人名の表の名前を見る（targets list と同じ）
+    write_targets(tconf, [{**T_AFTER, "answer": "甲乙丙の考える終わり"}])
+    named = path.read_text("utf-8")
+    with pytest.raises(TargetsError, match="人名"):
+        accept_targets(tconf, ["t_after"], day="2026-11-30", names=["甲乙丙"])
+    assert path.read_text("utf-8") == named
 
 
 def test_choose_target_order(
@@ -279,6 +330,11 @@ def test_choose_target_order(
     for t in (ts.get("t_after"), replace(ts.get("t_after"), tested=())):
         both = Targets(ts.howto_forms, (bare, t))
         assert choose_target(conn, both, ["仕事の量"], recent=set(), blocked={}) == t
+    # 裁き P11：なぜの研究が隠れ、試した研究の組も無くても、「今の働く人では」の研究があれば段 1
+    t = replace(ts.get("t_after"), tested=())
+    both = Targets(ts.howto_forms, (bare, t))
+    hidden = {"テスト": [WHY_WORD]}
+    assert choose_target(conn, both, ["仕事の量"], recent=set(), blocked=hidden) == t
 
 
 def test_finding_roles_by_format():
@@ -373,7 +429,6 @@ def test_the_ledger_rows_have_their_use():
     assert rows.pop("FN-detachment-offhours-2017") == ("association", "routine", "after_work_mind")
     # ほかの行の決まりは read_findings が見る
     assert rows.pop("FN-detachment-demands-2017") == ("association", "", "after_work_mind")
-    assert set(rows.values()) == {("association", "", "")}
     read_targets(DEFAULT_CONFIG_DIR)  # 実の一覧（Step 7 で書く）は、あってもなくても読める
 
 
@@ -422,9 +477,16 @@ def test_targets_cli_list_and_accept(tmp_path, settings_file):
     # SSD があれば、人名の表の名前を見る
     write_targets(cfg, [{**T_AFTER, "answer": "甲乙丙の考える終わり"}])
     assert run("targets", "list").exit_code == 0
-    with connect(tmp_path / "ssd") as c:
+    c = connect(tmp_path / "ssd")
+    with c:
         c.execute(
             "INSERT INTO persons(person_id, canonical_id, name) VALUES ('p:1', 'p:1', '甲乙丙')"
         )
+    c.close()
     r = run("targets", "list")
     assert r.exit_code == 2 and "人名" in r.output
+    # accept も同じ人名の表で見て、何も書かない
+    before = (cfg / "coping_targets.yaml").read_text("utf-8")
+    r = run("targets", "accept", "--id", "t_after")
+    assert r.exit_code == 2 and "人名" in r.output
+    assert (cfg / "coping_targets.yaml").read_text("utf-8") == before

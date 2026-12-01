@@ -2296,6 +2296,20 @@ targets_app = typer.Typer(
 app.add_typer(targets_app, name="targets")
 
 
+def _target_names(s: Settings) -> list[str]:
+    """的の文に書かない人名（SSD の人名の表。SSD の DB が無ければ見ない・作らない）。"""
+    from koten.db import connect, db_path
+    from koten.plan.targets import person_names
+
+    if not db_path(s.ssd_root).exists():
+        return []
+    conn = connect(s.ssd_root)
+    try:
+        return person_names(conn)
+    finally:
+        conn.close()
+
+
 @targets_app.command("list")
 def targets_list(settings: SettingsOpt = None) -> None:
     """的の一覧を読み、回で読む文のまま見る（○ はオーナーが確かめた行、△ はまだの行）。
@@ -2303,21 +2317,19 @@ def targets_list(settings: SettingsOpt = None) -> None:
     一覧に問題があれば、全部を赤で出して止まる（終わりの値 2）。SSD があれば、人名の表の名前が
     文に無いかも見る。
     """
-    from koten.db import HUMAN_CHECKER, connect, db_path
+    from koten.db import HUMAN_CHECKER
     from koten.plan.targets import (
         HOWTO_SLOT,
         TARGETS_FILE,
         TargetsError,
         owner_ok,
-        person_names,
         read_targets,
         target_sha,
     )
 
     s = _settings(settings)
-    names = person_names(connect(s.ssd_root)) if db_path(s.ssd_root).exists() else []
     try:
-        ts = read_targets(s.config_dir, names=names)
+        ts = read_targets(s.config_dir, names=_target_names(s))
     except TargetsError as e:
         typer.secho(str(e), fg="red", err=True)
         raise typer.Exit(2) from e
@@ -2364,7 +2376,8 @@ def targets_accept(
     settings: SettingsOpt = None,
 ) -> None:
     """オーナーが確かめた的に印を付ける（checked_by・checked_at・checked_sha の 3 行だけを書き換え、
-    コメントと並びは残す。日付は Asia/Tokyo の今日）。"""
+    コメントと並びは残す。日付は Asia/Tokyo の今日）。一覧は targets list と同じに確かめ（人名の表
+    も）、問題があれば何も書かない。"""
     from datetime import datetime
     from zoneinfo import ZoneInfo
 
@@ -2373,7 +2386,7 @@ def targets_accept(
     s = _settings(settings)
     day = datetime.now(ZoneInfo("Asia/Tokyo")).date().isoformat()
     try:
-        got = accept_targets(s.config_dir, target_id, day=day)
+        got = accept_targets(s.config_dir, target_id, day=day, names=_target_names(s))
     except TargetsError as e:
         typer.secho(str(e), fg="red", err=True)
         raise typer.Exit(2) from e
