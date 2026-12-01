@@ -27,6 +27,7 @@ from koten.visuals.cards import (
     card_page,
     fill,
     is_yoko,
+    line_chart_values,
     render_cards,
     render_thumbnails,
     stat_source,
@@ -34,6 +35,7 @@ from koten.visuals.cards import (
 )
 from koten.visuals.photos import PhotoError, list_photos, pick_photos, prepare_photo
 from koten.visuals.shots import build_shots, photo_pieces
+from tests.test_media_prepare import series_answer
 
 TEMPLATES = Path(__file__).resolve().parents[1] / "templates"
 FFMPEG = shutil.which("ffmpeg") and shutil.which("ffprobe")
@@ -339,9 +341,92 @@ def test_chart_card_uses_stat_value_as_is():
         "出典：国民生活基礎調査（2022年）"
     )
     assert stat_source({"survey": "国民生活基礎調査"}) == "出典：国民生活基礎調査"
+    # 系列の1点は期の言い方（年度も）のまま（R2-15）
+    assert stat_source(
+        {"survey": "社会・人口統計体系", "year": "2021", "period_label": "2021年度"}
+    ) == ("出典：社会・人口統計体系（2021年度）")
     for bad in ({**STAT, "survey": ""}, {**STAT, "value": None}):
         with pytest.raises(CardError, match="数字か出典"):
             card_page(CardSpec("s", "chart", stat=bad), "")
+
+
+def compare_stat(
+    points: dict[str, str],
+    years: tuple[str, str],
+    *,
+    unit: str = "%",
+    label: str = "年次有給休暇の取得率",
+) -> dict:
+    """比べる2点の記号の答え（Task 1 の compare の形。就労条件総合調査・厚生労働省）。
+
+    points は {年: 文字}（空の文字は印）。cycle は答えを作る series_entry が本物の survey_cycle で
+    出す（手で渡さない）。"""
+    return series_answer(
+        f"paid_leave@{years[0]}~{years[1]}",
+        points,
+        label=label,
+        unit=unit,
+        survey="就労条件総合調査",
+        publisher="厚生労働省",
+    )
+
+
+def test_line_chart_leaves_gaps_open():
+    v = line_chart_values(
+        compare_stat(
+            {"2015": "47.6", "2016": "48.7", "2017": "", "2018": "51.1", "2025": "66.9"},
+            ("2015", "2025"),
+            unit="%",
+        )
+    )
+    assert v["path"].count("M") == 3  # 2017 の印と、2018→2025 の抜けで切る
+    assert (v["v1"], v["v2"], v["p1"], v["p2"]) == ("47.6", "66.9", "2015年", "2025年")
+    assert all(80 <= float(v[k]) <= 640 for k in ("y1", "y2"))
+    years = [str(y) for y in range(1986, 2022, 5)]
+    every = compare_stat({y: "400" for y in years}, ("1986", "2021"))
+    assert line_chart_values(every)["path"].count("M") == 1  # survey_cycle は 5
+    # 1回抜けても刻みは 5（2001 の抜けのところだけ切る）
+    skipped = compare_stat({y: "400" for y in years if y != "2001"}, ("1986", "2021"))
+    assert line_chart_values(skipped)["path"].count("M") == 2
+
+
+def test_line_chart_coordinates_come_from_the_numbers():
+    v = line_chart_values(
+        compare_stat({"2015": "50", "2020": "", "2025": "100"}, ("2015", "2025"), unit="%")
+    )
+    # 枠は x 100〜1460・y 640〜80。上の端は最大×1.1、下の端は 0。座標は小数1桁
+    assert (v["x1"], v["y1"], v["x2"], v["y2"]) == ("100.0", "385.5", "1460.0", "130.9")
+    assert (v["ty1"], v["ty2"]) == ("345.5", "90.9")  # y − 40（数の文字を点の上に）
+    assert v["path"] == "M 100.0,385.5 M 1460.0,130.9"  # 印の 2020 で切る
+    assert v["dots"] == "M 100.0,385.5 h0 M 1460.0,130.9 h0"
+    assert (v["first"], v["last"], v["unit"]) == ("2015年", "2025年", "%")
+    assert v["source"] == "出典：「就労条件総合調査」（厚生労働省）を加工して作成"
+    # % でない単位も 0 から。数は DB の文字のまま（1,398 の「,」も残す）
+    w = line_chart_values(
+        compare_stat({"2018": "1,398", "2025": "1,253"}, ("2018", "2025"), unit="万人")
+    )
+    assert (w["v1"], w["v2"]) == ("1,398", "1,253")
+    assert float(w["y2"]) < 640 and float(w["y1"]) == round(640 - 560 / 1.1, 1)
+
+
+def test_line_chart_page_is_filled_and_escaped():
+    stat = compare_stat({"2015": "47.6", "2025": "66.9"}, ("2015", "2025"))
+    page, sizes = card_page(
+        CardSpec("ch3-s2", "line_chart", stat={**stat, "label": "<b>"}),
+        (TEMPLATES / "line_chart_card.html").read_text("utf-8"),
+    )
+    assert "&lt;b&gt;" in page and "<b>" not in page
+    assert '<path class="line" d="M' in page
+    assert "出典：「就労条件総合調査」（厚生労働省）を加工して作成" in page
+    assert sizes == cards_mod.SIZES["chart"] == cards_mod.SIZES["line_chart"]
+    assert cards_mod.CARD_TEMPLATES["line_chart"] == "line_chart_card.html"
+    # 数か出典の無い組は、今の統計のカードと同じに作らない
+    for bad in ({**stat, "survey": ""}, {**stat, "value2": None}):
+        with pytest.raises(CardError, match="数字か出典"):
+            card_page(CardSpec("s", "line_chart", stat=bad), "")
+    # 点の無い組も作らない（どの段落かを添える）
+    with pytest.raises(CardError, match="^s：折れ線の点"):
+        card_page(CardSpec("s", "line_chart", stat={**stat, "points": []}), "")
 
 
 def test_card_page_rejects_unknown_type_and_empty_quote():
@@ -405,6 +490,11 @@ def test_render_cards_writes_pngs_and_warns_when_too_long(tmp_path, chromium):
         CardSpec("ch1-s1", "title_card", title="第一章　嫉妬という感情"),
         CardSpec("ch2-s3", "quote_card", text=passage, source="夏目漱石『吾輩は猫である』"),
         CardSpec("ch2-s4", "chart", stat=STAT),
+        CardSpec(
+            "ch2-s5",
+            "line_chart",
+            stat=compare_stat({"2015": "47.6", "2017": "", "2025": "66.9"}, ("2015", "2025")),
+        ),
         CardSpec("ch3-s1", "quote_card", text="長い一節。" * 800, source="出典"),
     ]
     warnings: list[str] = []

@@ -7,6 +7,8 @@
   data: で渡す。念のため、ページからの通信はすべて止める
 - 長い一節は、文字を段階的に小さくして枠（#fit）に収める。いちばん小さくしても収まらなければ、
   切らずにそのまま撮って、警告を出す
+- 比べる2点の折れ線（line_chart）は、点の数から座標の文字をコードが作り、テンプレートの SVG に
+  差し込む（line_chart_values。数の文字は DB のまま）
 - ブラウザは1回だけ起こして、全部を撮る
 """
 
@@ -18,15 +20,18 @@ import re
 import string
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 from typing import Any
 
 from koten.media.model import CardSpec, ThumbSpec
+from koten.stats.series import to_decimal
 
 CARD_TEMPLATES = {
     "quote_card": "quote_card.html",
     "title_card": "title_card.html",
     "chart": "chart_card.html",
+    "line_chart": "line_chart_card.html",
 }
 THUMB_TEMPLATES = {"a": "thumb_a.html", "b": "thumb_b.html", "c": "thumb_c.html"}
 
@@ -39,6 +44,7 @@ SIZES = {
     "chart": (52, 48, 44, 40, 36, 32, 28, 25),
     "thumb": (150, 136, 124, 112, 100, 90, 80, 72, 64, 56),
 }
+SIZES["line_chart"] = SIZES["chart"]  # 折れ線のカードの見出しと出典（線と点の大きさは決まり）
 DESIGN_HEIGHT = 1080  # カードのテンプレートの基準の高さ
 THUMB_SIZE = (1280, 720)
 
@@ -90,12 +96,111 @@ def is_yoko(text: str) -> bool:
 
 
 def stat_source(stat: dict[str, Any]) -> str:
-    """統計の出典の1行：「出典：調査名（年）」。説明欄と同じ書き方。"""
+    """統計の出典の1行：「出典：調査名（年）」。説明欄と同じ書き方。
+
+    系列の1点（period_label がある）は「出典：調査名（期の言い方）」（2021年度 など。R2-15）。"""
     survey = str(stat.get("survey") or "").strip()
-    year = str(stat.get("year") or "").strip().removesuffix("年")
     if not survey:
         return ""
+    period = str(stat.get("period_label") or "").strip()
+    if period:
+        return f"出典：{survey}（{period}）"
+    year = str(stat.get("year") or "").strip().removesuffix("年")
     return f"出典：{survey}（{year}年）" if year else f"出典：{survey}"
+
+
+# 折れ線の枠（line_chart_card.html の SVG の座標。1920×1080 の基準）
+LINE_X0, LINE_X1 = 100, 1460  # 左の端・右の端
+LINE_BOTTOM, LINE_TOP = 640, 80  # 下の端・上の端（SVG は下ほど y が大きい）
+LINE_TEXT_ABOVE = 40  # 数の文字は点のこれだけ上
+_TENTH = Decimal("0.1")
+
+
+def _coord(d: Decimal) -> str:
+    """座標の文字（小数1桁）。"""
+    return str(d.quantize(_TENTH, rounding=ROUND_HALF_UP))
+
+
+def line_chart_values(stat: dict[str, Any]) -> dict[str, str]:
+    """比べる2点の折れ線のカードに差し込む文字（設計 §5.10。形は点の数からコードが作る）。
+
+    - 横軸：x(年)＝100＋(年−最初の年)÷(最後の年−最初の年)×1360（1年だけなら 780）
+    - 縦軸：下の端はどの単位も 0（負の数があればその最小。小さい差を大きく見せない）、上の端は
+      数の最大×1.1（0 以下なら 0。上下の端が同じなら 下の端＋1）。y(数)＝640−(数−下)÷(上−下)×560
+    - path：年の順に「M x,y」で始め、次の点を「L x,y」。数の無い点（印）か、前の点との年の間が
+      刻み（cycle。0 なら 1）より長いところで、次の数のある点を新しい「M」にする（つながない）
+    - dots：数のある点ごとに「M x,y h0」（端の丸い線で点にする）
+    - x1,y1・x2,y2 は比べる2点、ty は y−40。v1・v2 は DB の文字のまま。p1・p2・first・last は
+      期の言い方（first・last は横軸の両端の点）
+
+    数は to_decimal で読む（数として読めない点は印と同じ）。点が無い・比べる2点の数が読めない・
+    年が読めないときは CardError。"""
+    try:
+        pts = [(int(str(p["period"])), p) for p in stat.get("points") or []]
+        y1, y2 = int(str(stat.get("year1"))), int(str(stat.get("year2")))
+    except (KeyError, TypeError, ValueError) as e:
+        raise CardError(f"折れ線の年が読めません（{e}）") from e
+    pts.sort(key=lambda yp: yp[0])
+    v1, v2 = str(stat.get("value1") or "").strip(), str(stat.get("value2") or "").strip()
+    n1, n2 = to_decimal(v1), to_decimal(v2)
+    nums = {y: to_decimal(str(p.get("value") or "")) for y, p in pts}
+    have = [n for n in nums.values() if n is not None]
+    if not pts or n1 is None or n2 is None:
+        raise CardError("折れ線の点か、比べる2点の数がありません")
+    lo = min([Decimal(0), *have, n1, n2])
+    hi = max([*have, n1, n2]) * Decimal("1.1")
+    hi = max(hi, Decimal(0))
+    if hi <= lo:
+        hi = lo + 1
+    first, last = pts[0][0], pts[-1][0]
+    width, height = LINE_X1 - LINE_X0, LINE_BOTTOM - LINE_TOP
+
+    def x(year: int) -> Decimal:
+        if first == last:
+            return Decimal(LINE_X0 + LINE_X1) / 2
+        return LINE_X0 + Decimal(year - first) / (last - first) * width
+
+    def y(n: Decimal) -> Decimal:
+        return LINE_BOTTOM - (n - lo) / (hi - lo) * height
+
+    step = int(stat.get("cycle") or 0) or 1
+    path: list[str] = []
+    dots: list[str] = []
+    down, prev = False, None
+    for year, _ in pts:
+        n = nums[year]
+        if n is None:
+            down = False  # 印の年は空ける
+            continue
+        if prev is not None and year - prev > step:
+            down = False  # 調査の刻みより長く抜けた年も空ける
+        at = f"{_coord(x(year))},{_coord(y(n))}"
+        path.append(f"{'L' if down else 'M'} {at}")
+        dots.append(f"M {at} h0")
+        down, prev = True, year
+    labels = {yr: str(p.get("label") or "") for yr, p in pts}
+    survey = str(stat.get("survey") or "").strip()
+    publisher = str(stat.get("publisher") or "").strip()
+    head = f"「{survey}」" + (f"（{publisher}）" if publisher else "")
+    return {
+        "label": str(stat.get("label") or "").strip(),
+        "unit": str(stat.get("unit") or "").strip(),
+        "source": f"出典：{head}を加工して作成",
+        "path": " ".join(path),
+        "dots": " ".join(dots),
+        "x1": _coord(x(y1)),
+        "y1": _coord(y(n1)),
+        "x2": _coord(x(y2)),
+        "y2": _coord(y(n2)),
+        "ty1": _coord(y(n1) - LINE_TEXT_ABOVE),
+        "ty2": _coord(y(n2) - LINE_TEXT_ABOVE),
+        "v1": v1,
+        "v2": v2,
+        "p1": str(stat.get("period_label1") or ""),
+        "p2": str(stat.get("period_label2") or ""),
+        "first": labels[first],
+        "last": labels[last],
+    }
 
 
 def card_page(spec: CardSpec, template: str) -> tuple[str, tuple[int, ...]]:
@@ -131,6 +236,17 @@ def card_page(spec: CardSpec, template: str) -> tuple[str, tuple[int, ...]]:
             "source": source,
         }
         return fill(template, values), SIZES["chart"]
+    if spec.type == "line_chart":
+        stat = spec.stat or {}
+        values_ok = all(str(stat.get(k) or "").strip() for k in ("value1", "value2"))
+        if not values_ok or not str(stat.get("survey") or "").strip():
+            # 今の統計のカードと同じ：数字と出典のどちらかが無ければ画面に出さない
+            raise CardError(f"{spec.seg_id}：統計のカードに数字か出典（調査名）がありません")
+        try:
+            values = line_chart_values(stat)
+        except CardError as e:
+            raise CardError(f"{spec.seg_id}：{e}") from e
+        return fill(template, values), SIZES["line_chart"]
     raise CardError(f"{spec.seg_id}：カードの種類「{spec.type}」は作れません")
 
 

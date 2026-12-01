@@ -190,13 +190,17 @@ class CardSpec:
     """
 
     seg_id: str
-    type: str  # quote_card・title_card・chart
+    # quote_card・title_card・chart・line_chart（比べる2点の折れ線。台本の visual は chart のまま）
+    type: str
     title: str = ""  # title_card：章のタイトル
     text: str = ""  # quote_card：一節の原文（旧仮名・くの字点もそのまま。縦書き）
     source: str = ""  # quote_card：出典の1行（著者『作品』（訳者訳）「章」。R7）
     label: str = ""  # quote_card：訳の表示（「試訳」「ロングの英訳（1862）」）。無ければ空
     license_note: str = ""  # quote_card：ライセンスの表示（CC BY なら「CC BY 4.0・改変なし」など）
-    stat: dict[str, Any] | None = None  # chart：label・value・unit・survey・year
+    # chart：label・value・unit・survey・year（系列の1点は period_label も）。
+    # line_chart：label・unit・survey・publisher・value1・value2・period_label1・period_label2・
+    # year1・year2・points（同じ区切りの点。印の年は value ""）・cycle（数は DB の文字のまま）
+    stat: dict[str, Any] | None = None
 
 
 @dataclass

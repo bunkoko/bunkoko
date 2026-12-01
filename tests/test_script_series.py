@@ -19,6 +19,7 @@ from koten.script.data import EpisodeData
 from koten.script.placeholders import format_stat
 from koten.script.run import run_script
 from koten.script.writer import STAT_ONLY, ScriptConfig, ScriptWriter
+from koten.stats.estat import ESTAT_API_CREDIT
 from koten.stats.keys import key_sha, resolve_key, stat_numbers
 from tests.stat_keys_fixture import build_kdb, rewrite
 from tests.test_script import CATEGORIES, PROMPTS, FakeJudge, FakeScriptLLM
@@ -231,6 +232,27 @@ def test_approval_warns_on_notes_and_changed_numbers_and_blocks_a_new_break(
     blockers, _ = check()
     gone = f"台本のあとで使えなくなった：{key}：調べ方が変わっている"
     assert any(b.startswith(gone) for b in blockers)
+
+
+def test_approval_blocks_a_description_without_the_estat_credit(kdb, settings_file, tmp_path):
+    key = "hours_fy@1986~2021"
+    eid = episode(kdb, [{"stat_ids": [key]}])
+    script = {"chapters": [chapter(stat(f"{{{{stat:{key}}}}}"))], "human_take": {}}
+    data = EpisodeData.load(kdb.conn, kdb.ssd, eid)
+    data.stats[key]["uses_api"] = True  # 試しの台帳はファイルの系列なので、API の系列の答えにする
+    ep = produce.Episode(eid, "rendered", script, {}, data, gates.resolver_for(data))
+    media = tmp_path / "media"
+    desc = media / "kit" / "description.txt"
+    desc.parent.mkdir(parents=True)
+    desc.write_text("説明欄\n", "utf-8")
+    want = f"説明欄に e-Stat の API のクレジットが無い（koten produce --episode {eid} --from kit）"
+    s = load_settings(settings_file)
+    # VOICEVOX のクレジットが空の止めとは別に止める
+    blockers, _ = produce.blockers_for(s, ep, holds=[], media=media)
+    assert want in blockers and any("VOICEVOX のクレジットが空" in b for b in blockers)
+    desc.write_text(f"説明欄\n{ESTAT_API_CREDIT}\n", "utf-8")
+    blockers, _ = produce.blockers_for(s, ep, holds=[], media=media)
+    assert want not in blockers
 
 
 def test_script_show_tells_the_stat_notes(kdb, settings_file):

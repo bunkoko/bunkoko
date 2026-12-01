@@ -47,6 +47,12 @@ FINDING_FIELDS = {
 ANY_BRACES = re.compile(r"\{\{[^{}]*\}\}")
 
 
+def stat_keys(text: str) -> list[str]:
+    """文の中の統計の記号（{{stat:…}}）。差し込みと同じに前後の空白を取り、出てきた順・重ねない。"""
+    keys = (m.group(2).strip() for m in PLACEHOLDER.finditer(text) if m.group(1) == "stat")
+    return list(dict.fromkeys(keys))
+
+
 class UnresolvedPlaceholder(KeyError):
     pass
 

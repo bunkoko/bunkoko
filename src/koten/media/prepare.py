@@ -1,7 +1,7 @@
 """台本と DB から、M6 の部品に渡す形を作る（統合の側。docs/m6_design.md）。
 
 - prepare_lines：読み上げる段落（Line）。画面の文は差し込んだ原文、読みは読みの直しを通した文
-- card_specs：カードの中身（引用カード・章タイトル・統計）
+- card_specs：カードの中身（引用カード・章タイトル・統計。比べる2点は折れ線）
 - kit_input：説明欄の材料（どれも検査を通った台本の文か、DB・設定の値。AI に新しく書かせない）
 - chapter_ranges：G7 の章の長さの範囲（formats.yaml から）
 
@@ -10,12 +10,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Any
 
 from koten.authors import author_label, translator_label
 from koten.findings import FINDING_SEC
 from koten.media.model import CardSpec, ClassicSource, KitInput, Line, split_sentences
-from koten.script.placeholders import PLACEHOLDER, Resolver, format_source, short_section
+from koten.script.placeholders import Resolver, format_source, short_section, stat_keys
+from koten.stats.keys import parse_key
 
 # 画面に出すライセンスの短い表示（R7。詳しくは説明欄）
 LICENSE_NOTE = {
@@ -31,6 +33,24 @@ NOTICE_DATA = (
 )
 NOTICE_CHART = "グラフは、上の資料の数値をもとに当チャンネルが作りました。"
 NOTICE_REFS = "昔の辞書や注釈は、その時代の説明として紹介しています。"
+
+# 系列の記号の答えの種類（1点・比べる2点。koten.stats.keys）
+SERIES_KINDS = ("point", "compare")
+# 比べる2点の折れ線のカードに渡す答えの欄（設計 §5.10。数は DB の文字のまま）
+LINE_CHART_KEYS = (
+    "label",
+    "unit",
+    "survey",
+    "publisher",
+    "value1",
+    "value2",
+    "period_label1",
+    "period_label2",
+    "year1",
+    "year2",
+    "points",
+    "cycle",
+)
 
 
 def _segments(script: dict[str, Any]):
@@ -111,7 +131,11 @@ def prepare_lines(
 
 
 def card_specs(script: dict[str, Any], resolver: Resolver) -> list[CardSpec]:
-    """カードの中身。写真の段落には作らない。"""
+    """カードの中身。写真の段落には作らない。
+
+    統計（visual が chart）：比べる2点の記号は折れ線のカード（line_chart。台本の visual は chart
+    のままなので、ショットリストは変わらない）、ほかは今の統計のカード（系列の1点は期の言い方
+    period_label も渡す）。"""
     out: list[CardSpec] = []
     for _, seg in _segments(script):
         visual = seg.get("visual") or {}
@@ -137,14 +161,21 @@ def card_specs(script: dict[str, Any], resolver: Resolver) -> list[CardSpec]:
             )
         elif kind == "chart" and ref in resolver.stats:
             s = resolver.stats[ref]
-            stat = {k: s.get(k) for k in ("label", "value", "unit", "survey", "year")}
-            out.append(CardSpec(seg_id=seg["seg_id"], type="chart", stat=stat))
+            if s.get("kind") == "compare":
+                line = {k: s.get(k) for k in LINE_CHART_KEYS}
+                out.append(CardSpec(seg_id=seg["seg_id"], type="line_chart", stat=line))
+            else:
+                stat = {k: s.get(k) for k in ("label", "value", "unit", "survey", "year")}
+                if s.get("kind") == "point":
+                    stat["period_label"] = s.get("period_label")
+                out.append(CardSpec(seg_id=seg["seg_id"], type="chart", stat=stat))
     return out
 
 
-def _stat_keys(text: str) -> list[str]:
-    """文の中の統計の記号（{{stat:…}}。差し込みと同じに前後の空白を取る）。"""
-    return [m.group(2).strip() for m in PLACEHOLDER.finditer(text) if m.group(1) == "stat"]
+def uses_estat_api(stats: Iterable[dict[str, Any]]) -> bool:
+    """e-Stat の API で取った系列の記号があるか（答えの uses_api）。渡すのは、台本で使った記号
+    （used_ids の stats）の答え。あれば説明欄に e-Stat の API のクレジットを入れる（D-039）。"""
+    return any(bool(s.get("uses_api")) for s in stats)
 
 
 def used_ids(script: dict[str, Any]) -> dict[str, list[str]]:
@@ -160,14 +191,14 @@ def used_ids(script: dict[str, Any]) -> dict[str, list[str]]:
                 out[key].append(i)
 
     for ch in script["chapters"]:
-        add("stats", _stat_keys(ch.get("title") or ""))
+        add("stats", stat_keys(ch.get("title") or ""))
         for seg in ch["segments"]:
             visual = seg.get("visual") or {}
             if seg["kind"] == "quote" and visual.get("ref"):
                 add("quotes", [visual["ref"]])
             if seg["kind"] == "stat" and visual.get("ref"):
                 add("stats", [visual["ref"]])
-            add("stats", _stat_keys(seg.get("text") or ""))
+            add("stats", stat_keys(seg.get("text") or ""))
             add("facts", list(seg.get("facts") or []))
             add("refs", list(seg.get("refs") or []))
             add("findings", list(seg.get("findings") or []))
@@ -259,16 +290,7 @@ def kit_input(
             )
         )
 
-    data_sources: list[str] = []
-    for sid in ids["stats"]:
-        s = resolver.stats.get(sid)
-        if s is None:
-            continue
-        y = str(s.get("year") or "").strip().removesuffix("年")
-        year = f"（{y}年）" if y else ""
-        line = f"{s.get('survey') or s.get('label')}{year}　{s.get('url') or ''}".strip()
-        if line not in data_sources:
-            data_sources.append(line)
+    data_sources = _data_lines(script, resolver, ids["stats"])
     for fid in ids["findings"]:
         f = resolver.findings.get(fid) or {}
         # 説明欄には書誌（著者 (年). 題. 雑誌, 巻(号). DOI）。語りの言い方（〇〇大学の研究）ではない
@@ -336,6 +358,61 @@ def kit_input(
         question=resolver.resolve((script.get("comment_prompt") or "").strip()),
         hashtags=hashtags[:3],
     )
+
+
+def _survey_head(s: dict[str, Any]) -> str:
+    """系列の調査名と作成機関：「調査名」（作成機関）。"""
+    publisher = str(s.get("publisher") or "").strip()
+    head = f"「{str(s.get('survey') or '').strip()}」"
+    return f"{head}（{publisher}）" if publisher else head
+
+
+def _periods(s: dict[str, Any]) -> dict[str, str]:
+    """系列の記号の期（年 → 期の言い方）。比べる2点は2つ。"""
+    if s.get("kind") == "compare":
+        pairs = [(s.get("year1"), s.get("period_label1")), (s.get("year2"), s.get("period_label2"))]
+    else:
+        pairs = [(s.get("year"), s.get("period_label"))]
+    return {str(y or ""): str(label or "") for y, label in pairs if label}
+
+
+def _data_lines(script: dict[str, Any], resolver: Resolver, used: list[str]) -> list[str]:
+    """説明欄の「この動画で使った調査・データ」の統計の行（設計 §5.10・D-039）。
+
+    - stats.csv の行：今の行「調査名（年）　URL」
+    - 系列：系列ごとに1行「「調査名」（作成機関）使った期　URL」。使った期は、その系列の記号の期
+      （比べる2点は2つ）を年の順に「・」で、重ねない
+    - グラフ（visual が chart）の段落で使った系列は、全部の行のあとに、はじめて使った順で
+      「「調査名」（作成機関）を加工して作成」を、調査と作成機関の組ごとに1回
+
+    同じ文の行は1つにする（同じ表の系列で、使った期も同じときなど。build_description も同じ行を
+    重ねない）。"""
+    answers = [(sid, resolver.stats[sid]) for sid in used if sid in resolver.stats]
+    periods: dict[str, dict[str, str]] = {}
+    for sid, s in answers:
+        if s.get("kind") in SERIES_KINDS:
+            periods.setdefault(parse_key(sid).ident, {}).update(_periods(s))
+    lines: list[str] = []
+    for sid, s in answers:
+        if s.get("kind") in SERIES_KINDS:
+            read = "・".join(label for _, label in sorted(periods[parse_key(sid).ident].items()))
+            line = f"{_survey_head(s)}{read}　{s.get('url') or ''}".strip()
+        else:
+            y = str(s.get("year") or "").strip().removesuffix("年")
+            year = f"（{y}年）" if y else ""
+            line = f"{s.get('survey') or s.get('label')}{year}　{s.get('url') or ''}".strip()
+        if line not in lines:
+            lines.append(line)
+    for _, seg in _segments(script):
+        visual = seg.get("visual") or {}
+        if visual.get("type") != "chart":
+            continue
+        s = resolver.stats.get(visual.get("ref") or "")
+        if s is not None and s.get("kind") in SERIES_KINDS:
+            made = f"{_survey_head(s)}を加工して作成"
+            if made not in lines:
+                lines.append(made)
+    return lines
 
 
 def chapter_ranges(

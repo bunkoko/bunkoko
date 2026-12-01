@@ -94,9 +94,20 @@ SPEC §8.8 G7・§8.9 音声・§8.10 映像・§8.11 公開用キット・§8.1
 
 `templates/`（リポジトリの直下）：`quote_card.html`（縦書き。writing-mode: vertical-rl。一節・出典・訳の表示・
 ライセンスの表示）、`title_card.html`（章タイトル）、`chart_card.html`（統計：大きな数字と単位・ラベル・
-「出典：調査名（年）」。数字は stat の値をそのまま）、`thumb_a.html`・`thumb_b.html`・`thumb_c.html`
+「出典：調査名（年）」。系列の1点は「出典：調査名（期の言い方）」。数字は stat の値をそのまま）、
+`line_chart_card.html`（段2：比べる2点の記号の折れ線。見出し・単位・その系列の同じ区切りの年の線と点・
+比べる2点の印と数と期・横軸の両端の期・「出典：「調査名」（作成機関）を加工して作成」。SVG はテンプレートの
+中に書き、`line_chart_values` が数から作った座標の文字と DB の文字だけを差し込む）、
+`thumb_a.html`・`thumb_b.html`・`thumb_c.html`
 （1280×720。悩みの言葉・著者名・背景の写真）。差し込みは `string.Template`（$name）で、値はすべてエスケープ。
 外のファイルを読まない（写真は file:// の絶対パスか data: URI）。
+
+- CardSpec の type は quote_card・title_card・chart・line_chart。line_chart は台本の visual が chart の段落の
+  うち、比べる2点の記号のもの（prepare.card_specs が選ぶ。ショットリストは visual の chart のまま）。
+- `line_chart_values(stat) -> dict[str, str]`：横軸は x(年)＝100＋(年−最初の年)÷(最後の年−最初の年)×1360、
+  縦軸は y(数)＝640−(数−下の端)÷(上の端−下の端)×560（下の端は 0。負の数があればその最小。上の端は
+  数の最大×1.1）。座標は小数1桁。印の年と、前の点との間が刻み（cycle。0 なら 1）より長いところで
+  線を切る（path の新しい M）。数か出典（調査名）が無ければ、今の統計のカードと同じ CardError。
 
 `src/koten/visuals/cards.py`
 

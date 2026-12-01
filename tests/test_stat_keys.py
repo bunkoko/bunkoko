@@ -12,6 +12,7 @@ from koten.script.placeholders import (
     index_base,
     is_ratio_unit,
     move_word,
+    stat_keys,
 )
 from koten.stats.keys import (
     KeyFormatError,
@@ -48,6 +49,16 @@ def test_parse_key_forms():
     for key in bad:
         with pytest.raises(KeyFormatError):
             parse_key(key)
+
+
+def test_stat_keys_in_order_stripped_without_repeats():
+    # 文の中の統計の記号：出てきた順・前後の空白を取る・重ねない。ほかの記号は数えない（R9-1）
+    text = (
+        "{{stat: hours_fy@1986~2021 }}と{{fact:F1.year}}、{{stat:old_stat}}。"
+        "また{{stat:hours_fy@1986~2021}}と{{stat:idx@2025}}"
+    )
+    assert stat_keys(text) == ["hours_fy@1986~2021", "old_stat", "idx@2025"]
+    assert stat_keys("記号の無い文。") == []
 
 
 def test_sentences(kdb):

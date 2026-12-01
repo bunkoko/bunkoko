@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<!--
+  比べる2点の折れ線のカード（1920×1080 を基準に作る。koten.visuals.cards が値を差し込んで撮る）。
+  見出し・単位・折れ線（その系列の同じ区切りの年を並べ、抜けた年は空ける）・比べる2点の印と数と期・
+  横軸の両端の期・「出典：「調査名」（作成機関）を加工して作成」。
+  線と点の座標は line_chart_values が数から作る（枠は x 100〜1460・y 640〜80。縦軸の下の端は 0）。
+  数と期の文字は DB のまま。差し込むのは座標の文字と DB の文字だけで、どれもエスケープする。
+  外のフォント・画像・スクリプトは読まない。#fit の中が枠に収まるまで --fs を下げる
+  （見出し・単位・出典が小さくなる。グラフは残りの高さに収める）。
+-->
+<style>
+  :root {
+    --fs: 48px;
+    --bg: #1c2024;
+    --ink: #eee7d8;
+    --sub: #c4b58e;
+    --muted: #8e8c85;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 100vw; height: 100vh; overflow: hidden; }
+  body {
+    background: radial-gradient(ellipse at 50% 45%, #262b30 0%, var(--bg) 72%);
+    color: var(--ink);
+    font-family: "Hiragino Mincho ProN", "Hiragino Mincho Pro", "Yu Mincho", "YuMincho",
+      "Noto Serif CJK JP", "Noto Serif JP", "IPAexMincho", "IPAMincho",
+      "Noto Sans CJK JP", "IPAexGothic", "IPAGothic", serif;
+  }
+  .card {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  #fit {
+    width: 1560px;
+    height: 880px;
+    display: flex;
+  }
+  .text {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+  }
+  .label {
+    flex: none;
+    max-width: 100%;
+    font-size: var(--fs);
+    line-height: 1.5;
+    letter-spacing: 0.04em;
+    word-break: auto-phrase;
+    overflow-wrap: anywhere;
+  }
+  .unit, .source {
+    flex: none;
+    max-width: 100%;
+    color: var(--muted);
+    font-size: calc(var(--fs) * 0.66);
+    line-height: 1.5;
+    font-family: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic", "YuGothic",
+      "Noto Sans CJK JP", "Noto Sans JP", "IPAexGothic", "IPAGothic", sans-serif;
+    overflow-wrap: anywhere;
+  }
+  .unit { margin-top: calc(var(--fs) * 0.2); }
+  .chart {
+    flex: 1 1 0;
+    min-height: 520px;
+    width: 100%;
+    margin: calc(var(--fs) * 0.3) 0;
+  }
+  .chart text {
+    font-family: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic", "YuGothic",
+      "Noto Sans CJK JP", "Noto Sans JP", "IPAexGothic", "IPAGothic", sans-serif;
+    text-anchor: middle;
+    paint-order: stroke;
+    stroke: var(--bg);
+    stroke-width: 10px;
+    stroke-linejoin: round;
+  }
+  .axis { fill: none; stroke: var(--muted); stroke-width: 2px; }
+  .line {
+    fill: none;
+    stroke: var(--sub);
+    stroke-width: 6px;
+    stroke-linejoin: round;
+    stroke-linecap: round;
+  }
+  .dots { fill: none; stroke: var(--sub); stroke-width: 16px; stroke-linecap: round; }
+  .mark { fill: var(--ink); stroke: var(--sub); stroke-width: 6px; }
+  .value { fill: var(--ink); font-size: 60px; font-weight: 700; }
+  .period { fill: var(--sub); font-size: 36px; }
+  .end { fill: var(--muted); font-size: 34px; }
+  .end.first { text-anchor: start; }
+  .end.last { text-anchor: end; }
+</style>
+</head>
+<body>
+<main class="card">
+  <div id="fit"><div class="text">
+    <div class="label">${label}</div>
+    <div class="unit">単位：${unit}</div>
+    <svg class="chart" viewBox="0 0 1560 720">
+      <path class="axis" d="M 100,640 H 1460"></path>
+      <path class="line" d="${path}"></path>
+      <path class="dots" d="${dots}"></path>
+      <circle class="mark" cx="${x1}" cy="${y1}" r="18"></circle>
+      <circle class="mark" cx="${x2}" cy="${y2}" r="18"></circle>
+      <text class="period" x="${x1}" y="${ty1}" dy="-62">${p1}</text>
+      <text class="value" x="${x1}" y="${ty1}">${v1}</text>
+      <text class="period" x="${x2}" y="${ty2}" dy="-62">${p2}</text>
+      <text class="value" x="${x2}" y="${ty2}">${v2}</text>
+      <text class="end first" x="100" y="700">${first}</text>
+      <text class="end last" x="1460" y="700">${last}</text>
+    </svg>
+    <div class="source">${source}</div>
+  </div></div>
+</main>
+</body>
+</html>

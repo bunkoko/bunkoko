@@ -2,8 +2,26 @@
 
 from __future__ import annotations
 
-from koten.media.prepare import chapter_ranges, kit_input
+from types import SimpleNamespace
+from typing import Any
+
+from koten.config import DEFAULT_CONFIG_DIR
+from koten.media import produce
+from koten.media.model import VoiceManifest
+from koten.media.prepare import (
+    NOTICE_CHART,
+    card_specs,
+    chapter_ranges,
+    kit_input,
+    uses_estat_api,
+)
+from koten.publish_kit.kit import DESCRIPTION_MAX, build_description
 from koten.script.placeholders import Resolver
+from koten.stats.estat import ESTAT_API_CREDIT
+from koten.stats.keys import parse_key, series_entry
+from koten.stats.series import parse_points, parse_series, read_series_rows
+from koten.visuals.cards import stat_source
+from tests.stat_keys_fixture import point_row, series_row
 
 CAND = {
     "candidate_id": "aozora:001#1/q1",
@@ -231,3 +249,237 @@ def test_prepare_lines_word_readings_fix_words_but_not_whole_overrides():
     whole = {"E1:ch0-s1": "たかさにそうむと。"}
     lines = {x.seg_id: x for x in prepare_lines(script, _resolver(), whole, words)}
     assert lines["ch0-s1"].reading == "たかさにそうむと。"
+
+
+# --- 系列の記号の説明欄・カード・e-Stat のクレジット（段2・設計 §5.10） -----------------------
+
+OLD = {
+    "stat_id": "old_stat",
+    "label": "仕事の量を挙げた人の割合",
+    "value": "39.5",
+    "unit": "%",
+    "survey": "労働安全衛生調査",
+    "year": "2025",
+    "url": "https://www.mhlw.go.jp/toukei/list/49-23.html",
+}
+# 社会・人口統計体系（API の系列。年度）
+HOURS = {
+    "label": "1日に仕事をした時間の平均",
+    "unit": "分",
+    "survey": "社会・人口統計体系",
+    "publisher": "総務省",
+    "period_kind": "年度",
+    "source_kind": "estat_api",
+    "url": "https://www.e-stat.go.jp/dbview?sid=0000010113",
+}
+HOURS_POINTS = {"1986": "444", "1991": "431", "1996": "", "2021": "387"}
+HOURS_LINE = "「社会・人口統計体系」（総務省）1986年度・2021年度　https://www.e-stat.go.jp/dbview?sid=0000010113"
+HOURS_MADE = "「社会・人口統計体系」（総務省）を加工して作成"
+
+
+def series_answer(key: str, points: dict[str, str], **cells: Any) -> dict[str, Any]:
+    """系列の記号の答え（koten.stats.keys.series_entry が作る、Task 1 の答えの形）。
+
+    points は {年: 文字}（空の文字は印）。cells は台帳の行の欄（書かない欄は series_row の
+    既定）。"""
+    k = parse_key(key)
+    s = parse_series([series_row(series_id=k.ident, **cells)])[0]
+    pts = parse_points([point_row(k.ident, y, v) for y, v in points.items()])
+    d, why = series_entry(k, s, pts, owner_ok=False, trend_ok=False, stale=False)
+    assert d is not None, why
+    return d
+
+
+def _stat_seg(seg_id: str, key: str) -> dict[str, Any]:
+    return {
+        "seg_id": seg_id,
+        "kind": "stat",
+        "text": f"{{{{stat:{key}}}}}",
+        "visual": {"type": "chart", "ref": key},
+    }
+
+
+def _narr_seg(seg_id: str, text: str) -> dict[str, Any]:
+    return {"seg_id": seg_id, "kind": "narration", "text": text, "visual": {"type": "photo"}}
+
+
+def _series_script(*segments: dict[str, Any]) -> dict[str, Any]:
+    """一節の段落（説明欄に要る古典）と、統計の段落 segments の台本。"""
+    quote = {
+        "seg_id": "ch1-s0",
+        "kind": "quote",
+        "text": "{{quote:aozora:001#1/q1}}",
+        "visual": {"type": "quote_card", "ref": "aozora:001#1/q1"},
+    }
+    chapter = {"chapter_id": "ch1", "role": "stats_now", "title": "今の数", "segments": []}
+    chapter["segments"] = [quote, *segments]
+    return {"episode_id": "E1", "format": "S", "title": "仕事の時間", "chapters": [chapter]}
+
+
+def _series_resolver(stats: dict[str, dict[str, Any]]) -> Resolver:
+    return Resolver({CAND["candidate_id"]: CAND}, stats, {"W0001": "仕事の時間が長い"})
+
+
+def test_kit_lists_each_series_once_with_the_years_read():  # Review Focus 4
+    compare = series_answer("hours_fy@1986~2021", HOURS_POINTS, **HOURS)
+    point = series_answer("hours_fy@2021", HOURS_POINTS, **HOURS)
+    assert compare["kind"] == "compare" and compare["uses_api"] and point["kind"] == "point"
+    script = _series_script(
+        _stat_seg("ch1-s1", "hours_fy@1986~2021"),
+        _narr_seg("ch1-s2", "いまは{{stat:hours_fy@2021}}。"),
+    )
+    resolver = _series_resolver({"hours_fy@1986~2021": compare, "hours_fy@2021": point})
+    kit = kit_input(script, resolver, fact_sources={}, credits=[], hashtags=[])
+    # 系列ごとに1行（使った期を年の順に「・」で、重ねない）。グラフに使った系列は、そのあとに
+    # 「加工して作成」（D-039）
+    assert kit.data_sources == [HOURS_LINE, HOURS_MADE]
+    assert NOTICE_CHART in kit.notices
+    assert stat_source(
+        {"survey": "社会・人口統計体系", "year": "2021", "period_label": "2021年度"}
+    ) == ("出典：社会・人口統計体系（2021年度）")
+
+
+def test_kit_puts_the_made_lines_after_every_series_line():
+    leave = {"2015": "47.6", "2025": "66.9"}
+    paid = dict(unit="%", label="年次有給休暇の取得率", survey="就労条件総合調査")
+    stats = {
+        "old_stat": OLD,
+        "paid_leave@2015~2025": series_answer(
+            "paid_leave@2015~2025", leave, **paid, publisher="厚生労働省"
+        ),
+        "hours_fy@2021": series_answer("hours_fy@2021", HOURS_POINTS, **HOURS),
+        "hours_fy@1986": series_answer("hours_fy@1986", HOURS_POINTS, **HOURS),
+    }
+    script = _series_script(
+        _stat_seg("ch1-s1", "old_stat"),
+        _stat_seg("ch1-s2", "paid_leave@2015~2025"),
+        _narr_seg("ch1-s3", "{{stat:hours_fy@2021}}と{{stat:hours_fy@1986}}。"),
+    )
+    kit = kit_input(script, _series_resolver(stats), fact_sources={}, credits=[], hashtags=[])
+    paid_url = "https://www.e-stat.go.jp/stat-search/files?toukei=00000000"  # series_row の既定
+    assert kit.data_sources == [
+        "労働安全衛生調査（2025年）　https://www.mhlw.go.jp/toukei/list/49-23.html",  # 今の行
+        f"「就労条件総合調査」（厚生労働省）2015年・2025年　{paid_url}",
+        HOURS_LINE,  # 語りの 2 つの記号の期を年の順に
+        "「就労条件総合調査」（厚生労働省）を加工して作成",  # グラフは paid_leave だけ
+    ]
+
+
+def test_card_specs_choose_the_line_chart_for_compare_keys():
+    compare = series_answer("hours_fy@1986~2021", HOURS_POINTS, **HOURS)
+    point = series_answer("hours_fy@2021", HOURS_POINTS, **HOURS)
+    script = _series_script(
+        _stat_seg("ch1-s1", "hours_fy@1986~2021"),
+        _stat_seg("ch1-s2", "hours_fy@2021"),
+        _stat_seg("ch1-s3", "old_stat"),
+    )
+    stats = {"hours_fy@1986~2021": compare, "hours_fy@2021": point, "old_stat": OLD}
+    by = {c.seg_id: c for c in card_specs(script, _series_resolver(stats))}
+    # 比べる2点は折れ線のカード（台本の visual は chart のまま）
+    line = by["ch1-s1"]
+    assert line.type == "line_chart"
+    assert line.stat == {
+        "label": "1日に仕事をした時間の平均",
+        "unit": "分",
+        "survey": "社会・人口統計体系",
+        "publisher": "総務省",
+        "value1": "444",
+        "value2": "387",
+        "period_label1": "1986年度",
+        "period_label2": "2021年度",
+        "year1": "1986",
+        "year2": "2021",
+        "points": compare["points"],
+        "cycle": compare["cycle"],
+    }
+    assert [p["value"] for p in line.stat["points"]] == ["444", "431", "", "387"]
+    # 系列の1点は今の統計のカードに期の言い方を足す。stats.csv の行は今のまま
+    assert by["ch1-s2"].type == "chart" and by["ch1-s2"].stat == {
+        "label": "1日に仕事をした時間の平均",
+        "value": "387",
+        "unit": "分",
+        "survey": "社会・人口統計体系",
+        "year": "2021",
+        "period_label": "2021年度",
+    }
+    assert by["ch1-s3"].type == "chart" and by["ch1-s3"].stat == {
+        k: OLD[k] for k in ("label", "value", "unit", "survey", "year")
+    }
+    assert set(by) == {"ch1-s0", "ch1-s1", "ch1-s2", "ch1-s3"}
+
+
+def _settings(credit: str) -> SimpleNamespace:
+    """produce._kit が読む設定だけ（[kit]・[voicevox] と config_dir）。"""
+    sections = {"kit": {"channel_name": "古典チャンネル"}, "voicevox": {"credit": credit}}
+    return SimpleNamespace(
+        section=lambda name: sections.get(name, {}), config_dir=DEFAULT_CONFIG_DIR
+    )
+
+
+def _episode(script: dict[str, Any], stats: dict[str, dict[str, Any]]) -> SimpleNamespace:
+    resolver = _series_resolver(stats)
+    data = SimpleNamespace(fact_sources={}, stats=stats)
+    return SimpleNamespace(episode_id="E1", script=script, resolver=resolver, data=data)
+
+
+def test_api_series_bring_the_estat_credit_and_pass_the_number_check():
+    # 実の台帳の系列（11 本）を、どれも比べる2点のグラフで使った回
+    rows = read_series_rows(DEFAULT_CONFIG_DIR)
+    assert len(rows) >= 11
+    stats: dict[str, dict[str, Any]] = {}
+    for i, r in enumerate(rows):
+        # 系列ごとに前の年を変える（同じ表の系列も別の行になる）
+        y1 = str(2004 + i)
+        key = f"{r['series_id']}@{y1}~2025"
+        # 台帳の区切り・保留は外し、数は試しのもの（見るのは説明欄の行の長さと数の決まり）
+        cells = {k: v for k, v in r.items() if k != "series_id"}
+        cells |= {"breaks": "", "joins": "", "status": ""}
+        stats[key] = series_answer(key, {y1: "10.5", "2020": "", "2025": "12.5"}, **cells)
+    script = _series_script(*(_stat_seg(f"ch1-s{i}", k) for i, k in enumerate(stats, start=1)))
+    assert uses_estat_api(stats.values())
+    kit = produce._kit(_settings("VOICEVOX:テスト"), _episode(script, stats), None)
+    # クレジット：VOICEVOX の次に e-Stat の API の決まった文
+    assert kit.credits == ["音声：VOICEVOX:テスト", ESTAT_API_CREDIT]
+    made = [x for x in kit.data_sources if x.endswith("を加工して作成")]
+    assert len(kit.data_sources) - len(made) == len(rows)
+    assert len(made) == len({(r["survey"], r["publisher"]) for r in rows})  # 調査と作成機関の組
+    text = build_description(kit, VoiceManifest("E1", 3, 1.0, "0.0.0", 24000))
+    assert len(text) <= DESCRIPTION_MAX and ESTAT_API_CREDIT in text
+    assert all(f"・{x}" in text for x in kit.data_sources)
+    # ファイルの系列だけの回には、e-Stat の API のクレジットを入れない
+    files = {k: v for k, v in stats.items() if not v["uses_api"]}
+    assert files and not uses_estat_api(files.values())
+    script = _series_script(*(_stat_seg(f"ch1-s{i}", k) for i, k in enumerate(files, start=1)))
+    kit = produce._kit(_settings("VOICEVOX:テスト"), _episode(script, files), None)
+    assert kit.credits == ["音声：VOICEVOX:テスト"]
+    # VOICEVOX のクレジットが空でも、e-Stat の文は入る（空は承認のほうで止める）
+    script = _series_script(_stat_seg("ch1-s1", "hours_fy@1986~2021"))
+    api = {"hours_fy@1986~2021": series_answer("hours_fy@1986~2021", HOURS_POINTS, **HOURS)}
+    assert produce._kit(_settings(""), _episode(script, api), None).credits == [ESTAT_API_CREDIT]
+
+
+def test_approval_needs_the_estat_credit(tmp_path):
+    key = "hours_fy@1986~2021"
+    ep = _episode(
+        _series_script(_stat_seg("ch1-s1", key)),
+        {key: series_answer(key, HOURS_POINTS, **HOURS)},
+    )
+    file_key = "paid_leave@2015~2025"
+    ep_file_only = _episode(
+        _series_script(_stat_seg("ch1-s1", file_key)),
+        {
+            file_key: series_answer(
+                file_key, {"2015": "47.6", "2025": "66.9"}, survey="就労条件総合調査"
+            )
+        },
+    )
+    desc_with, desc_without = tmp_path / "with.txt", tmp_path / "without.txt"
+    desc_with.write_text(f"説明欄\n\n音声：VOICEVOX:テスト\n{ESTAT_API_CREDIT}\n", "utf-8")
+    desc_without.write_text("説明欄\n\n音声：VOICEVOX:テスト\n", "utf-8")
+    assert produce.estat_credit_blocker(ep, desc_without) == (
+        "説明欄に e-Stat の API のクレジットが無い（koten produce --episode E1 --from kit）"
+    )
+    assert produce.estat_credit_blocker(ep, desc_with) is None
+    assert produce.estat_credit_blocker(ep_file_only, desc_without) is None
+    # 説明欄がまだ無い回は、公開用キットが無いことのほうで止める
+    assert produce.estat_credit_blocker(ep, tmp_path / "none.txt") is None

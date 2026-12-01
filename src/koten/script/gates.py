@@ -43,7 +43,7 @@ from koten.llm import ChatLLM, fill, load_prompt, parse_json_object
 from koten.number_words import KANJI_DIGIT, KANJI_NUM, NUM, NUMBER_CLAIM
 from koten.ref.store import ref_source_label, ref_text
 from koten.script.data import EpisodeData
-from koten.script.placeholders import FINDING_FIELDS, PLACEHOLDER, Resolver
+from koten.script.placeholders import FINDING_FIELDS, PLACEHOLDER, Resolver, stat_keys
 from koten.stats.keys import stat_numbers
 from koten.textnorm import normalize_for_match
 
@@ -854,12 +854,6 @@ def ref_issues(text: str, data: EpisodeData, offered: set[str], kind: str) -> li
 STAT_IN_TITLE = "章タイトル・つなぎの文に統計の記号を使わない（数が目次と説明欄に出る）"
 
 
-def _stat_keys(text: str) -> list[str]:
-    """文の中の統計の記号（{{stat:…}}。差し込みと同じに前後の空白を取る。重ねない）。"""
-    keys = (m.group(2).strip() for m in PLACEHOLDER.finditer(text) if m.group(1) == "stat")
-    return list(dict.fromkeys(keys))
-
-
 def g1_chapter(
     chapter: dict[str, Any],
     data: EpisodeData,
@@ -907,7 +901,7 @@ def g1_chapter(
             for x in evidence_issues(title, passage, False, "title")
             + translation_issues(title, chapter, data)
         ]
-        if _stat_keys(title):
+        if stat_keys(title):
             issues.append(f"{chapter['chapter_id']}：{STAT_IN_TITLE}")
     for i, seg in enumerate(segments):
         sid, text = seg["seg_id"], seg["text"]
@@ -938,14 +932,14 @@ def g1_chapter(
             ]
         for p in resolver.problems(text):
             issues.append(f"{sid}：解決できない記号 {p}")
-        stat_keys = _stat_keys(text)
-        if seg["kind"] == "transition" and stat_keys:
+        keys_here = stat_keys(text)
+        if seg["kind"] == "transition" and keys_here:
             issues.append(f"{sid}：{STAT_IN_TITLE}")
         if seg["kind"] == "narration":
             # 語りで指せる統計は、この章に渡したものだけ（A〜D の台本にも当たる。R2-42）
             issues += [
                 f"{sid}：この章に渡していない統計 {k} を語りで使っている"
-                for k in stat_keys
+                for k in keys_here
                 if k not in offered_stats
             ]
         refs = {fid for fid, _ in FACT_REF.findall(text)}

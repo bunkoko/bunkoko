@@ -31,7 +31,15 @@ from koten.media.model import (
     exports_dir,
     media_dir,
 )
-from koten.media.prepare import card_specs, chapter_ranges, kit_input, prepare_lines, used_ids
+from koten.media.prepare import (
+    card_specs,
+    chapter_ranges,
+    kit_input,
+    prepare_lines,
+    used_ids,
+    uses_estat_api,
+)
+from koten.stats.estat import ESTAT_API_CREDIT
 
 TEMPLATES = REPO_ROOT / "templates"
 PHOTO_EPISODES = 5  # 同じ写真は直近5回で使わない（SPEC §8.10）
@@ -424,12 +432,17 @@ def _kit(s: Settings, ep: Episode, conn: sqlite3.Connection):
 
     conf_kit = s.section("kit")
     credit = (s.section("voicevox").get("credit") or "").strip()
+    credits = [f"音声：{credit}"] if credit else []
+    # e-Stat の API で取った系列を使った回は、API の規約 第7条のクレジット（設計 §5.10・D-039）
+    used = used_ids(ep.script)["stats"]
+    if uses_estat_api(ep.resolver.stats[k] for k in used if k in ep.resolver.stats):
+        credits.append(ESTAT_API_CREDIT)
     source_ids = [c["source_id"] for c in ep.resolver.candidates.values() if c.get("source_id")]
     return kit_input(
         ep.script,
         ep.resolver,
         fact_sources=ep.data.fact_sources,
-        credits=[f"音声：{credit}"] if credit else [],
+        credits=credits,
         hashtags=read_hashtags(
             s.config_dir,
             list(ep.script.get("theme") or []),
@@ -588,11 +601,29 @@ def blockers_for(
         blockers.append(
             f"説明欄に VOICEVOX のクレジットが無い（koten produce --episode {eid} --from kit）"
         )
+    if estat := estat_credit_blocker(ep, desc):
+        blockers.append(estat)
     if not _take_decided(ep.script.get("human_take") or {}):
         blockers.append(
             "人の一言が決まっていません（koten episode take で文字か声を入れるか、--skip で省く）"
         )
     return blockers, warnings
+
+
+def estat_credit_blocker(ep: Episode, desc: Path) -> str | None:
+    """e-Stat の API の系列を使った回で、説明欄（desc）に API のクレジットの決まった文が無ければ、
+    承認できない理由（VOICEVOX のクレジットと同じ。設計 §5.10・D-039）。
+
+    説明欄がまだ無い回は、公開用キットが無いことのほうで止めるので None。"""
+    used = used_ids(ep.script)["stats"]
+    if not uses_estat_api(ep.data.stats[k] for k in used if k in ep.data.stats):
+        return None
+    if not desc.exists() or ESTAT_API_CREDIT in desc.read_text("utf-8"):
+        return None
+    return (
+        "説明欄に e-Stat の API のクレジットが無い"
+        f"（koten produce --episode {ep.episode_id} --from kit）"
+    )
 
 
 def unchecked_sources(ep: Episode) -> list[str]:
