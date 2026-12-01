@@ -1768,6 +1768,9 @@ def script(
         for x in changed:
             # 企画のあとで台帳が変わった（台本は前の文で確かめた。作り直すなら --force）
             typer.secho(f"※{x}", fg="yellow")
+        for x in data.stat_notes:
+            # 統計の答えの注（元の資料に新しい年がある など。止めない）
+            typer.secho(f"※統計 {x}", fg="yellow")
         script = json.loads(row["script_json"])
         from koten.shiyaku.store import reading_drift
 

@@ -202,3 +202,14 @@ def resolve_key(conn: sqlite3.Connection, key: str) -> tuple[dict[str, Any] | No
 def key_sha(d: dict[str, Any]) -> str:
     """答えの文の指紋。企画に残し、台本のときに数が変わっていれば知らせる（今の事実と同じ）。"""
     return text_sha(format_stat(d))
+
+
+def stat_numbers(d: dict[str, Any]) -> list[str]:
+    """答えの数の文字（G1 が語りでの直書きを見る）：value・value1・value2 のうち数字を含むものと、
+    その「,」を除いた形（「1,398」と「1398」）。出てきた順・重ねない。"""
+    nums: list[str] = []
+    for k in ("value", "value1", "value2"):
+        text = _text(d.get(k))
+        if re.search(r"\d", text):
+            nums += [text, text.replace(",", "")]
+    return list(dict.fromkeys(nums))

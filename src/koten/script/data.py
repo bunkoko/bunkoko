@@ -20,6 +20,7 @@ from koten.index.build import cache_path
 from koten.ref.store import load_refs, load_renderings
 from koten.ref.texts import USABLE_STATUS
 from koten.shiyaku.store import Reading, reading_for, usable_text
+from koten.stats.keys import key_sha, resolve_key
 
 
 def load_candidates(ssd_root: Path, candidate_ids: list[str]) -> dict[str, dict[str, Any]]:
@@ -74,7 +75,9 @@ class EpisodeData:
     # 企画に付いた研究の一文のうち、今も使えるもの（D-034）
     findings: dict[str, dict[str, Any]] = field(default_factory=dict)
     finding_issues: list[str] = field(default_factory=list)
-    stat_issues: list[str] = field(default_factory=list)  # 企画のあとで保留・削除になった統計
+    # 企画のあとで使えなくなった（保留・削除・区切り・形の違う記号）・文が変わった統計
+    stat_issues: list[str] = field(default_factory=list)
+    stat_notes: list[str] = field(default_factory=list)  # 統計の注意（止めない。答えの notes）
     # 古典の一節（passage_key のある候補）の日本語：古い日本語訳か、承認済みの自前の訳（M8b）
     readings: dict[str, Reading] = field(default_factory=dict)
     reading_issues: list[str] = field(default_factory=list)
@@ -86,23 +89,21 @@ class EpisodeData:
             raise KeyError(f"{episode_id} という回はありません")
         plan = json.loads(row["plan_json"])
         ids = [s["candidate_id"] for s in plan["selection"]]
+        # 統計の記号（stats.csv の行・系列の1点・比べる2点）は、企画・台本・差し込みで同じ答え
+        # （resolve_key。設計 §6.2）。使えない記号（保留・削除・区切り・形の違う記号）は問題に、
+        # 企画の sha（S の企画の stats）と今の文が違えば「変わった」、答えの注は止めない注意に
         stat_ids = sorted({sid for c in plan["chapters"] for sid in c.get("stat_ids", [])})
-        stats, stat_issues = {}, []
-        if stat_ids:
-            marks = ",".join("?" for _ in stat_ids)
-            got = {
-                r["stat_id"]: dict(r)
-                for r in conn.execute(f"SELECT * FROM stats WHERE stat_id IN ({marks})", stat_ids)
-            }
-            for sid in stat_ids:
-                r = got.get(sid)
-                if r is None:
-                    stat_issues.append(f"{sid}：統計の表に無い（stats.csv から消えた）")
-                elif r.get("status"):
-                    # 企画のあとで保留にした統計（規約を確かめるまで使わない。D-035）
-                    stat_issues.append(f"{sid}：{r['status']}になった（台本では使わない）")
-                else:
-                    stats[sid] = r
+        stats, stat_issues, stat_notes = {}, [], []
+        planned_shas = plan.get("stats") or {}  # A〜D の企画には無い（sha を見ない）
+        for sid in stat_ids:
+            d, why = resolve_key(conn, sid)
+            if d is None:
+                stat_issues.append(f"{sid}：{why}")
+                continue
+            if planned_shas.get(sid) not in (None, key_sha(d)):
+                stat_issues.append(f"{sid}：企画のあとで統計の文が変わった（今の文を使う）")
+            stat_notes += [f"{sid}：{note}" for note in d.get("notes") or []]
+            stats[sid] = d
         worry_ids = [w["worry_id"] for w in plan["worries"]]
         marks = ",".join("?" for _ in worry_ids)
         worries = {
@@ -196,6 +197,7 @@ class EpisodeData:
             findings=findings,
             finding_issues=finding_issues,
             stat_issues=stat_issues,
+            stat_notes=stat_notes,
             readings=readings,
             reading_issues=reading_issues,
         )

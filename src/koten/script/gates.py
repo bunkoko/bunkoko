@@ -43,6 +43,7 @@ from koten.llm import ChatLLM, fill, load_prompt, parse_json_object
 from koten.ref.store import ref_source_label, ref_text
 from koten.script.data import EpisodeData
 from koten.script.placeholders import FINDING_FIELDS, PLACEHOLDER, Resolver
+from koten.stats.keys import stat_numbers
 from koten.textnorm import normalize_for_match
 
 QUOTED = re.compile(r"「([^「」]*)」")
@@ -862,6 +863,16 @@ def ref_issues(text: str, data: EpisodeData, offered: set[str], kind: str) -> li
     return out
 
 
+# 章タイトル・つなぎの文の統計の記号（差し込むと、数が目次・チャプター・説明欄に出る）
+STAT_IN_TITLE = "章タイトル・つなぎの文に統計の記号を使わない（数が目次と説明欄に出る）"
+
+
+def _stat_keys(text: str) -> list[str]:
+    """文の中の統計の記号（{{stat:…}}。差し込みと同じに前後の空白を取る。重ねない）。"""
+    keys = (m.group(2).strip() for m in PLACEHOLDER.finditer(text) if m.group(1) == "stat")
+    return list(dict.fromkeys(keys))
+
+
 def g1_chapter(
     chapter: dict[str, Any],
     data: EpisodeData,
@@ -871,24 +882,32 @@ def g1_chapter(
     allowed_refs: set[str] | None = None,
     offered_refs: set[str] | None = None,
     allowed_findings: set[str] | None = None,
+    *,
+    offered_stats: set[str] | None = None,
 ) -> list[str]:
     """allowed_facts：この章で記号で指してよい事実（章に渡した事実と、前の章で使った事実）。
     offered_facts：この章に渡した事実（その項目の直書きを見る）。
     allowed_refs・offered_refs：語釈・解釈について同じ。
-    allowed_findings：この章で記号で指してよい研究の一文（章に渡したものと、前の章で使ったもの）。"""
+    allowed_findings：この章で記号で指してよい研究の一文（章に渡したものと、前の章で使ったもの）。
+    offered_stats：この章に渡した統計の記号（語りの {{stat:…}} はこれだけ。R2-42）。None なら、
+    保存した企画の同じ ID の章（企画と台本の章の ID は同じ ch<i>）の stat_ids、無ければ空。"""
     resolver = resolver_for(data)
     offered_all = set(chapter.get("fact_ids") or []) if offered_facts is None else offered_facts
     allowed = offered_all if allowed_facts is None else allowed_facts
     offered_r = set(chapter.get("ref_ids") or []) if offered_refs is None else offered_refs
     allowed_r = offered_r if allowed_refs is None else allowed_refs
+    if offered_stats is None:
+        planned = next(
+            (c for c in data.plan["chapters"] if c.get("chapter_id") == chapter["chapter_id"]), {}
+        )
+        offered_stats = set(planned.get("stat_ids") or [])
     passage = _passage_text(chapter, data)
     issues = [f"{chapter['chapter_id']}：{x}" for x in shape_issues]
     quotes = _quotes(data)
     worries = [normalize_for_match(w["text_general"]) for w in data.worries.values()]
     names = _names(data)
-    stat_values = [
-        str(s["value"]) for s in data.stats.values() if re.search(r"\d", str(s["value"]))
-    ]
+    # 答えの数（比べる2点は両方の年の数。「1,398」は「1398」とも）を語りに直接書かせない
+    stat_values = list(dict.fromkeys(n for s in data.stats.values() for n in stat_numbers(s)))
     allowed_fn = (
         set(chapter.get("finding_ids") or []) if allowed_findings is None else allowed_findings
     )
@@ -901,6 +920,8 @@ def g1_chapter(
             for x in evidence_issues(title, passage, False, "title")
             + translation_issues(title, chapter, data)
         ]
+        if _stat_keys(title):
+            issues.append(f"{chapter['chapter_id']}：{STAT_IN_TITLE}")
     for i, seg in enumerate(segments):
         sid, text = seg["seg_id"], seg["text"]
         issues += [f"{sid}：{x}" for x in finding_issues(seg, data, allowed_fn)]
@@ -930,6 +951,16 @@ def g1_chapter(
             ]
         for p in resolver.problems(text):
             issues.append(f"{sid}：解決できない記号 {p}")
+        stat_keys = _stat_keys(text)
+        if seg["kind"] == "transition" and stat_keys:
+            issues.append(f"{sid}：{STAT_IN_TITLE}")
+        if seg["kind"] == "narration":
+            # 語りで指せる統計は、この章に渡したものだけ（A〜D の台本にも当たる。R2-42）
+            issues += [
+                f"{sid}：この章に渡していない統計 {k} を語りで使っている"
+                for k in stat_keys
+                if k not in offered_stats
+            ]
         refs = {fid for fid, _ in FACT_REF.findall(text)}
         for fid in sorted(refs):
             if fid in data.facts and fid not in allowed:

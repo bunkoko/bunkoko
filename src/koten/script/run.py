@@ -188,6 +188,8 @@ def run_script(
         offered_fn = set(chapter.get("finding_ids") or []) if use_findings else set()
         # 研究は脇役。古典の章などでは、前の章で使った研究も指せない（D-034）
         allowed_fn = set(used_findings) | offered_fn if chapter["role"] in FINDING_ROLES else set()
+        # 語りで指せる統計は、企画のこの章に渡した記号だけ（A〜D も。R2-42）
+        offered_st = set(chapter.get("stat_ids") or [])
         feedback: list[str] | None = None
         passed: tuple | None = None  # G1・G3 が通ったいちばん新しい版（書き直しで悪くしない）
         for attempt in range(cfg.retries + 1):
@@ -208,6 +210,7 @@ def run_script(
                 allowed_r,
                 offered_r,
                 allowed_fn,
+                offered_stats=offered_st,
             )
             issues3: list[str] = []
             if not issues1 and judge.needs_judge(draft.chapter):

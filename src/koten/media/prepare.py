@@ -15,7 +15,7 @@ from typing import Any
 from koten.authors import author_label, translator_label
 from koten.findings import FINDING_SEC
 from koten.media.model import CardSpec, ClassicSource, KitInput, Line, split_sentences
-from koten.script.placeholders import Resolver, format_source, short_section
+from koten.script.placeholders import PLACEHOLDER, Resolver, format_source, short_section
 
 # 画面に出すライセンスの短い表示（R7。詳しくは説明欄）
 LICENSE_NOTE = {
@@ -142,8 +142,16 @@ def card_specs(script: dict[str, Any], resolver: Resolver) -> list[CardSpec]:
     return out
 
 
+def _stat_keys(text: str) -> list[str]:
+    """文の中の統計の記号（{{stat:…}}。差し込みと同じに前後の空白を取る）。"""
+    return [m.group(2).strip() for m in PLACEHOLDER.finditer(text) if m.group(1) == "stat"]
+
+
 def used_ids(script: dict[str, Any]) -> dict[str, list[str]]:
-    """台本で使った一節・統計・事実・語釈と解釈・研究の ID（出てきた順。重ねない）。"""
+    """台本で使った一節・統計・事実・語釈と解釈・研究の ID（出てきた順。重ねない）。
+
+    統計は、統計の段落の記号に加えて、語りなどの段落と章タイトルに書いた {{stat:…}} も数える
+    （どれも差し込まれて画面と読み上げに出る。設計 §6.2）。"""
     out: dict[str, list[str]] = {k: [] for k in ("quotes", "stats", "facts", "refs", "findings")}
 
     def add(key: str, ids: list[str]) -> None:
@@ -151,15 +159,18 @@ def used_ids(script: dict[str, Any]) -> dict[str, list[str]]:
             if i and i not in out[key]:
                 out[key].append(i)
 
-    for _, seg in _segments(script):
-        visual = seg.get("visual") or {}
-        if seg["kind"] == "quote" and visual.get("ref"):
-            add("quotes", [visual["ref"]])
-        if seg["kind"] == "stat" and visual.get("ref"):
-            add("stats", [visual["ref"]])
-        add("facts", list(seg.get("facts") or []))
-        add("refs", list(seg.get("refs") or []))
-        add("findings", list(seg.get("findings") or []))
+    for ch in script["chapters"]:
+        add("stats", _stat_keys(ch.get("title") or ""))
+        for seg in ch["segments"]:
+            visual = seg.get("visual") or {}
+            if seg["kind"] == "quote" and visual.get("ref"):
+                add("quotes", [visual["ref"]])
+            if seg["kind"] == "stat" and visual.get("ref"):
+                add("stats", [visual["ref"]])
+            add("stats", _stat_keys(seg.get("text") or ""))
+            add("facts", list(seg.get("facts") or []))
+            add("refs", list(seg.get("refs") or []))
+            add("findings", list(seg.get("findings") or []))
     return out
 
 

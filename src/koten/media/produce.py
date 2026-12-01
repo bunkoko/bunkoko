@@ -555,6 +555,8 @@ def blockers_for(
             blockers.append(
                 f"台本のあとで使えなくなった：{x}（差し戻して koten script で作り直す）"
             )
+    # 統計の答えの注（元の資料に新しい年がある など）は承認を止めない
+    warnings += [f"統計の注意：{x}" for x in ep.data.stat_notes]
     # 回で使った統計・研究のうち、人が元の資料で確かめていない行（AI が確かめた行）は承認しない。
     # 台帳には AI が確かめた行も入れて企画・台本で使い、公開する前に使った分だけ人が確かめる
     unchecked = unchecked_sources(ep)
