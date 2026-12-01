@@ -27,7 +27,7 @@ from koten.media.prepare import kit_input
 from koten.media.produce import unchecked_parts
 from koten.plan.storyline import choose
 from koten.script.placeholders import Resolver
-from koten.sources.check import build_page, page_items, todo_drafts
+from koten.sources.check import build_page, page_items, todo_drafts, with_series_data
 from koten.stats.keys import parse_key, resolve_key, series_entry
 from koten.stats.series import (
     POINTS_COLUMNS,
@@ -41,7 +41,7 @@ from koten.stats.series import (
     series_problems,
 )
 from tests.owner_rows import OWNER_ROWS, OWNER_SHAS, owner_shas
-from tests.s_fixture import load_s
+from tests.s_fixture import S_SERIES, load_s
 from tests.stat_keys_fixture import THEMES, build_kdb, point_row, rewrite, say, series_row
 from tests.test_estat import cls, data_json, item, meta_json, table_inf, v
 
@@ -248,6 +248,41 @@ def test_derived_rows_follow_the_rules():
     )
 
 
+def test_a_share_never_prints_an_input_rows_app_id(fenv):  # 裁き R10-1
+    # 分母の statsDataId に API の URL（appId の入った）を貼った台帳：その行の値は出さない
+    url = "https://api.e-stat.go.jp/x?appId=SECRETSECRET&statsDataId=1"
+    leaked = {**DEN, "selector": {"statsDataId": url, "cdCat04": "03"}}
+    got = series_problems(
+        [series_row(**r) for r in (NUM, leaked, SHARE)],
+        [],
+        themes=set(THEMES),
+        legacy_ids=set(),
+        blocked={},
+        metas=METAS,
+    )
+    assert not any("SECRET" in m for m in got), got
+    want = (
+        "stat_series.csv 4行目：分子・分母の den の欄に appId が入っている"
+        "（その行を直すまで割合を確かめない）"
+    )
+    assert [m for m in got if m.startswith("stat_series.csv 4行目")] == [want]  # ほかは比べない
+    # db init の出力にも、割合のカードにも出ない
+    den_sel = json.dumps({**F_SEL, "cdCat01": "1", "statsDataId": url})
+    rows = [F_SERIES[0], {**F_SERIES[1], "selector": den_sel}, F_SERIES[2]]
+    _write(fenv.config / SERIES_FILE, SERIES_COLUMNS, rows)
+    init = runner.invoke(app, ["db", "init", "--settings", fenv.settings])
+    assert init.exit_code != 0 and "SECRET" not in init.output
+    assert "4行目：分子・分母の f_den の欄に appId が入っている" in init.output
+    # 割合のカード：分母の行の言葉に appId があっても、その行の言葉は出さない
+    rows = [F_SERIES[0], {**F_SERIES[1], "label": f"仕事をした雇用者の数 {url}"}, F_SERIES[2]]
+    _write(fenv.config / SERIES_FILE, SERIES_COLUMNS, rows)
+    share_sel = json.loads(F_SERIES[2]["selector"])
+    share_draft = {**F_SERIES[2], "themes": ["仕事"], "selector": share_sel}
+    (it,) = page_items(with_series_data({**_drafts(), "series": [share_draft]}, fenv.config))
+    assert "SECRET" not in json.dumps(it, ensure_ascii=False)
+    assert it["inputs"][1] == {"role": "分母", "id": "f_den", "label": "", "unit": ""}
+
+
 def test_a_share_key_lists_all_three_series(kdb):
     d, _ = resolve_key(kdb.conn, "share@2018~2025")  # 分子はオーナーの行
     assert (
@@ -279,6 +314,21 @@ def test_a_share_key_lists_all_three_series(kdb):
     # ほかの系列の答えは今のまま（入力の行は無い）
     d, _ = resolve_key(kdb.conn, "num@2018~2025")
     assert d["series_ids"] == ["num"] and d["unchecked"] == [] and d["uses_api"]
+
+
+def test_a_hold_on_an_input_stops_the_share(kdb):  # 裁き R10-2
+    rewrite(kdb, held="den")
+    assert resolve_key(kdb.conn, "share@2018~2025") == (
+        None,
+        "分子・分母の den が保留になった（台本では使わない）",
+    )
+    rewrite(kdb, extra_series=[DEN], held="num")  # den の保留を外し、num を保留に
+    assert resolve_key(kdb.conn, "share@2025") == (
+        None,
+        "分子・分母の num が保留になった（台本では使わない）",
+    )
+    rewrite(kdb, extra_series=[NUM], held="share")  # 割合そのものの保留は今までの文
+    assert resolve_key(kdb.conn, "share@2025") == (None, "保留になった（台本では使わない）")
 
 
 def test_owner_rows_keep_their_sha_with_derived_rules():  # 凍らせた写しを新しいコードで読む
@@ -422,6 +472,23 @@ def test_storyline_never_picks_a_denominator_alone(tmp_path):
     load_s(conn, tmp_path / "b", only=only, extra_series=[S_SHARE], extra_points=S_SHARE_POINTS)
     got = picked(conn)
     assert "s_deno" not in got and "s_long" in got
+
+
+def test_storyline_skips_a_share_whose_input_is_held(tmp_path):  # 裁き R10-2
+    only = {"s_long", "s_deno", "s_leave", "s_over", "s_stress"}
+    deno = next(r for r in S_SERIES if r["series_id"] == "s_deno")
+    args = {"encoder": HashEncoder(), "query_prefix": "query: ", "recent": set(), "blocked": {}}
+    args |= {"skip_series": set(), "now": NOW}
+    worry, themes = "仕事の量が多すぎて業務が終わらない", ["仕事の量", "時間・忙しさ"]
+    plain = connect(tmp_path / "a" / "ssd")
+    load_s(plain, tmp_path / "a", only=only, extra_series=[S_SHARE], extra_points=S_SHARE_POINTS)
+    line = choose(plain, worry, themes, **args)
+    assert "s_share" in {parse_key(k).ident for k in line.stats}  # 保留が無ければ選ばれる
+    held = connect(tmp_path / "b" / "ssd")
+    extra = [S_SHARE, {**deno, "status": "保留"}]
+    load_s(held, tmp_path / "b", only=only, extra_series=extra, extra_points=S_SHARE_POINTS)
+    line = choose(held, worry, themes, **args)
+    assert "s_share" not in {parse_key(k).ident for k in line.stats}
 
 
 # --- stats fetch（偽の e-Stat。tests/test_stats_cli.py と同じ作り） -------------------------------
@@ -582,3 +649,24 @@ def test_fetch_never_divides_new_numbers_by_old_ones(fenv):
     assert _rows(fenv, "f_share") == []
     r = _stats(fenv, "fetch", "--series", "f_share")
     assert r.exit_code == 0 and [x["value"] for x in _rows(fenv, "f_share")] == F_SHARES
+
+
+def test_fetch_never_remakes_a_share_whose_input_is_held(fenv):  # 裁き R10-2
+    assert _stats(fenv, "fetch").exit_code == 0
+    before = _rows(fenv, "f_share")
+    assert [x["value"] for x in before] == F_SHARES
+    assert _stats(fenv, "hold", "--series", "f_den", "--note", "試し").exit_code == 0
+    note = "f_share：分子・分母の f_den が保留なので、割合を作り直さない"
+    r = _stats(fenv, "fetch")
+    assert r.exit_code == 0, r.output
+    assert note in r.output and _rows(fenv, "f_share") == before
+    # 台帳の分子の数を変えても、割合は作り直さない（保留の分母と割らない）
+    pts = read_point_rows(fenv.config)
+    for x in pts:
+        if (x["series_id"], x["period"]) == ("f_num", "2019"):
+            x["value"] = "500"
+    _write(fenv.config / POINTS_FILE, POINTS_COLUMNS, pts)
+    r = _stats(fenv, "fetch", "--series", "f_share", "--series", "f_den")
+    assert r.exit_code == 0, r.output
+    assert note in r.output and _rows(fenv, "f_share") == before
+    assert "割合の系列は作り直していない" not in r.output

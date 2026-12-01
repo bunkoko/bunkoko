@@ -4600,7 +4600,7 @@ def stats_fetch(
     台帳の status が 保留 の系列（外した系列）は、--series で名前を挙げたときだけ取る。
     つないだ境（joins。R44）のうち使われなかったものは、黄色で出す（失敗にしない）。
     割合の系列（derived。設計 §6.10）は e-Stat に聞かず、分子と分母のあとに、同じ年の 2 つの数から
-    点を作る（この回で取らなかった分子・分母は台帳の点。取れなかったときは作らない）。
+    点を作る（この回で取らなかった分子・分母は台帳の点。取れなかったとき・保留のときは作らない）。
     """
     from dataclasses import replace
     from datetime import UTC, datetime
@@ -4769,8 +4769,10 @@ def stats_fetch(
             failed += 1
             untaken.add(t.series_id)
     # 分子・分母は、この回で取った点（取らなかった系列は台帳の点）
-    known = {r.get("series_id", "").strip() for r in read_series_rows(s.config_dir)}
-    known |= {t.series_id for t in targets}
+    ledger_series = parse_series(read_series_rows(s.config_dir))
+    known = {x.series_id for x in ledger_series} | {t.series_id for t in targets}
+    # 保留の分子・分母の割合は作り直さない（台本でも使わない。裁き R10-2）
+    on_hold = {x.series_id for x in [*ledger_series, *targets] if x.status}
     for t in shares:
         try:
             if not valid_series_id(t.series_id):
@@ -4780,6 +4782,13 @@ def stats_fetch(
                 raise SeriesError("selector の numerator・denominator が series_id の形でない")
             if missing := [x for x in ids if x not in known]:
                 raise SeriesError(f"分子・分母の系列が無い：{'・'.join(missing)}")
+            if held_inputs := [x for x in ids if x in on_hold]:
+                typer.secho(
+                    f"{t.series_id}：分子・分母の {'・'.join(held_inputs)} が保留なので、"
+                    "割合を作り直さない",
+                    fg="yellow",
+                )
+                continue
             if broken := [x for x in ids if x in untaken]:
                 # 新しい数と古い数を割らない
                 raise SeriesError(
@@ -4800,9 +4809,11 @@ def stats_fetch(
     if series and not drafts:
         # 取った分子・分母の割合で、この回で作り直していないもの（頼まなかった系列は触らない）
         done = {t.series_id for t in shares}
-        for t in parse_series(read_series_rows(s.config_dir)):
+        for t in ledger_series:
             ids = derived_inputs(t) if t.source_kind == DERIVED else ()
-            if t.series_id not in done and any(x in ok for x in ids):
+            if t.series_id in done or any(x in on_hold for x in ids):
+                continue
+            if any(x in ok for x in ids):
                 typer.secho(
                     f"{t.series_id}：割合の系列は作り直していない"
                     f"（uv run koten stats fetch --series {t.series_id}）",

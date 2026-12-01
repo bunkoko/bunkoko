@@ -196,7 +196,8 @@ def resolve_key(conn: sqlite3.Connection, key: str) -> tuple[dict[str, Any] | No
 
     stats.csv の行は stats 表の行そのまま。系列は stat_series と stat_points の行を読み
     （数は value の文字。value_num の列は使わない）、series_entry に渡す。割合の系列（derived）は
-    分子・分母の行（owner_ok・source_kind）も stat_series から読む（設計 §6.10）。"""
+    分子・分母の行（owner_ok・source_kind・status）も stat_series から読み（設計 §6.10）、分子か
+    分母が保留なら答えない（割合そのものが保留でなくても。裁き R10-2）。"""
     try:
         k = parse_key(key)
     except KeyFormatError as e:
@@ -218,10 +219,13 @@ def resolve_key(conn: sqlite3.Connection, key: str) -> tuple[dict[str, Any] | No
         inputs = {}
         for rid in derived_inputs(s):
             row = conn.execute(
-                "SELECT owner_ok, source_kind FROM stat_series WHERE series_id = ?", (rid,)
+                "SELECT owner_ok, source_kind, status FROM stat_series WHERE series_id = ?", (rid,)
             ).fetchone()
-            if row is not None:
-                inputs[rid] = (bool(row["owner_ok"]), _text(row["source_kind"]))
+            if row is None:
+                continue
+            if _text(row["status"]).strip() and not s.status:
+                return None, f"分子・分母の {rid} が保留になった（台本では使わない）"
+            inputs[rid] = (bool(row["owner_ok"]), _text(row["source_kind"]))
     return series_entry(
         k,
         s,

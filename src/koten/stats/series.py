@@ -500,6 +500,11 @@ def _break_years(cell: str) -> set[str]:
     return {str(b.get("before", "")).strip() for b in br if isinstance(b, dict)}
 
 
+def _has_app_id_cell(row: dict[str, str]) -> bool:
+    """台帳の行のどこかの欄に appId があるか（series_problems がその行のほかを確かめない印）。"""
+    return any(c and has_app_id(str(v or "")) for c, v in row.items())
+
+
 def _stats_data_id(row: dict[str, str]) -> Any:
     sel = _json_or_none(row.get("selector", ""))
     return sel.get("statsDataId") if isinstance(sel, dict) else None
@@ -512,7 +517,21 @@ def _derived_problems(r: dict[str, str], ledger: dict[str, dict[str, str]]) -> l
     単位（norm_unit）が同じ・同じ表（source_kind が同じで、estat_api なら statsDataId も同じ）。
     割合の period_kind は分子と同じ、survey・publisher は分子と同じ（norm_name）、breaks は分子と
     分母の breaks の before を全部含む。表の情報（docs/estat）は要らない。selector の形の問題は
-    _selector_problems が言うので、ここでは分子と分母を読めたときだけ見る。"""
+    _selector_problems が言うので、ここでは分子と分母を読めたときだけ見る。
+
+    分子か分母の行のどこかの欄に appId があれば（series_problems と同じ has_app_id）、その行の
+    値を文に出さないよう、それだけを言ってほかは比べない（裁き R10-1）。"""
+    nid, did = _input_ids(_json_or_none(r.get("selector", "")))
+    leaks = [
+        sid
+        for sid in dict.fromkeys((nid, did))
+        if _ID_RE.fullmatch(sid) and _has_app_id_cell(ledger.get(sid) or {})
+    ]
+    if leaks:
+        return [
+            f"分子・分母の {sid} の欄に appId が入っている（その行を直すまで割合を確かめない）"
+            for sid in leaks
+        ]
     out: list[str] = []
     unit = r.get("unit", "")
     if norm_unit(unit) != DERIVED_UNIT:
@@ -520,7 +539,6 @@ def _derived_problems(r: dict[str, str], ledger: dict[str, dict[str, str]]) -> l
     joins = r.get("joins", "").strip()
     if joins and _json_or_none(joins) != []:
         out.append("割合の系列は joins を使わない（区切りは、分子と分母の区切りを合わせたもの）")
-    nid, did = _input_ids(_json_or_none(r.get("selector", "")))
     if not (_ID_RE.fullmatch(nid) and _ID_RE.fullmatch(did)):
         return out
     if nid == did:

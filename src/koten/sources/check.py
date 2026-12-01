@@ -381,10 +381,16 @@ def with_series_data(drafts: dict[str, Any], config_dir: Path) -> dict[str, Any]
 def _inputs(
     s: Series, ledger: dict[str, dict[str, str]], rows: list[dict[str, str]]
 ) -> list[dict[str, Any]]:
-    """割合の系列の分子と分母：役・series_id・台帳の label と unit・台帳の点（年の順）。"""
+    """割合の系列の分子と分母：役・series_id・台帳の label と unit・台帳の点（年の順）。
+
+    台帳の行のどこかの欄に appId があれば、その行の言葉と点はカードに出さない（裁き R10-1 と同じ。
+    その行を直すまで台帳は読み込めない）。"""
     out = []
     for role, rid in zip(INPUT_ROLES, derived_inputs(s), strict=True):
         prev = ledger.get(rid) or {}
+        if any(has_app_id(str(v or "")) for v in prev.values()):
+            out.append({"role": role, "series_id": rid, "label": "", "unit": "", "points": []})
+            continue
         mine = sorted(
             (r for r in rows if r.get("series_id", "").strip() == rid),
             key=lambda r: r.get("period", ""),
