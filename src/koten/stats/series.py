@@ -191,8 +191,8 @@ class YearNote:
     区切りと違い、比べてよいが、その年を使う比べる文と今の値の文の終わりの括弧に添える。
 
     since は台帳の JSON の from（R2-40）：その年から後もずっと当てはまる注（例：2021 年から、
-    友達とのメール・SNS でのやり取りも入る）。比べる 2 つの年のあいだにその年が入るとき
-    （年1 < その年 ≤ 年2）と、今の値の文でその年の点を読むときに添える。"""
+    友達とのメール・SNS でのやり取りも入る）。文では言わず、統計のカードの画面に出す
+    （screen_year_notes。2026-12-01 オーナー）。"""
 
     year: str
     note: str
@@ -1010,25 +1010,49 @@ def period_label(period: str, period_kind: str) -> str:
 
 def year_note_text(n: YearNote, period_kind: str) -> str:
     """年ごとの注の文（設計 §6.11）：「{期}は{注}」。from の注（since）は「{期}から、{注}」
-    （R2-40）。比べる文・今の値の文の終わりの括弧と、確かめのカードの年ごとの表で同じ文。"""
+    （R2-40）。比べる文・今の値の文の終わりの括弧（1 つの年の注だけ）、統計のカードの画面の注、
+    確かめのカードの年ごとの表で同じ文。"""
     label = period_label(n.year, period_kind)
     return f"{label}から、{n.note}" if n.since else f"{label}は{n.note}"
 
 
-def year_notes_for(s: Series, year1: str, year2: str = "") -> list[str]:
-    """記号で読む年の注の文（年の順。設計 §6.11・R2-40）。year2 が空なら今の値（year1 の点）。
+def spoken_year_notes(s: Series, year1: str, year2: str = "") -> list[str]:
+    """文で言う年の注の文（年の順。設計 §6.11）。year2 が空なら今の値（year1 の点）。
 
-    今の値は、その年の注（from の注も）。比べる 2 点（year1 < year2）は、year1 か year2 の
-    注（from でない）と、year1 < その年 ≤ year2 の from の注（2 つの年がどちらもその年から後
-    なら添えない）。あいだの年の from でない注は添えない（その年の数は読まない）。"""
+    1 つの年の注（from でない）だけ：今の値はその年の注、比べる 2 点は year1 か year2 の注。
+    あいだの年の注は言わない（その年の数は読まない）。from の注（ずっと続く変化）は言わず、
+    画面に出す（screen_year_notes。2026-12-01 オーナー「台本の文で2019年から〜は言わなくて
+    良いが、画面に出せば良い」）。統計の流れが組の昔の点を選ぶときに避けるのも、この注だけ。"""
+    ends = {year1, year2 or year1}
+    return [
+        year_note_text(n, s.period_kind)
+        for n in sorted(s.year_notes, key=lambda n: n.year)
+        if not n.since and n.year in ends
+    ]
+
+
+def screen_year_notes(s: Series, points: list[Point], year1: str, year2: str = "") -> list[str]:
+    """統計のカードの画面に出す年の注の文（年の順。2 つの種類とも。2026-12-01 オーナー）。
+    year2 が空なら今の値（year1 の点）。
+
+    比べる 2 点（year1 < year2）は、year1 か year2 の注（from の注も）と、year1 < その年 ≤
+    year2 の from の注。今の値は、その年の注と、その年より前の from の注のうち、その年から
+    year1 までに区切りの無いもの（同じ区切りの中。その年から後の最初の点の区切りが year1 の点の
+    区切りと同じで、あいだに breaks の before も無い。その年に点が無くてもよい）。points は
+    year1（・year2）の点を含む（series_entry が comparable で確かめたあと）。"""
+    seg = segments(s, points) if not year2 else {}
+
+    def lasting(n: YearNote) -> bool:  # 今の値：from の注 n が year1 の点と同じ区切りの中か
+        first = min(p for p in seg if p >= n.year)  # year1 の点があるので空でない
+        crossed = any(n.year < b.before <= year1 for b in s.breaks)
+        return seg[first] == seg[year1] and not crossed
+
     out = []
     for n in sorted(s.year_notes, key=lambda n: n.year):
-        if not year2:
-            hit = n.year == year1
-        elif n.since:
-            hit = year1 < n.year <= year2
+        if year2:
+            hit = n.year in (year1, year2) or (n.since and year1 < n.year <= year2)
         else:
-            hit = n.year in (year1, year2)
+            hit = n.year == year1 or (n.since and n.year < year1 and lasting(n))
         if hit:
             out.append(year_note_text(n, s.period_kind))
     return out

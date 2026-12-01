@@ -1,10 +1,12 @@
 """年ごとの注（段2・設計 §6.11・§5.12。R2-40）：その年にだけ当てはまる注（year_notes）を、比べる
-文と今の値の文の終わりの括弧に添える。「from」の注は、その年から後もずっと当てはまる注。
+文と今の値の文の終わりの括弧に添える。「from」の注は、その年から後もずっと当てはまる注で、台本の
+文では言わず、画面（統計のカード）に出す（2026-12-01 オーナー）。
 
-記号の答え（year_notes）・文（format_stat・format_compare）・古い DB の列・オーナーの 2 行の指紋
-（凍らせた写し）・統計の流れ（注の無い組を先に）・確かめのカード（年ごとの表に注）・取り込み（AI の
-行と growth は下書きの注、オーナーの行は押したときだけ）。系列と数は試しのもの（実の台帳の数では
-ない）。台帳の決まりと check_sha は tests/test_stat_series.py（区切りの say と同じ所）。
+記号の答え（year_notes＝文で言う注・screen_year_notes＝画面の注）・文（format_stat・
+format_compare）・企画の sha・古い DB の列・オーナーの 2 行の指紋（凍らせた写し）・統計の流れ
+（1 つの年の注の無い組を先に）・確かめのカード（年ごとの表に注）・取り込み（AI の行と growth は
+下書きの注、オーナーの行は押したときだけ）。系列と数は試しのもの（実の台帳の数ではない）。台帳の
+決まりと check_sha は tests/test_stat_series.py（区切りの say と同じ所）。
 """
 
 from __future__ import annotations
@@ -19,9 +21,12 @@ import pytest
 
 from koten.db import AI_CHECKER, HUMAN_CHECKER, SCHEMA, connect, db_path, load_series
 from koten.embed.encoder import HashEncoder
+from koten.facts.store import text_sha
 from koten.plan.storyline import choose
+from koten.script.data import EpisodeData
+from koten.script.placeholders import format_stat
 from koten.sources.check import build_page, merge_checks, page_items, with_series_data
-from koten.stats.keys import resolve_key
+from koten.stats.keys import key_sha, resolve_key
 from koten.stats.series import (
     SERIES_FILE,
     YearNote,
@@ -33,7 +38,7 @@ from koten.stats.series import (
     read_series_rows,
 )
 from tests.owner_rows import OWNER_ROWS, OWNER_SHAS, owner_shas
-from tests.s_fixture import load_s
+from tests.s_fixture import S_SERIES, load_s
 from tests.stat_keys_fixture import (
     FILE_SELECTOR,
     SERIES,
@@ -43,6 +48,7 @@ from tests.stat_keys_fixture import (
     say,
     series_row,
 )
+from tests.test_script_series import episode
 
 KOKUMIN = {
     "series_id": "kokumin",
@@ -69,6 +75,34 @@ POINTS = [
     ("kosai", "2025", "22"),
 ]
 FROM_NOTE = "2021年から、友達とのメール・SNSでのやり取りも入る"
+# 実の lfs_long_hours の形（区切りは 2017・2018 年の前、from の注は 2019・2020 年、最新は 2025 年。
+# 数は台帳の写し。series_id と区切りの note は試しのもの）
+NET = [
+    {"year": "2019", "note": "一部の地域ではネットでも答えられる", "from": True},
+    {"year": "2020", "note": "全国でネットでも答えられる", "from": True},
+]
+NET_NOTES = [
+    "2019年から、一部の地域ではネットでも答えられる",
+    "2020年から、全国でネットでも答えられる",
+]
+LFS_SHAPE = {
+    "breaks": [
+        {"before": "2017", "note": "ベンチマーク人口を切り替えた"},
+        {"before": "2018", "note": "データベースの表が変わった"},
+    ],
+    "year_notes": NET,
+}
+LFS_LIKE = {
+    "series_id": "lfs_like",
+    "label": "週60時間以上働いた人の数",
+    "unit": "万人",
+    "survey": "労働力調査",
+    "publisher": "総務省統計局",
+    **LFS_SHAPE,
+}
+LFS_VALUES = ("490", "474", "464", "450", "429", "432", "398", "375", "294", "292", "298", "291",
+              "269", "253")  # fmt: skip
+LFS_YEARS = [str(y) for y in range(2012, 2026)]
 
 
 @pytest.fixture
@@ -97,6 +131,10 @@ def test_year_notes_go_inside_the_closing_parentheses(kdb):
     assert answer(kdb, "kokumin@1995~2025")["year_notes"] == ["1995年は兵庫県を除く"]
     assert answer(kdb, "kokumin@1995")["year_notes"] == ["1995年は兵庫県を除く"]
     assert "year_notes" not in answer(kdb, "kokumin@2025")
+    # 1 つの年の注は画面にも出す（screen_year_notes も、注があるときだけ）
+    assert answer(kdb, "kokumin@1995~2025")["screen_year_notes"] == ["1995年は兵庫県を除く"]
+    assert answer(kdb, "kokumin@1995")["screen_year_notes"] == ["1995年は兵庫県を除く"]
+    assert "screen_year_notes" not in answer(kdb, "kokumin@2025")
 
 
 def test_a_one_year_note_is_only_for_that_year(kdb):
@@ -140,16 +178,84 @@ def test_year_notes_come_after_the_index_base_and_the_survey(kdb):
     )
 
 
-def test_from_notes_follow_the_years(kdb):  # R2-40
-    assert say(kdb.conn, "kosai@2016~2021").endswith(f"（社会生活基本調査。{FROM_NOTE}）")
-    assert say(kdb.conn, "kosai@2021").endswith(f"（社会生活基本調査、2021年。{FROM_NOTE}）")
-    # どちらの年もその年から後なら足さない（今の値の文は、その年の点を読むときだけ）
-    assert say(kdb.conn, "kosai@2021~2025").endswith("（社会生活基本調査）")
-    assert say(kdb.conn, "kosai@2025").endswith("（社会生活基本調査、2025年）")
-    # 年1 < その年 ≤ 年2 なら、間をまたいで比べる文にも足す（新しい年の点が足されても落ちない）
-    assert say(kdb.conn, "kosai@2016~2025").endswith(f"（社会生活基本調査。{FROM_NOTE}）")
-    assert answer(kdb, "kosai@2016~2025")["year_notes"] == [FROM_NOTE]
-    assert "year_notes" not in answer(kdb, "kosai@2021~2025")
+def test_from_notes_go_on_the_screen_not_into_the_sentence(kdb):  # 2026-12-01 オーナー
+    # 文：from の注は、比べる文でも今の値の文でも言わない
+    assert say(kdb.conn, "kosai@2016~2021") == (
+        "交際・付き合いの時間の平均は、2016年の30分から、2021年には25分に減った（社会生活基本調査）"
+    )
+    assert say(kdb.conn, "kosai@2016~2025").endswith("に減った（社会生活基本調査）")
+    assert say(kdb.conn, "kosai@2021~2025").endswith("に減った（社会生活基本調査）")
+    assert say(kdb.conn, "kosai@2021") == (
+        "交際・付き合いの時間の平均は25分（社会生活基本調査、2021年）"
+    )
+    assert say(kdb.conn, "kosai@2025").endswith("は22分（社会生活基本調査、2025年）")
+    keys = ("kosai@2016~2021", "kosai@2016~2025", "kosai@2021~2025", "kosai@2021", "kosai@2025")
+    for key in keys:
+        assert "year_notes" not in answer(kdb, key), key
+    # 画面：比べる組は、2 つの年の注と、年1 < その年 ≤ 年2 の from の注
+    assert answer(kdb, "kosai@2016~2021")["screen_year_notes"] == [FROM_NOTE]
+    assert answer(kdb, "kosai@2016~2025")["screen_year_notes"] == [FROM_NOTE]
+    assert answer(kdb, "kosai@2021~2025")["screen_year_notes"] == [FROM_NOTE]  # 年1 の注
+    # 今の値は、その年の注と、その年までの同じ区切りの中の from の注
+    assert answer(kdb, "kosai@2021")["screen_year_notes"] == [FROM_NOTE]
+    assert answer(kdb, "kosai@2025")["screen_year_notes"] == [FROM_NOTE]
+    assert "screen_year_notes" not in answer(kdb, "kosai@2016")
+    # 1 つの年の注は今までどおり文で言い、画面には 2 つの注を年の順に出す
+    one = {"year": "2016", "note": "東京都を除く"}
+    rewrite(kdb, extra_series=[{**KOSAI, "year_notes": [*KOSAI["year_notes"], one]}])
+    assert say(kdb.conn, "kosai@2016~2025").endswith("（社会生活基本調査。2016年は東京都を除く）")
+    d = answer(kdb, "kosai@2016~2025")
+    assert d["year_notes"] == ["2016年は東京都を除く"]
+    assert d["screen_year_notes"] == ["2016年は東京都を除く", FROM_NOTE]
+
+
+def test_a_from_note_stays_in_its_segment_on_the_screen(kdb):
+    # 区切りより前の from の注は、区切りの後の今の値の画面には出さない
+    rewrite(kdb, breaks={"kosai": ["2025"]})
+    assert answer(kdb, "kosai@2021")["screen_year_notes"] == [FROM_NOTE]
+    assert "screen_year_notes" not in answer(kdb, "kosai@2025")
+    # 点の無い年の from の注も、その年から今の値の年まで区切りが無ければ出す
+    since = [{"year": "2019", "note": "ネットでも答えられる", "from": True}]
+    after = [{"before": "2018", "note": "調べ方が変わった"}]
+    rewrite(kdb, extra_series=[{**KOSAI, "year_notes": since, "breaks": after}])
+    assert answer(kdb, "kosai@2025")["screen_year_notes"] == ["2019年から、ネットでも答えられる"]
+    # その年と今の値の年のあいだに区切りの年があれば出さない（区切りの年は点が無くても見る）
+    before = [{"year": "2017", "note": "ネットでも答えられる", "from": True}]
+    rewrite(kdb, extra_series=[{**KOSAI, "year_notes": before, "breaks": after}])
+    assert "screen_year_notes" not in answer(kdb, "kosai@2025")
+
+
+def test_lfs_shaped_pairs_say_no_lasting_note(kdb):  # 2026-12-01 オーナー
+    points = list(zip(["lfs_like"] * 14, LFS_YEARS, LFS_VALUES, strict=True))
+    rewrite(kdb, extra_series=[LFS_LIKE], extra_points=points)
+    for key in ("lfs_like@2018~2025", "lfs_like@2019~2020", "lfs_like@2018~2020"):
+        line = say(kdb.conn, key)
+        assert line.endswith("（労働力調査）") and "ネット" not in line, key
+    assert say(kdb.conn, "lfs_like@2018~2025") == (
+        "週60時間以上働いた人の数は、2018年の398万人から、2025年には253万人に減った（労働力調査）"
+    )
+    assert say(kdb.conn, "lfs_like@2025") == (
+        "週60時間以上働いた人の数は253万人（労働力調査、2025年）"
+    )
+    # 画面には 2 つの注を年の順に
+    assert answer(kdb, "lfs_like@2018~2025")["screen_year_notes"] == NET_NOTES
+    assert answer(kdb, "lfs_like@2019~2025")["screen_year_notes"] == NET_NOTES
+    assert answer(kdb, "lfs_like@2020~2025")["screen_year_notes"] == NET_NOTES[1:]
+    assert answer(kdb, "lfs_like@2025")["screen_year_notes"] == NET_NOTES
+    assert "screen_year_notes" not in answer(kdb, "lfs_like@2018")
+
+
+def test_a_plan_made_before_the_change_is_told_the_sentence_changed(kdb):
+    # key_sha は今までどおり文の指紋。from の注を言っていたころの企画には、今の知らせが出る
+    key, kept = "kosai@2016~2025", "kokumin@1995~2025"
+    before = format_stat({**answer(kdb, key), "year_notes": [FROM_NOTE]})
+    assert before.endswith(f"（社会生活基本調査。{FROM_NOTE}）")
+    assert key_sha(answer(kdb, key)) != text_sha(before)
+    shas = {key: text_sha(before), kept: key_sha(answer(kdb, kept))}
+    eid = episode(kdb, [{"stat_ids": [key, kept]}], stats=shas)
+    data = EpisodeData.load(kdb.conn, kdb.ssd, eid)
+    assert data.stat_issues == [f"{key}：企画のあとで統計の文が変わった（今の文を使う）"]
+    assert set(data.stats) == {key, kept}
 
 
 def test_an_older_db_gets_the_year_notes_column(kdb, tmp_path):
@@ -201,7 +307,7 @@ def test_owner_rows_keep_their_sha_with_year_notes(tmp_path):
     assert got["anzen_strong_stress"] != OWNER_SHAS["anzen_strong_stress"]
 
 
-# --- 統計の流れ：注の無い組を先に（設計 §6.4・§6.11） ----------------------------------------
+# --- 統計の流れ：1 つの年の注の無い組を先に（設計 §6.4・§6.11。2026-12-01 オーナー） ------------
 
 NOW = datetime(2026, 11, 1, tzinfo=UTC)
 N_PAIR = {
@@ -220,14 +326,15 @@ N_NOW = {**N_PAIR, "series_id": "n_now", "survey": "架空の調査M", "label": 
 N_NOW_POINTS = [("n_now", "2021", "1"), ("n_now", "2025", "2")]
 
 
-def _pair_of(tmp_path: Path, notes: list[dict]) -> str:
+def _past_keys(tmp_path: Path, extra_series: list[dict], extra_points: list[tuple]) -> list[str]:
+    """s_long・s_stress と n_now に extra_series を足した台帳で、統計の流れの組の記号。"""
     conn = connect(tmp_path / "ssd")
     load_s(
         conn,
         tmp_path,
         only={"s_long", "s_stress"},
-        extra_series=[{**N_PAIR, "year_notes": notes}, N_NOW],
-        extra_points=[*N_POINTS, *N_NOW_POINTS],
+        extra_series=[*extra_series, N_NOW],
+        extra_points=[*extra_points, *N_NOW_POINTS],
         stats=(),
     )
     line = choose(
@@ -241,20 +348,36 @@ def _pair_of(tmp_path: Path, notes: list[dict]) -> str:
         skip_series=set(),
         now=NOW,
     )
-    (key,) = [k for k in line.past_keys() if k.startswith("n_pair@")]
+    return line.past_keys()
+
+
+def _pair_of(tmp_path: Path, notes: list[dict]) -> str:
+    keys = _past_keys(tmp_path, [{**N_PAIR, "year_notes": notes}], N_POINTS)
+    (key,) = [k for k in keys if k.startswith("n_pair@")]
     return key
 
 
-def test_storyline_prefers_a_pair_without_notes(tmp_path):
+def test_storyline_avoids_only_one_year_notes_at_the_ends(tmp_path):
     assert _pair_of(tmp_path / "a", []) == "n_pair@2010~2025"  # 注が無ければ今どおりいちばん古い点
     one = {"year": "2010", "note": "東京都を除く"}
     assert _pair_of(tmp_path / "b", [one]) == "n_pair@2011~2025"
-    # 2012 から の注は、2011~2025 にも入る（2011 < 2012 ≤ 2025）。2012~2025 には入らない
+    # from の注は避けない（文で言わず、画面に出すので。2026-12-01 オーナー）
     since = {"year": "2012", "note": "ネットでも答えられる", "from": True}
-    assert _pair_of(tmp_path / "c", [one, since]) == "n_pair@2012~2025"
+    assert _pair_of(tmp_path / "c", [one, since]) == "n_pair@2011~2025"
+    assert _pair_of(tmp_path / "e", [{**since, "year": "2010"}]) == "n_pair@2010~2025"
+    # あいだの年の 1 つの年の注も避けない（その年の数は読まない）
+    assert _pair_of(tmp_path / "f", [{**one, "year": "2011"}]) == "n_pair@2010~2025"
     # どの組にも注があれば、今どおりいちばん古い点（注は文に添える）
     last = {"year": "2025", "note": "東京都を除く"}
     assert _pair_of(tmp_path / "d", [last]) == "n_pair@2010~2025"
+
+
+def test_storyline_keeps_comparing_lfs_long_hours_from_2018(tmp_path):  # 2026-12-01 オーナー
+    # 実の lfs_long_hours の形（区切りは 2018 年から、from の注は 2019・2020 年、最新は 2025 年）
+    (s_long,) = [r for r in S_SERIES if r["series_id"] == "s_long"]
+    points = list(zip(["s_long"] * 14, LFS_YEARS, LFS_VALUES, strict=True))
+    keys = _past_keys(tmp_path, [{**s_long, **LFS_SHAPE}, N_PAIR], [*points, *N_POINTS])
+    assert [k for k in keys if k.startswith("s_long@")] == ["s_long@2018~2025"]
 
 
 # --- 確かめのカード：年ごとの表に注 -----------------------------------------------------------

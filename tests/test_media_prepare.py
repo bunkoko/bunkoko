@@ -408,6 +408,28 @@ def test_card_specs_choose_the_line_chart_for_compare_keys():
     assert set(by) == {"ch1-s0", "ch1-s1", "ch1-s2", "ch1-s3"}
 
 
+def test_card_specs_carry_the_screen_notes_of_series_keys():  # 2026-12-01 オーナー
+    # 系列の記号の答えに画面の注（screen_year_notes）があれば、どちらのカードにも渡す
+    notes = [{"year": "1996", "note": "沖縄県を除く"},
+             {"year": "2011", "note": "ネットでも答えられる", "from": True}]  # fmt: skip
+    cells = {**HOURS, "year_notes": notes}
+    compare = series_answer("hours_fy@1986~2021", HOURS_POINTS, **cells)
+    point = series_answer("hours_fy@2021", HOURS_POINTS, **cells)
+    script = _series_script(
+        _stat_seg("ch1-s1", "hours_fy@1986~2021"),
+        _stat_seg("ch1-s2", "hours_fy@2021"),
+        _stat_seg("ch1-s3", "old_stat"),
+    )
+    stats = {"hours_fy@1986~2021": compare, "hours_fy@2021": point, "old_stat": OLD}
+    by = {c.seg_id: c for c in card_specs(script, _series_resolver(stats))}
+    # あいだの年の 1 つの年の注（1996）は出さない。from の注は画面だけ（文では言わない）
+    want = ["2011年度から、ネットでも答えられる"]
+    assert by["ch1-s1"].stat["screen_year_notes"] == want
+    assert by["ch1-s2"].stat["screen_year_notes"] == want
+    assert "year_notes" not in compare and "year_notes" not in point
+    assert "screen_year_notes" not in by["ch1-s3"].stat  # stats.csv の行は今のまま
+
+
 def _settings(credit: str) -> SimpleNamespace:
     """produce._kit が読む設定だけ（[kit]・[voicevox] と config_dir）。"""
     sections = {"kit": {"channel_name": "古典チャンネル"}, "voicevox": {"credit": credit}}

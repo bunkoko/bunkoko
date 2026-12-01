@@ -9,6 +9,8 @@
   切らずにそのまま撮って、警告を出す
 - 比べる2点の折れ線（line_chart）は、点の数から座標の文字をコードが作り、テンプレートの SVG に
   差し込む（line_chart_values。数の文字は DB のまま）
+- 系列の数のカード（chart の系列の1点・line_chart）は、出典の下に画面の注（答えの
+  screen_year_notes）を 1 行に 1 つ、小さい字で出す（screen_notes。2026-12-01 オーナー）
 - ブラウザは1回だけ起こして、全部を撮る
 """
 
@@ -107,6 +109,14 @@ def stat_source(stat: dict[str, Any]) -> str:
         return f"出典：{survey}（{period}）"
     year = str(stat.get("year") or "").strip().removesuffix("年")
     return f"出典：{survey}（{year}年）" if year else f"出典：{survey}"
+
+
+def screen_notes(stat: dict[str, Any]) -> str:
+    """出典の下に出す画面の注（答えの screen_year_notes。series.year_note_text の文のまま）を
+    改行でつないだ文字。テンプレートは white-space: pre-line で 1 行に 1 つ出す（差し込みは fill
+    のエスケープのまま）。注の無いカード（stats.csv の行も）は ""（欄ごと出さない）。"""
+    notes = stat.get("screen_year_notes") or []
+    return "\n".join(s for s in (str(n).strip() for n in notes) if s)
 
 
 # 折れ線の枠（line_chart_card.html の SVG の座標。1920×1080 の基準）
@@ -234,6 +244,7 @@ def card_page(spec: CardSpec, template: str) -> tuple[str, tuple[int, ...]]:
             "value": value,
             "unit": str(stat.get("unit") or "").strip(),
             "source": source,
+            "notes": screen_notes(stat),
         }
         return fill(template, values), SIZES["chart"]
     if spec.type == "line_chart":
@@ -246,7 +257,7 @@ def card_page(spec: CardSpec, template: str) -> tuple[str, tuple[int, ...]]:
             values = line_chart_values(stat)
         except CardError as e:
             raise CardError(f"{spec.seg_id}：{e}") from e
-        return fill(template, values), SIZES["line_chart"]
+        return fill(template, {**values, "notes": screen_notes(stat)}), SIZES["line_chart"]
     raise CardError(f"{spec.seg_id}：カードの種類「{spec.type}」は作れません")
 
 

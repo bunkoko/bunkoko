@@ -199,7 +199,8 @@ class CardSpec:
     license_note: str = ""  # quote_card：ライセンスの表示（CC BY なら「CC BY 4.0・改変なし」など）
     # chart：label・value・unit・survey・year（系列の1点は period_label も）。
     # line_chart：label・unit・survey・publisher・value1・value2・period_label1・period_label2・
-    # year1・year2・points（同じ区切りの点。印の年は value ""）・cycle（数は DB の文字のまま）
+    # year1・year2・points（同じ区切りの点。印の年は value ""）・cycle（数は DB の文字のまま）。
+    # 系列の記号は、画面の注があれば screen_year_notes（注の文の並び。出典の下に 1 行に 1 つ）も
     stat: dict[str, Any] | None = None
 
 

@@ -52,6 +52,8 @@ LINE_CHART_KEYS = (
     "points",
     "cycle",
 )
+# 系列の記号の答えの、画面に出す年ごとの注の欄（注があるときだけ答えにある。2026-12-01 オーナー）
+SCREEN_NOTES = "screen_year_notes"
 
 
 def _segments(script: dict[str, Any]):
@@ -136,7 +138,8 @@ def card_specs(script: dict[str, Any], resolver: Resolver) -> list[CardSpec]:
 
     統計（visual が chart）：比べる2点の記号は折れ線のカード（line_chart。台本の visual は chart
     のままなので、ショットリストは変わらない）、ほかは今の統計のカード（系列の1点は期の言い方
-    period_label も渡す）。"""
+    period_label も渡す）。系列の記号の答えに画面の注（screen_year_notes。from の注も）があれば、
+    どちらのカードにも渡す（出典の下に出す。2026-12-01 オーナー）。stats.csv の行は今のまま。"""
     out: list[CardSpec] = []
     for _, seg in _segments(script):
         visual = seg.get("visual") or {}
@@ -163,13 +166,16 @@ def card_specs(script: dict[str, Any], resolver: Resolver) -> list[CardSpec]:
         elif kind == "chart" and ref in resolver.stats:
             s = resolver.stats[ref]
             if s.get("kind") == "compare":
-                line = {k: s.get(k) for k in LINE_CHART_KEYS}
-                out.append(CardSpec(seg_id=seg["seg_id"], type="line_chart", stat=line))
+                stat = {k: s.get(k) for k in LINE_CHART_KEYS}
+                card = "line_chart"
             else:
                 stat = {k: s.get(k) for k in ("label", "value", "unit", "survey", "year")}
                 if s.get("kind") == "point":
                     stat["period_label"] = s.get("period_label")
-                out.append(CardSpec(seg_id=seg["seg_id"], type="chart", stat=stat))
+                card = "chart"
+            if s.get("kind") in SERIES_KINDS and s.get(SCREEN_NOTES):
+                stat[SCREEN_NOTES] = list(s[SCREEN_NOTES])
+            out.append(CardSpec(seg_id=seg["seg_id"], type=card, stat=stat))
     return out
 
 

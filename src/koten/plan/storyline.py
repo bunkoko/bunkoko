@@ -34,8 +34,8 @@ from koten.stats.series import (
     derived_inputs,
     period_label,
     segments,
+    spoken_year_notes,
     value_num,
-    year_notes_for,
 )
 from koten.worries.master import keyword_block
 
@@ -245,8 +245,9 @@ def _series_cands(
     残らない。
 
     組の昔の点（P1）は、最新の点（P2）と同じ区切りで PAST_GAP_YEARS 年以上前の数のある点のうち、
-    年ごとの注の無い組（year_notes_for が空。設計 §6.11・R2-40）になるいちばん古い点。どの組にも
-    注があれば、いちばん古い点（注は比べる文に添える）。"""
+    2 つの年に 1 つの年の注の無い組（文で言う注が無い。spoken_year_notes が空。設計 §6.11）になる
+    いちばん古い点。from の注（ずっと続く変化）は避けない（文では言わず、画面に出す。2026-12-01
+    オーナー）。どの組にも注があれば、いちばん古い点（注は比べる文に添える）。"""
     out = []
     rows = conn.execute("SELECT * FROM stat_series ORDER BY series_id").fetchall()
     denominators = {
@@ -278,7 +279,7 @@ def _series_cands(
             for p in nums
             if seg[p.period] == seg[p2] and int(p.period) <= int(p2) - PAST_GAP_YEARS
         )
-        p1 = next((y for y in olds if not year_notes_for(s, y, p2)), olds[0] if olds else "")
+        p1 = next((y for y in olds if not spoken_year_notes(s, y, p2)), olds[0] if olds else "")
         rank = min(themes.index(t) for t in mine)
         # オーナーの確かめは記号の答えの unchecked で見る（割合の系列は分子・分母の行も。§6.10）
         d, _why = resolve_key(conn, f"{sid}@{p2}")

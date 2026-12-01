@@ -5,6 +5,8 @@
 <!--
   統計のカード（1920×1080 を基準に作る。koten.visuals.cards が値を差し込んで撮る）。
   大きな数字と単位・ラベル・「出典：調査名（年）」。数字は DB の stat の値をそのまま出す。
+  系列の1点は、出典の下に画面の注（年ごとの注の文。1 行に 1 つ、出典より小さい字）を出す
+  （2026-12-01 オーナー。注の無いカードは .notes が空で、出さない）。
   外のフォント・画像・スクリプトは読まない。#fit の中が枠に収まるまで --fs を下げる
   （数字・単位・出典も --fs に合わせて小さくなる）。
 -->
@@ -79,6 +81,19 @@
       "Noto Sans CJK JP", "Noto Sans JP", "IPAexGothic", "IPAGothic", sans-serif;
     overflow-wrap: anywhere;
   }
+  .notes {
+    flex: none;
+    max-width: 100%;
+    margin-top: calc(var(--fs) * 0.15);
+    color: var(--muted);
+    font-size: calc(var(--fs) * 0.52);
+    line-height: 1.5;
+    font-family: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic", "YuGothic",
+      "Noto Sans CJK JP", "Noto Sans JP", "IPAexGothic", "IPAGothic", sans-serif;
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+  }
+  .notes:empty { display: none; }
 </style>
 </head>
 <body>
@@ -88,6 +103,7 @@
     <div class="figure"><span class="value">${value}</span><span class="unit">${unit}</span></div>
     <div class="rule"></div>
     <div class="source">${source}</div>
+    <div class="notes">${notes}</div>
   </div></div>
 </main>
 </body>

@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 
+from koten.media import prepare
 from koten.media.model import (
     CardSpec,
     ChapterTiming,
@@ -429,6 +430,61 @@ def test_line_chart_page_is_filled_and_escaped():
         card_page(CardSpec("s", "line_chart", stat={**stat, "points": []}), "")
 
 
+# 画面の注（答えの screen_year_notes。2026-12-01 オーナー：ずっと続く変化の注は画面に出す）
+NET = [
+    {"year": "2019", "note": "一部の地域ではネットでも答えられる", "from": True},
+    {"year": "2020", "note": "全国でネットでも答えられる", "from": True},
+]
+NET_NOTES = [
+    "2019年から、一部の地域ではネットでも答えられる",
+    "2020年から、全国でネットでも答えられる",
+]
+LFS = {
+    "label": "仕事をした雇用者のうち、週60時間以上働いた人の割合",
+    "unit": "%",
+    "survey": "労働力調査",
+    "publisher": "総務省統計局",
+    "year_notes": NET,
+}
+LFS_POINTS = {"2018": "6.9", "2019": "6.4", "2020": "5.1", "2021": "5.0", "2025": "4.2"}
+
+
+def noted_specs() -> list[CardSpec]:
+    """2 つの画面の注のある、系列の1点のカードと比べる2点の折れ線のカード（card_specs と同じ
+    欄）。"""
+    point = series_answer("lfs@2025", LFS_POINTS, **LFS)
+    compare = series_answer("lfs@2018~2025", LFS_POINTS, **LFS)
+    assert point["screen_year_notes"] == compare["screen_year_notes"] == NET_NOTES
+    chart = {k: point[k] for k in ("label", "value", "unit", "survey", "year", "period_label")}
+    line = {k: compare[k] for k in prepare.LINE_CHART_KEYS}
+    return [
+        CardSpec("ch2-s1", "chart", stat={**chart, "screen_year_notes": NET_NOTES}),
+        CardSpec("ch2-s2", "line_chart", stat={**line, "screen_year_notes": NET_NOTES}),
+    ]
+
+
+def test_series_cards_show_the_screen_notes_under_the_source():
+    notes = "\n".join(NET_NOTES)
+    for spec in noted_specs():
+        name = cards_mod.CARD_TEMPLATES[spec.type]
+        page, _ = card_page(spec, (TEMPLATES / name).read_text("utf-8"))
+        # 出典の行の下に、1 行に 1 つ（year_note_text の文のまま）
+        assert f'<div class="notes">{notes}</div>' in page, spec.type
+        assert page.index('<div class="source">') < page.index('<div class="notes">')
+    # 差し込みはほかの値と同じにエスケープする
+    point = noted_specs()[0]
+    bad = CardSpec("s", "chart", stat={**point.stat, "screen_year_notes": ["<b>は除く"]})
+    page, _ = card_page(bad, (TEMPLATES / "chart_card.html").read_text("utf-8"))
+    assert '<div class="notes">&lt;b&gt;は除く</div>' in page
+    # stats.csv の行（系列でない）のカードは、注の欄が空（画面では出さない）
+    chart = (TEMPLATES / "chart_card.html").read_text("utf-8")
+    page, _ = card_page(CardSpec("s", "chart", stat=STAT), chart)
+    assert '<div class="notes"></div>' in page
+    for name in ("chart_card.html", "line_chart_card.html"):
+        css = (TEMPLATES / name).read_text("utf-8")
+        assert ".notes:empty { display: none; }" in css and "white-space: pre-line" in css, name
+
+
 def test_card_page_rejects_unknown_type_and_empty_quote():
     with pytest.raises(CardError, match="photo"):
         card_page(CardSpec("s", "photo"), "")
@@ -505,6 +561,39 @@ def test_render_cards_writes_pngs_and_warns_when_too_long(tmp_path, chromium):
         assert _png_size(tmp_path / rel) == (1920, 1080)
     # 収まらない一節だけが警告になる（切らずに撮る）
     assert len(warnings) == 1 and warnings[0].startswith("ch3-s1：") and logs == warnings
+
+
+def test_screen_notes_fit_one_per_line_in_a_smaller_font(tmp_path, chromium):
+    specs = noted_specs()
+    warnings: list[str] = []
+    got = render_cards(
+        specs, tmp_path, templates_dir=TEMPLATES, warnings=warnings, log=lambda m: None
+    )
+    assert warnings == [] and set(got) == {s.seg_id for s in specs}  # 2 つの注でも枠に収まる
+    with cards_mod._browser() as browser:
+        page = cards_mod._new_page(browser, 1920, 1080, cards_mod.DESIGN_HEIGHT)
+        for spec in [*specs, CardSpec("ch2-s3", "chart", stat=STAT)]:
+            name = cards_mod.CARD_TEMPLATES[spec.type]
+            content, sizes = card_page(spec, (TEMPLATES / name).read_text("utf-8"))
+            _, fitted = cards_mod._shoot(page, content, sizes)
+            assert fitted, spec.seg_id
+            notes = page.locator(".notes")
+            if spec.stat is STAT:  # stats.csv の行のカードには出ない
+                assert not notes.is_visible()
+                continue
+            assert notes.inner_text().split("\n") == NET_NOTES, spec.type
+            src, box, frame = (
+                page.locator(s).bounding_box() for s in (".source", ".notes", "#fit")
+            )
+            assert box["y"] >= src["y"] + src["height"] - 1, spec.type  # 出典の下
+            assert box["y"] + box["height"] <= frame["y"] + frame["height"] + 1, spec.type
+            size = page.evaluate(
+                "s => parseFloat(getComputedStyle(document.querySelector(s)).fontSize)", ".notes"
+            )
+            src_size = page.evaluate(
+                "s => parseFloat(getComputedStyle(document.querySelector(s)).fontSize)", ".source"
+            )
+            assert size < src_size, spec.type
 
 
 def test_render_cards_other_size_and_thumbnails(tmp_path, chromium):

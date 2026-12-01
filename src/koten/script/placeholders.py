@@ -64,7 +64,9 @@ def format_stat(s: dict[str, Any]) -> str:
     「{label}は{値}（{調査名}、{期}）」、比べる2点（compare）は format_compare。単位が「指数」か
     「指数（基準）」なら（index_base）、値に単位を付けず、基準を閉じ括弧の頭に置く
     （format_compare と同じ）。年ごとの注（答えの year_notes。設計 §6.11）は閉じ括弧の終わりに
-    「。」でつなぐ（「（国民生活基礎調査、1995年。1995年は兵庫県を除く）」）。"""
+    「。」でつなぐ（「（国民生活基礎調査、1995年。1995年は兵庫県を除く）」）。year_notes は 1 つの
+    年の注だけで、from の注（「2019年から、…」）は答えの screen_year_notes にあり、文では言わない
+    （画面に出す。2026-12-01 オーナー）。"""
     if s.get("kind") == "compare":
         return format_compare(s)
     if s.get("kind") == "point":
@@ -89,8 +91,9 @@ def format_compare(s: dict[str, Any]) -> str:
 
     「{label}は、{期1}の{値1}{単位}から、{期2}には{値2}{単位}に{動き}（{調査名}）」。2 つの数が
     同じなら「{label}は、{期1}の{値1}{単位}から、{期2}も{値2}{単位}で、変わらなかった（{調査名}）」。
-    閉じ括弧の中は、指数の基準・調査名・年ごとの注（答えの year_notes。設計 §6.11）の順に「。」で
-    つなぐ（「（国民生活基礎調査。1995年は兵庫県を除く）」）。
+    閉じ括弧の中は、指数の基準・調査名・年ごとの注（答えの year_notes。1 つの年の注だけ。設計
+    §6.11）の順に「。」でつなぐ（「（国民生活基礎調査。1995年は兵庫県を除く）」）。from の注は
+    言わない（答えの screen_year_notes。画面に出す。2026-12-01 オーナー）。
     """
     unit = s.get("unit") or ""
     base = index_base(unit)
@@ -105,7 +108,8 @@ def format_compare(s: dict[str, Any]) -> str:
 
 
 def _year_notes(s: dict[str, Any]) -> list[str]:
-    """答えの年ごとの注の文（koten.stats.keys.series_entry が入れる。無ければ []）。"""
+    """答えの文で言う年ごとの注の文（koten.stats.keys.series_entry が year_notes に入れる 1 つの
+    年の注。無ければ []）。画面の注（screen_year_notes）は読まない。"""
     return [str(x) for x in s.get("year_notes") or [] if str(x)]
 
 

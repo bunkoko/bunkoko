@@ -33,10 +33,11 @@ from koten.stats.series import (
     parse_points,
     parse_series,
     period_label,
+    screen_year_notes,
     segments,
+    spoken_year_notes,
     survey_cycle,
     value_num,
-    year_notes_for,
 )
 
 # 系列の記号。年は半角 4 桁、~ は半角だけ（\d は全角などの数字にも当たるので使わない）
@@ -109,9 +110,16 @@ def series_entry(
     行は並べない。§5.6。inputs に無い入力は確かめていない行）、uses_api は分子か分母が
     estat_api。checked_by は unchecked が空のときだけオーナー。ほかの系列は inputs を見ない。
 
-    年ごとの注（設計 §6.11・R2-40）：使う年に注があれば、year_notes に注の文（「{期}は{注}」、
-    from の注は「{期}から、{注}」。series.year_notes_for）を年の順に入れる（無ければ入れない）。
-    format_stat・format_compare が閉じ括弧の終わりに添える。"""
+    年ごとの注（設計 §6.11・R2-40。2026-12-01 オーナー「台本の文で2019年から〜は言わなくて良いが、
+    画面に出せば良い」）。どちらも注の文（series.year_note_text）の並び（年の順）で、注が無ければ
+    鍵を入れない：
+    - year_notes：文で言う注。1 つの年の注（「{期}は{注}」）だけで、今の値はその年の、比べる
+      2 点は 2 つの年の注（series.spoken_year_notes）。format_stat・format_compare が閉じ括弧の
+      終わりに添える（key_sha もこの文の指紋）。
+    - screen_year_notes：統計のカードの画面に出す注。2 つの種類とも（from の注は「{期}から、
+      {注}」）。今の値はその年の注と、その年より前の同じ区切りの中の from の注。比べる 2 点は
+      2 つの年の注と、年1 < その年 ≤ 年2 の from の注（series.screen_year_notes）。media.prepare の
+      card_specs がカードに渡す。"""
     if key.kind not in ("point", "compare"):
         raise ValueError(f"系列の記号ではない：{key.text}")
     if s.status:
@@ -159,8 +167,11 @@ def series_entry(
         d["notes"].append(
             f"元の資料に新しい年がある（{s.latest_known}。uv run koten stats fetch --refresh）"
         )
-    if notes := year_notes_for(s, y1, y2 if key.kind == "compare" else ""):
+    end = y2 if key.kind == "compare" else ""
+    if notes := spoken_year_notes(s, y1, end):
         d["year_notes"] = notes
+    if notes := screen_year_notes(s, points, y1, end):
+        d["screen_year_notes"] = notes
     if key.kind == "point":
         return d, ""
     if trend_ok and s.trend_from <= y1 and y2 <= s.trend_to:
