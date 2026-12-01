@@ -18,6 +18,7 @@
 - 資料の台帳（config/ref_works.csv・ref_people.csv）の判定は、関わった人全員の没年・団体名義・版・NDL の公開範囲のいちばん厳しい結果。人の確認で使えるようにできるのは NEEDS_REVIEW だけ
 - ウィキペディアは背景の事実を探す手がかりだけ。索引にせず、台本を書くLLMと判定役に渡さない。事実は別の資料で人が確かめてから使う（SPEC R2）
 - 調査・研究・数字は DB にあるものだけを記号で差し込む。研究・実験・専門家の話は、研究の台帳（config/findings.csv）の記号 {{finding:ID}}・{{finding_src:ID}} と同じ文でだけ。そのあとの「この研究では」は、台帳の調べた人・限界の記号 {{finding_pop:ID}}・{{finding_limits:ID}} の文でだけ（書き手の評価を足させない）。「増え続けています」は、増え方を人が確かめた統計（trend）の隣だけ。有料の論文・民間の報告書の本文や要旨は保存せず、クラウドの AI に渡さない（人が読んで自分の言葉で書いた1文と書誌だけ。D-034・D-035）
+- 回の問い・答え・提案・確かめ方の文は、オーナーが確かめた的の一覧（config/coping_targets.yaml）からコードが差し込む。LLM に書かせない・言い換えさせない（2026-11-30 オーナー：1a・2a）
 - 除外カテゴリ（医療・自傷・お金の判断・法律相談など）の悩みで回を作らない
 - 大きなデータはGitに入れない。HDD/SSDのパスは config/settings.toml から読む
 - 検索・APIの処理中にHDDを読まない（索引とDBはSSD）
@@ -39,7 +40,8 @@
 - uv run koten worries import --from config/worries_seed.csv && uv run koten worries normalize
 - uv run koten worries list（優先度順）／ --status blocked など
 - uv run koten retrieve --worry W0001 --explain
-- uv run koten plan --worry W0001 --format A --dry-run（--format を省くと形式を、--worry を省くと優先度の高い悩みを自動で選ぶ。形式C は --theme 孤独）
+- uv run koten plan --worry W0007 --dry-run（--format を省くと settings の episode.default_format（S：統計から考える回）。統計の流れ（今の値と昔と比べる組）・回の問いと答え・対処法の組・最後の物語1つを出し、--question で的の一覧の別の言い回し（1〜3）か別の的（的の鍵）を選ぶ。文は打ち込めない。--worry を省くと優先度の高い悩みから順に試し、「統計が足りない」「的が無い」悩みは飛ばす。A〜D は --format A のように指定する（--theme 孤独 は形式C、--work は形式B）。形式 S の台本は段3 から（今は koten script が断る）。物語の作品の終わりと種類の印は koten index build で付く）
+- uv run koten targets list（的の一覧 config/coping_targets.yaml を、回で読む文のまま見る。○ はオーナーが確かめた行、△ はまだの行）／ targets accept --id 的の鍵（オーナーが確かめた行に印。--id は何度でも。そのあと config/coping_targets.yaml を commit・push）
 - uv run koten eval export → uv run koten eval label（ターミナルで1行ずつ 1/0 を付ける。--worries 5 で上から5件の悩みだけ。表計算ソフトなら tests/eval/retrieval.csv の grade 列）
 - uv run koten eval grade（Claude Code の判定役が llm_grade 列を埋める。既定は opus、--model sonnet・haiku で替える。基準は prompts/grader_v4.md）→ uv run koten eval agreement
 - スマホで点を付けるとき：Mac で eval export → tests/eval/retrieval.csv を GitHub に入れる → Claude が uv run koten eval page（--review で見直す行を指定）でページを作り、アーティファクト「検索の評価」に載せる → 人がスマホで押す → Claude がページのデータベースの grades を読んで JSON にし、uv run koten eval merge --from その JSON で grade 列に書いて GitHub に入れる（docs/decisions.md 2026-11-08）

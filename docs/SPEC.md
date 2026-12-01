@@ -109,8 +109,8 @@ flowchart TB
     I3 --> I4["埋め込み・索引<br/>要旨とタグを埋め込む（原文は除く）<br/>FAISSとBM25の索引はSSDに置く"]
   end
   subgraph EP["回づくり（1回ごと）"]
-    E1["悩みマスター<br/>統計・検索語・コメントから集め、除外を判定"] --> E2["企画<br/>形式A〜Dと章立てを決める"]
-    E2 --> E3["検索・選択<br/>ハイブリッド検索とリランクで4〜6節を選ぶ"]
+    E1["悩みマスター<br/>統計・検索語・コメントから集め、除外を判定"] --> E2["企画<br/>形式（自動は S）と章立てを決める<br/>S は統計の流れ・的と研究をコードが選ぶ"]
+    E2 --> E3["検索・選択<br/>ハイブリッド検索とリランクで<br/>A〜D は4〜6節、S は物語1つを選ぶ"]
     E3 --> E4["台本<br/>引用・出典・数字はIDで指定し、DBから差し込む"]
     E4 --> E5{{"検証ゲート G1〜G7<br/>差し込み・権利・忠実さ・再使用<br/>安全・要確認ソース・尺"}}
     E5 -- 全部通過 --> E6["音声・映像<br/>VOICEVOX・引用カード・統計グラフ・写真"]
@@ -122,6 +122,8 @@ flowchart TB
 
 処理の流れ · 索引づくり4段、回づくり7段
 左の索引づくりは夜間にまとめて回し、右の回づくりは1回ごとに悩みマスターから人の確認まで進みます。検証ゲートで不合格になった台本は、検索・選択に戻って別の候補か再生成になります。
+
+自動の企画の形式は S（統計から考える回。§8.5・D-040）です。形式 S の回は、統計 → 問い → 研究 → 対処法 → 物語で振り返る（まとめ）の順に進みます（2026-12-01 オーナー：a。R2-43）。企画では、統計の流れ（今の値と昔と比べる組）をコードが選び、的の一覧（config/coping_targets.yaml）から回の問い・答え・提案をコードが写し、研究の台帳から対処法の組と「今の働く人では」の研究を選んでから、最後に物語の一節を1つ検索して選び役に選ばせます（R2-28）。形式 S の台本は段3 から作ります（それまで `koten script` は形式 S の回を断る）。
 
 ## 5. リポジトリ構成とストレージ設計
 コードはGitリポジトリ、本文・埋め込み・動画は外付けHDD、検索時に読む索引とDBは内蔵SSDに置きます。HDDはランダム読みが遅いので、検索やAPIの処理中はHDDを読まない設計にします。
@@ -141,7 +143,10 @@ koten-videos/
 │  ├─ sources.yaml           取得対象（NDC・作品リスト・除外作品）
 │  ├─ themes.yaml            テーマの統制語彙
 │  ├─ stats.csv              公的統計の数値と出典（§9）
-│  └─ formats.yaml           回の形式と章の配分（§8）
+│  ├─ coping_targets.yaml    形式 S の的の一覧（回の問い・答え・提案・確かめ方の文。Claude が下書きし、
+│  │                         オーナーが一度確かめる。koten targets list・targets accept。D-044）
+│  └─ formats.yaml           回の形式と章の配分（§8。形式 S は 統計 → 問い → 研究 → 対処法 →
+│                            物語で振り返る（まとめ）。2026-12-01 オーナー：a。R2-43）
 ├─ prompts/                  LLMプロンプト（版番号つき）
 ├─ templates/                テロップ・カード・サムネイルのHTML
 ├─ src/koten/
@@ -255,7 +260,7 @@ koten-videos/
 | worries | SQLite | worry_id, text_general, situation, emotion, themes, audience, source_type, source_ref, demand_score, cluster_id, status, blocked_reason, enabled | 悩みマスター（§9） |
 | stats | SQLite（config/stats.csv から） | stat_id, theme, label, value, unit, survey, year, url, trend, trend_note（移り変わりと、その根拠。人が確かめる）, status（空は使う・保留は企画に出さない。企画のあとで保留にした統計は台本で使わず、G6 で人の確認を立てる。D-035） | 統計の数値。台本へはIDで差し込む |
 | findings | SQLite（config/findings.csv から。koten findings build） | finding_id, themes, claim_ja（人が書いた研究の一文）, limits_ja, effect_ja, design, use（association：関係を調べた・intervention：試して確かめた）, approach（空・mindset・routine）, target（的の鍵。config/coping_targets.yaml の id。D-042）, population_ja, affiliation_ja/authors_ja, 書誌（authors・year・title・journal・巻号・ページ・doi・url）, license, replication, retraction_checked_at, verified_from, checked_by, status, usable, text_sha | 研究の一文（D-034）。台本へは `{{finding:ID}}`・`{{finding_src:ID}}`、調べた人・限界は `{{finding_pop:ID}}`・`{{finding_limits:ID}}` で差し込む。有料の論文の本文・要旨は持たない |
-| episodes | SQLite | episode_id, format, theme, worry_ids, state, state_msg, plan_json, script_json, verification_json, review_required, reviewer_note, human_take, duration_sec, created_at, published_at | 1回分の動画 |
+| episodes | SQLite | episode_id, format（A〜D・S。形式 S の plan_json は版 1.4、A〜D は 1.3 のまま。R2-1）, theme, worry_ids, state, state_msg, plan_json, script_json, verification_json, review_required, reviewer_note, human_take, duration_sec, created_at, published_at | 1回分の動画 |
 | usage | SQLite | episode_id, candidate_id, work_id, author_id, role（main/sub） | 再使用間隔の判定 |
 | references | SQLite | ref_id, kind（book/paper）, title, authors, isbn, doi, license | 著作権ありの書誌情報（論文は findings 表に移した。D-034） |
 
@@ -513,10 +518,11 @@ yet → planned → script_done → voice_done → image_done → composed → r
 | `koten ingest <source> [--limit N]` | 原本を取得して raw/ へ保存 |
 | `koten normalize <source>`、`koten chunk <source>` | 正規化とチャンク化 |
 | `koten augment [--limit N] [--resume]` | 引用候補の抽出と付加情報（夜間向け） |
-| `koten embed --model <name>`、`koten index build --model <name>` | 埋め込みと索引づくり（索引はSSD） |
+| `koten embed --model <name>`、`koten index build --model <name>` | 埋め込みと索引づくり（索引はSSD）。index build は候補表に、形式 S の物語の種類（ndc）と作品の終わり（ending。HDD のチャンクの4列から）の印も付ける（R2-36・R2-37） |
 | `koten worries import --from <csv または comments>`、`koten worries normalize` | 悩みの取り込みと、正規化・重複排除・除外 |
 | `koten retrieve --worry <id> --explain` | 上位候補、選んだ理由、ゲート結果を表示 |
-| `koten plan --worry <id> [--format A]` | 回の企画（plan_json）を作る |
+| `koten plan [--worry <id>] [--format A〜D・S] [--theme <テーマ>] [--work <作品>] [--question <1〜3 か的の鍵>] [--dry-run] [--force]` | 回の企画（plan_json）を作る。`--format` を省くと settings の `[episode] default_format`（S）。`--theme` は形式C、`--work` は形式B（R2-3）。`--worry` を省くと優先度の上位5件の悩みを順に試し、「統計が足りない」「的が無い」悩みは飛ばす。形式 S の `--question` は、的の一覧の問いの言い回しの番号か的の鍵を選ぶだけ（文は打ち込めない。R2-30）。`--dry-run` は保存せずに、統計の流れ・章・回の筋の4行（問い・研究とその強さ・提案とその根拠・この場面が見せること）と注を出す（R2-46） |
+| `koten targets list`、`koten targets accept --id <的の鍵>` | 形式 S の的の一覧（config/coping_targets.yaml）を回で読む文のまま見る／オーナーが確かめた行に印（checked_by・checked_at・checked_sha）を付ける（D-044） |
 | `koten script --episode <id>` | 台本JSONを作り、G1〜G6を実行 |
 | `koten voice --episode <id>`、`koten render --episode <id>` | 音声合成（G7を含む）と映像の組み立て |
 | `koten kit --episode <id>` | 説明欄・チャプター・字幕・サムネイルを作る |
@@ -566,17 +572,27 @@ dtype = "float16"
 [rerank]
 model = "要確認"
 
+[retrieve]                    # 検索（§8.6）。ほかの鍵は config/settings.toml
+story_query_prompt = "story_query_v1"    # 形式 S の物語の検索の言い換え
+story_select_prompt = "story_select_v1"  # 形式 S の物語の選び役（system と user で 3,500 字まで。R2-10）
+story_shortlist = 6           # 物語の選び役に見せる候補の数
+
 [episode]
 min_sec = 600
 max_sec = 900
 chars_per_min = 300
-same_format_in_row_max = 2
+same_format_in_row_max = 2    # A〜D を自動で選ぶとき（default_format が無いとき）だけ
+default_format = "S"          # --format を省いたときの形式（D-040）。消すと A〜D を続かないように選ぶ
 
 [recency]
 work_episodes = 10
 author_episodes = 5
 photo_episodes = 5
 worry_cluster_days = 30
+stat_episodes = 5             # 形式 S：最近この回数で使った統計の系列・的・研究は後ろに回す
+
+[storyline]                   # 形式 S の統計の流れ
+skip_series = ["lfs_at_work_employees"]  # 単独で選ばない系列（割合の分母。R2-8）
 
 [voicevox]
 endpoint = "http://127.0.0.1:50021"
@@ -611,7 +627,7 @@ APIキー（ANTHROPIC_API_KEY、OPENALEX_API_KEY、YOUTUBE_API_KEY、KOTEN_ESTAT
 - ルビ・注記・外字注記の処理と、「底本：」以降の切り出し
 - ライセンス判定の境界：1967年没と1968年没、連合国籍の1957年没と1958年没、訳者だけが保護中のケース
 - G1の照合：改行・全角半角の揺れ、未解決のプレースホルダ、「」内の作り話の検出
-- 台本JSONのスキーマ検証、再使用間隔、同じ形式の連続（形式A〜D を自動で選ぶとき）、形式 S の回ごとの変化（最近の5回の統計の系列・的・研究と物語の種類を後ろに回す・問いの言い回しと確かめ方の形を順に使う）
+- 台本JSONのスキーマ検証、再使用間隔、同じ形式の連続（形式A〜D を自動で選ぶとき）、形式 S の回ごとの変化（最近の5回の統計の系列・的・研究と、直近2回の形式 S の物語の種類を後ろに回す・問いの言い回しと確かめ方の形を順に使う）
 - 尺の計算：timings から合計時間とチャプター時刻を出す
 
 **結合テスト**：青空文庫の3作品だけを入れた小さなフィクスチャで、ingest から kit までを通します。LLMはテスト用の固定応答に差し替えます。
