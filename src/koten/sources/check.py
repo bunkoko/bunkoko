@@ -53,25 +53,29 @@ from koten.findings import (
     FindingsError,
     read_findings,
 )
-from koten.script.placeholders import format_stat
+from koten.script.placeholders import format_stat, is_ratio_unit
 from koten.stats.estat import OFFICIAL_LABELS
 from koten.stats.files import FILE_URL, cell_pos, read_grid
+from koten.stats.keys import KeyFormatError, StatKey, parse_key, series_entry
 from koten.stats.report import series_from_draft
 from koten.stats.series import (
     DIGITS_RE,
     SERIES_COLUMNS,
     SERIES_FILE,
     Point,
+    Series,
     SeriesError,
     check_sha,
     fetched_parts,
     has_app_id,
+    is_stale,
     join_note,
     join_status,
     kept_selector,
     load_meta,
     meta_dir_for,
     norm_unit,
+    owner_ok,
     parse_points,
     part_overlaps,
     period_label,
@@ -81,6 +85,7 @@ from koten.stats.series import (
     selection_change,
     series_problems,
     survey_cycle,
+    to_decimal,
     value_num,
     verify_trend,
 )
@@ -379,14 +384,69 @@ def _newest_numeric(points: list[Point]) -> Point | None:
 
 
 def series_line(item: dict[str, Any], point: Point | None) -> str:
-    """台本で読む文（段2 で比べる文が足される。今は最新の数の点の文）。"""
+    """その点の今の値の文（記号 <series_id>@<年> の答えを format_stat。台本で読む文と同じ形）。
+
+    文は点の数・期と系列の label・単位・調査名だけで決まる（owner_ok・trend_ok・stale に
+    よらない）。保留の系列のカードにも文を出す（保留はカードの知らせで言う）。"""
     if point is None:
         return ""
-    s = series_from_draft(item)
-    return (
-        f"{s.label}は{point.value}{s.unit}"
-        f"（{s.survey}、{period_label(point.period, s.period_kind)}）"
-    )
+    s = replace(series_from_draft(item), status="")
+    key = StatKey(f"{s.series_id}@{point.period}", "point", s.series_id, point.period)
+    d, _ = series_entry(key, s, [point], owner_ok=False, trend_ok=False, stale=False)
+    return format_stat(d) if d is not None else ""
+
+
+def _key_entry(
+    text: str, s: Series, points: list[Point], flags: dict[str, bool]
+) -> tuple[dict[str, Any] | None, str]:
+    """回で読む記号の答えと問題の文（SSD の resolve_key と同じ series_entry）。"""
+    try:
+        key = parse_key(text)
+    except KeyFormatError as e:
+        return None, str(e)
+    if key.kind == "stat" or key.ident != s.series_id:
+        return None, f"系列 {s.series_id} の記号ではない"
+    return series_entry(key, s, points, **flags)
+
+
+def _move(d: dict[str, Any]) -> dict[str, Any]:
+    """比べる文の動き。ページで label を直したら、dir と ratio_unit から動きの言葉を決め直す
+    （placeholders.move_word と同じ決まり。ratio_unit は is_ratio_unit。P7a）。"""
+    a, b = to_decimal(d["value1"]), to_decimal(d["value2"])
+    way = "same" if a == b else "up" if b > a else "down"
+    return {"word": d["move"], "dir": way, "ratio_unit": is_ratio_unit(d["unit"])}
+
+
+def _read_lines(d: dict[str, Any], s: Series, points: list[Point]) -> dict[str, list[Any]]:
+    """回で読む記号（todo の keys）ごとの、その回で読む文（設計 §5.6）。
+
+    - lines：記号の答えを format_stat（今の値の文と比べる文）。読めない記号は「（{記号}：{問題}）」
+    - tails：文から「{label}は」を除いた残り（ページで label を直したら組み直す）。読めない記号は空
+    - moves：比べる文は {"word", "dir", "ratio_unit"}、今の値の文と読めない記号は {}
+    答えは SSD の resolve_key と同じ series_entry で、owner_ok・trend_ok・stale も db.py と同じに
+    台帳から出す。keys が無ければ3つとも []。"""
+    keys = [str(x).strip() for x in d.get("keys") or []]
+    out: dict[str, list[Any]] = {"lines": [], "tails": [], "moves": []}
+    if not keys:
+        return out
+    ok = owner_ok(s, check_sha(s, points, d.get("meta")))
+    flags = {
+        "owner_ok": ok,
+        "trend_ok": ok and verify_trend(s, points)[0],
+        "stale": is_stale(s, points),
+    }
+    for text in keys:
+        entry, why = _key_entry(text, s, points, flags)
+        if entry is None:
+            out["lines"].append(f"（{text}：{why}）")
+            out["tails"].append("")
+            out["moves"].append({})
+            continue
+        line = format_stat(entry)
+        out["lines"].append(line)
+        out["tails"].append(line.removeprefix(f"{s.label}は"))
+        out["moves"].append(_move(entry) if entry["kind"] == "compare" else {})
+    return out
 
 
 def _newest_part(item: dict[str, Any], points: list[Point]) -> tuple[int, dict[str, Any]] | None:
@@ -659,6 +719,8 @@ def _series_item(
         "line": series_line(d, newest),
         # 文の「〇〇は」より後ろ。ページで label を直したときに文を組み直す
         "tail": series_line(d, newest).removeprefix(f"{s.label}は") if newest else "",
+        # 回の確かめのページ（todo の keys）では、その回で読む文を全部（lines・tails・moves）
+        **_read_lines(d, s, points),
         "meta": meta,
         "source": source,
         "chosen": chosen,
@@ -1411,7 +1473,8 @@ def todo_drafts(drafts: dict[str, Any], todo: dict[str, Any], config_dir: Path) 
     """回で使った、人がまだ確かめていない行だけのページの材料。
 
     文と数字は今の台帳（動画で言っている形）、元の資料の場所・該当箇所は下書きから取る。
-    下書きに無い行（人が台帳に直に書いた行）も、台帳の文と URL で出す。
+    下書きに無い行（人が台帳に直に書いた行）も、台帳の文と URL で出す。系列の項目には、todo の
+    keys のその系列の記号（回で読んだ記号）を keys に入れる（カードに、その回で読む文を出す）。
     """
     drafts = normalize_drafts(drafts)
     _, stat_rows = _read_csv(config_dir / "stats.csv")
@@ -1438,6 +1501,7 @@ def todo_drafts(drafts: dict[str, Any], todo: dict[str, Any], config_dir: Path) 
     series_rows = [_strip_ids(r) for r in read_series_rows(config_dir)]
     ledger_r = {r["series_id"]: r for r in series_rows}
     draft_r = {d["series_id"]: d for d in drafts.get("series") or []}
+    read = todo.get("keys") or {}  # 系列ごとの、回で読んだ記号（無い todo もある）
     series = []
     for rid in todo.get("series") or []:
         if rid not in ledger_r:
@@ -1450,7 +1514,7 @@ def todo_drafts(drafts: dict[str, Any], todo: dict[str, Any], config_dir: Path) 
             for k, v in draft_r.get(rid, {}).items()
             if k in ("evidence", "check_note", "selector_names", "stats_data_id", "updated")
         }
-        series.append({**keep, **row})
+        series.append({**keep, **row, "keys": list(read.get(rid) or [])})
     if missing:
         raise SourcesError(
             f"台帳に無い行があります（{'・'.join(missing)}）：git pull してから作り直す"

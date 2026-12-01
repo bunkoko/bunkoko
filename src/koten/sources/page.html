@@ -48,6 +48,7 @@ main { max-width: 680px; margin: 0 auto; padding: 14px 16px 170px; display: grid
 .card > * { min-width: 0; }
 .kind { font-size: 13px; color: var(--muted); }
 .line { font-size: 18px; font-weight: 600; margin: 0; text-wrap: pretty; }
+.reads { display: grid; gap: 8px; }
 .lines p { margin: 0 0 6px; font-size: 16px; }
 .lines p:first-child { font-weight: 600; font-size: 17px; }
 .label { font-size: 12px; color: var(--muted); display: block; margin-bottom: 2px; }
@@ -338,6 +339,44 @@ function cardStat(it) {
 function seriesLine(it, label) {
   return it.tail ? `${label || "（何の数か）"}は${it.tail}` : "（数がまだ入っていません。Mac で uv run koten stats fetch のあとに作り直す）";
 }
+// 比べる文の動きの言葉。台本の文（placeholders.py の move_word）と同じ決まりで、カードと語りが
+// 同じ言葉になる：label の終わりの括弧の注（（…）・(…)。入れ子も1組）を何度でも外し、単位が
+// % かポイント（ratio_unit）か、残りが「割合」「率」で終われば 上がった・下がった、ほかは
+// 増えた・減った。2 つの数が同じなら 変わらなかった
+const OPENS = "（(", CLOSES = "）)";
+function tailGroupStart(text) {
+  if (!text || !CLOSES.includes(text[text.length - 1])) return -1;
+  let depth = 0;
+  for (let i = text.length - 1; i >= 0; i--) {
+    if (CLOSES.includes(text[i])) depth++;
+    else if (OPENS.includes(text[i]) && --depth === 0) return i;
+  }
+  return -1;
+}
+function stripTailNotes(label) {
+  let head = String(label || "").trim();
+  for (let i = tailGroupStart(head); i >= 0; i = tailGroupStart(head)) head = head.slice(0, i).trimEnd();
+  return head;
+}
+function moveWord(label, move) {
+  if (move.dir === "same") return "変わらなかった";
+  const head = stripTailNotes(label), up = move.dir === "up";
+  const ratio = move.ratio_unit || head.endsWith("割合") || head.endsWith("率");
+  return ratio ? (up ? "上がった" : "下がった") : (up ? "増えた" : "減った");
+}
+// カードの文：回で読む文（todo の keys の文）があれば全部、無ければ今の1文（いちばん新しい数）。
+// label を直したら全部を組み直す。比べる文は新しい label で動きの言葉を決め直し、文の古い言葉
+// （「{label}は」の後ろで最初に出る。前には期・数・単位しか無い）を置き換える。読めない記号の
+// 文（tail が空）はそのまま
+function seriesLines(it, label) {
+  if (!(it.lines || []).length) return [seriesLine(it, label)];
+  return it.lines.map((line, i) => {
+    const tail = (it.tails || [])[i], move = (it.moves || [])[i] || {};
+    if (!tail) return line;
+    const rest = move.word ? tail.replace(move.word, moveWord(label, move)) : tail;
+    return `${label || "（何の数か）"}は${rest}`;
+  });
+}
 function pointTable(it) {
   const rows = it.points.map((p) => {
     const val = p.gap ? "（抜け）" : p.mark ? `印 ${p.mark}（数ではない）` : p.value;
@@ -357,12 +396,13 @@ function excerptTable(x) {
 }
 
 function cardSeries(it) {
-  const f = form(it);
-  const line = el("p", { class: "line" }, seriesLine(it, f.fix.label));
+  const reads = el("div", { class: "reads" });
+  const draw = () => reads.replaceChildren(...seriesLines(it, form(it).fix.label).map((t) => el("p", { class: "line" }, t)));
+  draw();
   const kids = [
     el("div", { class: "kind" }, `統計の系列｜${it.theme}｜${it.id}`),
     it.held ? el("p", { class: "note" }, "保留中：台帳でこの系列は外してあります（台本で使わず、数も取りません）。「合っている」を押しても保留のままです") : null,
-    el("div", {}, el("span", { class: "label" }, "台本に入る文（いちばん新しい数）"), line),
+    el("div", {}, el("span", { class: "label" }, (it.lines || []).length ? "この回で読む文（今の値の文と比べる文）" : "台本に入る文（いちばん新しい数）"), reads),
   ];
   const words = el("dl", { class: "words" });
   for (const [name, value] of it.source || []) words.append(el("dt", {}, name), el("dd", {}, value));
@@ -391,7 +431,7 @@ function cardSeries(it) {
   if (it.trend) kids.push(tick(it, "trend", `増え方（${it.trend}：${it.trend_from}〜${it.trend_to}年）も確かめた：${it.trend_note}`));
   if ((it.joins || []).some((j) => j.used)) kids.push(tick(it, "joins", "つないだ境の根拠も読んで、同じ問いだと確かめた"));
   kids.push(el("details", {}, el("summary", {}, "言い方を直す"), el("div", {},
-    input(it, "fix.label", "何の数か（誰のうちの、何の割合か。年と数は入れない）", { long: true, onInput: () => (line.textContent = seriesLine(it, form(it).fix.label)) }),
+    input(it, "fix.label", "何の数か（誰のうちの、何の割合か。年と数は入れない）", { long: true, onInput: draw }),
     input(it, "note", "メモ（任意）"),
   )));
   return kids;

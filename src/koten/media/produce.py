@@ -541,7 +541,9 @@ def blockers_for(
             "G6：人の確認が要る回です（NDL・自前の訳・あとで変わった資料など）。"
             f"中身をよく読んでください{('：' + reasons) if reasons else ''}"
         )
-    # 台本のあとで使えなくなった統計・事実・語釈・研究・訳は止める。文が変わっただけなら注意（G6）
+    # 台本のあとで使えなくなった統計・事実・語釈・研究・訳は止める。文が変わっただけなら注意（G6）。
+    # 注意は「{ID}：企画のあとで…が変わった（今の…を使う）」の文だけ。問題の文の中の言葉では
+    # 分けない（統計の区切りの note は「設問が変わった（今の設問は…）」のようにも書ける。P10）
     for x in (
         ep.data.stat_issues
         + ep.data.fact_issues
@@ -549,7 +551,7 @@ def blockers_for(
         + ep.data.finding_issues
         + ep.data.reading_issues
     ):
-        if "変わった（今の" in x:
+        if x.partition("：")[2].startswith("企画のあとで"):
             warnings.append(f"台本のあとで変わった：{x}")
         else:
             blockers.append(
@@ -594,21 +596,50 @@ def blockers_for(
 
 
 def unchecked_sources(ep: Episode) -> list[str]:
-    """台本で使った統計・研究のうち、人が元の資料で確かめていないもの（出てきた順）。"""
+    """台本で使った統計・系列・研究のうち、人が元の資料で確かめていないもの（unchecked_parts の
+    stats・series・findings をこの順に）。"""
+    parts = unchecked_parts(ep)
+    return parts["stats"] + parts["series"] + parts["findings"]
+
+
+def unchecked_parts(ep: Episode) -> dict[str, Any]:
+    """台本で使った統計・研究のうち、人が元の資料で確かめていないもの（どれも出てきた順）。
+
+    - stats：stats.csv の記号で、人が確かめていない行
+    - series：系列の記号（1点・比べる2点）の答えの unchecked（オーナーが確かめていない系列の ID。
+      R2-16）
+    - keys：その系列ごとの、台本で読む記号（確かめのカードに、その回で読む文を出す）。記号の
+      系列（StatKey.ident）が確かめていない系列のときだけ並べる
+    - findings：研究の ID で、人が確かめていないもの
+    """
     from koten.db import human_checked
+    from koten.stats.keys import parse_key
 
     used = used_ids(ep.script)
-    out = [
-        sid
-        for sid in used["stats"]
-        if sid in ep.data.stats and not human_checked(ep.data.stats[sid])
-    ]
-    out += [
+    stats: list[str] = []
+    series: list[str] = []
+    keys: dict[str, list[str]] = {}
+    for sid in used["stats"]:
+        d = ep.data.stats.get(sid)
+        if d is None:
+            continue  # 使えなくなった記号は、承認の確かめが別に止める
+        k = parse_key(sid)  # 答えがある記号は読める
+        if k.kind == "stat":
+            if not human_checked(d):
+                stats.append(sid)
+            continue
+        unchecked = d.get("unchecked") or []
+        for rid in unchecked:
+            if rid not in series:
+                series.append(rid)
+        if k.ident in unchecked:
+            keys.setdefault(k.ident, []).append(sid)
+    findings = [
         fid
         for fid in used["findings"]
         if fid in ep.data.findings and ep.data.findings[fid].get("status") != "verified"
     ]
-    return out
+    return {"stats": stats, "series": series, "keys": keys, "findings": findings}
 
 
 def stale_segments(s: Settings, ep: Episode, media: Path) -> list[str]:

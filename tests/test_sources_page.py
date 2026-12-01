@@ -14,7 +14,8 @@ import pytest
 
 from koten.config import DEFAULT_CONFIG_DIR
 from koten.db import AI_CHECKER
-from koten.sources.check import build_page, page_items, with_series_data
+from koten.sources.check import build_page, page_items, todo_drafts, with_series_data
+from koten.stats.series import read_point_rows
 from tests.test_sources import (
     API_META,
     FILE_SERIES,
@@ -368,3 +369,113 @@ def test_fiscal_year_series_card_says_nendo_in_breaks_and_joins(browser, conf, t
     assert "決めた区切り：2020年度から（調べ方が変わった）" in text
     assert "2021年度から：「計」→「総数」" in text
     assert "2020年から" not in text and "2021年から" not in text
+
+
+# --- 回の確かめのページ：この回で読む文（段2） ------------------------------------------
+
+READ_KEYS = ["work_rate@2019~2021", "work_rate@2021"]
+
+
+def _todo_page(conf, tmp_path, keys, *, unit="人", points=None):
+    """work_rate（単位 unit。AI の行）を回で読んだ記号 keys の todo のページと、そのカード。"""
+    rows = [_srow({**JOINED, "unit": unit}, checked_by=AI_CHECKER, checked_at="2026-11-01"),
+            _srow(FILE_SERIES, checked_by=AI_CHECKER, checked_at="2026-11-01")]  # fmt: skip
+    _write_ledger(conf, points or read_point_rows(conf), rows)
+    todo = {"episode_id": "E1", "series": ["work_rate"], "keys": {"work_rate": keys}}
+    data = todo_drafts(_sdrafts(), todo, conf)
+    items = page_items(data)
+    out = tmp_path / "todo.html"
+    out.write_text(build_page(data, items=items), "utf-8")
+    return out, items[0]
+
+
+def _read_lines(page):
+    return page.locator("#main .reads p").all_inner_texts()
+
+
+def test_a_label_fix_recomputes_the_movement_word(browser, conf, tmp_path):
+    html, _ = _todo_page(conf, tmp_path, READ_KEYS)
+    page = _open(browser, html)
+    page.wait_for_function("() => !document.getElementById('no').disabled")
+    _show(page, "work_rate")
+    assert "この回で読む文（今の値の文と比べる文）" in page.inner_text("#main .card")
+    before = _read_lines(page)
+    assert before == [
+        "就業している人の割合は、2019年の10人から、2021年には12人に上がった（労働力調査）",
+        "就業している人の割合は12人（労働力調査、2021年）",
+    ]
+    page.click("text=言い方を直す")
+    page.fill("#in-fix_label", "就業している人の数")
+    after = _read_lines(page)
+    # 2 つの文とも label が替わり、比べる文は動きの言葉を決め直す（単位「人」は割合でない）
+    assert after == [
+        "就業している人の数は、2019年の10人から、2021年には12人に増えた（労働力調査）",
+        "就業している人の数は12人（労働力調査、2021年）",
+    ]
+    assert "に上がった（" in before[0] and "に増えた（" in after[0]
+    assert not any("上がった" in t for t in after)
+    assert not page.errors
+
+
+def test_a_label_fix_leaves_a_key_it_cannot_read_as_it_is(browser, conf, tmp_path):
+    html, item = _todo_page(conf, tmp_path, ["work_rate@2018", "work_rate@2021"])
+    page = _open(browser, html)
+    page.wait_for_selector("#main .card")
+    got = page.evaluate("([it, label]) => seriesLines(it, label)", [item, "就業している人の数"])
+    assert got == [
+        "（work_rate@2018：2018 の点が無い）",
+        "就業している人の数は12人（労働力調査、2021年）",
+    ]
+    assert not page.errors
+
+
+def test_a_card_without_read_keys_keeps_the_newest_sentence(browser, conf, tmp_path):
+    html, _ = _todo_page(conf, tmp_path, [])
+    page = _open(browser, html)
+    page.wait_for_function("() => !document.getElementById('no').disabled")
+    assert "台本に入る文（いちばん新しい数）" in page.inner_text("#main .card")
+    assert _read_lines(page) == ["就業している人の割合は12人（労働力調査、2021年）"]
+    page.click("text=言い方を直す")
+    page.fill("#in-fix_label", "就業している人の数")
+    assert _read_lines(page) == ["就業している人の数は12人（労働力調査、2021年）"]
+    assert not page.errors
+
+
+# 動きの言葉を決める label（終わりの括弧の注は入れ子も外す・終わりが括弧でないものは外さない）
+LABELS = (
+    "就業している人の割合",
+    "就業している人の数",
+    "強い不安がある人の割合（労働安全衛生調査（実態調査））",
+    "離職率(推計)（年平均）",
+    "（参考）割合の高い人の数",
+    "失業率）",
+    " 失業率 ",
+    "割合（年平均",
+)
+
+
+def test_the_card_and_the_narration_pick_the_same_movement_word(browser, conf, tmp_path):
+    # カードで label を直したときの文が、その label で台本が読む文（resolve_key → format_stat。
+    # 動きの言葉は move_word）と1字も違わない。上がる・下がる・同じ・今の値の文、割合の単位と
+    # そうでない単位（%ポイント・指数も）で見る（P7a）
+    from koten.db import connect, load_series
+    from koten.script.placeholders import format_stat
+    from koten.stats.keys import resolve_key
+
+    keys = ["work_rate@2019~2020", "work_rate@2020~2021", "work_rate@2019~2021", "work_rate@2021"]
+    points = [_prow(period="2019", value="10"), _prow(period="2020", value="12"),
+              _prow(period="2021", value="10.0", src_label="総数")]  # fmt: skip
+    conn = connect(tmp_path / "ssd")
+    page = None
+    for unit in ("人", "％", "ポイント", "%ポイント", "指数（2020年平均＝100）"):
+        html, item = _todo_page(conf, tmp_path, keys, unit=unit, points=points)
+        if page is None:
+            page = _open(browser, html)
+            page.wait_for_selector("#main .card")
+        load_series(conn, conf, conf.parent / "docs" / "estat")
+        assert [m.get("dir") for m in item["moves"]] == ["up", "down", "same", None]
+        for label in LABELS:
+            got = page.evaluate("([it, label]) => seriesLines(it, label)", [item, label])
+            want = [format_stat({**resolve_key(conn, k)[0], "label": label}) for k in keys]
+            assert got == want, (unit, label)
+    assert not page.errors

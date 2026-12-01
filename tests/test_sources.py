@@ -393,6 +393,45 @@ def test_unchecked_sources_lists_cited_rows_without_a_human_check():
     assert unchecked_sources(SimpleNamespace(script=script, data=data)) == ["s_ai", "FN-ai"]
 
 
+def test_unchecked_sources_lists_the_series_behind_unchecked_keys():
+    from types import SimpleNamespace
+
+    from koten.db import AI_CHECKER
+    from koten.media.produce import unchecked_parts, unchecked_sources
+
+    # 系列の記号（1点・比べる2点）は、答えの unchecked（オーナーが確かめていない系列）で数える。
+    # 語りに書いた記号も同じ（used_ids）。確かめ済みの系列の記号は並べない（R2-16）
+    script = {
+        "chapters": [
+            {
+                "chapter_id": "ch1",
+                "segments": [
+                    {"seg_id": "a", "kind": "stat", "visual": {"ref": "s_ai"}},
+                    {"seg_id": "b", "kind": "stat", "visual": {"ref": "p@2025"}},
+                    {"seg_id": "c", "kind": "narration", "text": "{{stat:q@2018~2025}}を見る"},
+                    {"seg_id": "d", "kind": "narration", "text": "", "findings": ["FN-ai"]},
+                ],
+            }
+        ]
+    }
+    data = SimpleNamespace(
+        stats={
+            "s_ai": {"checked_by": AI_CHECKER},
+            "p@2025": {"kind": "point", "unchecked": ["p"]},
+            "q@2018~2025": {"kind": "compare", "unchecked": []},
+        },
+        findings={"FN-ai": {"status": "ai_checked"}},
+    )
+    ep = SimpleNamespace(script=script, data=data)
+    assert unchecked_sources(ep) == ["s_ai", "p", "FN-ai"]
+    assert unchecked_parts(ep) == {
+        "stats": ["s_ai"],
+        "series": ["p"],
+        "keys": {"p": ["p@2025"]},
+        "findings": ["FN-ai"],
+    }
+
+
 # --- 統計の系列（series） ----------------------------------------------------------
 
 from koten.db import AI_CHECKER, HUMAN_CHECKER  # noqa: E402
@@ -595,6 +634,19 @@ def test_series_line_is_the_newest_numeric_point(sconf):
     assert page_items(full)[0]["line"].endswith("12％（労働力調査、2021年）")
 
 
+def test_series_line_reads_the_point_like_the_episode(sconf):
+    # 今の値の文も、回で読む文と同じ（series_entry と format_stat）。指数の単位は値に付けず、
+    # 基準を閉じ括弧の頭に置く（設計 §5.6・R2-14）
+    pts = parse_points([_prow(period="2021", value="106.8")])
+    idx = {**API_SERIES, "label": "所定外労働時間の指数", "unit": "指数（2020年平均＝100）"}
+    assert series_line(idx, pts[0]) == (
+        "所定外労働時間の指数は106.8（2020年平均＝100。労働力調査、2021年）"
+    )
+    # 保留の系列のカードにも文を出す（保留はカードの知らせで言う）
+    held = {**API_SERIES, "status": "保留"}
+    assert series_line(held, pts[0]) == "就業している人の割合は106.8％（労働力調査、2021年）"
+
+
 def test_points_table_marks_gaps_marks_and_breaks(sconf):
     _write_ledger(
         sconf,
@@ -763,6 +815,55 @@ def test_todo_series_comes_from_the_ledger(sconf):
     assert it["source"] and out["made"] == "回 E1"
     with pytest.raises(SourcesError, match="台帳に無い行"):
         todo_drafts(drafts, {"series": ["nope"]}, sconf)
+
+
+def test_todo_card_shows_the_sentences_read_in_the_episode(sconf):
+    todo = {
+        "episode_id": "E1",
+        "series": ["work_rate"],
+        "keys": {"work_rate": ["work_rate@2019~2021", "work_rate@2021"]},
+    }
+    it = page_items(todo_drafts(_sdrafts(), todo, sconf))[0]
+    assert it["lines"] == [
+        "就業している人の割合は、2019年の10％から、2021年には12％に上がった（労働力調査）",
+        "就業している人の割合は12％（労働力調査、2021年）",
+    ]
+    assert it["tails"][0] == "、2019年の10％から、2021年には12％に上がった（労働力調査）"
+    assert it["tails"][1] == "12％（労働力調査、2021年）"
+    # 比べる文だけに動き（ページで label を直したときに、動きの言葉を決め直す）
+    assert it["moves"] == [{"word": "上がった", "dir": "up", "ratio_unit": True}, {}]
+    # 押した結果の鍵は、読む記号があっても無くても同じ（押した結果がそのまま使える）
+    assert it["k"] == _skey(sconf)
+    # 読む記号が無い系列（下書きのページなど）は3つとも空で、カードは今の1文
+    plain = page_items(with_series_data(_sdrafts(API_SERIES), sconf))[0]
+    assert (plain["lines"], plain["tails"], plain["moves"]) == ([], [], [])
+    assert plain["line"] == "就業している人の割合は12％（労働力調査、2021年）"
+
+
+def test_todo_card_shows_keys_it_cannot_read_as_they_are(sconf):
+    _write_ledger(
+        sconf,
+        [_prow(period="2019", value="12"), _prow(period="2020", value="12"),
+         _prow(period="2021", value="", mark="…")],
+        [_srow(API_SERIES, unit="人", checked_by=AI_CHECKER, checked_at="2026-11-01")],
+    )  # fmt: skip
+    keys = ["work_rate@2019~2020", "work_rate@2021", "work_rate@2020~2019", "work_rate@2019 ~2020",
+            "other_rate@2020", "old_stat"]  # fmt: skip
+    todo = {"episode_id": "E1", "series": ["work_rate"], "keys": {"work_rate": keys}}
+    it = page_items(todo_drafts(_sdrafts(), todo, sconf))[0]
+    assert it["lines"][0] == (
+        "就業している人の割合は、2019年の12人から、2020年も12人で、変わらなかった（労働力調査）"
+    )
+    assert it["lines"][1:] == [
+        "（work_rate@2021：2021 は数が無い（…））",
+        "（work_rate@2020~2019：前の年を先に書く（2020~2019））",
+        "（work_rate@2019 ~2020：記号の形が違う（<series_id>@<年> か <series_id>@<年1>~<年2>））",
+        "（other_rate@2020：系列 work_rate の記号ではない）",
+        "（old_stat：系列 work_rate の記号ではない）",
+    ]
+    # 読めない記号の文は、label を直しても組み直さない（tails は空）
+    assert it["tails"][1:] == [""] * 5 and it["moves"][1:] == [{}] * 5
+    assert it["moves"][0] == {"word": "変わらなかった", "dir": "same", "ratio_unit": False}
 
 
 def test_cli_page_and_merge_with_series(sconf, tmp_path):
@@ -2588,3 +2689,83 @@ def test_cli_says_which_owner_rows_the_drafts_did_not_rewrite(sconf, tmp_path):
     assert res.exit_code == 0, res.output
     assert "あなたが確かめた系列なので、下書きでは書き換えなかった：work_rate" in res.output
     assert _ledger_bytes(sconf) == before
+
+
+# --- 回で使った系列の記号（段2。承認の止めと回の確かめ） ---------------------------------
+
+from koten.config import load_settings  # noqa: E402
+from koten.media import produce  # noqa: E402
+from koten.stats.keys import key_sha, resolve_key  # noqa: E402
+from tests.stat_keys_fixture import SERIES, build_kdb, rewrite  # noqa: E402
+
+
+@pytest.fixture
+def kdb(settings_file, tmp_path):
+    return build_kdb(settings_file, tmp_path)
+
+
+def _key_episode(kdb, key):
+    """台本の stat の段落が {{stat:<key>}} の回（企画の章の stat_ids と、記号の sha も key）を
+    SSD に入れて、回の ID を返す。"""
+    eid = "E20261201-01"
+    plan = {
+        "format": "A",
+        "selection": [],
+        "worries": [],
+        "chapters": [{"chapter_id": "ch0", "stat_ids": [key]}],
+        "stats": {key: key_sha(resolve_key(kdb.conn, key)[0])},
+    }
+    seg = {"seg_id": "ch0-s1", "kind": "stat", "text": f"{{{{stat:{key}}}}}",
+           "visual": {"type": "chart", "ref": key}}  # fmt: skip
+    script = {"chapters": [{"chapter_id": "ch0", "segments": [seg]}], "human_take": {}}
+    with kdb.conn:
+        kdb.conn.execute(
+            "INSERT INTO episodes(episode_id, format, theme, worry_ids, state, plan_json, "
+            "script_json) VALUES (?, 'A', '[]', '[]', 'rendered', ?, ?)",
+            (eid, json.dumps(plan, ensure_ascii=False), json.dumps(script, ensure_ascii=False)),
+        )
+    return eid
+
+
+def test_sources_todo_writes_series_and_the_keys_read(kdb, settings_file, tmp_path):
+    eid = _key_episode(kdb, "work_rate@2019~2024")
+    out = tmp_path / "todo.json"
+    args = ["sources", "todo", "--episode", eid, "--settings", str(settings_file)]
+    res = CliRunner().invoke(app, [*args, "--out", str(out)])
+    assert res.exit_code == 0, res.output
+    todo = json.loads(out.read_text("utf-8"))
+    assert list(todo) == ["episode_id", "made", "stats", "series", "keys", "findings"]
+    assert (todo["stats"], todo["series"], todo["keys"], todo["findings"]) == (
+        [], ["work_rate"], {"work_rate": ["work_rate@2019~2024"]}, [],
+    )  # fmt: skip
+    assert "確かめが要る統計 0・系列 1・研究 0 件" in res.output
+    # オーナーが確かめた系列だけなら、書かない
+    rewrite(kdb, extra_series=[{**SERIES[0], "checked_by": HUMAN_CHECKER}])
+    again = tmp_path / "again.json"
+    res = CliRunner().invoke(app, [*args, "--out", str(again)])
+    assert res.exit_code == 0, res.output
+    assert "この回で使った統計・研究は、どれも人が確かめ済みです" in res.output
+    assert not again.exists()
+
+
+def test_a_break_note_that_says_changed_still_blocks_approval(kdb, settings_file, tmp_path):
+    # 注意（承認は止めない）にするのは「企画のあとで…変わった（今の…を使う）」の文だけ。区切りの
+    # note に「変わった（今の」があっても、新しい区切りで使えなくなった記号は止める（P10）
+    key = "work_rate@2019~2024"
+    eid = _key_episode(kdb, key)
+    s = load_settings(settings_file)
+
+    def check():
+        ep = produce.load_episode(kdb.conn, kdb.ssd, eid)
+        return produce.blockers_for(s, ep, holds=[], media=tmp_path / "media")
+
+    rewrite(kdb, value={("work_rate", "2024"): "12.6"})
+    blockers, warnings = check()
+    changed = f"台本のあとで変わった：{key}：企画のあとで統計の文が変わった（今の文を使う）"
+    assert changed in warnings and not any(key in b for b in blockers if "使えなくなった" in b)
+    note = "設問が変わった（今の設問は「仕事をしているか」）"
+    rewrite(kdb, breaks={"work_rate": ["2019", {"before": "2020", "note": note}]})
+    blockers, warnings = check()
+    gone = f"台本のあとで使えなくなった：{key}：調べ方が変わっている（{note}）"
+    assert any(b.startswith(gone) for b in blockers), blockers
+    assert not any(w.startswith("台本のあとで変わった：") for w in warnings), warnings

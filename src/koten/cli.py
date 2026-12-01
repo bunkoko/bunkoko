@@ -2596,8 +2596,10 @@ def sources_todo(
     ] = None,
     settings: SettingsOpt = None,
 ) -> None:
-    """回で使った統計・研究のうち、人がまだ元の資料で確かめていない行を書き出す（SSD だけを読む）。
+    """回で使った統計・系列・研究のうち、人がまだ元の資料で確かめていない行を書き出す
+    （SSD だけを読む）。
 
+    系列は、回で読んだ記号（keys）も書く（確かめのカードに、その回で読む文を出す）。
     GitHub に入れて Claude に渡すと、その行だけの確かめのページができる。
     """
     import json
@@ -2606,8 +2608,7 @@ def sources_todo(
 
     from koten.config import REPO_ROOT
     from koten.db import connect
-    from koten.media.prepare import used_ids
-    from koten.media.produce import ProduceError, load_episode, unchecked_sources
+    from koten.media.produce import ProduceError, load_episode, unchecked_parts
 
     s = _settings(settings)
     conn = connect(s.ssd_root)
@@ -2617,22 +2618,17 @@ def sources_todo(
     except (ProduceError, KeyError, ValueError) as e:
         typer.secho(f"回を読めません：{e}", fg="red", err=True)
         raise typer.Exit(2) from e
-    left = set(unchecked_sources(ep))
-    used = used_ids(ep.script)
-    todo = {
-        "episode_id": episode,
-        "made": date.today().isoformat(),
-        "stats": [x for x in used["stats"] if x in left],
-        "findings": [x for x in used["findings"] if x in left],
-    }
-    if not todo["stats"] and not todo["findings"]:
+    parts = unchecked_parts(ep)
+    todo = {"episode_id": episode, "made": date.today().isoformat(), **parts}
+    if not (todo["stats"] or todo["series"] or todo["findings"]):
         typer.echo("この回で使った統計・研究は、どれも人が確かめ済みです")
         return
     dest = Path(out) if out else REPO_ROOT / "docs" / "checks" / f"{episode}.json"
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_text(json.dumps(todo, ensure_ascii=False, indent=1) + "\n", "utf-8")
     typer.echo(
-        f"{dest} に、確かめが要る統計 {len(todo['stats'])}・研究 {len(todo['findings'])} 件を"
+        f"{dest} に、確かめが要る統計 {len(todo['stats'])}・系列 {len(todo['series'])}・"
+        f"研究 {len(todo['findings'])} 件を"
         "書きました。GitHub に入れて、Claude に「この回の確かめのページを作って」と伝える"
     )
 
