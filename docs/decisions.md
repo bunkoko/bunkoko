@@ -1067,3 +1067,8 @@ Mac で `koten eval grade --redo --model …`（grader_v4）→ `eval agreement`
 - 説明欄：割合の系列を使った回は、グラフが無くても「「調査名」（作成機関）を加工して作成」を入れる（同じ調査と作成機関では1回。D-039）。
 - 統計の流れ：割合の系列の分母は、settings の skip_series に無くても単独で選ばない。
 - 割合の行の check_sha は今の決まりのまま（新しい欄は無い）。オーナーの 2 行（lfs_long_hours・anzen_strong_stress）の指紋は、b90ddec の写し（tests/data/owner_rows_20261129）を今のコードで読んで変わらないことを test で守る。
+
+### 2026-12-01 割合の系列：見直しで足した決まりと、週60時間以上の人の割合の行（段2 作業10）
+- 割合の系列の分子・分母の行に appId が入っていたら、確かめの文はその行の ID だけを言い（「分子・分母の {id} の欄に appId が入っている（その行を直すまで割合を確かめない）」）、ほかの値は出さない。確かめのカードにも、その行の言葉と点を出さない（見直しの直し。裁き R10-1）。
+- 分子か分母を保留にしたら、割合も台本で使わず（「分子・分母の {id} が保留になった（台本では使わない）」）、stats fetch も割合を作り直さない（黄色で知らせる。裁き R10-2）。
+- 週60時間以上の人の割合 lfs_long_hours_share を、AI が確かめた行として台帳に入れた。分子 lfs_long_hours（オーナーの行）÷ 分母 lfs_at_work_employees × 100 を、プログラムが小数1桁に四捨五入する。下書きは docs/research/2026-11-29-source-drafts.json で、別の AI の見直し役が分子・分母の行と照らした。点は Mac の `uv run koten stats fetch` が作る（そのあと `uv run koten db init` → push）。回で使ったら、承認の前にオーナーが確かめる。
