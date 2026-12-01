@@ -166,6 +166,15 @@ def series_entry(
     return d, ""
 
 
+def ssd_points(conn: sqlite3.Connection, series_id: str) -> list[Point]:
+    """SSD の stat_points の、その系列の点（年の順）。数は value の文字のまま読む（value_num の列は
+    使わない。R6）。resolve_key と統計の流れ（plan/storyline.py）が同じ読み方をする。"""
+    rows = conn.execute(
+        "SELECT * FROM stat_points WHERE series_id = ? ORDER BY period", (series_id,)
+    ).fetchall()
+    return parse_points([{c: _text(r[c]) for c in POINTS_COLUMNS} for r in rows])
+
+
 def resolve_key(conn: sqlite3.Connection, key: str) -> tuple[dict[str, Any] | None, str]:
     """SSD の記号の答えと問題の文（企画・台本・差し込みで同じ答え）。例外は出さない。
 
@@ -186,14 +195,10 @@ def resolve_key(conn: sqlite3.Connection, key: str) -> tuple[dict[str, Any] | No
     srow = conn.execute("SELECT * FROM stat_series WHERE series_id = ?", (k.ident,)).fetchone()
     if srow is None:
         return None, "統計の系列に無い（stat_series.csv から消えた）"
-    rows = conn.execute(
-        "SELECT * FROM stat_points WHERE series_id = ? ORDER BY period", (k.ident,)
-    ).fetchall()
-    points = parse_points([{c: _text(r[c]) for c in POINTS_COLUMNS} for r in rows])
     return series_entry(
         k,
         series_from_ssd(srow),
-        points,
+        ssd_points(conn, k.ident),
         owner_ok=bool(srow["owner_ok"]),
         trend_ok=bool(srow["trend_ok"]),
         stale=bool(srow["stale"]),

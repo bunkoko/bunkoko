@@ -120,7 +120,7 @@ def _tail_group_start(text: str) -> int | None:
     return None
 
 
-def _strip_tail_notes(label: str) -> str:
+def strip_tail_notes(label: str) -> str:
     """label の終わりの括弧の注を何度でも外す（「…の割合（年平均）(推計)」→「…の割合」、
     「…の割合（労働安全衛生調査（実態調査））」→「…の割合」）。終わりが括弧でなければそのまま。"""
     head = label.strip()
@@ -129,25 +129,35 @@ def _strip_tail_notes(label: str) -> str:
     return head
 
 
+_strip_tail_notes = strip_tail_notes  # 前の名前（tests/test_stat_keys.py が import する）
+
+
 def is_ratio_unit(unit: str) -> bool:
     """割合の単位か：単位が % かポイント（norm_unit のあと。同じ文字のときだけで、「%ポイント」の
     ように、ほかの字が付いた単位は違う）。"""
     return norm_unit(unit) in {"%", "ポイント"}
 
 
+def is_ratio(label: str, unit: str) -> bool:
+    """割合の数か：単位が % かポイント（is_ratio_unit）か、label の終わりの括弧の注（入れ子も）を
+    何度でも外した残り（strip_tail_notes）が「割合」「率」で終わる。比べる文の動きの言葉
+    （move_word）と、統計の流れの区切りの一文の「この{n}つの割合は」（plan/storyline.py）が、
+    同じこの決まりで決める。"""
+    return is_ratio_unit(unit) or strip_tail_notes(label).endswith(("割合", "率"))
+
+
 def move_word(label: str, unit: str, value1: str, value2: str) -> str:
     """value1 から value2 への動きの言葉（R2-14。コードが書く。2026-11-26 オーナー：Q1 の a）。
 
-    数は Decimal で比べ、同じ（11.0 と 11 も）なら「変わらなかった」。単位が % かポイント
-    （is_ratio_unit。norm_unit のあと）か、label の終わりの括弧の注（入れ子も）を何度でも外した
-    残りが「割合」「率」で終われば「上がった・下がった」、ほかは「増えた・減った」。
-    数として読めなければ ValueError。"""
+    数は Decimal で比べ、同じ（11.0 と 11 も）なら「変わらなかった」。割合の数（is_ratio：単位が
+    % かポイントか、label の終わりの括弧の注を外した残りが「割合」「率」で終わる）なら
+    「上がった・下がった」、ほかは「増えた・減った」。数として読めなければ ValueError。"""
     a, b = to_decimal(value1), to_decimal(value2)
     if a is None or b is None:
         raise ValueError(f"数として読めない（{value1!r}・{value2!r}）")
     if a == b:
         return UNCHANGED
-    if is_ratio_unit(unit) or _strip_tail_notes(label).endswith(("割合", "率")):
+    if is_ratio(label, unit):
         return "上がった" if b > a else "下がった"
     return "増えた" if b > a else "減った"
 

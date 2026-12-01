@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 from koten.db import AI_CHECKER, HUMAN_CHECKER, TRENDS
+from koten.number_words import NUMBER_CLAIM
 from koten.worries.master import keyword_block
 
 SERIES_COLUMNS = [
@@ -134,7 +135,9 @@ class Break:
     say: str = ""
 
 
-SAY_MAX = 30  # 区切りの言い方（say）の長さ。「た」で終わり、数字と「。」を入れない（R2-34）
+# 区切りの言い方（say）の長さ。「た」で終わり、数字・数の言い方（NUMBER_CLAIM）と「。」を
+# 入れない（R2-34）
+SAY_MAX = 30
 _DIGIT_RE = re.compile(r"[0-9]")  # NFKC のあとに当てる（全角の数字・丸数字なども数字）
 
 
@@ -158,6 +161,8 @@ def _say_problems(item: dict) -> list[str]:
     norm = unicodedata.normalize("NFKC", say)
     if _DIGIT_RE.search(norm):
         out.append(f"{at} に数字を入れない（区切りの年は before から言う）")
+    if NUMBER_CLAIM.search(norm):  # 台本の G1 と的の一覧が止める数・割合・人数の言い方
+        out.append(f"{at} に数・割合・人数の言い方を入れない（「三割」「半数」など）")
     if "。" in norm:
         out.append(f"{at} に「。」を入れない")
     return out

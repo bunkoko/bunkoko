@@ -1181,10 +1181,14 @@ def test_break_say_rules(env, tmp_path):
         ("問いが2つ増えた", "数字を入れない"),
         ("問いが２つ増えた", "数字を入れない"),
         ("問いが変わった。形も変わった", "「。」を入れない"),
+        ("対象の三割が入れ替わった", "数・割合・人数の言い方を入れない（「三割」「半数」など）"),
+        ("回答者の半数が変わった", "数・割合・人数の言い方を入れない"),
+        ("選択肢が二倍になった", "数・割合・人数の言い方を入れない"),
         (3, "文字にする"),
     ):
         probs = series_problems([say_row({**SAID, "say": bad})], [], **env)
         assert has(probs, f"{SERIES_FILE} 2行目：breaks の 2024 の say", why), (bad, probs)
+    # SAID の say「問いの形が一部変わった」は通る（「一部」は数の言い方に当たらない）
     assert series_problems([say_row({"before": "2022", "note": "郵送"}, SAID)], [], **env) == []
     assert series_problems([say_row({**SAID, "say": "あ" * 29 + "た"})], [], **env) == []
     assert series_problems([say_row({**SAID, "say": ""})], [], **env) == []

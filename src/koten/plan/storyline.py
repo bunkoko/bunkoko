@@ -25,19 +25,9 @@ from typing import Any
 
 from koten.db import human_checked
 from koten.embed.encoder import Encoder
-
-# move_word と同じ決まり（label の終わりの括弧の注を外して「割合」「率」を見る）
-from koten.script.placeholders import _strip_tail_notes, is_ratio_unit
-from koten.stats.keys import resolve_key, series_from_ssd
-from koten.stats.series import (
-    POINTS_COLUMNS,
-    Point,
-    Series,
-    parse_points,
-    period_label,
-    segments,
-    value_num,
-)
+from koten.script.placeholders import is_ratio, strip_tail_notes
+from koten.stats.keys import resolve_key, series_from_ssd, ssd_points
+from koten.stats.series import Point, Series, period_label, segments, value_num
 from koten.worries.master import keyword_block
 
 WINDOW_YEARS = 6  # 最新の数のある年 ≥ 企画の年 − 6（R2-5）
@@ -129,13 +119,13 @@ class Storyline:
 
 
 def _is_ratio(d: dict[str, Any]) -> bool:
-    label = _strip_tail_notes(str(d.get("label") or ""))
-    return is_ratio_unit(str(d.get("unit") or "")) or label.endswith(("割合", "率"))
+    """記号の答えが割合の数か（比べる文の動きの言葉と同じ決まり：placeholders.is_ratio）。"""
+    return is_ratio(str(d.get("label") or ""), str(d.get("unit") or ""))
 
 
 def norm_survey(text: str) -> str:
     """調査の名前の比べ用（R2-6）：NFKC → 終わりの（…）・(…) を外す → 空白を除く。"""
-    return re.sub(r"\s+", "", _strip_tail_notes(unicodedata.normalize("NFKC", text or "")))
+    return re.sub(r"\s+", "", strip_tail_notes(unicodedata.normalize("NFKC", text or "")))
 
 
 def short_label(label: str) -> str:
@@ -225,16 +215,6 @@ def _blocked(blocked: dict[str, list[str]], *texts: str) -> bool:
     return any(keyword_block(t, blocked) for t in texts)
 
 
-def _ssd_points(conn: sqlite3.Connection, series_id: str) -> list[Point]:
-    """SSD の点（数は value の文字。resolve_key と同じ読み方）。"""
-    rows = conn.execute(
-        "SELECT * FROM stat_points WHERE series_id = ? ORDER BY period", (series_id,)
-    ).fetchall()
-    return parse_points(
-        [{c: "" if r[c] is None else str(r[c]) for c in POINTS_COLUMNS} for r in rows]
-    )
-
-
 def _series_cands(
     conn: sqlite3.Connection,
     themes: list[str],
@@ -258,7 +238,7 @@ def _series_cands(
         label = short_label(row["label"] or "")
         if _FOUR_DIGITS.search(label):
             continue
-        points = _ssd_points(conn, sid)
+        points = ssd_points(conn, sid)
         nums = [p for p in points if value_num(p) is not None]
         if not nums:
             continue
