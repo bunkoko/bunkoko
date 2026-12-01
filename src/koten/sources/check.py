@@ -678,17 +678,20 @@ def _source_words(
 
 def _point_rows(item: dict[str, Any], points: list[Point]) -> list[dict[str, Any]]:
     """年ごとの数の行。gap は抜けた年、brk は区切りの始まり、join はつないだ境の年（R44。
-    見出しの言い方だけが違い、区切らない）。何年ごとかの調査（survey_cycle）なら、あいだの年の
-    行は出さない（抜けた年ではない。m14）。"""
+    見出しの言い方だけが違い、区切らない）。何年ごとかの調査（survey_cycle）なら、刻みの年の
+    抜けだけを行にする（あいだの年は抜けた年ではない。m14・R2-20）。"""
     s = series_from_draft(item)
     seg = segments(s, points)
     joined = {j.before for j, why in join_status(s, points) if not why}
     cycle = survey_cycle(points)
+    first = min((int(p.period) for p in points if p.period.isdigit()), default=0)
     out: list[dict[str, Any]] = []
     prev: Point | None = None
     for p in sorted(points, key=lambda p: p.period):
-        if prev is not None and not cycle and p.period.isdigit() and prev.period.isdigit():
+        if prev is not None and p.period.isdigit() and prev.period.isdigit():
             for y in range(int(prev.period) + 1, min(int(p.period), int(prev.period) + 200)):
+                if cycle and (y - first) % cycle:
+                    continue
                 out.append({"period": f"{y:04d}", "label": period_label(f"{y:04d}", s.period_kind),
                             "value": "", "mark": "", "gap": True, "segment": seg[prev.period],
                             "brk": False, "join": False})  # fmt: skip
@@ -1499,6 +1502,9 @@ def collect_drafts(paths: list[Path]) -> dict[str, Any]:
     return {**out, **{part: list(out[part].values()) for part in out if part != "made"}}
 
 
+TREND_FIELDS = ("trend", "trend_from", "trend_to", "trend_note")
+
+
 def todo_drafts(drafts: dict[str, Any], todo: dict[str, Any], config_dir: Path) -> dict[str, Any]:
     """回で使った、人がまだ確かめていない行だけのページの材料。
 
@@ -1544,7 +1550,17 @@ def todo_drafts(drafts: dict[str, Any], todo: dict[str, Any], config_dir: Path) 
             for k, v in draft_r.get(rid, {}).items()
             if k in ("evidence", "check_note", "selector_names", "stats_data_id", "updated")
         }
-        series.append({**keep, **row, "keys": list(read.get(rid) or [])})
+        if not row.get(
+            "trend", ""
+        ).strip():  # 台帳の行（AI の行）に増え方が無ければ、下書きのを使う
+            keep.update({k: v for k, v in draft_r.get(rid, {}).items() if k in TREND_FIELDS})
+        series.append(
+            {
+                **keep,
+                **{k: v for k, v in row.items() if k not in TREND_FIELDS or v},
+                "keys": list(read.get(rid) or []),
+            }
+        )
     if missing:
         raise SourcesError(
             f"台帳に無い行があります（{'・'.join(missing)}）：git pull してから作り直す"

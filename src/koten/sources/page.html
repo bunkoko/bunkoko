@@ -42,7 +42,7 @@ textarea { min-height: 5.5em; resize: vertical; }
 .bar { height: 4px; background: var(--rule); border-radius: 2px; overflow: hidden; }
 .bar > i { display: block; height: 100%; background: var(--accent); width: 0; }
 .count { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
-main { max-width: 680px; margin: 0 auto; padding: 14px 16px 170px; display: grid; gap: 14px; }
+main { max-width: 680px; margin: 0 auto; padding: 14px 16px var(--actions-pad, 170px); display: grid; gap: 14px; }
 .card { background: var(--card); border: 1px solid var(--rule); border-radius: 12px; padding: 16px; display: grid; gap: 14px; }
 /* カードの中身は、カードより広くならない（広い表は .scroll の中で横に動かす。スマホの幅を超えない。I3） */
 .card > * { min-width: 0; }
@@ -266,8 +266,8 @@ function tick(it, path, text) {
   box.addEventListener("change", () => setForm(it, path, box.checked));
   return el("label", { class: "check", for: id }, box, el("span", {}, text));
 }
-// リンクは http(s) だけ（下書きの javascript: などは出さない。m10）
-const webUrl = (u) => (/^https?:\/\//i.test(u || "") ? u : "");
+// リンクは https だけ（下書きの javascript: ・http: などは出さない。m10・R2-20）
+const webUrl = (u) => (/^https:\/\//i.test(u || "") ? u : "");
 const firstWeb = (...urls) => urls.map(webUrl).find(Boolean) || "";
 function opener(url, text) {
   const u = webUrl(url);
@@ -430,7 +430,7 @@ function cardSeries(it) {
   if (it.check_note) kids.push(el("p", { class: "note" }, `見直し役のメモ：${it.check_note}`));
   if (it.selector_note) kids.push(el("p", { class: "note" }, it.selector_note));
   kids.push(el("p", { class: "small" }, "数はプログラムが e-Stat から写した。確かめるのは、何の数か・分類・変わり目・読む文"));
-  if (it.trend) kids.push(tick(it, "trend", `増え方（${it.trend}：${it.trend_from}〜${it.trend_to}年）も確かめた：${it.trend_note}`));
+  if (it.trend) kids.push(tick(it, "trend", `増え方（${it.trend}：${it.trend_from}〜${it.trend_to}${yr}）も確かめた：${it.trend_note}`));
   if ((it.joins || []).some((j) => j.used)) kids.push(tick(it, "joins", "つないだ境の根拠も読んで、同じ問いだと確かめた"));
   kids.push(el("details", {}, el("summary", {}, "言い方を直す"), el("div", {},
     input(it, "fix.label", "何の数か（誰のうちの、何の割合か。年と数は入れない）", { long: true, onInput: draw }),
@@ -717,7 +717,10 @@ function applyChecks(snap) {
     loaded = true;
     if (!history.length && !picked) { cur = nextOpen(-1); mine = true; }
   }
-  if (!ready || late) { ready = true; late = false; clearTimeout(timer); }
+  // 保存先のキャッシュの答え（metadata.fromCache）は、結果は取り込むが、押せるようにはしない。
+  // 保存先の答えが来る（か 10 秒たつ）まで待つ（R2-20）
+  const fromCache = !!snap && ((snap.metadata && snap.metadata.fromCache === true) || snap.fromCache === true);
+  if (!fromCache && (!ready || late)) { ready = true; late = false; clearTimeout(timer); }
   // 全部押した画面の一覧は書きかけの欄が無いので、結果が変われば描き直す（m6）
   if (cur < 0 && any) mine = true;
   // 書いている途中の欄を消さないように、今の1件が変わらなければ数とボタンだけを直す
@@ -737,6 +740,14 @@ function readFailed() {
   if (!ready) { ready = true; clearTimeout(timer); render(); }
   late = true;
   setSave("結果を読めませんでした（押した結果は保存されます）", "ng");
+}
+// 下の余白は、ボタンの帯の高さ＋16px（ボタンの上に知らせが出て高くなってもカードを隠さない）。
+// ResizeObserver が無い browser は CSS の 170px のまま
+if (typeof ResizeObserver === "function") {
+  const bar = document.querySelector(".actions");
+  const fit = () => document.documentElement.style.setProperty("--actions-pad", `${Math.ceil(bar.getBoundingClientRect().height) + 16}px`);
+  new ResizeObserver(fit).observe(bar);
+  fit();
 }
 loadLocal();
 cur = nextOpen(-1);

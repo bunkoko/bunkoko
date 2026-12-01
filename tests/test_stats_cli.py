@@ -27,6 +27,7 @@ from koten.stats.series import (
     parse_series,
     read_point_rows,
     read_series_rows,
+    survey_cycle,
 )
 from tests.test_estat import SEL, SID, cls, data_json, item, meta_json, table_inf, v
 
@@ -1268,10 +1269,13 @@ FIVE_YEARLY = [str(y) for y in range(1981, 2022, 5)]  # 1981・1986・…・2021
 def _year_points(years, **kw):
     from koten.stats.series import Point
 
-    return [Point("age_rate", y, "1", "", "", kw.get("label", ""), "", "", "") for y in years]
+    return [
+        Point("age_rate", y, "1", "", "", kw.get("label", ""), kw.get("unit", ""), "", "")
+        for y in years
+    ]
 
 
-def test_a_survey_every_five_years_has_no_missing_years():
+def test_a_survey_every_five_years_shows_only_the_missing_round():
     from koten.stats import report as rp
 
     s = parse_series([srow(period_kind="年度")])[0]
@@ -1279,12 +1283,11 @@ def test_a_survey_every_five_years_has_no_missing_years():
     assert rp.missing_years(pts) == []
     head = rp.report_lines(s, pts, units=set(), diffs=[], changed=[])[0]
     assert "抜けた年 なし（5年ごとの調査）" in head
-    # 1回抜けると、年の間がそろわないので、抜けた年が出る
-    gone = [y for y in FIVE_YEARLY if y != "2001"]
-    missing = rp.missing_years(_year_points(gone))
-    assert "2001" in missing and "1982" in missing and len(missing) == 41 - 8
-    head = rp.report_lines(s, _year_points(gone), units=set(), diffs=[], changed=[])[0]
-    assert "抜けた年 1982・" in head and "ごとの調査" not in head
+    # 1回抜けても刻みは 5 のまま（最大公約数）。抜けた回だけが出る（R2-20）
+    gone = _year_points([y for y in FIVE_YEARLY if y != "2001"])
+    assert survey_cycle(gone) == 5 and rp.missing_years(gone) == ["2001"]
+    head = rp.report_lines(s, gone, units=set(), diffs=[], changed=[])[0]
+    assert "抜けた年 2001（5年ごとの調査）" in head
 
 
 @pytest.mark.parametrize(
@@ -1319,6 +1322,31 @@ def test_spacing_labels_lists_only_changes_of_spacing_and_width():
     want = "  見出しの空白・全角半角だけが変わった：'合計（％）' → '合 計(%)'（2021・2022）"
     assert want in lines
     assert lines[-1] == "  オーナーの確かめが外れる（数・名前・表の情報が前の確かめと違う）"
+
+
+def test_unit_only_change_says_why_the_check_lapses():  # R2-20
+    from koten.stats import report as rp
+
+    s = parse_series([srow()])[0]
+    old = _year_points(["2021", "2022"], unit="（単位：％）")
+    new = _year_points(["2021", "2022"], unit="（単位：%）")
+    got = rp.changed_units(old, new)
+    assert got == ["'（単位：％）' → '（単位：%）'（2021・2022）"]
+    lines = rp.report_lines(
+        s, new, units=set(), diffs=[], changed=[], lapsed=True, units_changed=got
+    )
+    assert "  単位の文字だけが変わった：'（単位：％）' → '（単位：%）'（2021・2022）" in lines
+    assert lines[-1].startswith("  オーナーの確かめが外れる")
+    assert rp.changed_units(new, new) == []
+
+
+def test_fetch_says_when_only_the_unit_text_changed(env, monkeypatch):  # R2-20
+    monkeypatch.setenv("KOTEN_ESTAT_APPID", SECRET)
+    owner_checked(env)
+    env.state["values"] = [{**x, "@unit": "％"} for x in VALUES]  # 数は同じ。単位の文字だけ
+    out = stats(env, "fetch", "--check", "--refresh").output
+    assert "  単位の文字だけが変わった：" in out
+    assert out.index("  単位の文字だけが変わった：") < out.index("  オーナーの確かめが外れる")
 
 
 def test_fetch_explains_a_lapse_from_a_heading_that_only_changed_its_spacing(env):

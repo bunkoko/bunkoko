@@ -487,7 +487,7 @@ def read_findings(config_dir: Path) -> list[Finding]:
             problems.append(f"{where}：doi か url が要る")
         if v["doi"] and not DOI.match(v["doi"]):
             problems.append(f"{where}：doi は 10. で始まる形（10.1002/job.635 など）")
-        if v["url"] and not re.match(r"https?://\S+$", v["url"]):
+        if v["url"] and not re.match(r"https://\S+$", v["url"]):
             problems.append(f"{where}：url は https:// で始まる形")
         if not (v["affiliation_ja"] or v["authors_ja"]):
             problems.append(f"{where}：affiliation_ja か authors_ja（語りで言う名前）が要る")

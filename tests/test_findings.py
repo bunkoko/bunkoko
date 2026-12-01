@@ -96,6 +96,7 @@ def test_read_findings_rules(tmp_path):
         ({"limits_ja": "大学生だけで、効果は証明されていません"}, "limits_ja"),
         ({"doi": "see library"}, "doi"),
         ({"doi": "", "url": "図書館で読んだ"}, "url"),
+        ({"doi": "", "url": "http://example.org/paper"}, "url は https://"),  # R2-20
         ({"license": "CC BY-NC-ND 4.0"}, "license"),
         ({"note": "x" * 201}, "note"),
         ({"claim_ja": "People who compare themselves more are less satisfied with life"}, "日本語"),
@@ -173,7 +174,9 @@ def test_read_findings_rules(tmp_path):
     assert read_findings(tmp_path)[0].usable
     (tmp_path / "blocked_keywords.yaml").unlink()
     # 一文の終わりの「。」は外す。DOI は https://doi.org/ や doi: を外す
-    write(tmp_path, {**GOOD, "claim_ja": GOOD["claim_ja"] + "。", "doi": "https://doi.org/10.1002/x"})
+    write(
+        tmp_path, {**GOOD, "claim_ja": GOOD["claim_ja"] + "。", "doi": "https://doi.org/10.1002/x"}
+    )
     (f,) = read_findings(tmp_path)
     assert f.claim_ja == GOOD["claim_ja"] and f.citation().endswith("https://doi.org/10.1002/x")
     write(tmp_path, {**GOOD, "doi": "doi:10.1002/job.635"})

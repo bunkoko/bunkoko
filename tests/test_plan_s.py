@@ -554,7 +554,16 @@ def test_cli_question_and_the_notes_of_a_weak_story(s_env, monkeypatch):  # R2-3
     )
     assert "選び役の入力" not in r.output  # stats の無い LLM
     r = CliRunner().invoke(app, [*args, "--question", "4"])
-    assert r.exit_code == 2 and "形式S は作れません：--question の番号は 1〜3" in r.output
+    assert r.exit_code == 2 and r.output.count("--question の番号は 1〜3") == 1
+    assert "形式S は作れません" not in r.output  # 形ごとには断らない（裁き R8-1）
+
+
+def test_cli_auto_plan_refuses_a_malformed_question_once(s_env, monkeypatch):  # 裁き R8-1
+    st = cli_args(s_env.path, monkeypatch)
+    r = CliRunner().invoke(app, ["plan", "--dry-run", "--question", "4", *st])
+    assert r.exit_code == 2 and r.output.count("--question の番号は 1〜3") == 1, r.output
+    r = CliRunner().invoke(app, ["plan", "--format", "A", "--question", "2", "--dry-run", *st])
+    assert r.exit_code == 2 and r.output.count("--question は形式 S だけ") == 1, r.output
 
 
 def test_cli_auto_s_moves_on_when_stats_are_short(env, settings_file, monkeypatch):

@@ -889,6 +889,31 @@ def test_todo_series_comes_from_the_ledger(sconf):
         todo_drafts(drafts, {"series": ["nope"]}, sconf)
 
 
+def test_episode_page_offers_the_series_trend_tick(sconf):  # R2-20
+    # 台帳の行は AI の行で trend が無い。下書きの増え方（verify_trend が通る）を出す
+    no_trend = {"trend": "", "trend_from": "", "trend_to": "", "trend_note": ""}
+    _write_ledger(
+        sconf,
+        read_point_rows(sconf),
+        [_srow(API_SERIES, **no_trend, checked_by=AI_CHECKER, checked_at="2026-11-01")],
+    )
+    todo = {"episode_id": "E1", "series": ["work_rate"]}
+    it = page_items(todo_drafts(_sdrafts(API_SERIES), todo, sconf))[0]
+    assert (it["trend"], it["trend_from"], it["trend_to"]) == ("増加", "2019", "2021")
+    # 下書きにも増え方が無ければ出さない
+    it = page_items(todo_drafts(_sdrafts({**API_SERIES, **no_trend}), todo, sconf))[0]
+    assert it["trend"] == ""
+    # 台帳の行にあれば台帳のまま（下書きで書き換えない）
+    _write_ledger(
+        sconf,
+        read_point_rows(sconf),
+        [_srow(API_SERIES, trend_note="台帳の注", checked_by=AI_CHECKER, checked_at="2026-11-01")],
+    )
+    draft = {**API_SERIES, "trend_note": "下書きの注"}
+    it = page_items(todo_drafts(_sdrafts(draft), todo, sconf))[0]
+    assert it["trend_note"] == "台帳の注"
+
+
 def test_todo_card_shows_the_sentences_read_in_the_episode(sconf):
     todo = {
         "episode_id": "E1",
@@ -2608,11 +2633,11 @@ def test_a_five_yearly_series_card_draws_no_missing_rows(sconf):
     _write_ledger(sconf, [_prow(period=y, value="1") for y in years])
     rows = page_items(with_series_data(_sdrafts(API_SERIES), sconf))[0]["points"]
     assert [p["period"] for p in rows] == years and not any(p["gap"] for p in rows)
-    # 1回抜けると、抜けた年の行が出る（2001 年の回も、そのあいだの年も）
+    # 1回抜けると、抜けた回の行だけが出る（2001 年の回だけ。あいだの年は出ない。R2-20）
     _write_ledger(sconf, [_prow(period=y, value="1") for y in years if y != "2001"])
     rows = page_items(with_series_data(_sdrafts(API_SERIES), sconf))[0]["points"]
     gaps = [p["period"] for p in rows if p["gap"]]
-    assert "2001" in gaps and "1982" in gaps and len(rows) == 41
+    assert gaps == ["2001"] and len(rows) == 9
 
 
 FIRST_PART = {"statInfId": "000028694620", "fileKind": "0", "sheet": "第３表－４", "values": "E5",
@@ -2722,6 +2747,38 @@ def test_ng_on_an_owner_row_withdraws_the_owner_check_even_after_a_release(sconf
     row = _series_file(sconf)[0]
     assert row["status"] == "" and row["checked_by"] == AI_CHECKER
     assert _ssd_row(sconf, "work_rate")[:2] == (0, 0)
+
+
+def test_withdrawal_sentence_and_series_unconfirmed(sconf, tmp_path):  # R2-20
+    s = series_from_draft(API_SERIES)
+    sha = check_sha(s, parse_points(read_point_rows(sconf)), API_META)
+    owner = _srow(API_SERIES, checked_by=HUMAN_CHECKER, checked_at="2026-11-01", checked_sha=sha)
+    _write_ledger(sconf, read_point_rows(sconf), [owner])
+    it = page_items(with_series_data(_sdrafts(API_SERIES), sconf))[0]
+    drafts = tmp_path / "d.json"
+    drafts.write_text(json.dumps(_sdrafts(API_SERIES), ensure_ascii=False), "utf-8")
+    checks = tmp_path / "c.json"
+    checks.write_text(json.dumps({it["k"]: {"v": "ng", "at": _at()}}), "utf-8")
+    shutil.copy(DEFAULT_CONFIG_DIR / "sources.yaml", sconf / "sources.yaml")
+    settings = sconf / "s.toml"
+    settings.write_text("[paths]\n", "utf-8")
+    r = CliRunner().invoke(
+        app,
+        ["sources", "merge", "--drafts", str(drafts), "--from", str(checks),
+         "--settings", str(settings)],
+    )  # fmt: skip
+    assert r.exit_code == 0, r.output
+    assert "あなたの確かめも外した（戻しても、回で使う前にもう一度確かめる）。" in r.output
+
+
+def test_ng_on_an_owner_row_lists_series_unconfirmed(sconf):  # R2-20
+    s = series_from_draft(API_SERIES)
+    sha = check_sha(s, parse_points(read_point_rows(sconf)), API_META)
+    owner = _srow(API_SERIES, checked_by=HUMAN_CHECKER, checked_at="2026-11-01", checked_sha=sha)
+    _write_ledger(sconf, read_point_rows(sconf), [owner])
+    it = page_items(with_series_data(_sdrafts(API_SERIES), sconf))[0]
+    res = merge_checks(_sdrafts(API_SERIES), {it["k"]: {"v": "ng", "at": _at()}}, sconf)
+    assert res.series_unconfirmed == ["work_rate"] and res.series_held == ["work_rate"]
 
 
 def test_held_former_owner_row_takes_an_ai_fix_and_stays_held(sconf):

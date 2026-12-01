@@ -182,6 +182,8 @@ def test_story_pick_is_one_with_what_the_scene_shows(s_env):  # R2-27・R2-35
         FakePlanLLM(broken_select=True),
         FakePlanLLM(story_reason="2025年の統計と重なる"),
         FakePlanLLM(story_reason="三割の人と同じ重さに重なる"),  # 漢数字の数も（裁き R7-9）
+        FakePlanLLM(story_reason="昭和の勤め人の姿が重なる"),  # 元号（裁き R8-2）
+        FakePlanLLM(story_reason="十年働いた人の疲れに重なる"),  # 漢数字の年（裁き R8-2）
         FakePlanLLM(story_shows="研究でも確かめられた重さ"),
         FakePlanLLM(story_shows="病院に通う姿"),  # 除外の言葉は config の blocked_keywords.yaml で
         TwoPicks(),
@@ -193,6 +195,14 @@ def test_story_pick_is_one_with_what_the_scene_shows(s_env):  # R2-27・R2-35
         assert bad.calls["select"] == 3 and len({u for _, u in bad.seen}) == 1
         first = re.search(r"^- (\S+?)｜", bad.seen[-1][1], flags=re.M).group(1)
         assert pick["candidate_id"] == first
+
+
+def test_story_reason_allows_counters_of_days_times_and_people(s_env):  # 裁き R8-2
+    p, llm, w, line, t = parts(s_env)
+    q = p.story_queries(w, line, t)
+    ok = make_planner(s_env, llm=FakePlanLLM(story_reason="もう一度立ち止まる姿が重なる"))
+    pick, by_llm = ok.story_pick(w, line, t, q)
+    assert by_llm and pick["reason"] == "もう一度立ち止まる姿が重なる"
 
 
 def test_what_the_scene_shows_is_checked():  # R2-35・裁き R6-6

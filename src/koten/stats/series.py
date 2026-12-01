@@ -15,6 +15,7 @@ import datetime
 import hashlib
 import io
 import json
+import math
 import os
 import re
 import unicodedata
@@ -558,8 +559,8 @@ def series_problems(
         for col in ("label", "unit", "survey", "publisher", "url", "selector"):
             if not r.get(col, "").strip():
                 out.append(f"{p}{col} が空")
-        if r.get("url", "").strip() and not re.match(r"https?://", r["url"].strip()):
-            out.append(f"{p}url は http(s) で始める")
+        if r.get("url", "").strip() and not re.match(r"https://", r["url"].strip()):
+            out.append(f"{p}url は https:// で始める")
         if _LABEL_YEAR_RE.search(unicodedata.normalize("NFKC", r.get("label", ""))):
             out.append(f"{p}label に年を入れない（年は点の側で持つ）")
         for col in ("label", "table_title", "survey"):
@@ -677,7 +678,9 @@ def series_problems(
             got = bad_units.setdefault(sid, [])
             if unit.strip() not in got:
                 got.append(unit.strip())
-        if sid not in ids:
+        if has_app_id(sid):  # 値は出さない（e-Stat の appId）
+            out.append(f"{p}appId の入った series_id の点がある")
+        elif sid not in ids:
             out.append(f"{p}series_id {sid!r} が {SERIES_FILE} に無い")
         if not _YEAR_RE.fullmatch(period):
             out.append(f"{p}period は YYYY（{period!r}）")
@@ -1171,16 +1174,19 @@ def verify_trend(s: Series, points: list[Point]) -> tuple[bool, str]:
 
 
 def survey_cycle(points: list[Point]) -> int:
-    """何年ごとの調査か（m14）。点が 3 つ以上あり、続く点の年の間がどれも同じで 1 年より長ければ、
-    その年数（5 年ごとの調査なら 5）。そうでなければ 0。
+    """何年ごとの調査か（m14・R2-20）。数のある年が 3 つ以上あり、続く年の間の最大公約数が 2 以上
+    なら、その年数（5 年ごとの調査なら 5）。そうでなければ 0。
 
-    その年数ごとの調査なら、あいだの年は抜けた年ではない。1回でも抜けると年の間がそろわないので
-    0 になり、抜けた年として出る。"""
-    years = sorted({int(p.period) for p in points if _YEAR_RE.fullmatch(p.period)})
-    gaps = {b - a for a, b in zip(years, years[1:], strict=False)}
-    if len(years) < 3 or len(gaps) != 1:
+    1回抜けても（5・10 年の間があっても）刻みは 5 のまま。抜けた回（刻みの年で点の無い年）だけが
+    抜けた年として出て、あいだの年は出ない。"""
+    years = sorted(
+        {int(p.period) for p in points if _YEAR_RE.fullmatch(p.period) and value_num(p) is not None}
+    )
+    if len(years) < 3:
         return 0
-    gap = gaps.pop()
+    gap = 0
+    for a, b in zip(years, years[1:], strict=False):
+        gap = math.gcd(gap, b - a)
     return gap if gap > 1 else 0
 
 

@@ -38,6 +38,7 @@ from koten.stats.series import (
     read_series_rows,
     segments,
     series_problems,
+    survey_cycle,
     value_num,
     verify_trend,
     write_points,
@@ -129,6 +130,26 @@ def test_mark_is_never_zero():
     assert value_num(p) is None
     assert value_num(point(value="1,234")) == Decimal("1234")
     assert point(value="1,234").value == "1,234"
+
+
+def test_urls_must_be_https_and_point_rows_hide_an_app_id(env):  # R2-20
+    probs = series_problems([row(url="http://www.e-stat.go.jp/x")], [prow()], **env)
+    assert any("url は https:// で始める" in p for p in probs)
+    probs = series_problems([row()], [prow(series_id="x_appid=abc")], **env)
+    assert any("appId の入った series_id の点がある" in p for p in probs)
+    assert not any("abc" in p for p in probs)
+
+
+def test_survey_cycle_is_the_greatest_common_step():  # R2-20
+    def years(*ys):
+        return [point(period=str(y)) for y in ys]
+
+    assert survey_cycle(years(1981, 1986, 1991, 1996, 2006, 2011)) == 5  # 2001 が抜けても 5
+    assert survey_cycle(years(2019, 2020, 2021)) == 0
+    assert survey_cycle(years(2019, 2021, 2022)) == 0
+    assert survey_cycle(years(2016, 2021)) == 0  # 2 つでは分からない
+    assert survey_cycle(years(2001, 2004, 2010)) == 3
+    assert survey_cycle([*years(2001, 2006), point(period="2011", value="", mark="-")]) == 0
 
 
 def test_label_with_a_year_is_refused(env):

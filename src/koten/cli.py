@@ -1343,7 +1343,11 @@ def _echo_thesis(conn, result: dict) -> None:
     rows = load_findings(conn, [*ids, *study])
 
     def strength(fid: str) -> str:
-        return strength_label(rows[fid]) if fid in rows else "研究の表に無い"
+        return (
+            strength_label(rows[fid])
+            if fid in rows
+            else "研究の表に無い（koten findings build で消えた）"
+        )
 
     typer.echo(
         f"  問い：{th['question_first']}。{th['question_second']}。"
@@ -1429,6 +1433,19 @@ def plan(
         formats = [str(default).upper()]
     else:
         formats = p.allowed_formats()
+    if (
+        question is not None
+    ):  # --question は一度だけ確かめる（悩みと形式ごとには確かめない。裁き R8-1）
+        from koten.plan.planner import parse_question
+
+        try:
+            parse_question(question)
+        except PlanError as e:
+            typer.secho(str(e), fg="red", err=True)
+            raise typer.Exit(2) from e
+        if "S" not in formats:
+            typer.secho("--question は形式 S だけ", fg="red", err=True)
+            raise typer.Exit(2)
     auto = worry is None and theme is None
     worry_ids: list[str | None] = [worry]
     if auto:
@@ -4704,6 +4721,7 @@ def stats_fetch(
             lapsed=lapsed,
             labels=rp.changed_labels(old, points),
             spacing=rp.spacing_labels(old, points),
+            units_changed=rp.changed_units(old, points),
         ):
             typer.echo(line)
         for j, why in join_status(t, points):

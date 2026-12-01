@@ -40,8 +40,10 @@ FAKE_DB = """
   const copy = (x) => JSON.parse(JSON.stringify(x));
   const store = copy(cfg.docs || {});
   const listeners = [];
-  let held = !!cfg.hold;
-  const snap = () => ({ docs: Object.keys(store).sort().map((k) => {
+  let held = !!cfg.hold || !!cfg.cache;
+  const snap = (fromCache) => ({
+    metadata: fromCache ? { fromCache: true } : undefined,
+    docs: Object.keys(store).sort().map((k) => {
     const body = copy(store[k]);
     return { id: k, exists: true, data: () => body };
   }) });
@@ -73,7 +75,9 @@ FAKE_DB = """
       return Object.freeze({
         onSnapshot(next) {
           listeners.push(next);
-          if (!held) Promise.resolve().then(() => next(snap()));
+          // 最初の1回はキャッシュの答え
+          if (cfg.cache) Promise.resolve().then(() => next(snap(true)));
+          else if (!held) Promise.resolve().then(() => next(snap()));
           return () => {};
         },
         async get() { return snap(); },
@@ -193,6 +197,39 @@ def test_buttons_wait_for_the_first_answer_of_the_store(browser, conf, tmp_path)
     assert not page.errors
 
 
+def test_buttons_stay_closed_on_a_cached_first_answer(browser, conf, tmp_path):  # R2-20
+    html, _ = _page(conf, tmp_path)
+    page = _open(browser, html, {"cache": True})
+    page.wait_for_selector("#main .card")
+    page.wait_for_timeout(300)  # キャッシュの答えが届いたあとも、押せない
+    assert page.is_disabled("#yes") and page.is_disabled("#no")
+    assert page.text_content("#why") == "保存先に接続中…"
+    page.evaluate("window.__fake.release()")
+    page.wait_for_function("() => !document.getElementById('yes').disabled")
+    assert page.inner_text("#save") == "保存できます" and not page.errors
+
+
+def test_a_fiscal_year_series_trend_tick_says_the_fiscal_year(browser, conf, tmp_path):  # R2-20
+    html, _ = _page(conf, tmp_path, series=({**WORK, "period_kind": "年度"}, FILE))
+    page = _open(browser, html)
+    page.wait_for_function("() => !document.getElementById('no').disabled")
+    _show(page, "work_rate")
+    assert "2019〜2021年度）も確かめた" in page.inner_text("#main")
+
+
+def test_the_note_by_the_buttons_never_hides_the_card(browser, conf, tmp_path):  # R2-20
+    # つないだ境の印の無い系列のカード（ボタンの上に知らせが出て、帯が高くなる）を下まで
+    html, _ = _page(conf, tmp_path)
+    page = _open(browser, html)
+    page.wait_for_function("() => !document.getElementById('no').disabled")
+    _show(page, "work_rate")
+    page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
+    page.wait_for_timeout(200)
+    last = "[...document.querySelectorAll('#main .state')].pop().getBoundingClientRect().bottom"
+    bar = "document.querySelector('.actions').getBoundingClientRect().top"
+    assert page.evaluate(last) <= page.evaluate(bar)
+
+
 def test_buttons_open_after_ten_seconds_without_an_answer(browser, conf, tmp_path):
     html, _ = _page(conf, tmp_path)
     context = browser.new_context(viewport={"width": 390, "height": 844})
@@ -309,15 +346,16 @@ def test_joins_tick_is_saved_and_the_note_by_the_buttons_says_what_no_tick_means
     assert note not in page.inner_text("#why")
 
 
-def test_every_link_is_http_or_https(browser, conf, tmp_path):
+def test_every_link_is_https(browser, conf, tmp_path):
     bad = "javascript:alert(1)"
+    plain = "http://www.e-stat.go.jp/x"  # http は出さない（R2-20）
     html, _ = _page(
         conf,
         tmp_path,
-        stats=({**STAT, "url": bad, "jump": bad},),
+        stats=({**STAT, "url": plain, "jump": plain},),
         findings=({**FINDING, "doi": "", "url": bad, "jump": bad},),
         leads=({**PRIVATE, "url": bad, "terms_url": bad}, {**PAID, "doi": "", "url": bad}),
-        series=({**WORK, "url": bad}, {**FILE, "url": bad}),
+        series=({**WORK, "url": bad}, {**FILE, "url": plain}),
     )
     page = _open(browser, html)
     page.wait_for_function("() => !document.getElementById('no').disabled")
@@ -325,7 +363,7 @@ def test_every_link_is_http_or_https(browser, conf, tmp_path):
     for _ in range(6):
         seen += page.eval_on_selector_all("#main a", "as => as.map((a) => a.getAttribute('href'))")
         page.click("#skip")
-    assert seen and all(h.startswith(("https://", "http://")) for h in seen), seen
+    assert seen and all(h.startswith("https://") for h in seen), seen
 
 
 @pytest.mark.parametrize("size", [(390, 844), (360, 740)])

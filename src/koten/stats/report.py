@@ -39,12 +39,14 @@ def latest_with_number(points: list[Point]) -> str:
 def missing_years(points: list[Point]) -> list[str]:
     """最初と最後の年のあいだで、点が1つも無い年。
 
-    何年ごとかの調査（年の間がどれも同じ。survey_cycle）なら、あいだの年は抜けた年でない（m14）。"""
+    何年ごとかの調査（survey_cycle）なら、最初の年から刻みごとの年のうち、点の無い年だけ（あいだの
+    年は抜けた年でない。m14・R2-20）。"""
     years = sorted(int(p.period) for p in points if len(p.period) == _YEAR_LEN)
-    if len(years) < 2 or survey_cycle(points):
+    if len(years) < 2:
         return []
     have = set(years)
-    return [str(y) for y in range(years[0], years[-1] + 1) if y not in have]
+    step = survey_cycle(points) or 1
+    return [str(y) for y in range(years[0], years[-1] + 1, step) if y not in have]
 
 
 def mark_list(points: list[Point]) -> list[str]:
@@ -114,6 +116,20 @@ def spacing_labels(old: list[Point], new: list[Point]) -> list[str]:
     return [f"{a!r} → {b!r}（{'・'.join(years)}）" for (a, b), years in pairs.items()]
 
 
+def changed_units(old: list[Point], new: list[Point]) -> list[str]:
+    """同じ年の点の src_unit（単位の文字）が前の台帳から変わったところ。「'前' → '今'（年・年）」。
+
+    単位の文字だけが変わっても（％ → %）check_sha は変わるので、オーナーの確かめが外れる。その
+    わけを報告に出すために使う（R2-20）。"""
+    now = {p.period: p for p in new}
+    pairs: dict[tuple[str, str], list[str]] = {}
+    for p in sorted(old, key=lambda p: p.period):
+        q = now.get(p.period)
+        if q is not None and q.src_unit != p.src_unit:
+            pairs.setdefault((p.src_unit, q.src_unit), []).append(p.period)
+    return [f"{a!r} → {b!r}（{'・'.join(years)}）" for (a, b), years in pairs.items()]
+
+
 def units_text(points: list[Point], units: set[str]) -> str:
     return (
         "・".join(sorted({*units, *(p.src_unit for p in points if p.src_unit.strip())})) or "なし"
@@ -132,6 +148,7 @@ def report_lines(
     lapsed: bool = False,
     labels: list[str] | None = None,
     spacing: list[str] | None = None,
+    units_changed: list[str] | None = None,
 ) -> list[str]:
     """系列1つ分の報告。1行目が要約、続きが気をつける点。
 
@@ -171,6 +188,8 @@ def report_lines(
     # 区切った見出しの変化。joins の from・to は、この行の文字を写す
     for year, before, now in label_drifts(s, points):
         lines.append(f"  見出しの言い方が変わる境：{year}（{before!r} → {now!r}）")
+    for x in units_changed or []:  # 確かめが外れるわけ（数は同じ。R2-20）
+        lines.append(f"  単位の文字だけが変わった：{x}")
     if lapsed:
         lines.append("  オーナーの確かめが外れる（数・名前・表の情報が前の確かめと違う）")
     return lines

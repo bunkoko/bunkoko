@@ -35,10 +35,10 @@ from koten.findings import FINDING_ROLES, TARGET_KEY, finding_shas, findings_for
 from koten.index.build import ndc_kind
 from koten.index.search import Filter, HotIndex
 from koten.llm import ChatLLM, fill, load_prompt, parse_json_object
+from koten.number_words import KANJI_NUM, NUMBER_CLAIM
 from koten.plan.storyline import Storyline, StorylineError, choose
 from koten.plan.targets import (
     HOWTO_SLOT,
-    NUMBER_WORDS,
     QUESTIONS_COUNT,
     Basis,
     Target,
@@ -86,6 +86,10 @@ STORY_RULES = "- 1つだけ選ぶ"  # 物語は 1 回 1 つ（R2-27）
 # 選び役の理由に書かない数と増え方の言葉（プロンプトの reason の行と同じ。R2-35）。漢数字の数・
 # 元号・割合の言い方は、的の一覧の文と同じ NUMBER_WORDS でも止める（裁き R7-9）
 STORY_REASON_WORDS = re.compile(r"[0-9０-９]|増え|減っ|減り|上が|下が|変わらな|続け|年々")
+# 理由で止める数の言い方（裁き R8-2）：「もう一度」「三日」「二人」の日・回・度・人は止めない
+STORY_REASON_NUMBER = re.compile(
+    rf"明治|大正|昭和|平成|令和|[{KANJI_NUM}数]+(?:年|割|倍)|{NUMBER_CLAIM.pattern}"
+)
 STORY_KIND_EPISODES = 2  # 物語の種類を回すとき見る、直近の形式 S の企画の数（R2-37）
 QUESTION_NO = re.compile(r"[0-9]+")  # --question の言い回しの番号（ほかは的の鍵。R2-30）
 # 形式 S の企画の注（dry-run に出す。R2-35・R2-37）
@@ -919,7 +923,7 @@ class Planner:
             if len(picks) != 1:
                 return "数"
             reason = picks[0]["reason"]
-            if m := STORY_REASON_WORDS.search(reason) or NUMBER_WORDS.search(reason):
+            if m := STORY_REASON_WORDS.search(reason) or STORY_REASON_NUMBER.search(reason):
                 return f"理由に数か増え方の言葉（「{m.group(0)}」）"
             return shows_problem(picks[0]["shows"], blocked=blocked)
 
