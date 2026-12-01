@@ -2,7 +2,8 @@
 
 <SSD_ROOT>/koten-hot/
   cache/candidates.parquet   検索時に使う引用候補表
-                             （使用可のライセンスの作品だけ。作品名・著者・権利つき）
+                             （使用可のライセンスの作品だけ。作品名・著者・NDC・権利つき。
+                             作品の終わりの一節の印 ending も。R2-36）
   index/<embed_model>/       dense.npy（float16・長さ1）、ids.json、
                              bm25.npz、bm25_vocab.json、meta.json
 
@@ -12,19 +13,23 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+from collections import defaultdict
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from datetime import UTC, datetime
 from itertools import chain
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pyarrow as pa
+import pyarrow.parquet as pq
 
 from koten.augment.extract import CANDIDATES_SCHEMA, iter_candidates, llm_slug
 from koten.embed.encoder import passage_text
 from koten.embed.run import emb_dir, load_embeddings
 from koten.index.bm25 import BM25
 from koten.index.tokenize import get_tokenizer
+from koten.ingest.aozora import ndc_codes
 from koten.license import is_usable
 from koten.parquet import data_files, read_rows, write_rows
 
@@ -42,6 +47,7 @@ WORK_FIELDS = [
     # 出典の表示（SPEC R7：底本・URL）。台本と説明欄で HDD を読まずに済むよう SSD に写す
     ("base_book", pa.string()),
     ("url", pa.string()),
+    ("ndc", pa.string()),  # 物語の種類（形式 S で回す。R2-37）
 ]
 # 古典の一節の候補（M8b）だけが持つ列：一節の番号と、quote_text の言葉（論語の白文なら zh）
 CANON_FIELDS = [
@@ -49,9 +55,12 @@ CANON_FIELDS = [
     ("quote_lang", pa.string()),
     ("source_id", pa.string()),
 ]
+# 作品の終わりの一節（形式 S の物語の検索で外す。結末を言わないため。R2-36）
+MARK_FIELDS = [("ending", pa.bool_())]
 CACHE_SCHEMA = pa.schema(
-    list(CANDIDATES_SCHEMA) + [pa.field(n, t) for n, t in WORK_FIELDS + CANON_FIELDS]
+    list(CANDIDATES_SCHEMA) + [pa.field(n, t) for n, t in WORK_FIELDS + CANON_FIELDS + MARK_FIELDS]
 )
+CHUNK_MARK_COLUMNS = ["chunk_id", "work_id", "seq", "section"]  # 本文の列は読まない
 
 
 def cache_path(ssd_root: Path) -> Path:
@@ -69,6 +78,59 @@ def _works(hdd_root: Path) -> dict[str, dict]:
     return works
 
 
+NDC_KINDS = {"1": "詩", "3": "小説", "4": "随筆", "5": "日記"}  # 9x1・9x3・9x4・9x5
+
+
+def ndc_kind(ndc: str) -> str:
+    """NDC の 1 つ目の符号の種類（R2-37）：1xx は哲学、9x1 は詩・9x3 は小説・9x4 は随筆・
+    9x5 は日記、ほかの符号はその他。NDC が無ければ ""。"""
+    codes = ndc_codes(ndc or "")
+    if not codes:
+        return ""
+    code = codes[0]
+    if code.startswith("1"):
+        return "哲学"
+    if len(code) == 3 and code.startswith("9"):
+        return NDC_KINDS.get(code[2], "その他")
+    return "その他"
+
+
+def ending_chunks(
+    chunks: Iterable[Mapping[str, Any]], works: Mapping[str, Mapping[str, Any]]
+) -> set[str]:
+    """作品の終わりの部分のチャンクの ID（R2-36。狭く取る：筋のある小説だけ）。
+
+    小説（ndc_kind が小説）でチャンクが 3 つ以上の作品だけ。チャンクの数を N として、章が 2 つ
+    以上あり、最後の章（終わりから続く同じ section）のチャンクが max(1, N // 5) 以下ならその章、
+    ほかは終わりの max(1, N // 10) 個。ほかの作品（短い詩や随筆を外さない）と works に無い作品は
+    入れない。chunks は chunk_id・work_id・seq・section を持つ行。"""
+    by_work: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
+    for c in chunks:
+        by_work[c["work_id"]].append(c)
+    out: set[str] = set()
+    for work_id, rows in by_work.items():
+        w = works.get(work_id)
+        if w is None or ndc_kind(w.get("ndc") or "") != "小説" or len(rows) < 3:
+            continue
+        rows = sorted(rows, key=lambda c: c["seq"])
+        n = len(rows)
+        last = 0  # 最後の章のチャンクの数
+        while last < n and rows[n - 1 - last]["section"] == rows[-1]["section"]:
+            last += 1
+        if last < n and last <= max(1, n // 5):
+            tail = last
+        else:
+            tail = max(1, n // 10)
+        out.update(c["chunk_id"] for c in rows[n - tail :])
+    return out
+
+
+def _chunk_marks(hdd_root: Path) -> Iterator[dict[str, Any]]:
+    """HDD のチャンクの、作品の終わりを決める列だけ（本文は読まない）。"""
+    for p in data_files(hdd_root / "chunks", "*.parquet"):
+        yield from pq.read_table(p, columns=CHUNK_MARK_COLUMNS).to_pylist()
+
+
 def build_index(
     hdd_root: Path,
     ssd_root: Path,
@@ -81,6 +143,8 @@ def build_index(
     works = _works(hdd_root)
     ids, vecs = load_embeddings(emb_dir(hdd_root, model))
     row_of = {cid: i for i, cid in enumerate(ids)}
+    # 古典の一節（canon）と HDD にチャンクの無い作品は、終わりの印を付けない
+    ending = ending_chunks(_chunk_marks(hdd_root), works)
 
     from koten.canon.build import iter_canon
 
@@ -97,6 +161,7 @@ def build_index(
         row = {**c, **{n: w.get(n) for n, _ in WORK_FIELDS}}
         # 古典の一節（M8b）は、NDL の資料の本文なら候補ごとに要確認にする
         row["review_required"] = bool(w.get("review_required")) or bool(c.get("review_required"))
+        row["ending"] = c.get("chunk_id") in ending
         cache.append(row)
     log(f"候補 {len(cache)} 件（権利で除外 {dropped_license}、埋め込み未作成 {missing_emb}）")
 

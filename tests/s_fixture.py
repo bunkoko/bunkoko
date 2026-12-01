@@ -16,9 +16,9 @@ from typing import Any
 
 import yaml
 
-from koten.config import DEFAULT_CONFIG_DIR, REPO_ROOT
-from koten.db import AI_CHECKER, HUMAN_CHECKER, STATS_COLUMNS, load_series, load_stats
-from koten.findings import COLUMNS, FINDINGS_FILE
+from koten.config import DEFAULT_CONFIG_DIR, REPO_ROOT, Settings, load_settings
+from koten.db import AI_CHECKER, HUMAN_CHECKER, STATS_COLUMNS, connect, load_series, load_stats
+from koten.findings import COLUMNS, FINDINGS_FILE, build_findings, read_findings
 from koten.plan.targets import TARGETS_FILE, Question, Target, Tested, target_sha
 from koten.stats.series import (
     POINTS_COLUMNS,
@@ -30,6 +30,7 @@ from koten.stats.series import (
     parse_points,
     parse_series,
 )
+from tests.m4_corpus import WORKS, build, insert_worries
 from tests.stat_keys_fixture import point_row, series_row
 
 # tests/test_findings.py の GOOD と同じ形（人が本文で確かめた、台本で使える行）。
@@ -468,3 +469,67 @@ def load_s(
         load_stats(conn, config / "stats.csv")
     load_series(conn, config, meta_dir_for(config))
     return config
+
+
+# --- 物語（Task 6）：仕事の量・時間・忙しさの作品と、形式 S の試しの環境 -----------------
+
+# m4_corpus.build の作品の組（6 つ目は NDC）。著者は別々。どれも 3 章で、小説（913）の 101・103 は
+# 3 つ目の一節が作品の終わり（索引の ending。R2-36）。随筆（914）の 102 は終わりを外さない
+S_WORKS = [
+    (
+        "101",
+        "夜の机",
+        "p101",
+        "午",
+        [
+            ("家に帰っても、机に残した仕事のことを考えてしまう", "仕事の量", "仕事が終わらない"),
+            ("夜更けまで、片づかない仕事の段取りを考える", "時間・忙しさ", "休んでも仕事を考える"),
+            ("勤めをやめて、ふるさとの町へ帰っていく", "仕事の量", "仕事をやめたい"),
+        ],
+        "NDC 913",
+    ),
+    (
+        "102",
+        "帰り道の手帖",
+        "p102",
+        "未",
+        [
+            ("仕事の帰り道も、終わらなかった仕事が頭に浮かぶ", "仕事の量", "仕事が終わらない"),
+            ("休みの朝にも、仕事の段取りを考えている", "時間・忙しさ", "休んでも仕事を考える"),
+            ("仕事のない時間を、少しずつ取り戻す", "時間・忙しさ", "自分の時間がない"),
+        ],
+        "NDC 914",
+    ),
+    (
+        "103",
+        "終わらない帳面",
+        "p103",
+        "申",
+        [
+            ("仕事を終えても、帳面の残りが気になって眠れない", "仕事の量", "仕事が終わらない"),
+            ("家族と話していても、仕事のことを考えている", "時間・忙しさ", "家でも仕事を考える"),
+            ("帳面を閉じて、主人公は店をたたむ", "仕事の量", "仕事をやめたい"),
+        ],
+        "NDC 913",
+    ),
+]
+
+
+def s_env(settings_file: Path, tmp_path: Path) -> Settings:
+    """形式 S の試しの環境（物語・形式 S の企画のテスト）。
+
+    config_copy の写しに settings を置いて読む（Settings.config_dir が写し）。m4 の作品と S_WORKS の
+    索引（HDD のチャンクも書く）、W0007「仕事の量が多すぎて業務が終わらない」（需要 3000 で、自動の
+    企画の上位 5 件に入る）、統計の系列（load_s。stats.csv の行は m4 が読んだ写しのまま）と、
+    研究の台帳の行（S_FINDINGS）を SSD に入れる。"""
+    config_dir = config_copy(tmp_path)
+    s = load_settings(settings_in(config_dir, settings_file))
+    build(s.require_hdd(), s.ssd_root, config_dir, [*WORKS, *S_WORKS], chunks=True)
+    conn = connect(s.ssd_root)
+    insert_worries(
+        conn, [("W0007", "仕事の量が多すぎて業務が終わらない", ["仕事の量", "時間・忙しさ"], 3000)]
+    )
+    load_s(conn, tmp_path, stats=None)
+    build_findings(conn, read_findings(config_dir))
+    conn.close()
+    return s

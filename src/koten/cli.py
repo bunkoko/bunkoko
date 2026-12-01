@@ -1244,6 +1244,9 @@ def _planner(s: Settings, *, log=None):
         same_format_in_row_max=ep.get("same_format_in_row_max", 2),
         query_prefix=emb.get("query_prefix", ""),
         passage_prefix=emb.get("passage_prefix", ""),
+        story_query_prompt=ret.get("story_query_prompt", "story_query_v1"),
+        story_select_prompt=ret.get("story_select_prompt", "story_select_v1"),
+        story_shortlist=ret.get("story_shortlist", 6),
     )
     try:
         index = HotIndex(s.ssd_root, emb["model"])

@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 
 from koten.augment.extract import CANDIDATES_SCHEMA, DONE_SCHEMA
+from koten.chunk.chunker import CHUNKS_SCHEMA
 from koten.db import connect, load_stats
 from koten.embed.encoder import HashEncoder
 from koten.embed.run import run_embed
@@ -168,9 +169,27 @@ EXTRA_WORKS = [
 ]
 
 
-def build(hdd: Path, ssd: Path, config_dir: Path, works_def: list | None = None) -> None:
-    works, cands, done = [], [], []
-    for wid, title, pid, author, items in works_def or WORKS:
+def insert_worries(conn, worries) -> None:
+    """悩み（(ID, 文, テーマ, 需要) の組）を、使える状態で入れる。"""
+    with conn:
+        for wid, text, themes, demand in worries:
+            conn.execute(
+                "INSERT INTO worries(worry_id, text_raw, text_general, themes, audience, "
+                "source_type, demand_score, cluster_id, is_representative, status) "
+                "VALUES (?, ?, ?, ?, '全般', 'seed', ?, ?, 1, 'active')",
+                (wid, text, text, json.dumps(themes, ensure_ascii=False), demand, wid),
+            )
+
+
+def build(
+    hdd: Path, ssd: Path, config_dir: Path, works_def: list | None = None, *, chunks: bool = False
+) -> None:
+    """作品の組は (ID, 題, 人の ID, 著者, 一節の並び[, NDC])。NDC が無ければ "NDC 159"。
+
+    chunks なら、一節ごとのチャンク（章は「第{i}章」）を HDD の chunks/aozora.parquet にも書く
+    （索引の作品の終わりの印のため）。"""
+    works, cands, done, chunk_rows = [], [], [], []
+    for wid, title, pid, author, items, *rest in works_def or WORKS:
         work_id = f"aozora:{wid}"
         works.append(
             {
@@ -182,7 +201,7 @@ def build(hdd: Path, ssd: Path, config_dir: Path, works_def: list | None = None)
                 "author_ids": [f"aozora:person:{pid}"],
                 "author_names": [author],
                 "translator_ids": [],
-                "ndc": "NDC 159",
+                "ndc": rest[0] if rest else "NDC 159",
                 "kana_type": "新字新仮名",
                 "lang": "ja",
                 "base_book": "",
@@ -194,9 +213,23 @@ def build(hdd: Path, ssd: Path, config_dir: Path, works_def: list | None = None)
                 "raw_path": None,
             }
         )
+        start = 0
         for i, (summary, theme, worry) in enumerate(items, start=1):
             chunk_id = f"{work_id}#{i}"
             quote = f"{summary}ということを、{title}はこう語る。"
+            chunk_rows.append(
+                {
+                    "chunk_id": chunk_id,
+                    "work_id": work_id,
+                    "section": f"第{i}章",
+                    "seq": i,
+                    "text_orig": quote,
+                    "text_norm": quote,
+                    "char_start": start,
+                    "char_end": start + len(quote),
+                }
+            )
+            start += len(quote) + 1
             cands.append(
                 {
                     "candidate_id": f"{chunk_id}/q1",
@@ -227,6 +260,8 @@ def build(hdd: Path, ssd: Path, config_dir: Path, works_def: list | None = None)
                 }
             )
     write_rows(hdd / "clean/aozora/works.parquet", works, WORKS_SCHEMA)
+    if chunks:
+        write_rows(hdd / "chunks/aozora.parquet", chunk_rows, CHUNKS_SCHEMA)
     adir = hdd / "augment/fake/augment_v1"
     write_rows(adir / "part-00001.parquet", cands, CANDIDATES_SCHEMA)
     write_rows(adir / "done-00001.parquet", done, DONE_SCHEMA)
@@ -235,26 +270,42 @@ def build(hdd: Path, ssd: Path, config_dir: Path, works_def: list | None = None)
 
     conn = connect(ssd)
     load_stats(conn, config_dir / "stats.csv")
-    with conn:
-        for wid, text, themes, demand in WORRIES:
-            conn.execute(
-                "INSERT INTO worries(worry_id, text_raw, text_general, themes, audience, "
-                "source_type, demand_score, cluster_id, is_representative, status) "
-                "VALUES (?, ?, ?, ?, '全般', 'seed', ?, ?, 1, 'active')",
-                (wid, text, text, json.dumps(themes, ensure_ascii=False), demand, wid),
-            )
+    insert_worries(conn, WORRIES)
+
+
+# 物語の検索の言い換え（形式 S。悩みと統計の要約と的の文から、いつも同じ文を返す）
+STORY_PARAPHRASE = "仕事を終えても、片づかない仕事のことを考えている人"
+STORY_HYDE = "仕事を終えて家に帰っても、残した仕事のことを考えている場面"
 
 
 class FakePlanLLM:
-    """検索文づくりと一節の選択を、条件を守って決まった形で返す偽のLLM。"""
+    """検索文づくりと一節の選択を、条件を守って決まった形で返す偽のLLM。
+
+    渡された (system, user) は seen に順に控える（テストがプロンプトの中身を見るため）。
+    形式 S の選びは候補の並びの 1 つ目だけ。story_reason・story_shows があればその文で返す。"""
 
     name = "fake-plan-llm"
 
-    def __init__(self, broken_select: bool = False):
-        self.calls = {"query": 0, "select": 0}
+    def __init__(
+        self,
+        broken_select: bool = False,
+        story_reason: str | None = None,
+        story_shows: str | None = None,
+    ):
+        self.calls = {"query": 0, "story_query": 0, "select": 0}
         self.broken_select = broken_select
+        self.story_reason = story_reason
+        self.story_shows = story_shows
+        self.seen: list[tuple[str, str]] = []
 
     def complete(self, system, user, schema=None):
+        self.seen.append((system, user))
+        if "候補：" not in user and "統計で見たこと：" in user:
+            self.calls["story_query"] += 1
+            return json.dumps(
+                {"paraphrase": STORY_PARAPHRASE, "hyde": STORY_HYDE, "themes": []},
+                ensure_ascii=False,
+            )
         if "候補：" not in user:
             self.calls["query"] += 1
             text = user.split("悩み：", 1)[1].strip()
@@ -272,6 +323,14 @@ class FakePlanLLM:
         fmt = re.search(r"形式：(\w)", user).group(1)
         worries = re.findall(r"^- (W\d{4})：", user, flags=re.M)
         cands = re.findall(r"^- (\S+?)｜(.+?)（(.+?)）", user, flags=re.M)
+        if fmt == "S":
+            cid, title, _ = cands[0]
+            pick = {
+                "candidate_id": cid,
+                "reason": self.story_reason or f"{title}が統計の場面に重なる",
+                "shows": self.story_shows or f"{title}の人物が、仕事を終えても気持ちを離せずにいる",
+            }
+            return json.dumps({"selected": [pick]}, ensure_ascii=False)
         picks, works, authors = [], set(), {}
         for cid, title, author in cands:
             if fmt in "AC" and title in works:

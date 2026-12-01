@@ -15,11 +15,11 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
+import pyarrow.parquet as pq
 
 from koten.index.bm25 import BM25, top_k
 from koten.index.build import cache_path, index_dir
 from koten.index.tokenize import Tokenizer, get_tokenizer
-from koten.parquet import read_rows
 
 
 @dataclass
@@ -32,6 +32,7 @@ class Filter:
     only_work_ids: Collection[str] | None = None  # 形式B（1冊を読む）
     themes_any: Collection[str] | None = None  # どれかのテーマを持つもの
     allow_review_required: bool = True  # NDL 由来など、人の確認が要るもの
+    exclude_ending: bool = False  # 作品の終わりの一節（形式 S の物語。R2-36）
 
 
 @dataclass
@@ -54,11 +55,16 @@ class HotIndex:
         self.bm25 = BM25.load(d)
         # 検索のたびに変換しないよう、float32 でメモリに持つ（50万件・1024次元で約2GB）
         self.dense = self.dense.astype(np.float32)
-        rows = {r["candidate_id"]: r for r in read_rows(cache_path(ssd_root))}
+        table = pq.read_table(cache_path(ssd_root))
+        # 作品の種類（ndc）と終わり（ending）の印。古い候補表には無い（回さず外さない。
+        # R2-36・R2-37）
+        self.has_marks = {"ndc", "ending"} <= set(table.column_names)
+        rows = {r["candidate_id"]: r for r in table.to_pylist()}
         self.rows = [rows[cid] for cid in self.ids]
         self._tokenizer: Tokenizer | None = None
         self._caution = np.array([bool(r["caution"]) for r in self.rows], dtype=bool)
         self._review = np.array([bool(r["review_required"]) for r in self.rows], dtype=bool)
+        self._ending = np.array([bool(r.get("ending")) for r in self.rows], dtype=bool)
         self._by_work = self._group(lambda r: [r["work_id"]])
         # 人（著者と訳者）ごと。訳書の一節は訳者の文章でもあるので、訳者でも間隔をあける
         self._by_author = self._group(
@@ -95,6 +101,8 @@ class HotIndex:
             m &= ~self._caution
         if not f.allow_review_required:
             m &= ~self._review
+        if f.exclude_ending:
+            m &= ~self._ending
         if f.only_work_ids is not None:
             keep = np.zeros_like(m)
             keep[self._rows_of(self._by_work, f.only_work_ids)] = True

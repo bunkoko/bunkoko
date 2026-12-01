@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
@@ -48,8 +48,12 @@ def transform_query(
     *,
     known_themes: Iterable[str] = (),
     retries: int = 2,
+    extra: dict[str, str] | None = None,
 ) -> Queries:
-    """悩み（かテーマ）を3つのクエリにする。結果は query_cache に控え、次からは LLM を呼ばない。"""
+    """悩み（かテーマ）を3つのクエリにする。結果は query_cache に控え、次からは LLM を呼ばない。
+
+    extra は user のひな形にだけ差し込む値（形式 S の物語の検索の統計の要約・的の文。R2-28）。
+    控えの鍵は (key, text, llm, prompt) のまま（extra が変わるときは key を変える）。"""
     known = [t for t in known_themes if t in vocab]
     row = conn.execute(
         "SELECT queries FROM query_cache WHERE worry_key = ? AND source_text = ? "
@@ -62,7 +66,7 @@ def transform_query(
 
     system_tpl, user_tpl = load_prompt(prompts_dir, prompt)
     system = fill(system_tpl, paraphrase_max=40, hyde_max=80, themes="、".join(vocab))
-    user = fill(user_tpl, text=text)
+    user = fill(user_tpl, text=text, **(extra or {}))
     schema = {
         "type": "object",
         "properties": {
@@ -107,6 +111,18 @@ def _merge_themes(first: list[str], second: list[str]) -> list[str]:
         if t not in out:
             out.append(t)
     return out[:3]
+
+
+def context_window(row: Mapping[str, Any], before: int = 120, after: int = 60) -> tuple[str, str]:
+    """一節の前後の文：context_text の中の quote_text の位置から、前 before 字・後 after 字。
+    前後の文が空か、その中に一節が見つからなければ ("", "")。"""
+    context = row.get("context_text") or ""
+    quote = row.get("quote_text") or ""
+    i = context.find(quote) if context and quote else -1
+    if i < 0:
+        return "", ""
+    end = i + len(quote)
+    return context[max(0, i - before) : i], context[end : end + after]
 
 
 # --- ハイブリッド検索（RRF） ------------------------------------------------

@@ -6,17 +6,20 @@
 - 一節は MMR で作品・著者が重ならないように候補を絞り、最終判断は LLM が理由つきで行う。
   LLM の選択が条件を満たさなければ、検索の順位で選ぶ（理由にそう書く）
 - 候補が足りないときは企画を作らない（PlanError）
+- 形式 S の物語（設計 §6.5）：統計の流れの要約と回の的の文で探し（story_queries）、作品の終わりを
+  外し、物語の種類を回して、選び役が「この場面が見せること」つきで 1 つ選ぶ（story_pick）
 """
 
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
-from collections.abc import Callable
-from dataclasses import dataclass, field
+from collections.abc import Callable, Collection, Mapping
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import yaml
 
@@ -24,19 +27,28 @@ from koten.authors import author_label
 from koten.db import HUMAN_CHECKER
 from koten.embed.encoder import Encoder
 from koten.facts.select import recently_used, select_facts
-from koten.facts.store import fact_shas
+from koten.facts.store import fact_shas, text_sha
 from koten.findings import FINDING_ROLES, finding_shas, findings_for
+from koten.index.build import ndc_kind
 from koten.index.search import Filter, HotIndex
 from koten.llm import ChatLLM, fill, load_prompt, parse_json_object
+from koten.plan.targets import shows_problem
 from koten.ref.store import entries_for_words, ref_shas
 from koten.retrieve.search import (
     Queries,
     Reranker,
     Scored,
     apply_rerank,
+    context_window,
     hybrid_search,
     transform_query,
 )
+from koten.script.placeholders import short_section
+from koten.worries.master import load_blocked_keywords
+
+if TYPE_CHECKING:
+    from koten.plan.storyline import Storyline
+    from koten.plan.targets import Target
 
 # 1.3：章の finding_ids（研究の一文。D-034）と、回の findings（一文の指紋の写し）
 # 1.2：章の ref_ids（昔の辞書の語釈・時代の解釈）と、回の refs（本文の指紋の写し）
@@ -46,6 +58,13 @@ PLAN_SCHEMA_VERSION = "1.3"
 FINDINGS_PER_CHAPTER = 2
 EPISODE_TOTAL_SEC = 720  # 12分の回を基準にする（SPEC §2）
 ACTIVE_STATES = "state NOT IN ('discarded')"
+FORMAT_LETTERS = ("A", "B", "C", "D", "S")  # ほかの文字は D に回さず断る（R2-2）
+# 形式 S の物語の選び役（R2-10）：Ollama の num_ctx 4096 に収める system と user の字数の和。
+# 1 行は一節 120 字・要旨 60 字・前 120 字・後 60 字・題 20 字・著者 12 字・章 31 字まで
+STORY_PROMPT_MAX = 3500
+STORY_RULES = "- 1つだけ選ぶ"  # 物語は 1 回 1 つ（R2-27）
+# 選び役の理由に書かない数と増え方の言葉（プロンプトの reason の行と同じ。R2-35）
+STORY_REASON_WORDS = re.compile(r"[0-9０-９]|増え|減っ|減り|上が|下が|変わらな|続け|年々")
 
 
 class PlanError(RuntimeError):
@@ -72,6 +91,9 @@ class PlanConfig:
     max_sec: int = 900
     query_prefix: str = "query: "
     passage_prefix: str = "passage: "
+    story_query_prompt: str = "story_query_v1"  # 形式 S の物語の検索（設計 §6.5）
+    story_select_prompt: str = "story_select_v1"
+    story_shortlist: int = 6  # 物語の選び役に見せる候補の数（R2-10）
 
 
 @dataclass
@@ -258,6 +280,33 @@ class Planner:
             seen |= ids
         return False
 
+    def select_messages(
+        self,
+        fmt: str,
+        worries: list[dict[str, Any]],
+        shortlist: list[Scored],
+        rules: str,
+        *,
+        prompt: str | None = None,
+        extra: dict[str, str] | None = None,
+        line: Callable[[Scored], str] | None = None,
+    ) -> tuple[str, str]:
+        """選び役に送る (system, user)。llm_select が送り、形式 S の story_pick が長さを測る。
+
+        prompt は prompts/<prompt>.md（無ければ cfg.select_prompt）、extra は user のひな形にだけ
+        差し込む値、line は候補 1 つの行（無ければ形式 A〜D の行）。"""
+        system_tpl, user_tpl = load_prompt(self.prompts_dir, prompt or self.cfg.select_prompt)
+        system = fill(system_tpl, rules=rules)
+        worry_lines = "\n".join(f"- {w['worry_id']}：{w['text_general']}" for w in worries)
+        user = fill(
+            user_tpl,
+            format_name=f"{fmt} {self.formats[fmt]['name']}",
+            worries=worry_lines,
+            candidates="\n".join((line or _select_line)(s) for s in shortlist),
+            **(extra or {}),
+        )
+        return system, user
+
     def llm_select(
         self,
         fmt: str,
@@ -266,21 +315,19 @@ class Planner:
         rules: str,
         check: Callable[[list[dict[str, Any]]], str | None],
         fallback: list[dict[str, Any]],
+        *,
+        prompt: str | None = None,
+        extra: dict[str, str] | None = None,
+        line: Callable[[Scored], str] | None = None,
+        keep: tuple[str, ...] = (),
     ) -> tuple[list[dict[str, Any]], str, bool]:
-        """LLM に最終選択をさせる。戻り値は（選択, 問いかけ, LLM の選択を使ったか）。"""
-        system_tpl, user_tpl = load_prompt(self.prompts_dir, self.cfg.select_prompt)
-        system = fill(system_tpl, rules=rules)
-        worry_lines = "\n".join(f"- {w['worry_id']}：{w['text_general']}" for w in worries)
-        cand_lines = "\n".join(
-            f"- {s.candidate_id}｜{s.row['title']}（{author_label(s.row)}）"
-            f"{s.row['section'] or ''}｜「{s.row['quote_text']}」｜要旨：{s.row['summary_ja']}"
-            for s in shortlist
-        )
-        user = fill(
-            user_tpl,
-            format_name=f"{fmt} {self.formats[fmt]['name']}",
-            worries=worry_lines,
-            candidates=cand_lines,
+        """LLM に最終選択をさせる。戻り値は（選択, 問いかけ, LLM の選択を使ったか）。
+
+        送る文は select_messages（prompt・extra・line はそのまま渡す）。check が断りの文を返したら、
+        その文は渡さずに同じプロンプトで聞き直す（3 回まで）。keep は LLM の selected の項目から
+        選びに写す鍵（形式 S は ("shows",)）。"""
+        system, user = self.select_messages(
+            fmt, worries, shortlist, rules, prompt=prompt, extra=extra, line=line
         )
         allowed = {s.candidate_id for s in shortlist}
         for _ in range(3):
@@ -294,6 +341,7 @@ class Planner:
                     "reason": str(p.get("reason") or "").strip(),
                     "worry_id": str(p.get("worry_id") or "") or worries[0]["worry_id"],
                     "side": str(p.get("side") or "").strip(),
+                    **{k: str(p.get(k) or "").strip() for k in keep},
                 }
                 for p in d.get("selected") or []
                 if isinstance(p, dict)
@@ -320,8 +368,10 @@ class Planner:
         now: datetime | None = None,
     ) -> dict[str, Any]:
         now = now or datetime.now(UTC)
-        if fmt not in self.formats:
-            raise PlanError(f"形式 {fmt} はありません（A〜D）")
+        if fmt not in FORMAT_LETTERS or fmt not in self.formats:
+            raise PlanError(f"形式 {fmt} はありません（A〜D・S）")
+        if fmt == "S":  # 一時の止め（形式 S の企画を作る道に置き換える）
+            raise PlanError("形式 S の企画は、まだ作れません")
         if fmt == "C":
             return self._plan_c(theme, worry_id, force, now)
         if worry_id is None:
@@ -539,6 +589,99 @@ class Planner:
         out = self._plan_json("D", [worry], q.themes, chapters, picks, by_llm, [q], now)
         out["question"] = question
         return out
+
+    # --- 形式 S の物語（設計 §6.5） -------------------------------------------
+
+    @staticmethod
+    def story_line(s: Scored) -> str:
+        """物語の選び役の候補 1 行（R2-10）：題 20 字・著者 12 字・章（short_section）・一節
+        120 字・要旨 60 字。前後の文があれば、前 120 字・後 60 字を添える。段落の改行は詰めて
+        1 行にする。"""
+        r = s.row
+        out = (
+            f"- {s.candidate_id}｜{r['title'][:20]}（{author_label(r)[:12]}）"
+            f"{short_section(r.get('section') or '')}｜「{_flat(r['quote_text'])[:120]}」"
+            f"｜要旨：{_flat(r['summary_ja'])[:60]}"
+        )
+        before, after = (_flat(x) for x in context_window(r))
+        if before or after:
+            out += f"｜前：{before}｜後：{after}"
+        return out
+
+    def story_queries(self, worry: dict[str, Any], line: Storyline, target: Target) -> Queries:
+        """物語の検索の言い換えと HyDE（R2-28）：悩みの文に、統計の流れの要約（brief）と回の的の文を
+        添える。研究の一文と答えは渡さない（R2-45）。控えの鍵は story:{要約と的の文の sha}。"""
+        seed = f"{line.brief}\n{target.target}"
+        return transform_query(
+            self.conn,
+            self.llm,
+            self.prompts_dir,
+            self.cfg.story_query_prompt,
+            f"story:{text_sha(seed)}",
+            worry["text_general"],
+            self.vocab,
+            known_themes=line.themes,
+            extra={"brief": line.brief, "target": target.target},
+        )
+
+    def story_pick(
+        self,
+        worry: dict[str, Any],
+        line: Storyline,
+        target: Target,
+        q: Queries,
+        *,
+        recent_kinds: Collection[str] = (),
+    ) -> tuple[dict[str, Any], bool]:
+        """物語の一節を 1 つ選ぶ（R2-27・R2-35〜R2-37）。戻り値は（選び, LLM の選びを使ったか）。
+
+        今の決まり（直近の回の作品・人と注意の印）に、あらすじが安全の理由で使えない作品と作品の
+        終わりの一節を足して外し、人が重ならない候補を cfg.story_shortlist まで集める。直近の物語の
+        種類（recent_kinds）の候補は後ろに回す（索引に種類の印があり、種類が分かるものだけ）。
+        選び役のプロンプトが STORY_PROMPT_MAX 字を超えれば、最後の候補から外す（前後の文は
+        短くしない）。選び役が条件に合う 1 つを返せなければ並びの 1 つ目を選び、shows（この場面が
+        見せること）は空。"""
+        flt = self.base_filter()
+        flt = replace(
+            flt,
+            exclude_work_ids=[*flt.exclude_work_ids, *sorted(unsafe_story_works(self.conn))],
+            exclude_ending=True,
+        )
+        shortlist = self.diverse(self.search(q, flt), self.cfg.story_shortlist, key="person")
+        if not shortlist:
+            raise PlanError("物語の候補が見つかりません（直近の回の作品・人と注意の印で外れた）")
+        if self.index.has_marks and recent_kinds:
+
+            def later(s: Scored) -> bool:
+                kind = story_kind(s.row)
+                return bool(kind) and kind in recent_kinds
+
+            shortlist.sort(key=later)  # 同じ組の中は検索の順のまま
+        kw: dict[str, Any] = {
+            "prompt": self.cfg.story_select_prompt,
+            "extra": {"brief": line.brief, "target": target.target, "answer": target.answer},
+            "line": self.story_line,
+        }
+        while len(shortlist) > 1:
+            system, user = self.select_messages("S", [worry], shortlist, STORY_RULES, **kw)
+            if len(system) + len(user) <= STORY_PROMPT_MAX:
+                break
+            shortlist = shortlist[:-1]
+        blocked = load_blocked_keywords(self.config_dir)
+
+        def check(picks: list[dict[str, Any]]) -> str | None:
+            if len(picks) != 1:
+                return "数"
+            if m := STORY_REASON_WORDS.search(picks[0]["reason"]):
+                return f"理由に数か増え方の言葉（「{m.group(0)}」）"
+            return shows_problem(picks[0]["shows"], blocked=blocked)
+
+        fallback = [self._auto_pick(shortlist[0], worry["worry_id"])]
+        picks, _, by_llm = self.llm_select(
+            "S", [worry], shortlist, STORY_RULES, check, fallback, keep=("shows",), **kw
+        )
+        self._index_rows(shortlist)
+        return {**picks[0], "shows": picks[0].get("shows", "")}, by_llm
 
     # --- 部品 -----------------------------------------------------------------
 
@@ -776,6 +919,37 @@ class Planner:
                 [(now.isoformat(timespec="seconds"), w) for w in worry_ids],
             )
         return episode_id
+
+
+def _select_line(s: Scored) -> str:
+    """形式 A〜D の選び役の候補 1 行（今のまま変えない）。"""
+    return (
+        f"- {s.candidate_id}｜{s.row['title']}（{author_label(s.row)}）"
+        f"{s.row['section'] or ''}｜「{s.row['quote_text']}」｜要旨：{s.row['summary_ja']}"
+    )
+
+
+def _flat(text: str) -> str:
+    """段落の改行と字下げを詰めて 1 行にする。"""
+    return " ".join(text.split())
+
+
+def story_kind(row: Mapping[str, Any]) -> str:
+    """物語の種類（R2-37）：古典の一節（source_id がある）は古典、ほかは作品の NDC の種類
+    （ndc_kind）。NDC が無い行・古い索引の行（ndc の列が無い）は ""（回さない）。"""
+    return "古典" if row.get("source_id") else ndc_kind(row.get("ndc") or "")
+
+
+def unsafe_story_works(conn: sqlite3.Connection) -> set[str]:
+    """あらすじが安全の理由で使えない作品（段3a の SSD の synopses の表で、issues に「安全：」の
+    問題が何番目かに 1 つでもある作品。D-043・R2-17）。表がまだ無ければ空。"""
+    found = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'synopses'"
+    ).fetchone()
+    if found is None:
+        return set()
+    rows = conn.execute("SELECT work_id FROM synopses WHERE instr(issues, '安全：') > 0")
+    return {r[0] for r in rows}
 
 
 def _group_by(picks: list[dict[str, Any]], key: str) -> list[list[dict[str, Any]]]:

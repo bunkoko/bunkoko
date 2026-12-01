@@ -21,10 +21,16 @@ from koten.db import connect
 from koten.embed.encoder import HashEncoder
 from koten.embed.run import emb_dir, embedded_ids, run_embed
 from koten.index.build import build_index, cache_path
+from koten.index.search import Filter
 from koten.parquet import read_rows
+from koten.plan.planner import story_kind
+from koten.plan.storyline import choose
 from koten.ref.store import build_refs
 from koten.ref.texts import load_canon
-from tests.m4_corpus import MODEL, build
+from koten.retrieve.search import Scored
+from tests.m4_corpus import MODEL, build, insert_worries
+from tests.s_fixture import T_AFTER, load_s, target_of
+from tests.test_plan import NOW, make_planner
 from tests.test_shiyaku import DEFAULT_CONFIG_DIR as CFG
 from tests.test_shiyaku import ORIG, ledger
 
@@ -259,3 +265,43 @@ def test_classic_authors_are_persons(kenv):
     works = {w["work_id"]: w for w in read_rows(works_path(kenv.require_hdd()))}
     assert works["canon:hojoki"]["author_ids"] == ["aozora:person:000196"]
     assert "aozora:person:000196" not in people  # 青空文庫の人物の書誌は向こうにある
+
+
+def test_format_s_can_pick_a_canon_passage(kenv, tmp_path, monkeypatch):
+    """形式 S の物語は、論語などの古典の一節も選べる（設計 §6.5：探す範囲は今の索引の全部）。"""
+    canon_build(kenv)
+    hdd = kenv.require_hdd()
+    adir = hdd / "augment/fake/augment_v1"
+    run_embed(hdd, adir, HashEncoder(name=MODEL), passage_prefix="passage: ")
+    build_index(hdd, kenv.ssd_root, adir, MODEL, tokenizer="bigram")
+    conn = connect(kenv.ssd_root)
+    load_s(conn, tmp_path, stats=None)
+    insert_worries(
+        conn, [("W0007", "仕事の量が多すぎて業務が終わらない", ["仕事の量", "時間・忙しさ"], 3000)]
+    )
+    p = make_planner(kenv)
+    w = p.worry("W0007")
+    line = choose(
+        p.conn,
+        w["text_general"],
+        w["themes"],
+        encoder=p.encoder,
+        query_prefix=p.cfg.query_prefix,
+        recent=set(),
+        blocked={},
+        skip_series={"s_deno"},
+        now=NOW,
+    )
+    t = target_of(T_AFTER)  # kenv の config に研究の試しの行が無いので、read_targets では作らない
+    q = p.story_queries(w, line, t)
+    rows = dict(zip(p.index.ids, p.index.rows, strict=True))
+    lunyu = rows["canon:lunyu:1.1"]
+    assert lunyu["ending"] is False and story_kind(lunyu) == "古典"  # canon は終わりを外さない
+    assert p.index.mask(Filter(exclude_ending=True))[p.index.ids.index("canon:lunyu:1.1")]
+    monkeypatch.setattr(
+        p,
+        "search",
+        lambda q, flt, **kw: [Scored(c, rows[c]) for c in ("canon:lunyu:1.1", "aozora:004#1/q1")],
+    )
+    pick, by_llm = p.story_pick(w, line, t, q)
+    assert pick["candidate_id"] == "canon:lunyu:1.1" and by_llm

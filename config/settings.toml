@@ -133,6 +133,9 @@ select_prompt = "select_v1"
 rrf_k = 60
 fused_top = 50                # RRF で統合したあとに残す件数
 shortlist = 10                # LLM に最終選択させる候補の数
+story_query_prompt = "story_query_v1"    # 形式 S の物語の検索（統計の要約と回の的の文で。設計 §6.5）
+story_select_prompt = "story_select_v1"  # 形式 S の物語の選び役（system と user で 3,500 字まで。R2-10）
+story_shortlist = 6           # 物語の選び役に見せる候補の数
 
 [llm.grader]                  # 検索の評価の grader（2値）。Mac の Claude Code を呼ぶ（API キーは使わない）
 provider = "claude_cli"

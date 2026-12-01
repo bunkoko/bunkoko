@@ -10,6 +10,7 @@
 - accept_targets：オーナーの印を書く（3 行だけを書き換え、コメントと並びは残す）
 - coping_basis・study_findings：SSD の研究の表から、対処法の組と「今の働く人では」の研究を選ぶ
 - choose_target：悩みのテーマから、回の的を選ぶ
+- shows_problem：物語の選び役が返す「この場面が見せること」の確かめ（R2-35）
 """
 
 from __future__ import annotations
@@ -122,6 +123,19 @@ RESEARCH_WORDS = (  # 研究と調査（研究の話は研究の記号の文で�
     "学者",
     "医師",
 )
+AIM_WORDS = (  # 作者のねらいの言い方（物語の「この場面が見せること」に書かない。R2-35）
+    "作者",
+    "著者",
+    "ねらい",
+    "狙い",
+    "意図",
+    "伝えたかった",
+    "描きたかった",
+    "訴え",
+    "込め",
+    "見抜",
+)
+SHOWS_MAX = 60  # 物語の「この場面が見せること」（R2-35）
 POLITE_END = re.compile(
     r"(?:です|ます|でした|ました|ません|ましょう|でしょう)(?:か|ね|よ|よね|かね)?$"
 )
@@ -204,6 +218,31 @@ def text_problem(
         return f"人名（「{name}」）を書かない"
     if POLITE_END.search(text.rstrip("。．. ？?！!")):
         return "です・ますで終えない（である調の形で書く）"
+    return None
+
+
+def shows_problem(text: str, *, blocked: dict[str, list[str]]) -> str | None:
+    """物語の選び役が返す「この場面が見せること」に書かない言葉があれば、直し方を返す（R2-35）。
+
+    空・60 字を超える・数と年（一覧の文と同じ NUMBER_WORDS。「一人」「一日」も）・移り変わり・
+    研究と調査・作者のねらいの言葉・除外カテゴリの言葉（blocked_keywords.yaml）。この文は段3 で
+    台本の書き手に渡るので、的の一覧の文（text_problem）と同じ並びで見る。"""
+    text = text.strip()
+    if not text:
+        return "この場面が見せることが空"
+    if len(text) > SHOWS_MAX:
+        return f"この場面が見せることが長い（{len(text)}字。{SHOWS_MAX}字まで）"
+    if m := NUMBER_WORDS.search(text):
+        return f"数・年の言葉（「{m.group(0)}」）を書かない"
+    for label, words in (
+        ("移り変わり", CHANGE_WORDS),
+        ("研究・調査", RESEARCH_WORDS),
+        ("作者のねらい", AIM_WORDS),
+    ):
+        if hit := next((w for w in words if w in text), None):
+            return f"{label}の言葉（「{hit}」）を書かない"
+    if found := keyword_block(text, blocked):
+        return f"除外カテゴリの言葉（「{found[1]}」。{found[0]}）を書かない"
     return None
 
 
