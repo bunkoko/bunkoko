@@ -69,6 +69,7 @@ from koten.stats.files import FILE_URL, cell_pos, read_grid
 from koten.stats.keys import KeyFormatError, StatKey, parse_key, series_entry
 from koten.stats.report import series_from_draft
 from koten.stats.series import (
+    DERIVED,
     DIGITS_RE,
     SERIES_COLUMNS,
     SERIES_FILE,
@@ -76,6 +77,8 @@ from koten.stats.series import (
     Series,
     SeriesError,
     check_sha,
+    derived_inputs,
+    digits_ok,
     fetched_parts,
     has_app_id,
     is_stale,
@@ -241,7 +244,9 @@ _OVERLAP_STATES = ("new", "same", "growth")
 # 点に e-Stat の単位があるときだけ（e-Stat が単位を出さない系列は、下書きの unit を使う。I1）
 OFFICIAL_FROM_LEDGER = tuple(OFFICIAL_LABELS)
 # with_series_data が足す欄（下書きの欄ではない）
-_ADDED = ("points", "meta", "selector_state", "selector_overlap", "ledger_status")
+_ADDED = ("points", "meta", "selector_state", "selector_overlap", "ledger_status", "inputs")
+# 割合の系列（derived）の入力の役（カードの言葉）
+INPUT_ROLES = ("分子", "分母")
 # URL や文を書く欄。ここに appId があれば、API の URL を貼ったので dbview の URL を案内する
 _URL_TEXT_FIELDS = ("url", "evidence", "check_note", "where", "note")
 APP_ID_TIP = "（e-Stat の API の URL は貼らない。dbview?sid= の URL にする）"
@@ -318,6 +323,8 @@ def with_series_data(drafts: dict[str, Any], config_dir: Path) -> dict[str, Any]
     e-Stat の単位があれば台帳の値（e-Stat が単位を出さない系列は下書きの unit。I1）。
     台帳に無い系列・数がまだ無い系列・estat_file の系列は、下書きのまま。
     series_id に appId が入った系列は、表の情報を読まない（M2。断るのは page_items・merge_checks）。
+    割合の系列（derived。設計 §6.10）には、分子と分母の台帳の行の label・unit と点を inputs に
+    足す（[分子, 分母]。カードに年ごとの「分子・分母・割合」を出す。ほかの系列には足さない）。
     """
     drafts = normalize_drafts(drafts)
     rows = read_point_rows(config_dir)
@@ -364,10 +371,34 @@ def with_series_data(drafts: dict[str, Any], config_dir: Path) -> dict[str, Any]
             except SeriesError as e:
                 raise SourcesError(str(e)) from e
         held = str((ledger.get(sid) or {}).get("status") or "").strip()
+        extra = {"inputs": _inputs(s, ledger, rows)} if s.source_kind == DERIVED else {}
         out.append({**item, "points": [{c: r.get(c, "") for c in POINT_COLUMNS} for r in shown],
                     "meta": meta, "selector_state": state, "selector_overlap": overlap,
-                    "ledger_status": held})  # fmt: skip
+                    "ledger_status": held, **extra})  # fmt: skip
     return {**drafts, "series": out}
+
+
+def _inputs(
+    s: Series, ledger: dict[str, dict[str, str]], rows: list[dict[str, str]]
+) -> list[dict[str, Any]]:
+    """割合の系列の分子と分母：役・series_id・台帳の label と unit・台帳の点（年の順）。"""
+    out = []
+    for role, rid in zip(INPUT_ROLES, derived_inputs(s), strict=True):
+        prev = ledger.get(rid) or {}
+        mine = sorted(
+            (r for r in rows if r.get("series_id", "").strip() == rid),
+            key=lambda r: r.get("period", ""),
+        )
+        out.append(
+            {
+                "role": role,
+                "series_id": rid,
+                "label": str(prev.get("label") or "").strip(),
+                "unit": str(prev.get("unit") or "").strip(),
+                "points": [{c: r.get(c, "") for c in POINT_COLUMNS} for r in mine],
+            }
+        )
+    return out
 
 
 def _points_of(item: dict[str, Any]) -> list[Point]:
@@ -653,6 +684,17 @@ def _source_words(
             series_from_draft(item).selector.get("statsDataId") or item.get("stats_data_id") or ""
         )
         link = f"https://www.e-stat.go.jp/dbview?sid={sdid}" if sdid else ""
+    elif series_from_draft(item).source_kind == DERIVED:
+        # 割合の系列：分子と分母（台帳の言葉）と、プログラムの出し方（設計 §6.10）
+        for x in item.get("inputs") or []:
+            label, rid = x.get("label", ""), x.get("series_id", "")
+            pairs.append([x.get("role", ""), f"{label}（{rid}）" if label else rid])
+        digits = series_from_draft(item).selector.get("digits")
+        way = "整数に" if digits == 0 else f"小数{digits}桁で" if digits_ok(digits) else ""
+        pairs += [
+            ["割合の出し方", f"分子 ÷ 分母 × 100 を、プログラムが{way}四捨五入（AI は割らない）"],
+            ["台帳の単位", series_from_draft(item).unit],
+        ]
     else:
         part = _newest_part(item, points)
         if part:
@@ -679,12 +721,24 @@ def _source_words(
 def _point_rows(item: dict[str, Any], points: list[Point]) -> list[dict[str, Any]]:
     """年ごとの数の行。gap は抜けた年、brk は区切りの始まり、join はつないだ境の年（R44。
     見出しの言い方だけが違い、区切らない）。何年ごとかの調査（survey_cycle）なら、刻みの年の
-    抜けだけを行にする（あいだの年は抜けた年ではない。m14・R2-20）。"""
+    抜けだけを行にする（あいだの年は抜けた年ではない。m14・R2-20）。
+
+    割合の系列（inputs がある）は、どの行にも num・den（その年の分子・分母の台帳の点の
+    {"value", "mark"}。点が無い年は None）を足す（年ごとの「分子・分母・割合」。設計 §6.10）。"""
     s = series_from_draft(item)
     seg = segments(s, points)
     joined = {j.before for j, why in join_status(s, points) if not why}
     cycle = survey_cycle(points)
     first = min((int(p.period) for p in points if p.period.isdigit()), default=0)
+    inputs = [{p.period: p for p in _points_of(x)} for x in item.get("inputs") or []]
+
+    def with_inputs(row: dict[str, Any]) -> dict[str, Any]:
+        if not inputs:
+            return row
+        cells = [by.get(row["period"]) for by in inputs]
+        num, den = ({"value": q.value, "mark": q.mark} if q else None for q in cells)
+        return {**row, "num": num, "den": den}
+
     out: list[dict[str, Any]] = []
     prev: Point | None = None
     for p in sorted(points, key=lambda p: p.period):
@@ -692,20 +746,23 @@ def _point_rows(item: dict[str, Any], points: list[Point]) -> list[dict[str, Any
             for y in range(int(prev.period) + 1, min(int(p.period), int(prev.period) + 200)):
                 if cycle and (y - first) % cycle:
                     continue
-                out.append({"period": f"{y:04d}", "label": period_label(f"{y:04d}", s.period_kind),
-                            "value": "", "mark": "", "gap": True, "segment": seg[prev.period],
-                            "brk": False, "join": False})  # fmt: skip
+                out.append(with_inputs(
+                    {"period": f"{y:04d}", "label": period_label(f"{y:04d}", s.period_kind),
+                     "value": "", "mark": "", "gap": True, "segment": seg[prev.period],
+                     "brk": False, "join": False}))  # fmt: skip
         out.append(
-            {
-                "period": p.period,
-                "label": period_label(p.period, s.period_kind),
-                "value": p.value,
-                "mark": p.mark,
-                "gap": False,
-                "segment": seg[p.period],
-                "brk": prev is not None and seg[p.period] > seg[prev.period],
-                "join": p.period in joined,
-            }
+            with_inputs(
+                {
+                    "period": p.period,
+                    "label": period_label(p.period, s.period_kind),
+                    "value": p.value,
+                    "mark": p.mark,
+                    "gap": False,
+                    "segment": seg[p.period],
+                    "brk": prev is not None and seg[p.period] > seg[prev.period],
+                    "join": p.period in joined,
+                }
+            )
         )
         prev = p
     return out
@@ -746,6 +803,11 @@ def _series_item(
         "selector_note": _selector_note(d),
         "held": d.get("ledger_status") == "保留",
         "has_numbers": _newest_numeric(points) is not None,
+        # 割合の系列の分子と分母（役・ID・label・単位）。点の行の num・den と並べて出す（§6.10）
+        "inputs": [
+            {"role": x["role"], "id": x["series_id"], "label": x["label"], "unit": x["unit"]}
+            for x in d.get("inputs") or []
+        ],
         "points": _point_rows(d, points),
         # 区切りの言い方（say。R2-34）。カードの「決めた区切り」に「言い方「…」」で出す
         "breaks": [{"before": b.before, "note": b.note, "say": b.say} for b in s.breaks],

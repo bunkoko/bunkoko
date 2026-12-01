@@ -18,6 +18,7 @@ from koten.findings import FINDING_SEC
 from koten.media.model import CardSpec, ClassicSource, KitInput, Line, split_sentences
 from koten.script.placeholders import Resolver, format_source, short_section, stat_keys
 from koten.stats.keys import parse_key
+from koten.stats.series import DERIVED
 
 # 画面に出すライセンスの短い表示（R7。詳しくは説明欄）
 LICENSE_NOTE = {
@@ -384,6 +385,8 @@ def _data_lines(script: dict[str, Any], resolver: Resolver, used: list[str]) -> 
       （比べる2点は2つ）を年の順に「・」で、重ねない
     - グラフ（visual が chart）の段落で使った系列は、全部の行のあとに、はじめて使った順で
       「「調査名」（作成機関）を加工して作成」を、調査と作成機関の組ごとに1回
+    - 割合の系列（source_kind が derived。元の数を割って作った数）は、グラフがあってもなくても、
+      そのあとに同じ文を、使った順で（同じ調査と作成機関では2回書かない。設計 §6.10・D-039）
 
     同じ文の行は1つにする（同じ表の系列で、使った期も同じときなど。build_description も同じ行を
     重ねない）。"""
@@ -409,6 +412,11 @@ def _data_lines(script: dict[str, Any], resolver: Resolver, used: list[str]) -> 
             continue
         s = resolver.stats.get(visual.get("ref") or "")
         if s is not None and s.get("kind") in SERIES_KINDS:
+            made = f"{_survey_head(s)}を加工して作成"
+            if made not in lines:
+                lines.append(made)
+    for _, s in answers:
+        if s.get("kind") in SERIES_KINDS and s.get("source_kind") == DERIVED:
             made = f"{_survey_head(s)}を加工して作成"
             if made not in lines:
                 lines.append(made)

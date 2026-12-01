@@ -377,15 +377,22 @@ function seriesLines(it, label) {
     return `${label || "（何の数か）"}は${rest}`;
   });
 }
+// 割合の系列（inputs がある）は、年ごとに「分子・分母・割合」の列（設計 §6.10）
 function pointTable(it) {
+  const ins = it.inputs || [];
+  const cell = (x) => (!x ? "（なし）" : x.mark ? `印 ${x.mark}` : x.value);
   const rows = it.points.map((p) => {
     const val = p.gap ? "（抜け）" : p.mark ? `印 ${p.mark}（数ではない）` : p.value;
     return el("tr", { class: (p.gap ? "gap " : "") + (p.brk ? "brk" : p.join ? "join" : "") }, el("td", {}, p.label),
+      ...(ins.length ? [el("td", {}, cell(p.num)), el("td", {}, cell(p.den))] : []),
       el("td", {}, val, p.brk ? el("div", { class: "tag" }, "▼ここから前と調べ方が変わる")
         : p.join ? el("div", { class: "tag" }, "▲ここから見出しの言い方が変わる（同じ問いとしてつないだ）") : null));
   });
+  const head = ins.length
+    ? [el("th", {}, `分子（${ins[0].unit}）`), el("th", {}, `分母（${ins[1].unit}）`), el("th", {}, `割合（${it.unit}）`)]
+    : [el("th", {}, `数（${it.unit}）`)];
   return el("div", { class: "scroll" }, el("table", { class: "ptable" },
-    el("tr", {}, el("th", {}, it.period_kind === "年度" ? "年度" : "年"), el("th", {}, `数（${it.unit}）`)), ...rows));
+    el("tr", {}, el("th", {}, it.period_kind === "年度" ? "年度" : "年"), ...head), ...rows));
 }
 function excerptTable(x) {
   const key = ([r, c]) => `${r},${c}`;
@@ -425,11 +432,13 @@ function cardSeries(it) {
     kids.push(el("div", {}, el("span", { class: "label" }, "元のファイルの該当のまわり（赤が数、黄色が見出し・年・単位）"),
       ...tables.map((x) => el("div", {}, x.caption ? el("p", { class: "small" }, x.caption) : null, excerptTable(x)))));
   }
-  kids.push(opener(webUrl(it.link) || webUrl(it.url), it.source_kind === "estat_api" ? "e-Stat の元の表を開く" : "e-Stat の元のファイルを開く"));
+  kids.push(opener(webUrl(it.link) || webUrl(it.url), it.source_kind === "estat_file" ? "e-Stat の元のファイルを開く" : "e-Stat の元の表を開く"));
   if (it.evidence) kids.push(el("details", {}, el("summary", {}, "調べ役が写したもの"), el("div", {}, el("pre", { class: "evidence" }, it.evidence))));
   if (it.check_note) kids.push(el("p", { class: "note" }, `見直し役のメモ：${it.check_note}`));
   if (it.selector_note) kids.push(el("p", { class: "note" }, it.selector_note));
-  kids.push(el("p", { class: "small" }, "数はプログラムが e-Stat から写した。確かめるのは、何の数か・分類・変わり目・読む文"));
+  kids.push(el("p", { class: "small" }, (it.inputs || []).length
+    ? "分子と分母の数はプログラムが e-Stat から写し、割合はプログラムが割り算した。確かめるのは、何の割合か・分子と分母・変わり目・読む文"
+    : "数はプログラムが e-Stat から写した。確かめるのは、何の数か・分類・変わり目・読む文"));
   if (it.trend) kids.push(tick(it, "trend", `増え方（${it.trend}：${it.trend_from}〜${it.trend_to}${yr}）も確かめた：${it.trend_note}`));
   if ((it.joins || []).some((j) => j.used)) kids.push(tick(it, "joins", "つないだ境の根拠も読んで、同じ問いだと確かめた"));
   kids.push(el("details", {}, el("summary", {}, "言い方を直す"), el("div", {},

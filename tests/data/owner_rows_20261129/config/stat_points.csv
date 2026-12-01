@@ -1,0 +1,27 @@
+series_id,period,value,mark,part,src_label,src_unit,fetched_at,src_sha
+anzen_strong_stress,2013,52.3,,0,合計／強い不安、悩み、ストレスを感じる事柄がある,（単位:％）,2026-11-28T05:13:09+00:00,d65f2cb6284204ebe5db7ff85b7f93df55e1fbdc837b7407f239f83310018c7a
+anzen_strong_stress,2015,55.7,,1,合計／強い不安、悩み、ストレスを感じる事柄がある,（単位：％）,2026-11-28T05:13:10+00:00,73d0cd06615bf9df1a537ece2d96f452abf4344ad86f3fc155261e6e1de8bf8a
+anzen_strong_stress,2016,59.5,,2,合計／強い不安、悩み、 ストレスとなって いると感じる 事柄がある,（単位：％）,2026-11-28T05:13:13+00:00,445e77ec51b33b0fede6777ee2c14b6bbef18ab4c4eafc821cad54d80cbb7d1f
+anzen_strong_stress,2017,58.3,,3,合計／強い不安、悩み、 ストレスとなって いると感じる 事柄がある,（単位：％）,2026-11-28T05:13:14+00:00,38441e55d2317857789f8c382f781a7ee146979c91c58ecc451f9a7fb3911624
+anzen_strong_stress,2018,58.0,,4,合計／強い不安、悩み、 ストレスとなって いると感じる 事柄がある,（単位：％）,2026-11-28T05:13:16+00:00,5d366abc60014c5986b80937f51f511df68207257f82129ccd45baf39747b236
+anzen_strong_stress,2020,54.2,,5,合計／ストレスとなって いると感じる事柄 がある,（単位：％）,2026-11-28T05:13:19+00:00,96e7904a2223b3001d39c59f2f8f2cd4614d119550b4339d0b78b4d1aca9639e
+anzen_strong_stress,2021,53.3,,6,合 計 注）／ストレスとなって いると感じる事柄 がある,（単位：％）,2026-11-28T05:13:21+00:00,0a8f2f7c3bda4e68aca465bbf383b353e12d588dab952934757784aca9c7622b
+anzen_strong_stress,2022,82.2,,7,合 計／強い不安、悩み、ストレスとなっていると感じる事柄がある,（単位：％）,2026-11-28T05:13:23+00:00,a1a13837b6ec883d659c680f8c3a34c84f9e9acbd6fdb7f516c07704671550c5
+anzen_strong_stress,2023,82.7,,8,合 計／強い不安、悩み、ストレスと感じる事柄がある,（単位：％）,2026-11-28T05:13:25+00:00,6be3038251c258e448623116d6335f7a2bda0a35979a3d916b7e62f877ec8b39
+anzen_strong_stress,2024,68.3,,9,合 計／強い不安、悩み、ストレスと感じる事柄がある,（単位：％）,2026-11-28T05:13:27+00:00,57a3cd30a391afd00d0705cdf907d10c4d995e31968324a444053f80c8419c6c
+anzen_strong_stress,2025,67.5,,10,（事業所規模）／（計）／強い不安、悩み、ストレスと感じる事柄がある,構成比１（単位：％）,2026-11-28T05:13:29+00:00,9ecad134dc58956c6848b832bb4c43adb3c464080db9bde97228285ddc7a2f4c
+lfs_long_hours,2011,,…,,,万人,2026-11-28T05:13:02+00:00,e1b2c69e3db0993493ec9cbc98d6fe707b7c4be462ac3cc23efb99f697c7eb84
+lfs_long_hours,2012,490,,,,万人,2026-11-28T05:13:02+00:00,e1b2c69e3db0993493ec9cbc98d6fe707b7c4be462ac3cc23efb99f697c7eb84
+lfs_long_hours,2013,474,,,,万人,2026-11-28T05:13:02+00:00,e1b2c69e3db0993493ec9cbc98d6fe707b7c4be462ac3cc23efb99f697c7eb84
+lfs_long_hours,2014,464,,,,万人,2026-11-28T05:13:02+00:00,e1b2c69e3db0993493ec9cbc98d6fe707b7c4be462ac3cc23efb99f697c7eb84
+lfs_long_hours,2015,450,,,,万人,2026-11-28T05:13:02+00:00,e1b2c69e3db0993493ec9cbc98d6fe707b7c4be462ac3cc23efb99f697c7eb84
+lfs_long_hours,2016,429,,,,万人,2026-11-28T05:13:02+00:00,e1b2c69e3db0993493ec9cbc98d6fe707b7c4be462ac3cc23efb99f697c7eb84
+lfs_long_hours,2017,432,,,,万人,2026-11-28T05:13:02+00:00,e1b2c69e3db0993493ec9cbc98d6fe707b7c4be462ac3cc23efb99f697c7eb84
+lfs_long_hours,2018,398,,,,万人,2026-11-28T05:13:02+00:00,e1b2c69e3db0993493ec9cbc98d6fe707b7c4be462ac3cc23efb99f697c7eb84
+lfs_long_hours,2019,375,,,,万人,2026-11-28T05:13:02+00:00,e1b2c69e3db0993493ec9cbc98d6fe707b7c4be462ac3cc23efb99f697c7eb84
+lfs_long_hours,2020,294,,,,万人,2026-11-28T05:13:02+00:00,e1b2c69e3db0993493ec9cbc98d6fe707b7c4be462ac3cc23efb99f697c7eb84
+lfs_long_hours,2021,292,,,,万人,2026-11-28T05:13:02+00:00,e1b2c69e3db0993493ec9cbc98d6fe707b7c4be462ac3cc23efb99f697c7eb84
+lfs_long_hours,2022,298,,,,万人,2026-11-28T05:13:02+00:00,e1b2c69e3db0993493ec9cbc98d6fe707b7c4be462ac3cc23efb99f697c7eb84
+lfs_long_hours,2023,291,,,,万人,2026-11-28T05:13:02+00:00,e1b2c69e3db0993493ec9cbc98d6fe707b7c4be462ac3cc23efb99f697c7eb84
+lfs_long_hours,2024,269,,,,万人,2026-11-28T05:13:02+00:00,e1b2c69e3db0993493ec9cbc98d6fe707b7c4be462ac3cc23efb99f697c7eb84
+lfs_long_hours,2025,253,,,,万人,2026-11-28T05:13:02+00:00,e1b2c69e3db0993493ec9cbc98d6fe707b7c4be462ac3cc23efb99f697c7eb84

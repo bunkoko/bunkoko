@@ -23,11 +23,13 @@ from koten.db import AI_CHECKER, HUMAN_CHECKER
 from koten.facts.store import text_sha
 from koten.script.placeholders import format_stat, move_word
 from koten.stats.series import (
+    DERIVED,
     POINTS_COLUMNS,
     SERIES_COLUMNS,
     Point,
     Series,
     comparable,
+    derived_inputs,
     parse_points,
     parse_series,
     period_label,
@@ -92,13 +94,19 @@ def series_entry(
     owner_ok: bool,
     trend_ok: bool,
     stale: bool,
+    inputs: dict[str, tuple[bool, str]] | None = None,
 ) -> tuple[dict[str, Any] | None, str]:
     """系列の記号の答えと問題の文（問題が無ければ ""。答えがあるときは ""）。
 
     owner_ok・trend_ok・stale は SSD の列（CSV から読むときは check_sha・owner_ok・verify_trend・
     is_stale で出したもの）。保留・点が無い・数が無い・区切りが違う・年の順が違うときは答えず、
     stale は断らずに notes に書く（R2-13）。trend は比べる2点が両方 trend_from〜trend_to の中に
-    あるときだけ（R2-12。1点の記号には付けない）。"""
+    あるときだけ（R2-12。1点の記号には付けない）。
+
+    割合の系列（derived。設計 §6.10）の inputs は、分子・分母の ID → (owner_ok, source_kind)。
+    series_ids は [割合, 分子, 分母]、unchecked はそのうちオーナーが確かめていない行（確かめ済みの
+    行は並べない。§5.6。inputs に無い入力は確かめていない行）、uses_api は分子か分母が
+    estat_api。checked_by は unchecked が空のときだけオーナー。ほかの系列は inputs を見ない。"""
     if key.kind not in ("point", "compare"):
         raise ValueError(f"系列の記号ではない：{key.text}")
     if s.status:
@@ -111,11 +119,19 @@ def series_entry(
     if not ok:
         return None, why
     by = {p.period: p for p in points}
+    checked = {s.series_id: owner_ok}  # 行の ID → オーナーが確かめたか（割合は分子・分母も）
+    uses_api = s.source_kind == "estat_api"
+    if s.source_kind == DERIVED:
+        for rid in derived_inputs(s):
+            yes, kind = (inputs or {}).get(rid, (False, ""))
+            checked.setdefault(rid, bool(yes))
+            uses_api = uses_api or kind == "estat_api"
+    unchecked = [rid for rid, yes in checked.items() if not yes]
     d: dict[str, Any] = {
         "stat_id": key.text,
         "kind": key.kind,
-        "series_ids": [s.series_id],
-        "unchecked": [] if owner_ok else [s.series_id],
+        "series_ids": list(checked),
+        "unchecked": unchecked,
         "label": s.label,
         "value": by[y2].value,
         "unit": s.unit,
@@ -126,11 +142,11 @@ def series_entry(
         "period_label": period_label(y2, s.period_kind),
         "url": s.url,
         "source_kind": s.source_kind,
-        "uses_api": s.source_kind == "estat_api",
+        "uses_api": uses_api,
         "trend": "",
         "trend_note": "",
         "status": "",
-        "checked_by": HUMAN_CHECKER if owner_ok else AI_CHECKER,
+        "checked_by": AI_CHECKER if unchecked else HUMAN_CHECKER,
         "checked_at": s.checked_at,
         "notes": [],
     }
@@ -179,7 +195,8 @@ def resolve_key(conn: sqlite3.Connection, key: str) -> tuple[dict[str, Any] | No
     """SSD の記号の答えと問題の文（企画・台本・差し込みで同じ答え）。例外は出さない。
 
     stats.csv の行は stats 表の行そのまま。系列は stat_series と stat_points の行を読み
-    （数は value の文字。value_num の列は使わない）、series_entry に渡す。"""
+    （数は value の文字。value_num の列は使わない）、series_entry に渡す。割合の系列（derived）は
+    分子・分母の行（owner_ok・source_kind）も stat_series から読む（設計 §6.10）。"""
     try:
         k = parse_key(key)
     except KeyFormatError as e:
@@ -195,13 +212,24 @@ def resolve_key(conn: sqlite3.Connection, key: str) -> tuple[dict[str, Any] | No
     srow = conn.execute("SELECT * FROM stat_series WHERE series_id = ?", (k.ident,)).fetchone()
     if srow is None:
         return None, "統計の系列に無い（stat_series.csv から消えた）"
+    s = series_from_ssd(srow)
+    inputs: dict[str, tuple[bool, str]] | None = None
+    if s.source_kind == DERIVED:
+        inputs = {}
+        for rid in derived_inputs(s):
+            row = conn.execute(
+                "SELECT owner_ok, source_kind FROM stat_series WHERE series_id = ?", (rid,)
+            ).fetchone()
+            if row is not None:
+                inputs[rid] = (bool(row["owner_ok"]), _text(row["source_kind"]))
     return series_entry(
         k,
-        series_from_ssd(srow),
+        s,
         ssd_points(conn, k.ident),
         owner_ok=bool(srow["owner_ok"]),
         trend_ok=bool(srow["trend_ok"]),
         stale=bool(srow["stale"]),
+        inputs=inputs,
     )
 
 

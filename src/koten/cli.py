@@ -4599,18 +4599,24 @@ def stats_fetch(
     違えば、その系列は取らない。--check・--drafts のときは確かめるだけ（何も書かない）。
     台帳の status が 保留 の系列（外した系列）は、--series で名前を挙げたときだけ取る。
     つないだ境（joins。R44）のうち使われなかったものは、黄色で出す（失敗にしない）。
+    割合の系列（derived。設計 §6.10）は e-Stat に聞かず、分子と分母のあとに、同じ年の 2 つの数から
+    点を作る（この回で取らなかった分子・分母は台帳の点。取れなかったときは作らない）。
     """
     from dataclasses import replace
+    from datetime import UTC, datetime
 
     from koten.db import HUMAN_CHECKER
     from koten.stats import report as rp
     from koten.stats.estat import OFFICIAL_LABELS, meta_record, official_fields, units_of
     from koten.stats.files import file_points
     from koten.stats.series import (
+        DERIVED,
         POINTS_FILE,
         SERIES_FILE,
         SeriesError,
         check_sha,
+        derive_points,
+        derived_inputs,
         join_status,
         meta_dir_for,
         norm_name,
@@ -4664,37 +4670,11 @@ def stats_fetch(
     records: dict[str, dict] = {}
     official: dict[str, dict[str, str]] = {}  # 台帳に写す e-Stat の公の言葉（R25）
     failed = 0
-    for t in targets:
-        if t.source_kind == "estat_api" and not app_id:
-            typer.secho(f"{t.series_id}：この環境には e-Stat の ID が無いので飛ばす", fg="yellow")
-            continue
-        try:
-            if not valid_series_id(t.series_id):
-                raise SeriesError(f"series_id {t.series_id!r} が使えない形")
-            record = None
-            fix: dict[str, str] = {}
-            if t.source_kind == "estat_api":
-                points, meta = run.client(app_id).points(t, refresh=refresh)
-                record = meta_record(meta, t.selector)
-                units = units_of(points, meta, t.selector)
-                for col, new in official_fields(meta, points).items():
-                    norm = norm_unit if col == "unit" else norm_name
-                    if norm(getattr(t, col)) != norm(new):
-                        fix[col] = new
-            elif t.source_kind == "estat_file":
-                points = file_points(
-                    t, _file_fetch(run.fetcher(), refresh, run.file_done), run.grids
-                )
-                units = set()
-            else:
-                raise SeriesError(
-                    f"source_kind {t.source_kind!r} は取れない（estat_api か estat_file）"
-                )
-        except (*_estat_failures(), TypeError, AttributeError) as e:
-            # TypeError・AttributeError も、その系列の失敗（型の名前を前に付ける。R30）
-            typer.secho(_estat_failure(t.series_id, e), fg="red", err=True)
-            failed += 1
-            continue
+    untaken: set[str] = set()  # この回で取ろうとして取れなかった系列（その割合は作らない）
+
+    def settle(t, points, *, units: set[str], record, fix: dict[str, str]) -> bool:
+        """取った（作った）点を前の台帳と比べて報告し、書く系列に入れる。前に数のあった年が
+        消えたら赤で出して False（その系列は書かない。R29）。"""
         old = rp.stored_points(old_rows, t.series_id)
         if lost := rp.shrink_problem(old, points):
             # 取り直すと数が減った：その系列は書かない（前の数・表の情報・確かめを残す。R29）
@@ -4704,8 +4684,7 @@ def stats_fetch(
                 fg="red",
                 err=True,
             )
-            failed += 1
-            continue
+            return False
         changed = rp.changed_values(old, points)
         added, removed = rp.added_removed_years(old, points)
         now = replace(t, **fix)  # 公の言葉を写したあとの台帳の行
@@ -4750,6 +4729,85 @@ def stats_fetch(
             records[t.series_id] = record
         if fix:
             official[t.series_id] = fix
+        return True
+
+    # 割合の系列（derived。設計 §6.10）は e-Stat に聞かない。分子と分母を取ったあとに作る
+    shares = [t for t in targets if t.source_kind == DERIVED]
+    for t in [t for t in targets if t.source_kind != DERIVED]:
+        if t.source_kind == "estat_api" and not app_id:
+            typer.secho(f"{t.series_id}：この環境には e-Stat の ID が無いので飛ばす", fg="yellow")
+            continue
+        try:
+            if not valid_series_id(t.series_id):
+                raise SeriesError(f"series_id {t.series_id!r} が使えない形")
+            record = None
+            fix: dict[str, str] = {}
+            if t.source_kind == "estat_api":
+                points, meta = run.client(app_id).points(t, refresh=refresh)
+                record = meta_record(meta, t.selector)
+                units = units_of(points, meta, t.selector)
+                for col, new in official_fields(meta, points).items():
+                    norm = norm_unit if col == "unit" else norm_name
+                    if norm(getattr(t, col)) != norm(new):
+                        fix[col] = new
+            elif t.source_kind == "estat_file":
+                points = file_points(
+                    t, _file_fetch(run.fetcher(), refresh, run.file_done), run.grids
+                )
+                units = set()
+            else:
+                raise SeriesError(
+                    f"source_kind {t.source_kind!r} は取れない（estat_api・estat_file・derived）"
+                )
+        except (*_estat_failures(), TypeError, AttributeError) as e:
+            # TypeError・AttributeError も、その系列の失敗（型の名前を前に付ける。R30）
+            typer.secho(_estat_failure(t.series_id, e), fg="red", err=True)
+            failed += 1
+            untaken.add(t.series_id)
+            continue
+        if not settle(t, points, units=units, record=record, fix=fix):
+            failed += 1
+            untaken.add(t.series_id)
+    # 分子・分母は、この回で取った点（取らなかった系列は台帳の点）
+    known = {r.get("series_id", "").strip() for r in read_series_rows(s.config_dir)}
+    known |= {t.series_id for t in targets}
+    for t in shares:
+        try:
+            if not valid_series_id(t.series_id):
+                raise SeriesError(f"series_id {t.series_id!r} が使えない形")
+            ids = derived_inputs(t)
+            if not all(valid_series_id(x) for x in ids):
+                raise SeriesError("selector の numerator・denominator が series_id の形でない")
+            if missing := [x for x in ids if x not in known]:
+                raise SeriesError(f"分子・分母の系列が無い：{'・'.join(missing)}")
+            if broken := [x for x in ids if x in untaken]:
+                # 新しい数と古い数を割らない
+                raise SeriesError(
+                    f"分子・分母の {'・'.join(broken)} を取れなかったので、割合を作らない"
+                    "（前の点を残す）"
+                )
+            num, den = (ok[x] if x in ok else rp.stored_points(old_rows, x) for x in ids)
+            # 割合の点の fetched_at は、分子・分母の点の新しいほう（毎回の実行で行が変わらない）
+            stamp = max((p.fetched_at for p in [*num, *den] if p.fetched_at.strip()), default="")
+            stamp = stamp or datetime.now(UTC).isoformat(timespec="seconds")
+            points = derive_points(t, num, den, fetched_at=stamp)
+        except SeriesError as e:
+            typer.secho(f"{t.series_id}：{e}", fg="red", err=True)
+            failed += 1
+            continue
+        if not settle(t, points, units=set(), record=None, fix={}):
+            failed += 1
+    if series and not drafts:
+        # 取った分子・分母の割合で、この回で作り直していないもの（頼まなかった系列は触らない）
+        done = {t.series_id for t in shares}
+        for t in parse_series(read_series_rows(s.config_dir)):
+            ids = derived_inputs(t) if t.source_kind == DERIVED else ()
+            if t.series_id not in done and any(x in ok for x in ids):
+                typer.secho(
+                    f"{t.series_id}：割合の系列は作り直していない"
+                    f"（uv run koten stats fetch --series {t.series_id}）",
+                    fg="yellow",
+                )
     if not only and ok:
         try:
             write_points(s.config_dir, set(ok), [p for ps in ok.values() for p in ps])

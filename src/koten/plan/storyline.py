@@ -27,7 +27,15 @@ from koten.db import human_checked
 from koten.embed.encoder import Encoder
 from koten.script.placeholders import is_ratio, strip_tail_notes
 from koten.stats.keys import resolve_key, series_from_ssd, ssd_points
-from koten.stats.series import Point, Series, period_label, segments, value_num
+from koten.stats.series import (
+    DERIVED,
+    Point,
+    Series,
+    derived_inputs,
+    period_label,
+    segments,
+    value_num,
+)
 from koten.worries.master import keyword_block
 
 WINDOW_YEARS = 6  # 最新の数のある年 ≥ 企画の年 − 6（R2-5）
@@ -224,14 +232,21 @@ def _series_cands(
     blocked: dict[str, list[str]],
     skip_series: set[str],
 ) -> list[_Cand]:
-    """系列の候補：themes と重なる・保留でない・古くない（stale）・skip_series に無い・label と
+    """系列の候補：themes と重なる・保留でない・古くない（stale）・skip_series に無い・割合の
+    系列（derived）の分母でない（skip_series に無くても、単独では選ばない。設計 §6.10）・label と
     調査名が除外カテゴリに当たらない・最新の数のある年が floor 以上・short_label に 4 桁の数が
     残らない。"""
     out = []
-    for row in conn.execute("SELECT * FROM stat_series ORDER BY series_id"):
+    rows = conn.execute("SELECT * FROM stat_series ORDER BY series_id").fetchall()
+    denominators = {
+        derived_inputs(series_from_ssd(r))[1] for r in rows if (r["source_kind"] or "") == DERIVED
+    }
+    for row in rows:
         sid = row["series_id"]
         mine = [t for t in json.loads(row["themes"] or "[]") if t in themes]
-        if not mine or (row["status"] or "").strip() or row["stale"] or sid in skip_series:
+        if not mine or (row["status"] or "").strip() or row["stale"]:
+            continue
+        if sid in skip_series or sid in denominators:
             continue
         if _blocked(blocked, row["label"] or "", row["survey"] or ""):
             continue

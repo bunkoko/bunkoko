@@ -20,7 +20,7 @@ import os
 import re
 import unicodedata
 from dataclasses import dataclass
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation, localcontext
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -41,6 +41,11 @@ POINTS_COLUMNS = [
 SERIES_FILE = "stat_series.csv"
 POINTS_FILE = "stat_points.csv"
 META_DIR = "docs/estat"  # REPO_ROOT から。config_dir があるときは meta_dir_for を使う
+# 割合の系列（設計 §6.10）：分子 ÷ 分母 × 100 をプログラムが Decimal で出す。e-Stat には聞かない
+DERIVED = "derived"
+DERIVED_UNIT = "%"
+DIGITS_MAX = 3  # 割合の小数の桁（0〜3）
+SOURCE_KINDS = ("estat_api", "estat_file", DERIVED)
 
 _ID_RE = re.compile(r"[a-z0-9][a-z0-9_]*")
 _YEAR_RE = re.compile(r"[0-9]{4}")  # \d は全角などの数字にも当たるので使わない
@@ -455,6 +460,114 @@ def _selector_problems(kind: str, sel: Any) -> list[str]:
                 out.append(f"selector の parts[{i}] がオブジェクトでない")
                 continue
             out += [f"selector の parts[{i}] {m}" for m in part_problems(part)]
+    elif kind == DERIVED:
+        if not all(_ID_RE.fullmatch(x) for x in _input_ids(sel)):
+            out.append(
+                "selector の numerator・denominator は台帳の series_id（英小文字・数字・_）にする"
+                '（例 {"numerator": "…", "denominator": "…", "digits": 1}）'
+            )
+        if not digits_ok(sel.get("digits")):
+            got = sel.get("digits")
+            out.append(f"selector の digits は 0〜{DIGITS_MAX} の整数にする（{got!r}）")
+    return out
+
+
+def digits_ok(digits: Any) -> bool:
+    """割合の系列の digits（小数の桁）として使えるか：0〜DIGITS_MAX の整数（真偽値は断る）。"""
+    return isinstance(digits, int) and not isinstance(digits, bool) and 0 <= digits <= DIGITS_MAX
+
+
+def _input_ids(sel: Any) -> tuple[str, str]:
+    """selector の numerator・denominator（前後の空白を取る。文字でなければ ""）。"""
+    sel = sel if isinstance(sel, dict) else {}
+    num, den = (sel.get(k) for k in ("numerator", "denominator"))
+    return (
+        num.strip() if isinstance(num, str) else "",
+        den.strip() if isinstance(den, str) else "",
+    )
+
+
+def derived_inputs(s: Series) -> tuple[str, str]:
+    """割合の系列（derived）の分子と分母の series_id。読めなければ ""（断るのは
+    series_problems）。"""
+    return _input_ids(s.selector)
+
+
+def _break_years(cell: str) -> set[str]:
+    br = _json_or_none(cell)
+    if not isinstance(br, list):
+        return set()
+    return {str(b.get("before", "")).strip() for b in br if isinstance(b, dict)}
+
+
+def _stats_data_id(row: dict[str, str]) -> Any:
+    sel = _json_or_none(row.get("selector", ""))
+    return sel.get("statsDataId") if isinstance(sel, dict) else None
+
+
+def _derived_problems(r: dict[str, str], ledger: dict[str, dict[str, str]]) -> list[str]:
+    """割合の系列の行の問題（設計 §6.10。文の前に行の名前を付けて使う）。
+
+    unit は %・joins は空。分子と分母は台帳にあって割合の系列でない別の行で、period_kind と
+    単位（norm_unit）が同じ・同じ表（source_kind が同じで、estat_api なら statsDataId も同じ）。
+    割合の period_kind は分子と同じ、survey・publisher は分子と同じ（norm_name）、breaks は分子と
+    分母の breaks の before を全部含む。表の情報（docs/estat）は要らない。selector の形の問題は
+    _selector_problems が言うので、ここでは分子と分母を読めたときだけ見る。"""
+    out: list[str] = []
+    unit = r.get("unit", "")
+    if norm_unit(unit) != DERIVED_UNIT:
+        out.append(f"割合の系列の unit は %（{unit.strip()!r}）")
+    joins = r.get("joins", "").strip()
+    if joins and _json_or_none(joins) != []:
+        out.append("割合の系列は joins を使わない（区切りは、分子と分母の区切りを合わせたもの）")
+    nid, did = _input_ids(_json_or_none(r.get("selector", "")))
+    if not (_ID_RE.fullmatch(nid) and _ID_RE.fullmatch(did)):
+        return out
+    if nid == did:
+        return [*out, f"分子と分母が同じ系列（{nid}）"]
+    rows: list[dict[str, str]] = []
+    for name, key, sid in (("分子", "numerator", nid), ("分母", "denominator", did)):
+        row = ledger.get(sid)
+        if row is None:
+            out.append(f"{name}（{key}）の {sid} が台帳に無い")
+        elif row.get("source_kind", "").strip() == DERIVED:
+            out.append(
+                f"{name}（{key}）の {sid} は割合の系列（derived）。分子と分母は人数などの系列にする"
+            )
+        else:
+            rows.append(row)
+    if len(rows) < 2:
+        return out
+    num, den = rows
+
+    def both(col: str) -> tuple[str, str]:
+        return num.get(col, "").strip(), den.get(col, "").strip()
+
+    pk = both("period_kind")
+    if pk[0] != pk[1]:
+        out.append(f"分子と分母の period_kind が違う（{pk[0]}・{pk[1]}）")
+    mine = r.get("period_kind", "").strip()
+    if mine != pk[0]:
+        out.append(f"period_kind は分子と同じにする（{mine}・分子 {pk[0]}）")
+    units = both("unit")
+    if norm_unit(units[0]) != norm_unit(units[1]):
+        out.append(f"分子と分母の単位が違う（{units[0]!r}・{units[1]!r}）")
+    kinds = both("source_kind")
+    if kinds[0] != kinds[1]:
+        out.append(f"分子と分母は同じ表から（source_kind が違う：{kinds[0]}・{kinds[1]}）")
+    elif kinds[0] == "estat_api" and _stats_data_id(num) != _stats_data_id(den):
+        a, b = _stats_data_id(num), _stats_data_id(den)
+        out.append(f"分子と分母は同じ表から（statsDataId が違う：{a!r}・{b!r}）")
+    for col in ("survey", "publisher"):
+        mine, theirs = r.get(col, "").strip(), num.get(col, "").strip()
+        if norm_name(mine) != norm_name(theirs):
+            out.append(f"{col} は分子と同じにする（{mine!r}・分子 {theirs!r}）")
+    need = _break_years(num.get("breaks", "")) | _break_years(den.get("breaks", ""))
+    if missing := sorted(need - _break_years(r.get("breaks", ""))):
+        out.append(
+            f"breaks に分子・分母の区切りの {'・'.join(missing)} が無い"
+            "（割合の区切りは、分子と分母の区切りを合わせたもの）"
+        )
     return out
 
 
@@ -517,11 +630,16 @@ def series_problems(
     table_title=title が一致すること（NFKC のあと空白をまとめて比べる：norm_name）。
     estat_api の系列の unit は、点の src_unit（空でないもの）と同じ単位であること（norm_unit）。
     estat_file の系列は照らさない。どの欄にも appId=（API の URL）を入れない。
+    割合の系列（derived。設計 §6.10）は、分子と分母の行との決まり（_derived_problems）を見る。
     """
     out: list[str] = []
     seen: dict[str, int] = {}
     ids: set[str] = set()
     api_unit: dict[str, str] = {}
+    ledger: dict[str, dict[str, str]] = {}  # series_id → 最初の行（割合の系列の分子・分母を引く）
+    for r in series_rows:
+        ledger.setdefault(r.get("series_id", "").strip(), r)
+    derived: list[tuple[int, dict[str, str]]] = []
     for n, r in enumerate(series_rows, 2):
         p = f"{SERIES_FILE} {n}行目："
         leak = [c for c, v in r.items() if c and has_app_id(str(v or ""))]
@@ -571,10 +689,12 @@ def series_problems(
         if lk and not _YEAR_RE.fullmatch(lk):
             out.append(f"{p}latest_known は空か YYYY（半角）（{lk!r}）")
         kind = r.get("source_kind", "").strip()
-        if kind not in ("estat_api", "estat_file"):
-            out.append(f"{p}source_kind は estat_api か estat_file（{kind!r}）")
+        if kind not in SOURCE_KINDS:
+            out.append(f"{p}source_kind は estat_api・estat_file・derived のどれか（{kind!r}）")
         if kind == "estat_api" and sid:
             api_unit.setdefault(sid, r.get("unit", ""))
+        if kind == DERIVED:
+            derived.append((n, r))
         if r.get("period_kind", "").strip() not in ("年", "年度"):
             out.append(f"{p}period_kind は 年 か 年度（{r.get('period_kind', '')!r}）")
         if r.get("selector", "").strip():
@@ -667,6 +787,8 @@ def series_problems(
             out.append(f"{p}checked_by は空・{AI_CHECKER}・{HUMAN_CHECKER}")
         if by and not _is_date(r.get("checked_at", "").strip()):
             out.append(f"{p}checked_by を書いたら checked_at（YYYY-MM-DD、実在する日）も要る")
+    for n, r in derived:
+        out += [f"{SERIES_FILE} {n}行目：{m}" for m in _derived_problems(r, ledger)]
 
     pseen: set[tuple[str, str]] = set()
     bad_units: dict[str, list[str]] = {}
@@ -1171,6 +1293,44 @@ def verify_trend(s: Series, points: list[Point]) -> tuple[bool, str]:
         return False, f"数が{word}いない"
     missing = [str(y) for y in range(lo, hi + 1) if f"{y:04d}" not in have]
     return True, ("数が無い年：" + "・".join(missing)) if missing else ""
+
+
+def derive_points(s: Series, num: list[Point], den: list[Point], *, fetched_at: str) -> list[Point]:
+    """割合の系列の点（設計 §6.10）：同じ年で分子と分母の両方に数があり、分母が 0 でない年だけ、
+    分子 ÷ 分母 × 100 を Decimal で計算し、selector の digits の桁に四捨五入（ROUND_HALF_UP：
+    0 から遠いほう）。年の順。
+
+    点の value は四捨五入した数の文字、mark と part は空、src_label は「{分子の見出しか ID} ÷
+    {分母の見出しか ID}」、src_unit は %、src_sha は 2 つの値の文字（JSON の並び ["分子", "分母"]）
+    の sha256 の頭 16 桁。数は value_num で読む（元の文字の「,」も読む）。AI は割り算しない。
+    digits が 0〜DIGITS_MAX の整数でなければ SeriesError。"""
+    digits = s.selector.get("digits") if isinstance(s.selector, dict) else None
+    if not digits_ok(digits):
+        raise SeriesError(
+            f"{s.series_id}：selector の digits は 0〜{DIGITS_MAX} の整数にする（{digits!r}）"
+        )
+    nid, did = derived_inputs(s)
+    step = Decimal(1).scaleb(-digits)
+    by_den = {p.period: p for p in den}
+    out: list[Point] = []
+    for n in _by_period(num):
+        d = by_den.get(n.period)
+        a, b = value_num(n), value_num(d) if d is not None else None
+        if d is None or a is None or b is None or b == 0:
+            continue
+        with localcontext() as ctx:
+            ctx.prec = 50  # 割り算の丸めが四捨五入の境を動かさない桁
+            q = (a * 100 / b).quantize(step, rounding=ROUND_HALF_UP)
+        if q.is_zero():
+            q = abs(q)  # -0.0 にしない
+        label = f"{n.src_label.strip() or nid} ÷ {d.src_label.strip() or did}"
+        sha = hashlib.sha256(
+            json.dumps([n.value, d.value], ensure_ascii=False).encode("utf-8")
+        ).hexdigest()[:16]
+        out.append(
+            Point(s.series_id, n.period, str(q), "", "", label, DERIVED_UNIT, fetched_at, sha)
+        )
+    return out
 
 
 def survey_cycle(points: list[Point]) -> int:

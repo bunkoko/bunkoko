@@ -7,6 +7,8 @@ __pycache__/
 dist/
 # 大きなデータは HDD/SSD に置く（SPEC §5）
 data/
+# テストの小さな凍らせた写し（tests/data）は Git に入れる
+!tests/data/
 *.parquet
 *.npy
 *.mp4
