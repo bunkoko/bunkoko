@@ -44,7 +44,7 @@ targets:
         second: 家まで付いてくるなら、何ができるのか
       - first: 仕事の悩みを聞いてもらうには、職場の人と親しくなければならないのか
         second: そうでないなら、何ができるのか
-    answer: 仕事の悩みは、同僚に聞いてもらうという手がある
+    answer: 親しい同僚でなくても、仕事の悩みを聞いてもらってよい
     proposal:
       why: FN-coworker-support-2020
       untested: 次に仕事で困ったとき、その仕事に詳しい同僚を選び、困っている点を短く話してみる
@@ -71,9 +71,9 @@ targets:
       untested: 不安で手が止まった日は、心配ごとを紙に書き出し、自分で決められることと決められないことに分け、決められることから今日することを選ぶ
       tested: []
     howto_note: 不安で手が止まっていた時間
-    checked_by: ''
-    checked_at: ''
-    checked_sha: ''
+    checked_by: 'オーナー'
+    checked_at: '2026-12-03'
+    checked_sha: '8ceb4942e8616fa5'
   # W0008（失敗・責任）。台帳にこの的の研究は無い（研究なしの対処法。提案は統計の章で見た数を前提にする）
   - id: dwelling_on_mistake
     target: 仕事のミスや叱られたことを、あとまで引きずる
@@ -92,6 +92,6 @@ targets:
       untested: ミスを思い返してしまうときは、起きたことと、次に同じ場面でどうするかをノートに書き、書いたら閉じる
       tested: []
     howto_note: ミスのことを思い返していた時間
-    checked_by: ''
-    checked_at: ''
-    checked_sha: ''
+    checked_by: 'オーナー'
+    checked_at: '2026-12-03'
+    checked_sha: '89351822cefa12df'
