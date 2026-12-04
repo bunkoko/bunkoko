@@ -428,7 +428,8 @@ def test_the_ledger_rows_have_their_use():
     assert rows.pop("FN-anger-reappraisal-2019")[:2] == ("intervention", "mindset")
     assert rows.pop("FN-detachment-offhours-2017") == ("association", "routine", "after_work_mind")
     # ほかの行の決まりは read_findings が見る
-    assert rows.pop("FN-detachment-demands-2017") == ("association", "", "after_work_mind")
+    # 2026-12-04 に仕事の量の的（work_overload）へ付け替えた
+    assert rows.pop("FN-detachment-demands-2017") == ("association", "", "work_overload")
     read_targets(DEFAULT_CONFIG_DIR)  # 実の一覧（Step 7 で書く）は、あってもなくても読める
 
 
