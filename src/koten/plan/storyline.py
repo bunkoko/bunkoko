@@ -32,6 +32,7 @@ from koten.stats.series import (
     Point,
     Series,
     derived_inputs,
+    norm_unit,
     period_label,
     segments,
     spoken_year_notes,
@@ -39,6 +40,9 @@ from koten.stats.series import (
 )
 from koten.worries.master import keyword_block
 
+# 「十人」「百人」「千人」の単位の系列は、そのまま読むと「◯十人」になるので単独では選ばない
+# （割合の系列の分子・分母としては使う。2026-12-04 Claude の判断）
+_TENS_UNIT = re.compile(r"[十百千].")
 WINDOW_YEARS = 6  # 最新の数のある年 ≥ 企画の年 − 6（R2-5）
 PAST_GAP_YEARS = 5  # 昔と比べる点は最新の点の 5 年以上前
 PAIRS = (1, 2, 3)  # 昔と比べる組の数：最低・既定・最大
@@ -241,8 +245,8 @@ def _series_cands(
 ) -> list[_Cand]:
     """系列の候補：themes と重なる・保留でない・古くない（stale）・skip_series に無い・割合の
     系列（derived）の分母でない（skip_series に無くても、単独では選ばない。設計 §6.10）・label と
-    調査名が除外カテゴリに当たらない・最新の数のある年が floor 以上・short_label に 4 桁の数が
-    残らない。
+    調査名が除外カテゴリに当たらない・単位が「十人」「百人」「千人」などでない・最新の数のある年が
+    floor 以上・short_label に 4 桁の数が残らない。
 
     組の昔の点（P1）は、最新の点（P2）と同じ区切りで PAST_GAP_YEARS 年以上前の数のある点のうち、
     2 つの年に 1 つの年の注の無い組（文で言う注が無い。spoken_year_notes が空。設計 §6.11）になる
@@ -259,6 +263,8 @@ def _series_cands(
         if not mine or (row["status"] or "").strip() or row["stale"]:
             continue
         if sid in skip_series or sid in denominators:
+            continue
+        if _TENS_UNIT.match(norm_unit(row["unit"] or "")):  # 「◯十人」と読む数（割合の材料だけ）
             continue
         if _blocked(blocked, row["label"] or "", row["survey"] or ""):
             continue

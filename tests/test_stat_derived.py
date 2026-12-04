@@ -499,6 +499,35 @@ S_SHARE_POINTS = [("s_share", "2018", "6.9"), ("s_share", "2025", "4.2")]
 NOW = datetime(2026, 11, 1, tzinfo=UTC)
 
 
+def test_storyline_never_picks_a_tens_unit_alone(tmp_path):  # 2026-12-04 Claude の判断
+    # 「十人」「百人」「千人」の数は、そのまま読むと「◯十人」になって不自然なので単独では選ばない
+    # （割合の分子・分母としては使える）。同じ行で単位が「人」なら選ばれる
+    only = {"s_long", "s_deno", "s_leave", "s_over", "s_stress"}
+    args = {"encoder": HashEncoder(), "query_prefix": "query: ", "recent": set(), "blocked": {}}
+    args |= {"skip_series": set(), "now": NOW}
+    row = {
+        "series_id": "a_tens",
+        "themes": "仕事の量",
+        "label": "週60時間以上働いて仕事が終わらない人の数",
+        "survey": "架空の調査T",
+        "publisher": "架空の役所",
+        "checked_by": HUMAN_CHECKER,
+    }
+    pts = [("a_tens", "2018", "1234"), ("a_tens", "2025", "1100")]
+
+    def picked(name, unit):
+        conn = connect(tmp_path / name / "ssd")
+        load_s(
+            conn, tmp_path / name, only=only, extra_series=[{**row, "unit": unit}], extra_points=pts
+        )
+        line = choose(conn, "週60時間以上働いて仕事が終わらない", ["仕事の量"], **args)
+        return {parse_key(k).ident for k in line.stats}
+
+    assert "a_tens" in picked("people", "人")
+    for i, unit in enumerate(("十人", "百人", "千人")):
+        assert "a_tens" not in picked(f"tens{i}", unit)
+
+
 def test_storyline_never_picks_a_denominator_alone(tmp_path):
     def picked(conn) -> set[str]:
         line = choose(

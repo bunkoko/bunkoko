@@ -1183,5 +1183,6 @@ Mac で `koten eval grade --redo --model …`（grader_v4）→ `eval agreement`
 - 2026-12-04 質問（週60時間以上の人を、人の数でなく働く人のうちの割合で比べるか）：「はい」。
   - わけ：同じ調査（労働力調査）からは組 1 つ。人の数（lfs_long_hours）はオーナーの行、割合（lfs_long_hours_share）と分母（lfs_at_work_employees）は AI の行なので、人の数が先に選ばれていた。人の数は働く人の全体の増減でも変わる。
   - したこと：(1) 統計の流れで、オーナーが確かめた割合の分子は組で割合に譲る（src/koten/plan/storyline.py、test_storyline_compares_the_share_before_its_numerator。設計 §6.10 に追記）。(2) 割合と分母の 2 行を今の中身のまま確かめるページ（下書き docs/research/2026-12-04-share-owner-drafts.json）を作り、アーティファクト「統計と研究の確かめ」に載せた。オーナーが押したら `sources merge --drafts docs/research/2026-12-04-share-owner-drafts.json --from …`（--accept-rest なし）でオーナーの行にする。
+  - （Claude の判断）単位が「十人」「百人」「千人」の系列は、統計の流れで単独の点として選ばない（「◯十人」と読むと不自然。割合の分子・分母としては使う）。転職の迷いの賃金構造基本統計調査の人数（十人）のために足した。test_storyline_never_picks_a_tens_unit_alone。
 - 2026-12-04 質問（Yue ら 2026 の SocArXiv の版を読んで台帳に入れるか）：「はい」。
   - 調べ役の結果：Crossref の原稿の版の記録は CC BY 4.0、訂正・取り下げは両方の版とも 0 件。SocArXiv・OSF のページと本文は、この環境のネットワークが osf.io を許していないので開けなかった。原稿の版の Crossref の要旨（CC BY）では、相談相手の数は一体感・気持ちのよさ・辞めたい気持ちと関係が無く、相談相手との親しさが高い人・相談相手に友だちが多い人ほど気持ちのよさが高い傾向。「親しくなくても」を支えず、向きはむしろ逆（仮。本文で確かめる）。雑誌の版（SAGE）の要旨は表示も保存もしていない。
