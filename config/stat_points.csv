@@ -86,6 +86,20 @@ lfs_long_hours,2022,298,,,,万人,2026-11-28T05:13:02+00:00,e1b2c69e3db0993493ec
 lfs_long_hours,2023,291,,,,万人,2026-11-28T05:13:02+00:00,e1b2c69e3db0993493ec9cbc98d6fe707b7c4be462ac3cc23efb99f697c7eb84
 lfs_long_hours,2024,269,,,,万人,2026-11-28T05:13:02+00:00,e1b2c69e3db0993493ec9cbc98d6fe707b7c4be462ac3cc23efb99f697c7eb84
 lfs_long_hours,2025,253,,,,万人,2026-11-28T05:13:02+00:00,e1b2c69e3db0993493ec9cbc98d6fe707b7c4be462ac3cc23efb99f697c7eb84
+lfs_long_hours_share,2012,9.1,,,lfs_long_hours ÷ lfs_at_work_employees,%,2026-11-28T05:13:04+00:00,cdf12954fc19c152
+lfs_long_hours_share,2013,8.8,,,lfs_long_hours ÷ lfs_at_work_employees,%,2026-11-28T05:13:04+00:00,24eaa679ee68f655
+lfs_long_hours_share,2014,8.5,,,lfs_long_hours ÷ lfs_at_work_employees,%,2026-11-28T05:13:04+00:00,2914addba8af7907
+lfs_long_hours_share,2015,8.2,,,lfs_long_hours ÷ lfs_at_work_employees,%,2026-11-28T05:13:04+00:00,8f1e30a14004fbbb
+lfs_long_hours_share,2016,7.7,,,lfs_long_hours ÷ lfs_at_work_employees,%,2026-11-28T05:13:04+00:00,0b9192d516e23b81
+lfs_long_hours_share,2017,7.7,,,lfs_long_hours ÷ lfs_at_work_employees,%,2026-11-28T05:13:04+00:00,4274e428dfda18da
+lfs_long_hours_share,2018,6.9,,,lfs_long_hours ÷ lfs_at_work_employees,%,2026-11-28T05:13:04+00:00,e860755e0353d339
+lfs_long_hours_share,2019,6.4,,,lfs_long_hours ÷ lfs_at_work_employees,%,2026-11-28T05:13:04+00:00,bfaf28f6f2f44bfa
+lfs_long_hours_share,2020,5.1,,,lfs_long_hours ÷ lfs_at_work_employees,%,2026-11-28T05:13:04+00:00,13b145aff1a10549
+lfs_long_hours_share,2021,5.0,,,lfs_long_hours ÷ lfs_at_work_employees,%,2026-11-28T05:13:04+00:00,810db80737058763
+lfs_long_hours_share,2022,5.1,,,lfs_long_hours ÷ lfs_at_work_employees,%,2026-11-28T05:13:04+00:00,9da04ebce7334579
+lfs_long_hours_share,2023,5.0,,,lfs_long_hours ÷ lfs_at_work_employees,%,2026-11-28T05:13:04+00:00,5ee6860156c79158
+lfs_long_hours_share,2024,4.6,,,lfs_long_hours ÷ lfs_at_work_employees,%,2026-11-28T05:13:04+00:00,42d32ca617d6e555
+lfs_long_hours_share,2025,4.2,,,lfs_long_hours ÷ lfs_at_work_employees,%,2026-11-28T05:13:04+00:00,368415d7572b2bba
 lfs_weekly_hours,2011,,…,,,時間,2026-11-28T05:13:06+00:00,2d8a45f299919f3d3aad6ff4580e1d61295f6293de43b39fecf03a018405fa56
 lfs_weekly_hours,2012,40.3,,,,時間,2026-11-28T05:13:06+00:00,2d8a45f299919f3d3aad6ff4580e1d61295f6293de43b39fecf03a018405fa56
 lfs_weekly_hours,2013,39.7,,,,時間,2026-11-28T05:13:06+00:00,2d8a45f299919f3d3aad6ff4580e1d61295f6293de43b39fecf03a018405fa56
