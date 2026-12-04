@@ -1,0 +1,364 @@
+{
+ "made": "2026-12-04",
+ "findings": [
+  {
+   "finding_id": "FN-job-worry-thinking-2021",
+   "themes": "将来への不安",
+   "claim_ja": "自分の仕事を続けられなくなるのではと心配している人ほど、ここ1か月、筋道を立てて考えたり考えをはっきりまとめたりするのに困ることが多かったと答える傾向がありました",
+   "limits_ja": "コロナ禍で国の支援を受けていた自営業の人の小さな調査で、心配と考えの困りごとは同じ時に本人が答えたもので、どちらが先かも、雇われて働く人に当てはまるかも分かっていません",
+   "effect_ja": "",
+   "design": "survey",
+   "use": "association",
+   "approach": "",
+   "target": "future_worry_stuck",
+   "population_ja": "コロナ禍で収入が落ち、国の支援を受けていたオランダの自営業の人108人（平均44歳）",
+   "country": "NL",
+   "affiliation_ja": "アムステルダム大学",
+   "authors_ja": "クーンら",
+   "authors": "Koen, J.; van Bezouw, M. J.",
+   "year": "2021",
+   "title": "Acting Proactively to Manage Job Insecurity: How Worrying About the Future of One’s Job May Obstruct Future-Focused Thinking and Behavior",
+   "journal": "Frontiers in Psychology",
+   "volume": "12",
+   "issue": "",
+   "pages": "727363",
+   "doi": "10.3389/fpsyg.2021.727363",
+   "url": "https://www.frontiersin.org/journals/psychology/articles/10.3389/fpsyg.2021.727363/full",
+   "license": "CC_BY",
+   "license_evidence": "Frontiers の論文ページ：「Copyright © 2021 Koen and van Bezouw. This is an open-access article distributed under the terms of the Creative Commons Attribution License (CC BY).」、リンク先 creativecommons.org/licenses/by/4.0/。Crossref の license も https://creativecommons.org/licenses/by/4.0/（vor）。PMC の記録（PMC8545860）の license も creativecommons.org/licenses/by/4.0/。ページ内に by-nc・NonCommercial の文字列なし",
+   "replication": "not_tested",
+   "replication_note": "この研究そのものの追試は確かめていない。著者は限界で、標本が小さいので、より大きな標本での追試が要ると書いている",
+   "retraction_note": "2026-12-04 に Crossref の works/10.3389/fpsyg.2021.727363（update-to なし）と filter=updates:10.3389/fpsyg.2021.727363 を見た。訂正・取り下げの記録 0 件。論文ページにも訂正・取り下げの表示なし（Check for updates の印だけ。ページの部品にある訂正の型の文は、どの論文にも付く決まり文句で、この論文に結びついた記事は無い）",
+   "where": "Materials and Methods – Design and Context（コロナ禍で収入が国の最低の基準を下回り、国の支援を受けた自営業の人を対象にした）・Sample and Procedure（2か月おきに3回のオンラインの質問。1回目171人・2回目91人・3回目108人。3回目まで答えた人は男性53.8%・平均44.3歳。コロナ前に週20時間以上働いていた人。働く時間は平均で週37.5時間から17.2時間に減っていた）。Measures：仕事の先行きの心配（affective job insecurity）は Hellgren ら（1999）の3問（例「望むより早く今の仕事を離れなければならないのではと心配している」）を1回目に、考えの働き（cognitive functioning）は CAT-PD の考えの困りごとの8問（ここ1か月の頻度、1 決して無い〜7 いつも。逆にして点にした）を1回目に、どちらも本人が答えた（問いの文は8問とも載っていない）。Results – Hypotheses Testing：心配が強いほど考えの働きが低い（Est std = −0.46、p < 0.01。Figure 2 の経路のモデル。2回目が抜けた人は推定で補った）。Table 1 の1回目の相関は −0.47（1回目の171人）。Discussion：心配するほど、筋道を立てて考え、考えをはっきりまとめるのに困ることが多い。Limitations：標本が小さい・相関で自己申告・自営業の人だけ。国は本文に名前が無いが、倫理審査（アムステルダム大学）・研究費（オランダの財団）・参加者への謝礼（Sociale Dienst Drechtsteden）からオランダとした。台帳では使わないほかの結果：心配は先のことを考える傾向（future focus）とは関係が無く、収入が足りていると答えた人では逆に先のことを考える傾向が強かった。2回目の先を見た仕事の行動（計画・技能を伸ばす・人脈）が多いほど、3回目の仕事を失う見込みが低い（Est std = −0.19。1回目の見込みをそろえた形）。Ethics Statement の patients/participants は Frontiers の決まり文句で、臨床の集団ではない",
+   "note": "的との合い方：仕事の先行きへの心配と、考えをまとめにくいことの関係。的の「なぜ」（proposal.why）に使う。手が止まること（行動）は測っておらず、心配と先を見た仕事の行動の関係も出ていない。3回尋ねた調査だが、この関係は1回目の同じ時の答えなので survey。論文の「妨げた」という原因の言い方は使わない",
+   "check_note": "見直し役（2026-12-04）：Frontiers のページ・PMC・Crossref で CC BY 4.0 を確かめ、訂正・取り下げ 0 件。引用の文は全部 PMC の本文にそのまま有る。国は本文に名前が無く、著者の所属（アムステルダム大学）とSociale Dienst Drechtsteden からオランダとした。108人は3回目まで答えた人（モデルの人数は本文に明記なし。1回目の相関 −0.47 は171人）。自営業の人も働く人なので、見出しは直さない",
+   "status": "draft",
+   "verified_from": "",
+   "retraction_checked_at": "",
+   "checked_by": "",
+   "checked_at": "",
+   "passages": [
+    {
+     "role": "claim",
+     "section": "Results – Hypotheses Testing",
+     "text": "Results did support Hypothesis 2b: affective job insecurity was negatively related to cognitive functioning (Eststd = −0.46, p < 0.01).",
+     "mark": [
+      "affective job insecurity was negatively related to cognitive functioning",
+      "−0.46"
+     ]
+    },
+    {
+     "role": "claim",
+     "section": "Discussion",
+     "text": "Although we replicated the finding that workers can proactively minimize their own cognitive job insecurity (cf. Koen and Parker, 2020), and uncovered that future focus is an important determinant of such proactive career behavior, we also showed that initial affective job insecurity inhibited people’s cognitive functioning: the more people worried about the future of their job, the more likely they were to experience difficulties with thinking straight and formulating ideas clearly.",
+     "mark": [
+      "the more people worried about the future of their job",
+      "difficulties with thinking straight and formulating ideas clearly"
+     ]
+    },
+    {
+     "role": "claim",
+     "section": "Materials and Methods – Measures – Affective Job Insecurity",
+     "text": "Participants’ affective job insecurity was assessed at Time 1 with Hellgren et al.’s (1999) 3-item scale. An example item is: “I am worried about having to leave my job before I would like to.”",
+     "mark": [
+      "assessed at Time 1",
+      "I am worried about having to leave my job before I would like to"
+     ]
+    },
+    {
+     "role": "claim",
+     "section": "Materials and Methods – Measures – Cognitive Functioning",
+     "text": "Participants’ cognitive functioning was assessed at Time 1 with eight items from the CAT-PD project that referred to cognitive problems (cf. Simms et al., 2011). Participants were asked to indicate on a 7-point frequency scale to what extent they had experienced difficulties with cognitive functioning in the past month (1 [never]; 3 [sometimes]; 5 [frequently]; 7 [constantly]).",
+     "mark": [
+      "assessed at Time 1",
+      "difficulties with cognitive functioning in the past month"
+     ]
+    },
+    {
+     "role": "limits",
+     "section": "Discussion – Limitations",
+     "text": "Second, our design is correlational and involved self-report measures, two factors that can possibly contribute to common method bias and limit the ability to draw causal conclusion.",
+     "mark": [
+      "correlational",
+      "self-report measures",
+      "limit the ability to draw causal conclusion"
+     ]
+    },
+    {
+     "role": "limits",
+     "section": "Discussion – Limitations",
+     "text": "Fourth, our sample consisted of self-employed professionals, meaning that generalizations to other workers have to be made with caution.",
+     "mark": [
+      "self-employed professionals",
+      "generalizations to other workers have to be made with caution"
+     ]
+    },
+    {
+     "role": "limits",
+     "section": "Discussion – Limitations",
+     "text": "First, the sample size is relatively small and we had to employ an estimate means procedure for the variables measured at Time 2 to ensure sufficient statistical power for testing the hypothesized model.",
+     "mark": [
+      "the sample size is relatively small"
+     ]
+    },
+    {
+     "role": "population",
+     "section": "Materials and Methods – Design and Context",
+     "text": "Specifically, we surveyed self-employed professionals during the COVID-19 pandemic in 2020–2021 who received governmental financial support.",
+     "mark": [
+      "self-employed professionals",
+      "COVID-19 pandemic in 2020–2021",
+      "governmental financial support"
+     ]
+    },
+    {
+     "role": "population",
+     "section": "Materials and Methods – Sample and Procedure",
+     "text": "A total of 171 participants completed the questionnaire at Time 1, of which 91 completed the questionnaire at Time 2 (53.2%) and 108 completed the questionnaire at Time 3 (63.2%).",
+     "mark": [
+      "108 completed the questionnaire at Time 3"
+     ]
+    },
+    {
+     "role": "population",
+     "section": "Materials and Methods – Sample and Procedure",
+     "text": "Participants’ average age was 44.3 years (SD = 13.1), and 23.1% had completed a vocational training degree whilst 47.3% had a bachelor or master degree.",
+     "mark": [
+      "44.3 years"
+     ]
+    },
+    {
+     "role": "population",
+     "section": "Ethics Statement",
+     "text": "The studies involving human participants were reviewed and approved by IRB University of Amsterdam; 2020-WOP-12462.",
+     "mark": [
+      "IRB University of Amsterdam"
+     ]
+    }
+   ],
+   "landing_url": "https://www.frontiersin.org/journals/psychology/articles/10.3389/fpsyg.2021.727363/full",
+   "fulltext_url": "https://pmc.ncbi.nlm.nih.gov/api/oai/v1/mh/?verb=GetRecord&identifier=oai:pubmedcentral.nih.gov:8545860&metadataPrefix=pmc",
+   "fragment": "the more people worried about the future of their job",
+   "jump": "https://www.frontiersin.org/journals/psychology/articles/10.3389/fpsyg.2021.727363/full#:~:text=the%20more%20people%20worried%20about%20the%20future%20of"
+  },
+  {
+   "finding_id": "FN-job-insecurity-performance-2019",
+   "themes": "将来への不安",
+   "claim_ja": "仕事がこの先なくなるかもしれないと感じている人ほど、担当の仕事をこなす出来が低い傾向がありました",
+   "limits_ja": "多くが一度に尋ねた調査をまとめたもので、時間をあけて調べた研究だけでは関係ははっきりせず、どちらが先かも分かっていません",
+   "effect_ja": "",
+   "design": "meta_analysis",
+   "use": "association",
+   "approach": "",
+   "target": "future_worry_stuck",
+   "population_ja": "仕事の出来を調べた53の標本の働く人、計21,461人",
+   "country": "multi（全体で33か国）",
+   "affiliation_ja": "ストックホルム大学など",
+   "authors_ja": "スヴェルケら",
+   "authors": "Sverke, M.; Låstad, L.; Hellgren, J.; Richter, A.; Näswall, K.",
+   "year": "2019",
+   "title": "A Meta-Analysis of Job Insecurity and Employee Performance: Testing Temporal Aspects, Rating Source, Welfare Regime, and Union Density as Moderators",
+   "journal": "International Journal of Environmental Research and Public Health",
+   "volume": "16",
+   "issue": "14",
+   "pages": "2536",
+   "doi": "10.3390/ijerph16142536",
+   "url": "https://www.mdpi.com/1660-4601/16/14/2536",
+   "license": "CC_BY",
+   "license_evidence": "出版社（MDPI）のページはこの環境から開けない（mdpi.com が許されていない。人が確かめる）。PMC の記録（PMC6678210）の license：creativecommons.org/licenses/by/4.0/、「Licensee MDPI, Basel, Switzerland. This article is an open access article distributed under the terms and conditions of the Creative Commons Attribution (CC BY) license」、「© 2019 by the authors.」。Crossref の license も https://creativecommons.org/licenses/by/4.0/（vor）。PMC の記録に by-nc・NonCommercial の文字列なし",
+   "replication": "mixed",
+   "replication_note": "論文によれば、前のメタ分析は、仕事の出来と関係が無いとしたもの（2002年）と、負の関係としたもの（2008年・2018年）があり、まちまち。この分析でも時間をあけた研究では関係がはっきりしない。後の追試やメタ分析は調べていない",
+   "retraction_note": "2026-12-04 に Crossref の works/10.3390/ijerph16142536（update-to なし）と filter=updates:10.3390/ijerph16142536 を見た。訂正・取り下げの記録 0 件。出版社のページは開けないので、表示は人が確かめる",
+   "where": "2.1 Literature Search and Inclusion Criteria（1980年〜2018年6月の英語の査読論文。働く人を調べた研究だけ。106の研究・119の標本・33か国・計50,928人）。2.2 Coding of the Studies（仕事そのものを失うおそれ（quantitative job insecurity）の研究だけ）。Table 1：仕事を失うおそれには、失う心配（affective）・失う見込み（cognitive）・職の安定への満足（逆）を含む。仕事の出来（task performance）は performance・job/task performance・in-role・productivity。1.2：task performance は担当の中心の仕事をどれだけうまくこなすか。3.1 Main Effects と Table 2：仕事の出来とは r̄o = −0.14（r̄c = −0.17、95% CI −0.17〜−0.11、k = 53、N = 21,461）。Q が有意で、ほかの条件で強さが変わる。3.2 と Table 3：一度に尋ねた研究（k = 43、N = 18,287）では −0.16、時間をあけた研究（k = 10、N = 3,174）では −0.04 で CI が 0 を含む。本人の評価 −0.15・上司の評価 −0.09。4.4 Methodological Considerations：一度に尋ねた研究は関係を大きく見せうる、関係の向きや原因は言えない、測り方が研究ごとに違う。台帳では使わないほかの結果：周りを助ける行動・安全の行動も低く、職場に害のある行動は多い。創造性は CI が 0 を含む。社会保障の強い国で関係が弱い傾向",
+   "note": "的との合い方：働く人の仕事を失うおそれと、担当の仕事の出来の関係。「今の働く人では」の章で読む（なぜは FN-job-worry-thinking-2021）。合い方は一部：測ったのは手につかないことではなく、本人か上司が評価した仕事の出来。時間をあけた研究では関係がはっきりしないので限界に書いた",
+   "check_note": "見直し役（2026-12-04）：PMC と Crossref で CC BY 4.0、訂正・取り下げ 0 件。MDPI のページはこの環境から開けないので、表示は人が確かめる。数（−0.14・53の標本・21,461人、一度に −0.16・時間をあけて −0.04、本人 −0.15・上司 −0.09）は Table 2・3 と合う。論文は強さを言葉で書いていないので effect_ja は空。前のメタ分析がまちまちなので replication を mixed にした",
+   "status": "draft",
+   "verified_from": "",
+   "retraction_checked_at": "",
+   "checked_by": "",
+   "checked_at": "",
+   "passages": [
+    {
+     "role": "claim",
+     "section": "3.1. Main Effects",
+     "text": "Job insecurity was negatively related to task performance (r¯o = −0.14; r¯c = −0.17) and contextual performance (r¯o = −0.14; r¯c = −0.18) and positively associated with counterproductive work behavior (r¯o = 0.11; r¯c = 0.14).",
+     "mark": [
+      "Job insecurity was negatively related to task performance",
+      "−0.14"
+     ]
+    },
+    {
+     "role": "claim",
+     "section": "1.2. Employee Performance",
+     "text": "Task performance concerns the carrying out of work responsibilities, assessed as how well an employee performs their central job tasks.",
+     "mark": [
+      "how well an employee performs their central job tasks"
+     ]
+    },
+    {
+     "role": "claim",
+     "section": "2.2. Coding of the Studies",
+     "text": "Only studies of quantitative job insecurity (i.e., threats to the job as such) were included.",
+     "mark": [
+      "threats to the job as such"
+     ]
+    },
+    {
+     "role": "limits",
+     "section": "3.2. The Moderating Role of Method-Related Factors",
+     "text": "The association (r¯o = −0.16; r¯c = −0.19) was only significant for the cross-sectional correlations, whereas the CI for the longitudinal correlation included zero.",
+     "mark": [
+      "only significant for the cross-sectional correlations",
+      "the CI for the longitudinal correlation included zero"
+     ]
+    },
+    {
+     "role": "limits",
+     "section": "4.4. Methodological Considerations",
+     "text": "A potential study design limitation concerns our use of cross-sectional studies, as it has been pointed out that such studies may overestimate the associations between job insecurity and its outcomes due to common method variance [21,86].",
+     "mark": [
+      "may overestimate the associations"
+     ]
+    },
+    {
+     "role": "limits",
+     "section": "4.4. Methodological Considerations",
+     "text": "While this could be taken to suggest that these associations are also valid over time, it does not indicate the direction of the relationships, nor allow for conclusions about causality.",
+     "mark": [
+      "does not indicate the direction of the relationships",
+      "nor allow for conclusions about causality"
+     ]
+    },
+    {
+     "role": "population",
+     "section": "2.1. Literature Search and Inclusion Criteria",
+     "text": "Fourth, the study had to be based on a working population.",
+     "mark": [
+      "working population"
+     ]
+    },
+    {
+     "role": "population",
+     "section": "2.1. Literature Search and Inclusion Criteria",
+     "text": "A total of 106 studies, representing 119 different samples, met the inclusion criteria and were hence included in the meta-analytic review. The studies were based on questionnaire data from a grand total of 50,928 individuals from 33 countries.",
+     "mark": [
+      "106 studies",
+      "119 different samples",
+      "50,928 individuals from 33 countries"
+     ]
+    }
+   ],
+   "landing_url": "https://www.mdpi.com/1660-4601/16/14/2536",
+   "fulltext_url": "https://pmc.ncbi.nlm.nih.gov/api/oai/v1/mh/?verb=GetRecord&identifier=oai:pubmedcentral.nih.gov:6678210&metadataPrefix=pmc",
+   "fragment": "Job insecurity was negatively related to task performance",
+   "jump": "https://www.mdpi.com/1660-4601/16/14/2536#:~:text=Job%20insecurity%20was%20negatively%20related%20to%20task%20performance"
+  }
+ ],
+ "leads": [
+  {
+   "lead_id": "mccarrick-2025",
+   "kind": "paid_paper",
+   "theme": "将来への不安",
+   "themes": "将来への不安",
+   "finding_id": "FN-mccarrick-2025",
+   "title": "Effects of worry postponement on daily worry and sleep: a randomised controlled trial",
+   "publisher": "Psychology & Health",
+   "date": "2025-12-05（オンライン。巻・号はまだ無い）",
+   "url": "https://doi.org/10.1080/08870446.2025.2590072",
+   "doi": "10.1080/08870446.2025.2590072",
+   "terms_url": "",
+   "authors": "McCarrick, D.; Prestwich, A.; Ferguson, E.; O’Connor, D. B.",
+   "year": "2025",
+   "journal": "Psychology & Health",
+   "volume": "",
+   "issue": "",
+   "pages": "1-21",
+   "target": "future_worry_stuck",
+   "why": "題から：心配ごとを決めた時まで後回しにする手（worry postponement）を組に分けて試し、毎日の心配と眠りを比べた研究。提案（書き出す・分ける・今日することを選ぶ）とは別の手で、測ったのも心配と眠りなので、使うならこの手と同じ形の提案（tested）をオーナーの一覧に足すことになる。臨床の集団かどうかは人が確かめる。カードでは研究の種類を「試した研究」にする（選ばないと関係の研究として「今の働く人では」の章に入る）。Crossref の license は CC BY 4.0（vor）だが、出版社のページ（tandfonline.com）も大学の置き場（eprints.whiterose.ac.uk）もこの環境から開けず、論文の表示で確かめられないので COPYRIGHTED として扱った。本文も要旨も読んでいない。人が論文のページで CC BY を確かめれば、AI が本文で研究の下書きにできる"
+  },
+  {
+   "lead_id": "dippel-2023",
+   "kind": "paid_paper",
+   "theme": "将来への不安",
+   "themes": "将来への不安",
+   "finding_id": "FN-dippel-2023",
+   "title": "Effects of Worry Postponement on Daily Worry: a Meta-Analysis",
+   "publisher": "International Journal of Cognitive Therapy",
+   "date": "2023-11-14（オンライン。巻17・号1）",
+   "url": "https://doi.org/10.1007/s41811-023-00193-x",
+   "doi": "10.1007/s41811-023-00193-x",
+   "terms_url": "",
+   "authors": "Dippel, A.; Brosschot, J. F.; Verkuil, B.",
+   "year": "2023",
+   "journal": "International Journal of Cognitive Therapy",
+   "volume": "17",
+   "issue": "1",
+   "pages": "160-178",
+   "target": "future_worry_stuck",
+   "why": "題から：心配ごとを後回しにする手が毎日の心配を減らすかを、試した研究をまとめた分析。研究によって結果が違うか（誰に向くか）を見る入口。臨床の集団の研究が入っているかを人が本文で確かめる（入っていれば、その部分は使わない）。カードでは研究の種類を「試した研究」にする（選ばないと関係の研究として「今の働く人では」の章に入る）。Crossref の license は Springer の利用条件で CC BY でない。著者の原稿が OSF に CC BY 4.0 で出ている（10.31219/osf.io/qkvhu）が、雑誌の版と同じか分からず、この環境から osf.io も開けないので読んでいない。本文も要旨も読んでいない"
+  },
+  {
+   "lead_id": "masicampo-2011",
+   "kind": "paid_paper",
+   "theme": "将来への不安",
+   "themes": "将来への不安",
+   "finding_id": "FN-masicampo-2011",
+   "title": "Consider it done! Plan making can eliminate the cognitive effects of unfulfilled goals",
+   "publisher": "Journal of Personality and Social Psychology",
+   "date": "2011",
+   "url": "https://doi.org/10.1037/a0024192",
+   "doi": "10.1037/a0024192",
+   "terms_url": "",
+   "authors": "Masicampo, E. J.; Baumeister, R. F.",
+   "year": "2011",
+   "journal": "Journal of Personality and Social Psychology",
+   "volume": "101",
+   "issue": "4",
+   "pages": "667-683",
+   "target": "future_worry_stuck",
+   "why": "題から：やり残した目標について計画を立てると、その目標が考えに及ぼす影響が消えるかを試した研究。提案の「決められることから今日することを選ぶ」と答えの「今日することは決められる」に近い。カードでは研究の種類を「試した研究」にする（選ばないと関係の研究として「今の働く人では」の章に入る）。Crossref に license の記録なし（APA）。後の追試があるかは調べられなかった（人が題に replication を足して探す。社会心理学の研究室の実験なので、再現しなければ failed にして使わない）。本文も要旨も読んでいない"
+  },
+  {
+   "lead_id": "kaur-2025",
+   "kind": "paid_paper",
+   "theme": "将来への不安",
+   "themes": "将来への不安",
+   "finding_id": "FN-kaur-2025",
+   "title": "Do Financial Concerns Make Workers Less Productive?",
+   "publisher": "The Quarterly Journal of Economics",
+   "date": "2025-01（オンライン 2024-11-27）",
+   "url": "https://doi.org/10.1093/qje/qjae038",
+   "doi": "10.1093/qje/qjae038",
+   "terms_url": "",
+   "authors": "Kaur, S.; Mullainathan, S.; Oh, S.; Schilbach, F.",
+   "year": "2025",
+   "journal": "The Quarterly Journal of Economics",
+   "volume": "140",
+   "issue": "1",
+   "pages": "635-689",
+   "target": "future_worry_stuck",
+   "why": "題から：お金の心配が、働く人の仕事の出来を下げるかを調べた研究（暮らしの先行きへの心配と仕事の出来の候補）。どの国のどんな働く人か、関係を調べたのか組に分けて試したのかは人が本文で確かめる（「なぜ」にできるのは関係を調べた研究だけ。試した研究なら、試した手が提案と同じ形かも見る）。一文に除外カテゴリ『お金の判断』の言葉を入れないよう気をつける。Crossref の license は OUP の利用条件で CC BY でない。NBER のワーキングペーパー（10.3386/w28338）もあるが読んでいない。本文も要旨も読んでいない"
+  },
+  {
+   "lead_id": "meuris-2018",
+   "kind": "paid_paper",
+   "theme": "将来への不安",
+   "themes": "将来への不安",
+   "finding_id": "FN-meuris-2018",
+   "title": "The Price of Financial Precarity: Organizational Costs of Employees’ Financial Concerns",
+   "publisher": "Organization Science",
+   "date": "2018-06",
+   "url": "https://doi.org/10.1287/orsc.2017.1187",
+   "doi": "10.1287/orsc.2017.1187",
+   "terms_url": "",
+   "authors": "Meuris, J.; Leana, C.",
+   "year": "2018",
+   "journal": "Organization Science",
+   "volume": "29",
+   "issue": "3",
+   "pages": "398-417",
+   "target": "future_worry_stuck",
+   "why": "題から：働く人のお金の心配が、仕事の場でどんな損失になるかを調べた研究（「なぜ」か「今の働く人では」の候補）。どんな働く人を、どう調べたかは人が本文で確かめる。Crossref に license の記録なし（INFORMS）。本文も要旨も読んでいない"
+  }
+ ]
+}

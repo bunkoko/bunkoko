@@ -67,13 +67,13 @@ targets:
         second: 抱えたままで、何ができるのか
     answer: 先が見えなくても、今日することは決められる
     proposal:
-      why: ''
+      why: FN-job-worry-thinking-2021
       untested: 不安で手が止まった日は、心配ごとを紙に書き出し、自分で決められることと決められないことに分け、決められることから今日することを選ぶ
       tested: []
     howto_note: 不安で手が止まっていた時間
     checked_by: 'オーナー'
-    checked_at: '2026-12-03'
-    checked_sha: '8ceb4942e8616fa5'
+    checked_at: '2026-12-04'
+    checked_sha: '48fbad85663e1a89'
   # W0008（失敗・責任）。台帳にこの的の研究は無い（研究なしの対処法。提案は統計の章で見た数を前提にする）
   - id: dwelling_on_mistake
     target: 仕事のミスや叱られたことを、あとまで引きずる
@@ -116,6 +116,6 @@ targets:
       untested: 仕事の始めに、やることを書き出して急ぎのものから今日終えられそうな分を選び、ほかは明日に回すと決めておき、仕事の終わりには、残りは明日に渡したと考える
       tested: []
     howto_note: 仕事に追われていると感じていた時間
-    checked_by: ''
-    checked_at: ''
-    checked_sha: ''
+    checked_by: 'オーナー'
+    checked_at: '2026-12-04'
+    checked_sha: '71b309bcab68aeef'
