@@ -1,0 +1,241 @@
+{
+ "made": "2026-12-04",
+ "findings": [
+  {
+   "finding_id": "FN-coworker-help-2021",
+   "themes": "職場の人間関係",
+   "claim_ja": "同僚から仕事の手助けを得られていると感じている人ほど、その半年後に、仕事が家庭の生活の妨げになることが少ない傾向がありました",
+   "limits_ja": "パキスタンの民間銀行で働く若い人に半年おきに3度尋ねた調査で、同僚の支えは仕事の手助けとして測り、親しさは尋ねておらず、同僚の支えが原因かどうかまでは分かっていません",
+   "effect_ja": "",
+   "design": "longitudinal",
+   "use": "association",
+   "approach": "",
+   "target": "no_coworker_to_talk",
+   "population_ja": "パキスタンの民間銀行でフルタイムで働く人318人（平均27.5歳）",
+   "country": "PK",
+   "affiliation_ja": "コムサッツ大学（パキスタン）など",
+   "authors_ja": "ハイダーら",
+   "authors": "Haider, S.; De-Pablos-Heredero, C.; De-Pablos-Heredero, M.",
+   "year": "2021",
+   "title": "The Paradox of Citizenship Cost: Examining a Longitudinal Indirect Effect of Altruistic Citizenship Behavior on Work–Family Conflict Through Coworker Support",
+   "journal": "Frontiers in Psychology",
+   "volume": "12",
+   "issue": "",
+   "pages": "661715",
+   "doi": "10.3389/fpsyg.2021.661715",
+   "url": "https://www.frontiersin.org/journals/psychology/articles/10.3389/fpsyg.2021.661715/full",
+   "license": "CC_BY",
+   "license_evidence": "Frontiers の論文ページ：「© 2021 Haider, De-Pablos-Heredero and De-Pablos-Heredero.」「This is an open-access article distributed under the terms of the Creative Commons Attribution License (CC BY).」、リンク先 creativecommons.org/licenses/by/4.0/。Crossref の license も https://creativecommons.org/licenses/by/4.0/（vor）。PMC の記録（PMC8137906）の license も creativecommons.org/licenses/by/4.0/。ページ内に by-nc・NonCommercial の文字列なし",
+   "replication": "not_tested",
+   "replication_note": "",
+   "retraction_note": "2026-12-04 に Crossref の works/10.3389/fpsyg.2021.661715（update-to なし）と filter=updates:10.3389/fpsyg.2021.661715 を見た。訂正・取り下げの記録 0 件。論文ページにも表示なし（Crossmark の印だけ）",
+   "where": "Materials and Methods – Sample and Procedures（パキスタン・南パンジャブの民間商業銀行のフルタイムの社員。6か月おきに3回尋ね、3回とも答えた318人。Demographics：平均27.5歳・経験年数5.9年）。Measures：同僚の支え（CWS）は Ducharme と Martin（2000）の仕事の手助け（instrumental support）の5問（問いの文は論文に載っていない）、仕事と家庭のぶつかり（WFC）は Netemeyer ら（1996）の5問（Table 2 では各回4問で、外した説明はない）。どちらも本人が答えた。Analytical Approach：3回の自己回帰の時間差のモデル（PLS-SEM）。Table 4：3回目の WFC には、2回目の WFC・2回目の同僚の支え・1回目と2回目の ACB・性別・勤続年数が一緒に入っている（前の WFC をそろえた形）。Results – Hypotheses Testing：2回目の同僚の支えが高いほど3回目の WFC が低い（Path b、β = −0.19、t = 3.46、p < 0.001）。Discussion でも「CWS is negatively associated with WFC」。論文の主な問いは、利他的な行動（上司が評価）が同僚の支えを通して WFC に関わるか（間接効果 β = −0.06）で、台帳では Path b だけを使う。Limitations：パキスタンの銀行だけ（外的妥当性）、逆の向き（reverse causality）は確かめていない",
+   "note": "的との合い方：働く人の同僚の支えと、仕事が家庭の妨げになることの関係なので「今の働く人では」の候補（合い方は一部）。測ったのは仕事の手助け（問いの文は論文に無い）で、悩みを聞いてくれるかを尋ねたかは分からず、親しさは測っていないので「親しくなくても」は支えない。論文は因果の言い方もするが、台帳では関係だけを言う",
+   "check_note": "",
+   "status": "draft",
+   "verified_from": "",
+   "retraction_checked_at": "",
+   "checked_by": "",
+   "checked_at": "",
+   "passages": [
+    {
+     "role": "claim",
+     "section": "Results – Hypotheses Testing",
+     "text": "The estimated Path b shows a negative and significant effect of time-2 CWS on time-3 WFC (β = −0.19; t-value = 3.46; p < 0.001) and supports our Hypothesis 2a.",
+     "mark": [
+      "negative and significant effect of time-2 CWS on time-3 WFC",
+      "β = −0.19"
+     ]
+    },
+    {
+     "role": "claim",
+     "section": "Discussion",
+     "text": "It supports our Hypothesis 2a that CWS is negatively associated with WFC.",
+     "mark": [
+      "CWS is negatively associated with WFC"
+     ]
+    },
+    {
+     "role": "claim",
+     "section": "Materials and Methods – Measures – Coworker Support",
+     "text": "Coworker support was measured with a five-item instrumental support scale used in Ducharme and Martin (2000).",
+     "mark": [
+      "five-item instrumental support scale"
+     ]
+    },
+    {
+     "role": "claim",
+     "section": "Materials and Methods – Measures – Work–Family Conflict",
+     "text": "Netemeyer et al.’s (1996) five-item scale was used to measure WFC.",
+     "mark": [
+      "five-item scale was used to measure WFC"
+     ]
+    },
+    {
+     "role": "limits",
+     "section": "Discussion – Limitations and Future Research",
+     "text": "The first limitation of this study is that the sample is from the banking sector of Pakistan, and due to this, the issue of external validity of our results may arise.",
+     "mark": [
+      "banking sector of Pakistan",
+      "external validity"
+     ]
+    },
+    {
+     "role": "limits",
+     "section": "Discussion – Limitations and Future Research",
+     "text": "Third, this study did not test other possible illustrations of the research model. Yu et al.’s (2018) longitudinal study examined the effect of work–family interferences on OCB through job satisfaction and found a significant indirect relationship. Their study is interesting and warrants our findings to be tested in reverse causality.",
+     "mark": [
+      "did not test other possible illustrations of the research model",
+      "tested in reverse causality"
+     ]
+    },
+    {
+     "role": "limits",
+     "section": "Materials and Methods – Measures",
+     "text": "Employee self-ratings were obtained for WFC and CWS scales.",
+     "mark": [
+      "Employee self-ratings"
+     ]
+    },
+    {
+     "role": "population",
+     "section": "Materials and Methods – Sample and Procedures",
+     "text": "Data were collected in three waves by using a 6-month time lag. The study subjects were full-time employees of private commercial banks in south Punjab (Pakistan).",
+     "mark": [
+      "three waves",
+      "6-month time lag",
+      "full-time employees of private commercial banks in south Punjab (Pakistan)"
+     ]
+    },
+    {
+     "role": "population",
+     "section": "Materials and Methods – Sample and Procedures",
+     "text": "A total of 318 (47% from first to third wave) supervisor–subordinate matched usable responses were received for the same employees in all three waves.",
+     "mark": [
+      "A total of 318",
+      "the same employees in all three waves"
+     ]
+    },
+    {
+     "role": "population",
+     "section": "Materials and Methods – Demographics of Study Sample",
+     "text": "The mean age and experience of employees were 27.5 and 5.9 years, respectively.",
+     "mark": [
+      "27.5"
+     ]
+    }
+   ],
+   "landing_url": "https://www.frontiersin.org/journals/psychology/articles/10.3389/fpsyg.2021.661715/full",
+   "fulltext_url": "https://pmc.ncbi.nlm.nih.gov/api/oai/v1/mh/?verb=GetRecord&identifier=oai:pubmedcentral.nih.gov:8137906&metadataPrefix=pmc",
+   "fragment": "The estimated Path b shows a negative and significant effect of time-2 CWS on time-3 WFC",
+   "jump": "https://www.frontiersin.org/journals/psychology/articles/10.3389/fpsyg.2021.661715/full#:~:text=The%20estimated%20Path%20b%20shows%20a%20negative%20and"
+  }
+ ],
+ "leads": [
+  {
+   "lead_id": "yue-2026",
+   "kind": "paid_paper",
+   "theme": "職場の人間関係",
+   "themes": "職場の人間関係",
+   "finding_id": "FN-yue-2026",
+   "title": "Workplace Ties that Matter: The Impact of Advice and Friendship Networks on Employee Identification, Well-Being, and Turnover Intention",
+   "publisher": "Management Communication Quarterly",
+   "date": "2026-05（オンライン 2025-10-08）",
+   "url": "https://doi.org/10.1177/08933189251388106",
+   "doi": "10.1177/08933189251388106",
+   "terms_url": "",
+   "authors": "Yue, C. A.; Qu, Y.; Kim, H. K.; Zhou, A.",
+   "year": "2026",
+   "journal": "Management Communication Quarterly",
+   "volume": "40",
+   "issue": "2",
+   "pages": "341-371",
+   "target": "no_coworker_to_talk",
+   "why": "題から：職場の相談のつながり（advice）と友だちのつながり（friendship）を分けて、気持ちのよさ（well-being）などとの関係を見た研究。「親しくなくても」にいちばん近い。Crossref の license は SAGE の利用条件で CC BY でない。本文も要旨も読んでいない。著者の原稿が SocArXiv に CC BY 4.0 で出ている（10.31235/osf.io/znb47_v1）が、雑誌の版と同じか分からないので読んでいない"
+  },
+  {
+   "lead_id": "schutzmann-2025",
+   "kind": "paid_paper",
+   "theme": "職場の人間関係",
+   "themes": "職場の人間関係",
+   "finding_id": "FN-schutzmann-2025",
+   "title": "Who Do Leaders Talk To? The Role of Workplace Friendships in Professional Discussion Networks and Burnout",
+   "publisher": "European Journal of Mental Health",
+   "date": "2025-12-17",
+   "url": "https://doi.org/10.5708/ejmh.20.2025.0048",
+   "doi": "10.5708/ejmh.20.2025.0048",
+   "terms_url": "",
+   "authors": "Schutzmann, R.; Soltész-Várhelyi, K.; Kozák, A.",
+   "year": "2025",
+   "journal": "European Journal of Mental Health",
+   "volume": "20",
+   "issue": "",
+   "pages": "1-22",
+   "target": "no_coworker_to_talk",
+   "why": "題から：管理職が仕事の話をする相手のつながりの中で、職場の友だちがどんな役割をもつかと、燃え尽きとの関係を見た研究。「親しくなくても」に関わる結果かは人が本文で確かめる。Crossref に license の記録が無く、雑誌のページと DOAJ はこの環境から開けない。検索結果では雑誌は論文を CC BY で出すとあるが、論文のページで確かめるまで COPYRIGHTED として扱った。本文も要旨も読んでいない"
+  },
+  {
+   "lead_id": "sader-2021",
+   "kind": "paid_paper",
+   "theme": "職場の人間関係",
+   "themes": "職場の人間関係",
+   "finding_id": "FN-sader-2021",
+   "title": "Supported, detached, or marginalized? The ambivalent role of social capital on stress at work",
+   "publisher": "European Management Journal",
+   "date": "2021-12",
+   "url": "https://doi.org/10.1016/j.emj.2021.03.002",
+   "doi": "10.1016/j.emj.2021.03.002",
+   "terms_url": "",
+   "authors": "Sader, M.; Chollet, B.; Brion, S.; Trendel, O.",
+   "year": "2021",
+   "journal": "European Management Journal",
+   "volume": "39",
+   "issue": "6",
+   "pages": "768-778",
+   "target": "no_coworker_to_talk",
+   "why": "題から：職場のつながり（社会関係資本）が、仕事のストレスに対して、支えにも孤立にもなるかを見た研究。つながりの強さ（親しさ）と同僚の支えを分けて見ているかを人が本文で確かめる。Crossref の license は Elsevier の利用条件（無料で読める版の印でも CC BY でない）。本文も要旨も読んでいない"
+  },
+  {
+   "lead_id": "yuan-2022",
+   "kind": "paid_paper",
+   "theme": "職場の人間関係",
+   "themes": "職場の人間関係",
+   "finding_id": "FN-yuan-2022",
+   "title": "A double-edged sword: The effects of social network ties on job satisfaction in primary care organizations",
+   "publisher": "Health Care Management Review",
+   "date": "2022-07（オンライン 2021-05-07）",
+   "url": "https://doi.org/10.1097/HMR.0000000000000314",
+   "doi": "10.1097/HMR.0000000000000314",
+   "terms_url": "",
+   "authors": "Yuan, C. T.; Lai, A. Y.; Benishek, L. E.; Marsteller, J. A.; Mahabare, D.; Kharrazi, H.; Dy, S. M.",
+   "year": "2022",
+   "journal": "Health Care Management Review",
+   "volume": "47",
+   "issue": "3",
+   "pages": "180-187",
+   "target": "no_coworker_to_talk",
+   "why": "題から：職場の人とのつながりが、仕事の満足に良くも悪くも働くかを、プライマリ・ケアの医療機関で働く人で見た研究。仕事のためのつながりと親しいつながりを分けているかを人が本文で確かめる。Crossref に CC の表示なし（Wolters Kluwer）。PMC の版（PMC9709695）は著者原稿で、PMC のオープンアクセスの記録に入っていない。本文も要旨も読んでいない"
+  },
+  {
+   "lead_id": "shimazu-2014",
+   "kind": "paid_paper",
+   "theme": "職場の人間関係",
+   "themes": "職場の人間関係",
+   "finding_id": "FN-shimazu-2014",
+   "title": "Psychological Detachment from Work during Off-job Time: Predictive Role of Work and Non-work Factors in Japanese Employees",
+   "publisher": "Industrial Health",
+   "date": "2014",
+   "url": "https://doi.org/10.2486/indhealth.2013-0210",
+   "doi": "10.2486/indhealth.2013-0210",
+   "terms_url": "",
+   "authors": "Shimazu, A.; de Jonge, J.; Kubota, K.; Kawakami, N.",
+   "year": "2014",
+   "journal": "Industrial Health",
+   "volume": "52",
+   "issue": "2",
+   "pages": "141-146",
+   "target": "no_coworker_to_talk",
+   "why": "題から：日本の働く人で、仕事のあとに仕事から気持ちを離せるかを、仕事と仕事の外のどんなことが予測するかを見た研究。予測の要因に職場の支えが入っているかは人が本文で確かめる（入っていれば、日本の働く人の「今の働く人では」の候補か、なぜの研究と食い違う結果かが分かる）。PMC の記録（PMC4202757）の license は CC BY-NC-ND 3.0 で CC BY でない（license の行だけを見た）。本文も要旨も読んでいない"
+  }
+ ]
+}
