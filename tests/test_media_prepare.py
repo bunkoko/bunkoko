@@ -448,10 +448,12 @@ def test_api_series_bring_the_estat_credit_and_pass_the_number_check():
     # 実の台帳の系列（11 本）を、どれも比べる2点のグラフで使った回
     rows = read_series_rows(DEFAULT_CONFIG_DIR)
     assert len(rows) >= 11
+    assert len(rows) < 40, "系列が 40 本を超えた。前の年が印の年 2020 に重なるので数え方を直す"
     stats: dict[str, dict[str, Any]] = {}
     for i, r in enumerate(rows):
-        # 系列ごとに前の年を変える（同じ表の系列も別の行になる）
-        y1 = str(2004 + i)
+        # 系列ごとに前の年を変える（同じ表の系列も別の行になる。印の年 2020 に重ならないよう、
+        # 系列が増えても 2020 より前に収まる年から数える）
+        y1 = str(1980 + i)
         key = f"{r['series_id']}@{y1}~2025"
         # 台帳の区切り・保留は外し、数は試しのもの（見るのは説明欄の行の長さと数の決まり）
         cells = {k: v for k, v in r.items() if k != "series_id"}
