@@ -1,0 +1,469 @@
+{
+  "made": "2026-12-04",
+  "findings": [
+    {
+      "finding_id": "FN-anticipated-regret-career-2026",
+      "themes": "転職の迷い;決断・迷い",
+      "claim_ja": "進路を決めようとしている若い人のうち、ほかの道のほうが良かったのではと、あとで悔やみそうだと答えた人ほど、その4週間後に、進路を決めるのに困っていると答える傾向がありました",
+      "limits_ja": "中国の都市で進路を決めようとしていた若い人（3分の2近くは学生）に、この論文のために作った問いで尋ねた相関で、原因とまでは言えず、後悔と決めにくさの問いの中身が一部重なる恐れもあり、転職を考える働く人に当てはまるかも分かっていません",
+      "effect_ja": "",
+      "design": "survey",
+      "use": "association",
+      "approach": "",
+      "target": "job_change_regret",
+      "population_ja": "中国の6都市で進路を決めようとしていた18〜33歳の1,036人（学生676人と、働いて3年以内の360人）",
+      "country": "CN",
+      "affiliation_ja": "嘉興大学",
+      "authors_ja": "ツァイら",
+      "authors": "Cai, X.; Mo, T.",
+      "year": "2026",
+      "title": "Too Many Doors, and Too Few: Perceived Career Option Breadth, Anticipated Regret and Career Decision-Making Difficulties in a Three-Wave Study of Chinese Young Adults",
+      "journal": "Behavioral Sciences",
+      "volume": "16",
+      "issue": "10",
+      "pages": "1826",
+      "doi": "10.3390/bs16101826",
+      "url": "https://www.mdpi.com/2076-328X/16/10/1826",
+      "license": "CC_BY",
+      "license_evidence": "PMC の記録（PMC13701702、2026-12-04 に OAI で取得）の license：creativecommons.org/licenses/by/4.0/、本文「Licensee MDPI, Basel, Switzerland. This article is an open access article distributed under the terms and conditions of the Creative Commons Attribution (CC BY) license.」・「© 2026 by the authors.」。Crossref の license も https://creativecommons.org/licenses/by/4.0/（vor と tdm）。ライセンスの部分に by-nc・NonCommercial・NoDerivs の文字列なし。出版社のページ（www.mdpi.com）はこの環境から開けなかった（人が出版社のページで表示を確かめる）",
+      "replication": "not_tested",
+      "replication_note": "2026年10月に出たばかりで、この研究そのものの追試は確かめていない。著者は、予期した後悔の問いはこの標本でしか確かめておらず、別の標本での確かめが要ると書いている",
+      "retraction_note": "2026-12-04 に Crossref の works/10.3390/bs16101826（update-to なし、relation なし）と filter=updates:10.3390/bs16101826（0 件）を見た。出版社のページは開けず、訂正・取り下げの表示は人が確かめる",
+      "where": "Materials and Methods 3.1（2026年3〜5月に4週間おきに3回、オンラインで尋ねた。中国の6都市。大学の就職支援の窓口と調査会社の登録者から募った。条件は18〜35歳、大学か大学院の最終学年か、働いて3年以内、「今、進路の方向を決めようとしているか」に「はい」）・3.2（1,036人。平均23.69歳、18〜33歳。半分あまりが女性。3分の2近くが学生、残りは働いて3年以内。4.6 によれば学生676人・働く人360人）・3.3（予期した後悔：この研究のために書いた6問を2回目に、1〜7。例「ほかの仕事のほうが合っていたのではと考え続けると思う」「何を選んでも、もっと良いものを逃したと気にすると思う」。決めにくさ：CDDQ の中国語版36問を3回目に、1〜5）。Results 4.1（1回目〜3回目の相関：予期した後悔と決めにくさ r = 0.278、p < 0.001）・4.3（年齢・性別・学生か働く人か・学歴・家の収入などをそろえたモデルで b = 0.330、SE = 0.032、p < 0.001）。Limitations 6（因果は言えない・後悔の問いは既存の尺度でない・問いの中身が一部重なる恐れ・本人の答えだけ・中国の若い人に特有）。台帳では使わないほかの結果：選べる道の広さと決めにくさは U の字の関係（広すぎても困る側は不確か）、予期した後悔がその曲がりの多くを担う形、最善を探す傾向の強い人ほど早く曲がる、自信は後悔と決めにくさの関係を弱めなかった。見直し役の追記：6 の Limitations は、前からの後悔と決めにくさの高さをそろえていない・反対向き（決めにくい人が広く感じる）でも同じ相関になりうると書く。4.6 の学生と働く人に分けた分析は、選べる道の広さの曲がりについてだけで、後悔と決めにくさの関係を働く人だけで見た結果は無い",
+      "note": "的との合い方：悔やみそうな気持ちと決めにくさの関係で、的の状態に近い。調べたのは主に学生の進路の決め方で、辞めるか残るかを考える働く人ではない（見出しは「進路を選ぶ若い人では」）。働く人だけでの後悔と決めにくさの関係は論文に出ていない。論文の主な問い（選べる道の広さ）は入れない",
+      "check_note": "見直し役（2026-12-04）：PMC13701702 を取り直し、license（CC BY 4.0）と本文が下書き役の保存と同じこと、passages が全部本文にそのままあること、Crossref（update-to なし・relation なし・updates 0 件・license CC BY 4.0 の vor と tdm）を確かめた。一文を「どれを選んでも」から問いの全体に合う形に、限界の「どちらが先かは分からず」を「原因とまでは言えず」にし、問いの中身の重なりを足した。出版社のページ（www.mdpi.com）はこの環境から開けず、人が表示と訂正の有無を確かめる。転職の回で読むかはオーナーに聞く",
+      "status": "draft",
+      "verified_from": "",
+      "retraction_checked_at": "",
+      "checked_by": "",
+      "checked_at": "",
+      "passages": [
+        {
+          "role": "claim",
+          "section": "Results – 4.1. Measurement Model, Reliability and Descriptive Statistics",
+          "text": "Anticipated regret was positively correlated with difficulties (r = 0.278, p < 0.001) and self-efficacy negatively so (r = −0.299, p < 0.001).",
+          "mark": [
+            "Anticipated regret was positively correlated with difficulties",
+            "r = 0.278"
+          ]
+        },
+        {
+          "role": "claim",
+          "section": "Results – 4.3. Anticipated Career Regret and the Instantaneous Indirect Association",
+          "text": "In the outcome model, anticipated regret was positively associated with difficulties (b = 0.330, SE = 0.032, p < 0.001), supporting the first part of H3, and the direct association of option breadth remained negative (b = −0.194, SE = 0.030, p < 0.001).",
+          "mark": [
+            "anticipated regret was positively associated with difficulties",
+            "b = 0.330"
+          ]
+        },
+        {
+          "role": "claim",
+          "section": "Materials and Methods – 3.3. Measures",
+          "text": "Six items written for this study from the regret-regulation account of anticipated regret (Zeelenberg & Pieters, 2007) asked participants how much they expected to regret the career decision they were currently facing, and were answered from 1 (not at all) to 7 (very much).",
+          "mark": [
+            "how much they expected to regret the career decision they were currently facing"
+          ]
+        },
+        {
+          "role": "claim",
+          "section": "Materials and Methods – 3.3. Measures",
+          "text": "Sample items are “I expect that I will keep wondering whether another line of work would have suited me better” and “Whatever I choose, I think I will worry that I passed up something better”.",
+          "mark": [
+            "another line of work would have suited me better",
+            "passed up something better"
+          ]
+        },
+        {
+          "role": "claim",
+          "section": "Materials and Methods – 3.1. Design and Procedure",
+          "text": "Perceived career option breadth, maximizing tendency, career decision-making self-efficacy, career exploration and the demographic covariates were measured at Wave 1; anticipated career regret at Wave 2; career decision-making difficulties at Wave 3.",
+          "mark": [
+            "anticipated career regret at Wave 2",
+            "career decision-making difficulties at Wave 3"
+          ]
+        },
+        {
+          "role": "claim",
+          "section": "Materials and Methods – 3.3. Measures",
+          "text": "The Chinese revision of the CDDQ (Wu et al., 2016), based on the taxonomy of Gati et al. (1996), comprises 36 items across the three clusters of lack of readiness, lack of information and inconsistent information, answered from 1 (strongly disagree) to 5 (strongly agree), with higher scores indicating greater difficulty.",
+          "mark": [
+            "with higher scores indicating greater difficulty"
+          ]
+        },
+        {
+          "role": "population",
+          "section": "Materials and Methods – 3.2. Participants",
+          "text": "Although eligibility extended to age 35, the realized sample was concentrated in the early-to-mid twenties (M = 23.69, SD = 3.01, IQR 22–26, range 18–33; 98.7% aged 30 or younger).",
+          "mark": [
+            "M = 23.69",
+            "range 18–33"
+          ]
+        },
+        {
+          "role": "population",
+          "section": "Materials and Methods – 3.2. Participants",
+          "text": "Slightly more than half of the participants were women, and just under two thirds were still studying, the remainder being in employment of no more than three years’ standing.",
+          "mark": [
+            "just under two thirds were still studying",
+            "employment of no more than three years’ standing"
+          ]
+        },
+        {
+          "role": "limits",
+          "section": "6. Limitations and Future Directions",
+          "text": "Measuring the predictor, the mediator and the outcome on three occasions four weeks apart builds the hypothesized temporal order into the measurement and reduces the most obvious source of consistency artifacts, but it does not identify a causal effect.",
+          "mark": [
+            "it does not identify a causal effect"
+          ]
+        },
+        {
+          "role": "limits",
+          "section": "6. Limitations and Future Directions",
+          "text": "Anticipated career regret was likewise measured with items written from theory rather than with an established instrument.",
+          "mark": [
+            "items written from theory rather than with an established instrument"
+          ]
+        },
+        {
+          "role": "limits",
+          "section": "6. Limitations and Future Directions",
+          "text": "Both scales were evaluated in the same sample that was used to test the hypotheses, which can make the measurement evidence look more favorable than it would in an independent sample (Clark & Watson, 2019), and the checks reported in Section 4.1 reduce but do not remove the possibility that part of the association between anticipated regret and CDD reflects shared content.",
+          "mark": [
+            "part of the association between anticipated regret and CDD reflects shared content"
+          ]
+        },
+        {
+          "role": "limits",
+          "section": "6. Limitations and Future Directions",
+          "text": "It comprises young adults aged 18 to 33 (eligibility 18 to 35) in six Chinese cities during a period of unusually intense graduate competition, and its members were selected on being in the middle of a career decision.",
+          "mark": [
+            "young adults aged 18 to 33",
+            "six Chinese cities"
+          ]
+        },
+        {
+          "role": "limits",
+          "section": "6. Limitations and Future Directions",
+          "text": "Fourth, all constructs are self-reported by a single informant.",
+          "mark": [
+            "self-reported by a single informant"
+          ]
+        },
+        {
+          "role": "population",
+          "section": "Materials and Methods – 3.1. Design and Procedure",
+          "text": "Three eligibility criteria were applied at screening: an age between 18 and 35; enrollment in the final year of an undergraduate or master’s program, or employment of no more than three years’ standing; and an affirmative answer to the item “Are you currently making a decision about your career direction?”.",
+          "mark": [
+            "Are you currently making a decision about your career direction?"
+          ]
+        },
+        {
+          "role": "population",
+          "section": "Results – 4.6. Robustness",
+          "text": "Splitting the sample by status leaves the quadratic term significant among students (b = 0.087, p = 0.008, n = 676) and among early-career workers (b = 0.091, p = 0.004, n = 360), although among workers, the linear term is not significant (−0.056, p = 0.274), so the descending arm is less clearly established in that subgroup, and the turning point sits lower.",
+          "mark": [
+            "n = 676",
+            "n = 360"
+          ]
+        },
+        {
+          "role": "limits",
+          "section": "Materials and Methods – 3.3. Measures",
+          "text": "Because the option-breadth and anticipated-regret scales were written for this study and have not been validated in an independent sample, results that depend on them should be treated as provisional (Section 6).",
+          "mark": [
+            "written for this study",
+            "should be treated as provisional"
+          ]
+        }
+      ],
+      "landing_url": "https://www.mdpi.com/2076-328X/16/10/1826",
+      "fulltext_url": "https://pmc.ncbi.nlm.nih.gov/api/oai/v1/mh/?verb=GetRecord&identifier=oai:pubmedcentral.nih.gov:13701702&metadataPrefix=pmc",
+      "fragment": "anticipated regret was positively associated with difficulties",
+      "jump": "https://www.mdpi.com/2076-328X/16/10/1826#:~:text=anticipated%20regret%20was%20positively%20associated%20with%20difficulties"
+    },
+    {
+      "finding_id": "FN-regret-life-rules-2016",
+      "themes": "決断・迷い",
+      "claim_ja": "人生でいちばんの後悔を尋ねると、自分の大切にしている生き方の決まりに反していたと本人が感じた後悔ほど強い傾向があり、したことの後悔か、しなかったことの後悔かによる強さの違いは小さいものでした",
+      "limits_ja": "ニュージーランドの大人に一度だけ郵送で尋ねた答えの相関を見たもので、答えた人の割合が低く、後悔の強さも本人の申告だけなので、原因とまでは言えず、日本の人に当てはまるかも分かっていません",
+      "effect_ja": "",
+      "design": "survey",
+      "use": "association",
+      "approach": "",
+      "target": "job_change_regret",
+      "population_ja": "ニュージーランドの選挙人名簿から無作為に選ばれ、郵送調査で人生の後悔について答えた18〜87歳の500人",
+      "country": "NZ",
+      "affiliation_ja": "マッシー大学",
+      "authors_ja": "タワーズら",
+      "authors": "Towers, A.; Williams, M. N.; Hill, S. R.; Philipp, M. C.; Flett, R.",
+      "year": "2016",
+      "title": "What Makes for the Most Intense Regrets? Comparing the Effects of Several Theoretical Predictors of Regret Intensity",
+      "journal": "Frontiers in Psychology",
+      "volume": "7",
+      "issue": "",
+      "pages": "1941",
+      "doi": "10.3389/fpsyg.2016.01941",
+      "url": "https://www.frontiersin.org/journals/psychology/articles/10.3389/fpsyg.2016.01941/full",
+      "license": "CC_BY",
+      "license_evidence": "Frontiers の論文ページに「Copyright © 2016 Towers, Williams, Hill, Philipp and Flett. This is an open-access article distributed under the terms of the Creative Commons Attribution License (CC BY).」（リンク先 creativecommons.org/licenses/by/4.0/）",
+      "replication": "not_tested",
+      "replication_note": "生き方の決まりに反した決断ほど後悔が強いという結果は、この研究が初めて調べたもの。しなかったことの後悔が多いのは古い研究（Gilovich & Medvec 1995）と同じ向きだが、後悔の強さについては古い説と合わないと論文自身が書いている",
+      "retraction_note": "2026-11-21 に Crossref を確認：update-to なし、更新の通知 0 件。2026-12-04 に見直し役が Crossref の filter=updates:10.3389/fpsyg.2016.01941 を見た（0 件）",
+      "where": "Results の Descriptive Statistics（しなかったことの後悔54%）、Table 1（決まりに反した後悔の平均6.41、反しないもの5.38）、Table 2（重回帰：決まりに反した 0.82、標準化0.18、P(β>0)>0.999。したか・しなかったかの差は0.08で不確か）。論文はこの効果を「not very large」と書いている。3,000人に送り677通が戻った（Participants）。見直し役の追記：Abstract と Discussion は、しなかった後悔のほうが多いが、強さはしたことの後悔がわずかに上（Table 1：6.27 対 5.71、d = 0.25）、全部をそろえたモデルでは 0.08 で不確か（P = 0.604）、Discussion は action/inaction の効果は小さいと書く",
+      "check_note": "見直し役（2026-12-04）：転職の回（辞めるか残るか）で一文の前半「したことよりしなかったことの後悔がやや多く」を読むと、辞めない後悔を言う形に聞こえ、辞める側へ寄るので、強さの違いは小さいという形に直す案。今の行は AI が確かめた行（2026-11-21）で、オーナーの確かめは無いので、直してもオーナーの印は外れない。直したら AI の調べ役と見直し役が確かめ直し、回で使えば承認の前に人が確かめる。一文は形式 A〜D の「決断・迷い」の回でも同じに読まれる",
+      "status": "draft",
+      "verified_from": "",
+      "retraction_checked_at": "",
+      "checked_by": "",
+      "checked_at": "",
+      "note": "",
+      "passages": [
+        {
+          "role": "claim",
+          "section": "Results > Bivariate Analyses",
+          "text": "Participants also reported greater regret intensity when the regret was in a social life domain and when the regret contradicted their life rules.",
+          "mark": [
+            "greater regret intensity",
+            "contradicted their life rules"
+          ]
+        },
+        {
+          "role": "claim",
+          "section": "Results > Multiple Regression Analysis",
+          "text": "The two explanatory variables with the largest effects were whether or not the regret was in a social domain, and whether it contradicted the participant’s life rules.",
+          "mark": [
+            "largest effects",
+            "contradicted the participant’s life rules"
+          ]
+        },
+        {
+          "role": "claim",
+          "section": "Materials and Methods > Measures > Contradiction of Life Rules (Implicit Justification)",
+          "text": "Do you feel that the decision you made or event you experienced contradicts any of your personal rules?",
+          "mark": [
+            "contradicts any of your personal rules"
+          ]
+        },
+        {
+          "role": "claim",
+          "section": "Results > Multiple Regression Analysis",
+          "text": "The model suggests that when the other predictors are held at zero, the mean difference in regret intensity between an action and an inaction is just 0.08 units on the regret intensity scale (this scale ranging from 1 to 9).",
+          "mark": [
+            "just 0.08 units"
+          ]
+        },
+        {
+          "role": "claim",
+          "section": "Discussion",
+          "text": "Rather, the effect of action/inaction was small, and it was actions that were associated with greater regret intensity.",
+          "mark": [
+            "the effect of action/inaction was small"
+          ]
+        },
+        {
+          "role": "limits",
+          "section": "Discussion (limitations of design)",
+          "text": "Although the sample initially invited to take part was selected randomly from the population of adult New Zealanders, the modest response rate means that the sample was not truly random.",
+          "mark": [
+            "adult New Zealanders",
+            "modest response rate",
+            "not truly random"
+          ]
+        },
+        {
+          "role": "limits",
+          "section": "Discussion (limitations of design)",
+          "text": "Furthermore, the theoretical propositions considered in this paper relate to causal influences on regret, but the study’s cross-sectional and correlational design makes it difficult to draw firm causal conclusions. Finally, the study used only self-report data, in effect assuming that participants were both willing and able to provide accurate information about their emotions and behavior.",
+          "mark": [
+            "cross-sectional and correlational design",
+            "difficult to draw firm causal conclusions",
+            "only self-report data"
+          ]
+        },
+        {
+          "role": "population",
+          "section": "Materials and Methods > Participants",
+          "text": "Within the resulting final sample of N = 500, participants ranged in age from 18 to 87 years, M = 47.3, SD = 15.2.",
+          "mark": [
+            "N = 500",
+            "18 to 87 years"
+          ]
+        }
+      ],
+      "landing_url": "https://www.frontiersin.org/journals/psychology/articles/10.3389/fpsyg.2016.01941/full",
+      "fulltext_url": "https://pmc.ncbi.nlm.nih.gov/api/oai/v1/mh/?verb=GetRecord&identifier=oai:pubmedcentral.nih.gov:5156700&metadataPrefix=pmc",
+      "fragment": "Participants also reported greater regret intensity when the regret",
+      "jump": "https://www.frontiersin.org/journals/psychology/articles/10.3389/fpsyg.2016.01941/full#:~:text=Participants%20also%20reported%20greater%20regret%20intensity%20when%20the"
+    }
+  ],
+  "leads": [
+    {
+      "lead_id": "zhou-2021",
+      "kind": "paid_paper",
+      "theme": "転職の迷い",
+      "themes": "転職の迷い",
+      "finding_id": "FN-zhou-2021",
+      "title": "When is the grass greener on the other side? A longitudinal study of the joint effect of occupational mobility and personality on the honeymoon‐hangover experience during job change",
+      "publisher": "Wiley",
+      "date": "2021-04（巻42・号4）",
+      "url": "https://doi.org/10.1002/job.2491",
+      "doi": "10.1002/job.2491",
+      "terms_url": "",
+      "authors": "Zhou, Y.; Wu, C.-H.; Zou, M.; Williams, M.",
+      "year": "2021",
+      "journal": "Journal of Organizational Behavior",
+      "volume": "42",
+      "issue": "4",
+      "pages": "551-566",
+      "target": "job_change_weekday",
+      "why": "題から：職を替えたあとの仕事の満足の上がり下がり（ハネムーンと二日酔い）が、職業の階層を上がる・横に動く・下がる移り方と性格でどう違うかを長く追いかけた研究。仕事面の的（転職先の良さそうな所と今の嫌な所を比べる）の「なぜ」の候補。Crossref の license は CC BY 4.0（vor）だが、出版社のページ（onlinelibrary.wiley.com）も大学の置き場（eprints.whiterose.ac.uk）もこの環境から開けず、論文の表示で確かめられないので COPYRIGHTED として扱った。本文も要旨も読んでいない。人が論文のページで CC BY を確かめれば、AI が本文で研究の下書きにできる。使うなら、移ったあとの満足の上がり下がりが、辞める・残るのどちらの後押しにも聞こえない書き方が要る"
+    },
+    {
+      "lead_id": "boswell-2005",
+      "kind": "paid_paper",
+      "theme": "転職の迷い",
+      "themes": "転職の迷い",
+      "finding_id": "FN-boswell-2005",
+      "title": "The Relationship Between Employee Job Change and Job Satisfaction: The Honeymoon-Hangover Effect",
+      "publisher": "American Psychological Association",
+      "date": "2005",
+      "url": "https://doi.org/10.1037/0021-9010.90.5.882",
+      "doi": "10.1037/0021-9010.90.5.882",
+      "terms_url": "",
+      "authors": "Boswell, W. R.; Boudreau, J. W.; Tichy, J.",
+      "year": "2005",
+      "journal": "Journal of Applied Psychology",
+      "volume": "90",
+      "issue": "5",
+      "pages": "882-892",
+      "target": "job_change_weekday",
+      "why": "題から：職を替えた人の仕事の満足が、替える前後でどう動くか（ハネムーンと二日酔い）を調べた研究。仕事面の的の「なぜ」の候補（嫌な時期の今と、移った直後の新しさを比べてしまうこと）。Crossref に license の記録なし（APA）。本文も要旨も読んでいない。人が本文を読んで自分の言葉で一文・限界・調べた人を書く。辞めろ・残れと聞こえない言い方が要る"
+    },
+    {
+      "lead_id": "gilbert-2009",
+      "kind": "paid_paper",
+      "theme": "転職の迷い",
+      "themes": "転職の迷い",
+      "finding_id": "FN-gilbert-2009",
+      "title": "The Surprising Power of Neighborly Advice",
+      "publisher": "American Association for the Advancement of Science",
+      "date": "2009-03-20（巻323・号5921）",
+      "url": "https://doi.org/10.1126/science.1166632",
+      "doi": "10.1126/science.1166632",
+      "terms_url": "",
+      "authors": "Gilbert, D. T.; Killingsworth, M. A.; Eyre, R. N.; Wilson, T. D.",
+      "year": "2009",
+      "journal": "Science",
+      "volume": "323",
+      "issue": "5921",
+      "pages": "1617-1619",
+      "target": "job_change_weekday",
+      "why": "題から：身近な人の助言（neighborly advice）の思いがけない力を調べた研究。仕事面の提案（その仕事をしている人に聞いて埋める）に近いかもしれない。何を調べたか・場面が仕事の選択かは人が本文で確かめる（研究室で1回だけの実験なら tested にはしない）。Crossref に license の記録なし。本文も要旨も読んでいない"
+    },
+    {
+      "lead_id": "earnest-2011",
+      "kind": "paid_paper",
+      "theme": "転職の迷い",
+      "themes": "転職の迷い",
+      "finding_id": "FN-earnest-2011",
+      "title": "Mechanisms linking realistic job previews with turnover: A meta-analytic path analysis",
+      "publisher": "Wiley",
+      "date": "2011-11-20（巻64・号4）",
+      "url": "https://doi.org/10.1111/j.1744-6570.2011.01230.x",
+      "doi": "10.1111/j.1744-6570.2011.01230.x",
+      "terms_url": "",
+      "authors": "Earnest, D. R.; Allen, D. G.; Landis, R. S.",
+      "year": "2011",
+      "journal": "Personnel Psychology",
+      "volume": "64",
+      "issue": "4",
+      "pages": "865-897",
+      "target": "job_change_weekday",
+      "why": "題から：入る前に仕事のありのままを見せること（realistic job preview）と、その後の離職のつながりをまとめたメタ分析。会社が応募者に見せる手で、本人が自分で集める手（提案）とは形が違うので tested にはできない見込み。Crossref の license は Wiley の利用条件で CC BY でない。書誌は Crossref の記録で確かめた。本文も要旨も読んでいない"
+    },
+    {
+      "lead_id": "stengard-2016",
+      "kind": "paid_paper",
+      "theme": "転職の迷い",
+      "themes": "転職の迷い",
+      "finding_id": "FN-stengard-2016",
+      "title": "Stuck in a job: being “locked-in” or at risk of becoming locked-in at the workplace and well-being over time",
+      "publisher": "Informa UK Limited（Taylor & Francis）",
+      "date": "2016-04-02（巻30・号2）",
+      "url": "https://doi.org/10.1080/02678373.2016.1163804",
+      "doi": "10.1080/02678373.2016.1163804",
+      "terms_url": "",
+      "authors": "Stengård, J.; Bernhard-Oettel, C.; Berntson, E.; Leineweber, C.; Aronsson, G.",
+      "year": "2016",
+      "journal": "Work & Stress",
+      "volume": "30",
+      "issue": "2",
+      "pages": "152-172",
+      "target": "job_change_regret",
+      "why": "題から：望まない職場から動けない（locked-in）と感じている働く人の、その後の心身の調子を追いかけた研究。気持ちの面の的の「今の働く人では」の候補だが、「残ると悪い」と聞こえやすい（辞めろと決めない決まりに注意）。Crossref の license は CC BY-NC-ND 4.0 で CC BY でないので COPYRIGHTED。本文も要旨も読んでいない"
+    },
+    {
+      "lead_id": "iyengar-2006",
+      "kind": "paid_paper",
+      "theme": "転職の迷い",
+      "themes": "転職の迷い",
+      "finding_id": "FN-iyengar-2006",
+      "title": "Doing Better but Feeling Worse: Looking for the “Best” Job Undermines Satisfaction",
+      "publisher": "SAGE Publications",
+      "date": "2006-02（巻17・号2）",
+      "url": "https://doi.org/10.1111/j.1467-9280.2006.01677.x",
+      "doi": "10.1111/j.1467-9280.2006.01677.x",
+      "terms_url": "",
+      "authors": "Iyengar, S. S.; Wells, R. E.; Schwartz, B.",
+      "year": "2006",
+      "journal": "Psychological Science",
+      "volume": "17",
+      "issue": "2",
+      "pages": "143-150",
+      "target": "job_change_regret",
+      "why": "題から：いちばん良い仕事を探そうとすることが、仕事を選んだあとの満足を下げるかを調べた研究。気持ちの面の的（どちらを選んでも後悔しそう）の「今の〜では」の候補。調べた人（働く人か学生か）は人が本文で確かめる。Crossref の license は SAGE の利用条件（tdm）で CC BY でない。本文も要旨も読んでいない"
+    },
+    {
+      "lead_id": "lonnqvist-2006",
+      "kind": "paid_paper",
+      "theme": "転職の迷い",
+      "themes": "転職の迷い",
+      "finding_id": "FN-lonnqvist-2006",
+      "title": "Conformism Moderates the Relations Between Values, Anticipated Regret, and Behavior",
+      "publisher": "SAGE Publications",
+      "date": "2006-11（巻32・号11）",
+      "url": "https://doi.org/10.1177/0146167206291672",
+      "doi": "10.1177/0146167206291672",
+      "terms_url": "",
+      "authors": "Lönnqvist, J.-E.; Leikas, S.; Paunonen, S.; Nissinen, V.; Verkasalo, M.",
+      "year": "2006",
+      "journal": "Personality and Social Psychology Bulletin",
+      "volume": "32",
+      "issue": "11",
+      "pages": "1469-1481",
+      "target": "job_change_regret",
+      "why": "題から：人の大切にしている価値と、前もって思う後悔、行いの関係を調べた研究。気持ちの面の提案（自分の決まりに背くかで考える）の「なぜ」に近い。Towers ら 2016 の論文が、価値や生き方の決まりが後悔に関わる先の研究として挙げている。書誌は Crossref の記録で確かめた。Crossref の license は SAGE の利用条件（tdm）で CC BY でない。本文も要旨も読んでいない"
+    },
+    {
+      "lead_id": "levitt-2021",
+      "kind": "paid_paper",
+      "theme": "転職の迷い",
+      "themes": "転職の迷い",
+      "finding_id": "FN-levitt-2021",
+      "title": "Heads or Tails: The Impact of a Coin Toss on Major Life Decisions and Subsequent Happiness",
+      "publisher": "Oxford University Press",
+      "date": "2020-05-19（オンライン。巻88・号1）",
+      "url": "https://doi.org/10.1093/restud/rdaa016",
+      "doi": "10.1093/restud/rdaa016",
+      "terms_url": "",
+      "authors": "Levitt, S. D.",
+      "year": "2021",
+      "journal": "The Review of Economic Studies",
+      "volume": "88",
+      "issue": "1",
+      "pages": "378-405",
+      "target": "job_change_regret",
+      "why": "題から：大きな決断で迷う人が硬貨を投げ、その後の決断と幸せを比べた研究。仕事を辞めるかの決断が含まれるかは人が本文で確かめる。結果の向きによっては、辞める・残るのどちらかを後押しするように聞こえるおそれがあるので、使うかは人が本文を読んでから決める。Crossref の license は OUP の標準の出版の形で CC BY でない。本文も要旨も読んでいない"
+    }
+  ]
+}
