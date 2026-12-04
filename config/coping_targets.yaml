@@ -28,10 +28,10 @@ targets:
       tested:
         - finding: FN-detachment-experiment-2020
           text: 仕事が終わったあと、仕事の作業ややりとりをしない時間を決め、その時間に仕事の嫌なことが浮かんだら、仕事でないこと（趣味など）に頭を向ける
-    howto_note: 夜に仕事のことを考えていた時間
-    checked_by: ''
-    checked_at: ''
-    checked_sha: ''
+    howto_note: 仕事が終わったあとに仕事のことを考えていた時間
+    checked_by: 'オーナー'
+    checked_at: '2026-12-04'
+    checked_sha: '8e087ddc904b5046'
   # W0009（W0008 も、テーマの 1 つ目が職場の人間関係なら）。なぜは FN-coworker-support-2020（同僚の支え。対立は調べていないので、的を研究が調べた状態に絞った）
   - id: no_coworker_to_talk
     target: 職場に、仕事の悩みを聞いてくれる同僚がいないと感じる
@@ -50,9 +50,9 @@ targets:
       untested: 次に仕事で困ったとき、その仕事に詳しい同僚を選び、困っている点を短く話してみる
       tested: []
     howto_note: 家で仕事の心配をしていた時間
-    checked_by: ''
-    checked_at: ''
-    checked_sha: ''
+    checked_by: 'オーナー'
+    checked_at: '2026-12-04'
+    checked_sha: 'cf59c8884b44cb3c'
   # W0013（将来への不安）。台帳にこの的の研究は無い（研究なしの対処法。提案は統計の章で見た数を前提にする）
   - id: future_worry_stuck
     target: 先のことが不安で、目の前のことが手につかない
