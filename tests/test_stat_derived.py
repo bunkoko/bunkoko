@@ -586,6 +586,29 @@ def test_storyline_counts_the_inputs_of_a_share_for_the_owner_check(tmp_path):  
     assert items["s_share@2018~2025"].reason == "テーマ「仕事の量」・オーナーが確かめた"
 
 
+def test_storyline_compares_the_share_before_its_numerator(tmp_path):  # 2026-12-04 オーナー
+    # 同じ表の割合と分子（人数）は同じ調査なので、組は 1 つだけ。割合をオーナーが確かめたら
+    # （割合・分子・分母とも）、近さに関わらず割合で比べる。AI の割合なら、今までどおり
+    # オーナーの行の分子で比べる。分子は組でなくなっても、今の値には選ばれうる
+    deno = next(r for r in S_SERIES if r["series_id"] == "s_deno")
+    only = {"s_long", "s_deno", "s_leave", "s_over", "s_stress"}
+    args = {"encoder": HashEncoder(), "query_prefix": "query: ", "recent": set(), "blocked": {}}
+    args |= {"skip_series": set(), "now": NOW}
+    # 割合の label を悩みの文から遠くし、近さでは分子が先になるようにする
+    far = {**S_SHARE, "label": "雇われて働く人に占める長い時間の人の割合"}
+
+    def past(name, extra):
+        conn = connect(tmp_path / name / "ssd")
+        load_s(conn, tmp_path / name, only=only, extra_series=extra, extra_points=S_SHARE_POINTS)
+        line = choose(conn, "週60時間以上働いて仕事が終わらない", ["仕事の量"], **args)
+        return [parse_key(k).ident for k in line.past_keys()]
+
+    assert "s_long" in past("ai", [far])  # AI の割合：オーナーの行の人数で比べる
+    owner = [{**far, "checked_by": HUMAN_CHECKER}, {**deno, "checked_by": HUMAN_CHECKER}]
+    got = past("owner", owner)
+    assert "s_share" in got and "s_long" not in got
+
+
 # --- stats fetch（偽の e-Stat。tests/test_stats_cli.py と同じ作り） -------------------------------
 
 runner = CliRunner()

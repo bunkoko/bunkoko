@@ -420,8 +420,11 @@ def choose(
     """悩みの統計の流れを選ぶ（SSD だけを読む）。足りなければ StorylineError。
 
     並べ方は (テーマの順位, 最近, オーナーの確かめが無い, −近さ, ID)、組の候補は
-    (テーマの順位, 増え方の確かめが無い, 最近, オーナーの確かめが無い, −近さ, ID)。最近＝ID が
-    recent にある（後ろに回すだけ）。近さは悩みの文と label の埋め込みの内積（1 回で埋め込む）。
+    (テーマの順位, 増え方の確かめが無い, 最近, オーナーの確かめが無い, 割合に譲る分子, −近さ, ID)。
+    最近＝ID が recent にある（後ろに回すだけ）。割合に譲る分子＝オーナーが確かめた割合の系列
+    （組の候補）の分子。同じ表の割合と人数は同じ調査で組は 1 つなので、割合で比べる（2026-12-04
+    オーナー。分子は今の値には選ばれうる）。
+    近さは悩みの文と label の埋め込みの内積（1 回で埋め込む）。
     組を既定の数まで選び、組に使わなかった系列の最新の点、そのあと stats.csv の行を、今の値の既定の
     数まで選ぶ。数字が既定に届かなければ、今の値が既定より少ないときだけ組を最大まで、組が既定より
     少ないときだけ今の値を最大まで足す（R2-4）。"""
@@ -440,8 +443,16 @@ def choose(
     def now_order(c: _Cand) -> tuple:
         return (c.rank, c.recent, not c.owner, -c.close, c.source_id)
 
+    # オーナーが確かめた割合の系列（組の候補）の分子は、組ではその割合に譲る
+    yields = {
+        derived_inputs(c.series)[0]
+        for c in series
+        if c.series is not None and c.series.source_kind == DERIVED and c.pair_key and c.owner
+    }
+
     def pair_order(c: _Cand) -> tuple:
-        return (c.rank, not c.trend_ok, c.recent, not c.owner, -c.close, c.source_id)
+        give = c.source_id in yields
+        return (c.rank, not c.trend_ok, c.recent, not c.owner, give, -c.close, c.source_id)
 
     pairs = sorted((c for c in series if c.pair_key), key=pair_order)
     nows = sorted(series, key=now_order) + sorted(rows, key=now_order)
