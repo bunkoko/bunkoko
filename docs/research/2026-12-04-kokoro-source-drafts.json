@@ -1,0 +1,374 @@
+{
+ "made": "2026-12-04",
+ "findings": [
+  {
+   "finding_id": "FN-self-coldness-stress-2018",
+   "themes": "仕事の量",
+   "claim_ja": "つらいときや自分の至らなさを感じたとき、自分を厳しく裁いたり、自分だけが孤立していると感じたり、つらい思いにのみこまれたりすることが多いと答えた心理士ほど、ここ1か月のストレスや、疲れ切った感じなどの燃え尽きが強い傾向がありました",
+   "limits_ja": "自分への思いやりを育てる練習の研究に申し込んだ心理士に、練習の前に一度尋ねた答えどうしの関係で、どちらが先かは分からず、ふだん自分にどう接するかを尋ねたもので、仕事が終わらない日のことや仕事の量は調べておらず、ほとんどが女性で、ほかの仕事の人に当てはまるかも分かっていません",
+   "effect_ja": "",
+   "design": "survey",
+   "use": "association",
+   "approach": "",
+   "target": "overload_mind",
+   "population_ja": "自分への思いやりの練習の研究に申し込んだ、スウェーデンで少なくとも半分の時間を心理士として働く101人（ほとんどが女性）",
+   "country": "SE",
+   "affiliation_ja": "ウメオ大学",
+   "authors_ja": "エリクソンら",
+   "authors": "Eriksson, T.; Germundsjö, L.; Åström, E.; Rönnlund, M.",
+   "year": "2018",
+   "title": "Mindful Self-Compassion Training Reduces Stress and Burnout Symptoms Among Practicing Psychologists: A Randomized Controlled Trial of a Brief Web-Based Intervention",
+   "journal": "Frontiers in Psychology",
+   "volume": "9",
+   "issue": "",
+   "pages": "2340",
+   "doi": "10.3389/fpsyg.2018.02340",
+   "url": "https://www.frontiersin.org/journals/psychology/articles/10.3389/fpsyg.2018.02340/full",
+   "license": "CC_BY",
+   "license_evidence": "Frontiers の論文ページ（2026-12-04 に開いた）：「Copyright © 2018 Eriksson, Germundsjö, Åström and Rönnlund. This is an open-access article distributed under the terms of the Creative Commons Attribution License (CC BY).」。ページ内に by-nc・NonCommercial の文字列なし。PMC の記録（PMC6277494）の license も creativecommons.org/licenses/by/4.0/。Crossref の license も https://creativecommons.org/licenses/by/4.0/（unspecified）",
+   "replication": "not_tested",
+   "replication_note": "この相関そのものの追試は確かめていない。論文は、自分に冷たい側が自分への思いやりの側よりストレスと強く関係したのは、先の研究（Brenner ら 2018）と同じ向きだと書いている",
+   "retraction_note": "2026-12-04 に Crossref の works?filter=doi:10.3389/fpsyg.2018.02340（update-to なし）と filter=updates:10.3389/fpsyg.2018.02340（0 件）を見た。Frontiers の論文ページにも Retraction・Corrigendum・Erratum・Expression of Concern の文字列なし",
+   "where": "Materials and methods – Participants・Procedure（スウェーデンの心理士の閉じた Facebook のグループで募集。心理士として少なくとも半分の時間雇われている人。101人、女性97人・男性3人・その他1人、24〜57歳、平均36.2歳。36.5%が精神医療の部門で働く＝台帳の文には書かない）。Self-compassion scale（SCS の26問。自分への思いやりの13問と、自分に冷たい側（self-coldness：自分を裁く・孤立・のみこまれる。López ら 2015 は self-criticism と呼ぶ）の13問に分けた）。Perceived stress scale（ここ1か月）。SMBQ（燃え尽き・疲れの22問：体の疲れ・考えの疲れ・張りつめ・気力のなさ）。Results – Associations of SCS components and distress と Table 3（試す前の101人の相関：自分に冷たい側とストレス r = 0.61、燃え尽きの合計 r = 0.52。思いやりの側はストレス r = −0.50、燃え尽き r = −0.37。冷たい側のほうが有意に強い）。台帳では使わないほかの結果：6週間・1日15分ほどのウェブの音声の練習（マインドフル・セルフ・コンパッション）を組に分けて試し、待つ組よりストレス（d = 0.59）と燃え尽き（d = 0.44）が下がった（81人が両方の時点に答えた）。これは提案の手と違うので tested にしない。見直しで足した所：Procedure の Those willing to participate（申し込んだ人を組に分けた）・SCS は反応の頻度で答える（how often one reacts）・SMBQ の22問の中身",
+   "note": "的との合い方は一部：ふだんの自分への接し方（自分を裁く・孤立・のみこまれるの合計）とストレス・燃え尽きの関係。自分を裁く側だけは分けて出ていない。的の「なぜ」に使う。試す前の答えの相関だけなので design は survey。仕事の量は測っていない",
+   "check_note": "見直し役（2026-12-04）：Frontiers のページと PMC（PMC6277494）で CC BY 4.0、Crossref の updates 0 件、ページに訂正・取り下げの表示なし。引用の文は全部 PMC の本文にそのまま有る（Table 3：自分に冷たい側とストレス r = 0.61、燃え尽き r = 0.52、101人）。SCS は困ったときにどう反応することが多いかを尋ねるので、一文を「〜ことが多いと答えた」に、限界に「ふだんの接し方」「終わらない日は調べていない」を足した。調べた人は練習の研究に申し込んだ人（Those willing to participate）なので調べた人と限界に足した。心理士は働く人で、患者や診断のある人ではないので臨床の集団に当たらない（36.5%が精神医療の部門の職員）。臨床の言葉の検査も通る",
+   "status": "draft",
+   "verified_from": "",
+   "retraction_checked_at": "",
+   "checked_by": "",
+   "checked_at": "",
+   "passages": [
+    {
+     "role": "claim",
+     "section": "Results – Associations of SCS components and distress",
+     "text": "Also, the measure of perceived stress (PSS) was significantly more closely associated with self-coldness (r = 0.61) than to self-compassion score (r = –0.50), but the expected pattern for change scores was not observed.",
+     "mark": [
+      "significantly more closely associated with self-coldness",
+      "r = 0.61"
+     ]
+    },
+    {
+     "role": "claim",
+     "section": "Results – Associations of SCS components and distress",
+     "text": "More specifically, self-coldness showed a significantly larger association with SMBQ total score than self-compassion, both in terms of baseline scores and change scores.",
+     "mark": [
+      "self-coldness showed a significantly larger association with SMBQ total score"
+     ]
+    },
+    {
+     "role": "claim",
+     "section": "The present study",
+     "text": "More specifically, recent studies (e.g., López et al., 2015; Brenner et al., 2017) have suggested that the SCS does not reflect a unitary construct, but rather consists of two broad and theoretically distinct factors: self-compassion (self-kindness, common humanity, mindfulness scales combined) and self-coldness (i.e., self-judgment, isolation, and over-identification; for a review, see Brenner et al., 2018).",
+     "mark": [
+      "self-coldness (i.e., self-judgment, isolation, and over-identification"
+     ]
+    },
+    {
+     "role": "claim",
+     "section": "Materials and methods – Self-compassion scale (SCS)",
+     "text": "Given arguments in other recent studies (e.g., López et al., 2015; Brenner et al., 2017) that the items rather reflect two broad factors: self-compassion (13 items) vs. self-coldness [13 items; labeled as “self-criticism” by López et al. (2015)], we additionally considered scores on the separate self-compassion and self-coldness scales.",
+     "mark": [
+      "labeled as “self-criticism”"
+     ]
+    },
+    {
+     "role": "claim",
+     "section": "Materials and methods – Perceived stress scale (PSS)",
+     "text": "The 14 items describe experiences that life has been unpredictable, uncontrollable, or overly demanding during the last month (e.g., “In the last month, how often have you felt that you were unable to control the important things in your life”).",
+     "mark": [
+      "during the last month"
+     ]
+    },
+    {
+     "role": "limits",
+     "section": "The present study",
+     "text": "In line with prior research, we expected that self-coldness score would be more strongly associated than self-compassion score with measures of stress and burnout prior to the training.",
+     "mark": [
+      "prior to the training"
+     ]
+    },
+    {
+     "role": "limits",
+     "section": "Discussion",
+     "text": "A third limitation is that the overwhelming majority of the study participants were female.",
+     "mark": [
+      "the overwhelming majority of the study participants were female"
+     ]
+    },
+    {
+     "role": "limits",
+     "section": "Discussion",
+     "text": "Nonetheless, the uneven gender distribution in the present study could suggest that the results are more applicable to women than to men.",
+     "mark": [
+      "more applicable to women than to men"
+     ]
+    },
+    {
+     "role": "population",
+     "section": "Materials and methods – Participants",
+     "text": "The study sample included 101 practicing psychologists, 97 women and 3 men (one participant providing a non-binary response to the question regarding gender).",
+     "mark": [
+      "101 practicing psychologists",
+      "97 women and 3 men"
+     ]
+    },
+    {
+     "role": "population",
+     "section": "Materials and methods – Procedure",
+     "text": "Inclusion criteria were: being employed at least at half time as a psychologist.",
+     "mark": [
+      "being employed at least at half time as a psychologist"
+     ]
+    },
+    {
+     "role": "population",
+     "section": "Materials and methods – Procedure",
+     "text": "The participants were recruited via a closed Facebook group for psychologists/students of the psychologist program in Sweden.",
+     "mark": [
+      "in Sweden"
+     ]
+    },
+    {
+     "role": "claim",
+     "section": "Materials and methods – Self-compassion scale (SCS)",
+     "text": "Each of the items is a statement (e.g., “When I'm going through a very hard time, I give myself the caring and tenderness I need.”, When I feel inadequate in some way, I try to remind myself that feelings of inadequacy are shared by most people.”), rated with regard to how often one reacts in the way described.",
+     "mark": [
+      "rated with regard to how often one reacts in the way described"
+     ]
+    },
+    {
+     "role": "claim",
+     "section": "Materials and methods – Shirom-melamed burnout questionnaire (SMBQ)",
+     "text": "Shirom Melamed Burnout Questionnaire (SMBQ) consists of 22 questions involving burnout/exhaustion with four scales: “Physical Fatigue” (eight items, e.g., “I feel tired,” My batteries are dead), “Cognitive weariness” (six items, e.g., I have difficulty thinking of complex things), “Tension” (four items, e.g., “I feel tense”), and “Listlessness” (four items, e.g., “I feel full of vitality,” reverse coded).",
+     "mark": [
+      "22 questions involving burnout/exhaustion"
+     ]
+    },
+    {
+     "role": "population",
+     "section": "Materials and methods – Procedure",
+     "text": "Those willing to participate were randomly assigned to an intervention group (n = 52) and a wait-list control group (n = 49).",
+     "mark": [
+      "Those willing to participate"
+     ]
+    }
+   ],
+   "landing_url": "https://www.frontiersin.org/journals/psychology/articles/10.3389/fpsyg.2018.02340/full",
+   "fulltext_url": "https://pmc.ncbi.nlm.nih.gov/api/oai/v1/mh/?verb=GetRecord&identifier=oai:pubmedcentral.nih.gov:6277494&metadataPrefix=pmc",
+   "fragment": "significantly more closely associated with self-coldness",
+   "jump": "https://www.frontiersin.org/journals/psychology/articles/10.3389/fpsyg.2018.02340/full#:~:text=significantly%20more%20closely%20associated%20with%20self-coldness"
+  }
+ ],
+ "leads": [
+  {
+   "lead_id": "igic-2021",
+   "kind": "paid_paper",
+   "theme": "仕事の量",
+   "themes": "仕事の量",
+   "finding_id": "FN-igic-2021",
+   "title": "Efficacy of an online self-compassion intervention at work: A randomized controlled study",
+   "publisher": "Academy of Management",
+   "date": "2021-08",
+   "url": "https://doi.org/10.5465/ambpp.2021.10818abstract",
+   "doi": "10.5465/ambpp.2021.10818abstract",
+   "terms_url": "",
+   "authors": "Igic, I.; Krieger, T.; Pang, D.; Hirschi, A.",
+   "year": "2021",
+   "journal": "Academy of Management Proceedings",
+   "volume": "2021",
+   "issue": "1",
+   "pages": "10818",
+   "target": "overload_mind",
+   "why": "題から：職場の人に、ネットで行う自分への思いやりの練習を組に分けて試した研究（学会の発表の要旨の記録）。試した研究（tested）の候補。雑誌の論文になっているか、手がどんな形か（提案の「主語を名前にして記録する」と同じ形か）を人が確かめる。Crossref に license の記録なし（Academy of Management）。カードでは研究の種類を「試した研究」にする。本文も要旨も読んでいない"
+  },
+  {
+   "lead_id": "chishima-2025",
+   "kind": "paid_paper",
+   "theme": "仕事の量",
+   "themes": "仕事の量",
+   "finding_id": "FN-chishima-2025",
+   "title": "An Ecological Momentary Intervention Using Self-Compassionate Writing to Reduce Stress",
+   "publisher": "Springer",
+   "date": "2025-01",
+   "url": "https://doi.org/10.1007/s12671-024-02503-6",
+   "doi": "10.1007/s12671-024-02503-6",
+   "terms_url": "",
+   "authors": "Chishima, Y.; Sugawara, D.; Mizuno, M.",
+   "year": "2025",
+   "journal": "Mindfulness",
+   "volume": "16",
+   "issue": "1",
+   "pages": "278-288",
+   "target": "overload_mind",
+   "why": "題から：暮らしの中のその場その場で、自分への思いやりの文を書く手を試し、ストレスを比べた研究。毎日の暮らしで書く手なので、提案（その場で記録として書く）に近い。調べた人が働く人かは分からない（人が確かめる）。雑誌の版の Crossref の license は CC BY-NC-ND 4.0 で CC BY でない。著者の原稿の版が PsyArXiv に CC BY 4.0 で出ている（10.31234/osf.io/wpd57。OSF の license の記録で確かめた）。Yue ら 2026 と同じく、原稿の版を読んで台帳に入れるかはオーナーに聞いてから。カードでは研究の種類を「試した研究」にする。本文も要旨も読んでいない"
+  },
+  {
+   "lead_id": "grossmann-2021",
+   "kind": "paid_paper",
+   "theme": "仕事の量",
+   "themes": "仕事の量",
+   "finding_id": "FN-grossmann-2021",
+   "title": "Training for Wisdom: The Distanced-Self-Reflection Diary Method",
+   "publisher": "SAGE",
+   "date": "2021-02-04",
+   "url": "https://doi.org/10.1177/0956797620969170",
+   "doi": "10.1177/0956797620969170",
+   "terms_url": "",
+   "authors": "Grossmann, I.; Dorfman, A.; Oakes, H.; Santos, H. C.; Vohs, K. D.; Scholer, A. A.",
+   "year": "2021",
+   "journal": "Psychological Science",
+   "volume": "32",
+   "issue": "3",
+   "pages": "381-394",
+   "target": "overload_mind",
+   "why": "題から：自分と距離をとって振り返る日記の手（distanced-self-reflection diary）を試した研究。題からは、測ったのは賢い考え方（wisdom）で、気持ちのつらさや自分を責めることかは分からない。提案の「主語を自分の名前にして書く」に近いかは、本文を読める版で人が確かめる。雑誌の版の Crossref は SAGE の利用条件で CC BY でない。著者の原稿の版が PsyArXiv に CC BY 4.0 で出ている（10.31234/osf.io/a5fgu。OSF の記録で CC BY 4.0、最後のファイルは雑誌に出る2日前の 2021-02-02）。原稿の版を読むかはオーナーに聞いてから。カードでは研究の種類を「試した研究」にする。本文も要旨も読んでいない"
+  },
+  {
+   "lead_id": "kross-2014",
+   "kind": "paid_paper",
+   "theme": "仕事の量",
+   "themes": "仕事の量",
+   "finding_id": "FN-kross-2014",
+   "title": "Self-talk as a regulatory mechanism: How you do it matters",
+   "publisher": "American Psychological Association",
+   "date": "2014",
+   "url": "https://doi.org/10.1037/a0035173",
+   "doi": "10.1037/a0035173",
+   "terms_url": "",
+   "authors": "Kross, E.; Bruehlman-Senecal, E.; Park, J.; Burson, A.; Dougherty, A.; Shablack, H.; Bremner, R.; Moser, J.; Ayduk, O.",
+   "year": "2014",
+   "journal": "Journal of Personality and Social Psychology",
+   "volume": "106",
+   "issue": "2",
+   "pages": "304-324",
+   "target": "overload_mind",
+   "why": "題から：自分に語りかけるときの仕方で、気持ちの整え方が違うかを見た研究（題は「自分への語りかけ：どう語りかけるかが大事」）。提案の「主語を自分の名前にする」に近い手かは人が確かめる。調べた人（学生か）と、研究室での一度の試しかを人が確かめる（研究室で一度だけなら tested にしない）。後の追試を人が題に replication を足して探す。APA の論文で Crossref に CC の表示なし。本文も要旨も読んでいない"
+  },
+  {
+   "lead_id": "dreisoerner-2023",
+   "kind": "paid_paper",
+   "theme": "仕事の量",
+   "themes": "仕事の量",
+   "finding_id": "FN-dreisoerner-2023",
+   "title": "Self-Compassion as a Means to Improve Job-Related Well-Being in Academia",
+   "publisher": "Springer",
+   "date": "2022-11-21（オンライン。巻24・号2）",
+   "url": "https://doi.org/10.1007/s10902-022-00602-6",
+   "doi": "10.1007/s10902-022-00602-6",
+   "terms_url": "",
+   "authors": "Dreisoerner, A.; Klaic, A.; van Dick, R.; Junker, N. M.",
+   "year": "2023",
+   "journal": "Journal of Happiness Studies",
+   "volume": "24",
+   "issue": "2",
+   "pages": "409-428",
+   "target": "overload_mind",
+   "why": "題から：大学で働く人に自分への思いやりを育てる手を試し、仕事の気持ちのよさを比べた研究。試した研究（tested）の候補。Crossref の license は CC BY 4.0（vor・tdm）だが、出版社のページ（link.springer.com）がこの環境から開けず、PMC にも無いので、論文の表示も本文も確かめていない（COPYRIGHTED として扱った）。人がページで CC BY を確かめれば、AI が本文で下書きできる。本文も要旨も読んでいない"
+  },
+  {
+   "lead_id": "dreisoerner-2021",
+   "kind": "paid_paper",
+   "theme": "仕事の量",
+   "themes": "仕事の量",
+   "finding_id": "FN-dreisoerner-2021",
+   "title": "The Relationship Among the Components of Self-compassion: A Pilot Study Using a Compassionate Writing Intervention to Enhance Self-kindness, Common Humanity, and Mindfulness",
+   "publisher": "Springer",
+   "date": "2020-01-19（オンライン。巻22・号1）",
+   "url": "https://doi.org/10.1007/s10902-019-00217-4",
+   "doi": "10.1007/s10902-019-00217-4",
+   "terms_url": "",
+   "authors": "Dreisoerner, A.; Junker, N. M.; van Dick, R.",
+   "year": "2021",
+   "journal": "Journal of Happiness Studies",
+   "volume": "22",
+   "issue": "1",
+   "pages": "21-47",
+   "target": "overload_mind",
+   "why": "題から：自分への思いやりの文を書く手の小さな試し。書く手の形が提案に近いかと、調べた人が働く人かを人が確かめる。Crossref の license は CC BY 4.0（vor・tdm）だが、link.springer.com がこの環境から開けず、PMC にも無いので確かめていない（COPYRIGHTED として扱った）。本文も要旨も読んでいない"
+  },
+  {
+   "lead_id": "schwarzer-2026",
+   "kind": "paid_paper",
+   "theme": "仕事の量",
+   "themes": "仕事の量",
+   "finding_id": "FN-schwarzer-2026",
+   "title": "Effectiveness of a self-compassionate writing intervention. Findings from an experimental study",
+   "publisher": "Springer",
+   "date": "2026-08",
+   "url": "https://doi.org/10.1007/s12144-026-09843-7",
+   "doi": "10.1007/s12144-026-09843-7",
+   "terms_url": "",
+   "authors": "Schwarzer, N.-H.; Dietrich, L.; König, S.; Kieschke, U.",
+   "year": "2026",
+   "journal": "Current Psychology",
+   "volume": "45",
+   "issue": "15",
+   "pages": "",
+   "target": "overload_mind",
+   "why": "題から：自分への思いやりの文を書く手の効き目を確かめた実験。調べた人が働く人か、研究室で一度だけかを人が確かめる。Crossref の license は CC BY 4.0（vor・tdm）だが、link.springer.com がこの環境から開けず、PMC にも無いので確かめていない（COPYRIGHTED として扱った）。本文も要旨も読んでいない"
+  },
+  {
+   "lead_id": "casper-2026",
+   "kind": "paid_paper",
+   "theme": "仕事の量",
+   "themes": "仕事の量",
+   "finding_id": "FN-casper-2026",
+   "title": "Improving employees’ job-stress mindset with an online micro-intervention: a randomized controlled study",
+   "publisher": "Taylor & Francis",
+   "date": "2026-09-30（オンライン）",
+   "url": "https://doi.org/10.1080/1359432x.2026.2736701",
+   "doi": "10.1080/1359432x.2026.2736701",
+   "terms_url": "",
+   "authors": "Casper, A.; Toebben, L.; Morstatt, A. I.; Pundt, A.",
+   "year": "2026",
+   "journal": "European Journal of Work and Organizational Psychology",
+   "volume": "",
+   "issue": "",
+   "pages": "1-17",
+   "target": "overload_mind",
+   "why": "題から：働く人の仕事のストレスの捉え方を、ネットの短い手で変えられるかを組に分けて試した研究。捉え直し（reappraisal）の側の試した研究の候補。提案の手（記録として書く）とは別の手なので、使うならオーナーの一覧に別の提案が要る。Crossref の license は CC BY 4.0（vor）だが、出版社のページ（tandfonline.com）がこの環境から開けず、PMC にも無いので確かめていない（COPYRIGHTED として扱った）。本文も要旨も読んでいない"
+  },
+  {
+   "lead_id": "liu-2026",
+   "kind": "paid_paper",
+   "theme": "仕事の量",
+   "themes": "仕事の量",
+   "finding_id": "FN-liu-2026",
+   "title": "Effects of self-compassion on stress and health behaviors in daily life: A randomized controlled trial",
+   "publisher": "American Psychological Association",
+   "date": "2026-12",
+   "url": "https://doi.org/10.1037/hea0001633",
+   "doi": "10.1037/hea0001633",
+   "terms_url": "",
+   "authors": "Liu, J.; Conner, M.; O'Connor, D. B.",
+   "year": "2026",
+   "journal": "Health Psychology",
+   "volume": "45",
+   "issue": "12",
+   "pages": "1186-1199",
+   "target": "overload_mind",
+   "why": "題から：毎日の暮らしで自分への思いやりの手を試し、ストレスと健康の行動を比べた無作為化試験。調べた人が働く人かは分からない（人が確かめる）。Crossref の license は CC BY 4.0（vor）だが、出版社（APA）のページがこの環境から開けず、PMC にも無いので確かめていない（COPYRIGHTED として扱った）。本文も要旨も読んでいない"
+  },
+  {
+   "lead_id": "baelen-2022",
+   "kind": "paid_paper",
+   "theme": "仕事の量",
+   "themes": "仕事の量",
+   "finding_id": "FN-baelen-2022",
+   "title": "Brief Self-Compassion Intervention for Beginning Teachers",
+   "publisher": "Center for Open Science",
+   "date": "2022-05-18",
+   "url": "https://doi.org/10.31234/osf.io/eybn2",
+   "doi": "10.31234/osf.io/eybn2",
+   "terms_url": "",
+   "authors": "Baelen, R. N.; Galla, B.; Maynard, R. A.",
+   "year": "2022",
+   "journal": "PsyArXiv（原稿）",
+   "volume": "",
+   "issue": "",
+   "pages": "",
+   "target": "overload_mind",
+   "why": "題から：新任の教師に、短い自分への思いやりの手を試した研究の原稿。試した研究の候補。OSF の license の記録は「No license」で CC BY でない（COPYRIGHTED）。雑誌の論文になっているかを人が探す。本文も要旨も読んでいない"
+  }
+ ]
+}
