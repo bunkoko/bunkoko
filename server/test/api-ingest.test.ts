@@ -217,6 +217,19 @@ describe("POST /api/logs/batch", () => {
     expect(((await removed.json()) as { daysQueued: string[] }).daysQueued).toEqual(["2026-11-19", "2026-11-20"]);
   });
 
+  it("家で寝なかった夜の印は、印をつけた日ではなく、その夜の日を計算待ちに入れる。外すときは away: false で上書きする", async () => {
+    // 12/8 に、12/5 の夜に印をつけた
+    const away = { id: "away-2026-12-05", kind: "awayNight", occurredAt: Date.parse("2026-12-08T01:00:00Z"), data: { night: "2026-12-05", away: true } };
+    const first = await call("POST", "/api/logs/batch", { logs: [away] });
+    expect(first.status).toBe(200);
+    expect(((await first.json()) as { daysQueued: string[] }).daysQueued).toEqual(["2026-12-05"]);
+    expect(rows(`SELECT data_json FROM user_logs`)).toEqual([{ data_json: '{"night":"2026-12-05","away":true}' }]);
+
+    const off = await call("POST", "/api/logs/batch", { logs: [{ ...away, data: { night: "2026-12-05", away: false } }] });
+    expect(((await off.json()) as { daysQueued: string[] }).daysQueued).toEqual(["2026-12-05"]);
+    expect(rows(`SELECT data_json, deleted FROM user_logs`)).toEqual([{ data_json: '{"night":"2026-12-05","away":false}', deleted: 0 }]);
+  });
+
   it("種類ごとの中身が正しくなければ 400", async () => {
     const response = await call("POST", "/api/logs/batch", {
       logs: [
@@ -227,12 +240,15 @@ describe("POST /api/logs/batch", () => {
         { id: "B", kind: "morningFeeling", occurredAt: NOW, data: { score: 7 } },
         { id: "C", kind: "charger", occurredAt: NOW, data: { state: "half" } },
         { id: "D", kind: "dance", occurredAt: NOW, data: {} },
+        { id: "H", kind: "awayNight", occurredAt: NOW, data: { away: true } },
+        { id: "I", kind: "awayNight", occurredAt: NOW, data: { night: "12/05", away: true } },
+        { id: "J", kind: "awayNight", occurredAt: NOW, data: { night: "2026-12-05", away: "yes" } },
       ],
     });
     expect(response.status).toBe(400);
     const body = (await response.json()) as { details: string[] };
     // E: 点数が範囲外（と、どれも入っていない）、F: 日付の形、G: どれも入っていない、ほか4件
-    expect(body.details).toHaveLength(8);
+    expect(body.details).toHaveLength(11);
   });
 });
 

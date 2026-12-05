@@ -191,6 +191,19 @@ function collectLogDates(dates: Set<string>, kind: string, epochMs: number, data
       return;
     }
   }
+  if (kind === "awayNight") {
+    // 家で寝なかった夜の印は、印をつけた時刻ではなく、その夜の日だけを計算し直す
+    let night: unknown = null;
+    try {
+      night = (JSON.parse(dataJson) as { night?: unknown }).night;
+    } catch {
+      night = null;
+    }
+    if (typeof night === "string" && isValidDate(night)) {
+      dates.add(night);
+      return;
+    }
+  }
   collectDates(dates, epochMs, timeZone);
 }
 
@@ -323,7 +336,7 @@ export async function ingestHealthBatch(
 // ---------------------------------------------------------------------------
 // 記録（手入力・ショートカット・スクリーンタイム）
 
-export const LOG_KINDS = ["meal", "morningFeeling", "dayCheckin", "bath", "caffeine", "alcohol", "charger", "screenUsage"] as const;
+export const LOG_KINDS = ["meal", "morningFeeling", "dayCheckin", "bath", "caffeine", "alcohol", "charger", "screenUsage", "awayNight"] as const;
 export type LogKind = (typeof LOG_KINDS)[number];
 
 const MEAL_AMOUNTS = ["small", "normal", "large"] as const;
@@ -384,6 +397,17 @@ function parseLogData(problems: Problems, path: string, kind: LogKind, value: un
       }
       const note = optionalString(problems, `${path}.note`, data.note, 500);
       return day ? { day, condition, stress, note } : null;
+    }
+    case "awayNight": {
+      // 家で寝なかった夜の印。away: false で印を外す
+      const night = typeof data.night === "string" && isValidDate(data.night) ? data.night : null;
+      if (!night) problems.add(`${path}.night`, "YYYY-MM-DD の日付にしてください");
+      const away = data.away;
+      if (typeof away !== "boolean") {
+        problems.add(`${path}.away`, "true か false にしてください");
+        return null;
+      }
+      return night ? { night, away } : null;
     }
     case "bath":
       return {};
