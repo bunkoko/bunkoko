@@ -111,13 +111,20 @@ struct HomeView: View {
     }
 
     private func load() async {
-        now = Date()
-        let today = Fmt.dateString(now)
-        feeling = await LogStore.shared.log(id: Recorder.feelingID(day: today))?.data.score
+        // 日付が変わったら、新しい昨夜の印と体感を、通信の前にこの iPhone の記録から読み、日付と一緒に入れ替える。
+        // サーバーの答えを待つ間（最大30秒）に前の夜の印のままスイッチを出すと、ついていると思ってつけないままになる。
+        // サーバーの値は、今朝起きた夜の分があるときだけ使う（日付が変わった直後は、まだ前の夜の分しかない）
+        let date = Date()
+        let today = Fmt.dateString(date)
+        let away = await Recorder.isAwayNight(night: today, server: home?.lastNight?.date == today ? home?.lastNight?.metrics.quality?.away : nil)
+        let savedFeeling = await LogStore.shared.log(id: Recorder.feelingID(day: today))?.data.score
+        now = date
+        awayLastNight = away
+        feeling = savedFeeling
         await findMissingCheckin()
         do {
             let fetched = try await APIClient.shared.home()
-            // 昨夜の印は、新しい昨夜を出す前に決める（あとから決めると、印のついた夜の部屋の値が一瞬出る）。
+            // 昨夜の印は、新しい昨夜を出す前に決め直す（あとから決めると、印のついた夜の部屋の値が一瞬出る）。
             // この iPhone の記録を優先し、なければサーバーの値を使う（サーバーの値は、今朝起きた夜の分だけ）
             awayLastNight = await Recorder.isAwayNight(night: today, server: fetched.lastNight?.date == today ? fetched.lastNight?.metrics.quality?.away : nil)
             home = fetched

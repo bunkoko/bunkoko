@@ -32,6 +32,8 @@ enum SleepStage {
 
 struct NightListView: View {
     @State private var days: [DayView] = []
+    /// 家で寝なかったと印をつけた夜の日付。この iPhone の記録を優先し、なければサーバーの値
+    @State private var awayNights: Set<String> = []
     @State private var errorMessage: String?
 
     var body: some View {
@@ -42,7 +44,7 @@ struct NightListView: View {
                 }
                 ForEach(days) { day in
                     NavigationLink(value: day.date) {
-                        NightRow(day: day)
+                        NightRow(day: day, away: awayNights.contains(day.date))
                     }
                 }
             }
@@ -50,37 +52,54 @@ struct NightListView: View {
             .navigationDestination(for: String.self) { date in
                 NightDetailView(date: date, day: days.first { $0.date == date })
             }
+            // 夜の詳細から戻ったときにも動く（詳細で印をつけ外しした夜を、一覧にも出す）
             .task { await load() }
             .refreshable { await load() }
         }
     }
 
     private func load() async {
+        // 夜の詳細で印をつけ外しして戻ったときは、通信を待たずに、この iPhone の記録で一覧の印を直す
+        awayNights = await readAwayNights(of: days)
         let to = Fmt.dateString(Date())
         let from = Fmt.dateString(Calendar.current.date(byAdding: .day, value: -29, to: Date()) ?? Date())
         do {
-            days = try await APIClient.shared.days(from: from, to: to)
+            let fetched = try await APIClient.shared.days(from: from, to: to)
+            // 新しい行を出す前に、その行の印を決める（あとから決めると、印のついた夜の部屋の値が一瞬出る）
+            let marked = await readAwayNights(of: fetched)
+            days = fetched
+            awayNights = marked
             errorMessage = nil
         } catch {
             errorMessage = error.localizedDescription
         }
     }
+
+    /// 印のついた夜の日付。この iPhone の記録を優先し、なければサーバーの値を使う（サーバーは計算し直すまで前のまま）
+    private func readAwayNights(of rows: [DayView]) async -> Set<String> {
+        var nights: Set<String> = []
+        for row in rows {
+            let away = await Recorder.isAwayNight(night: row.date, server: row.metrics.quality?.away)
+            if away { nights.insert(row.date) }
+        }
+        return nights
+    }
 }
 
 struct NightRow: View {
     let day: DayView
+    /// 家で寝なかったと印をつけた夜（この iPhone の記録を優先した値）。部屋の値を出さない
+    let away: Bool
 
     var body: some View {
-        // 家で寝なかったと印をつけた夜は、部屋の値を出さない
-        let away = day.metrics.quality?.away == true
         VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text(Fmt.dateLabel(day.date)).font(.headline)
                 Spacer()
                 if day.unusual { Image(systemName: "exclamationmark.circle").foregroundStyle(.orange) }
-                if away {
-                    Image(systemName: "suitcase").foregroundStyle(.secondary)
-                } else if day.metrics.quality?.usable == false {
+                // 印のついた夜も usable は false になるが、データが少なかったわけではないので出さない
+                // （印を外したばかりで、サーバーがまだ印ありのまま計算している行も）
+                if !away, day.metrics.quality?.away != true, day.metrics.quality?.usable == false {
                     Image(systemName: "applewatch.slash").foregroundStyle(.secondary)
                 }
             }
@@ -94,6 +113,12 @@ struct NightRow: View {
                 }
             } else {
                 Text("睡眠のデータなし").font(.subheadline).foregroundStyle(.secondary)
+            }
+            // 印は、部屋の値の代わりにこの1か所だけに出す（見出しの行にはアイコンを出さない）
+            if away {
+                Label("家以外で寝た夜（分析から外しています）", systemImage: "suitcase")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
         }
     }
@@ -113,6 +138,11 @@ struct NightDetailView: View {
         List {
             Section {
                 AwayNightToggle(title: "この夜は家で寝ていない", night: date, isAway: $away)
+                if away {
+                    Label("家以外で寝た夜（分析から外しています）", systemImage: "suitcase")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
             } footer: {
                 Text("印をつけた夜は、分析から外します。部屋の値も使いません")
             }
@@ -153,14 +183,20 @@ struct NightDetailView: View {
     }
 
     private func load() async {
+        // 印の状態は、夜のデータを待たずに先に読む（待つ間に、印のついた夜の寝る前の部屋の値を出さないように）。
+        // この iPhone の記録を優先し、なければ、一覧やホームから渡された行のサーバーの値を使う
+        away = await Recorder.isAwayNight(night: date, server: day?.metrics.quality?.away)
         do {
-            timeline = try await APIClient.shared.timeline(date: date)
+            let fetched = try await APIClient.shared.timeline(date: date)
+            // 夜のデータを出す前に、取ってきたばかりのサーバーの値で決め直す（あとから決めると、部屋のグラフが一瞬出る）
+            away = await Recorder.isAwayNight(night: date, server: fetched.away ?? day?.metrics.quality?.away)
+            timeline = fetched
             errorMessage = nil
         } catch {
             errorMessage = error.localizedDescription
         }
-        // 印の状態。この iPhone の記録を優先し、なければサーバーの値を使う
-        away = await Recorder.isAwayNight(night: date, server: day?.metrics.quality?.away ?? timeline?.away)
+        // サーバーにつながらなかったときも、この iPhone でつけた印は出す（つながったときは、上と同じ値を読み直すだけ）
+        away = await Recorder.isAwayNight(night: date, server: timeline?.away ?? day?.metrics.quality?.away)
     }
 }
 
