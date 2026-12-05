@@ -7,6 +7,8 @@ struct HomeView: View {
     @State private var feeling: Int?
     /// 体感を入れる前に、昨夜の数字を見ることにした
     @State private var revealNight = false
+    /// 昨夜は家で寝ていない、と印をつけた
+    @State private var awayLastNight = false
     /// 入れ忘れていた昨日のふり返りの日（入れ忘れがなければ nil）
     @State private var missingCheckinDay: String?
     /// その日のふり返りを、この画面で入れた
@@ -37,6 +39,7 @@ struct HomeView: View {
                 if isMorning {
                     Section {
                         FeelingPicker(selected: $feeling)
+                        AwayNightToggle(title: "昨夜は家で寝ていない", night: Fmt.dateString(now), isAway: $awayLastNight)
                     } header: {
                         Text("今朝のすっきり度")
                     } footer: {
@@ -48,7 +51,7 @@ struct HomeView: View {
 
                 if feeling != nil || revealNight || !isMorning {
                     if let night = home?.lastNight {
-                        LastNightSection(day: night)
+                        LastNightSection(day: night, away: (awayLastNight && night.date == Fmt.dateString(now)) || night.metrics.quality?.away == true)
                     } else if home != nil {
                         Section("昨夜") { Text("まだ昨夜のデータがありません").foregroundStyle(.secondary) }
                     }
@@ -121,6 +124,8 @@ struct HomeView: View {
         } catch {
             errorMessage = error.localizedDescription
         }
+        // 昨夜の印。この iPhone の記録を優先し、なければサーバーの値を使う（サーバーにつながらなくても、この iPhone でつけた印は出す）
+        awayLastNight = await Recorder.isAwayNight(night: today, server: home?.lastNight?.date == today ? home?.lastNight?.metrics.quality?.away : nil)
     }
 
     /// 昨日のふり返りを入れ忘れていないか確かめる。
@@ -135,6 +140,8 @@ struct HomeView: View {
 
 struct LastNightSection: View {
     let day: DayView
+    /// 家で寝なかったと印をつけた夜（部屋の値を出さない）
+    let away: Bool
 
     var body: some View {
         let sleep = day.metrics.sleep
@@ -151,14 +158,21 @@ struct LastNightSection: View {
             MetricRow(label: "中途覚醒", value: sleep?.awakenings.map { "\(Int($0))回" } ?? "—")
             MetricRow(label: "睡眠効率", value: Fmt.percent(sleep?.efficiency))
             MetricRow(label: "深い睡眠 / レム睡眠", value: "\(Fmt.duration(sleep?.deepMin)) / \(Fmt.duration(sleep?.remMin))")
-            MetricRow(label: "CO2（最高）", value: Fmt.number(room?.co2Max, unit: "ppm"))
-            MetricRow(label: "室温（平均）", value: Fmt.number(room?.temperatureAvg, digits: 1, unit: "℃"))
+            if away {
+                Label("家以外で寝た夜（分析から外しています）", systemImage: "suitcase")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            } else {
+                MetricRow(label: "CO2（最高）", value: Fmt.number(room?.co2Max, unit: "ppm"))
+                MetricRow(label: "室温（平均）", value: Fmt.number(room?.temperatureAvg, digits: 1, unit: "℃"))
+            }
             if day.unusual {
                 Label("心拍や体温などが、いつもと違う値でした。続いて気になる場合は医療機関に相談してください。", systemImage: "exclamationmark.circle")
                     .font(.callout)
                     .foregroundStyle(.orange)
             }
-            if day.metrics.quality?.usable == false {
+            // 印のついた夜も usable は false になるが、データが少なかったわけではないので出さない
+            if !away, day.metrics.quality?.usable == false {
                 Label("Apple Watch のデータが少なめの夜でした", systemImage: "applewatch.slash")
                     .font(.callout)
                     .foregroundStyle(.secondary)

@@ -71,19 +71,27 @@ struct NightRow: View {
     let day: DayView
 
     var body: some View {
+        // 家で寝なかったと印をつけた夜は、部屋の値を出さない
+        let away = day.metrics.quality?.away == true
         VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text(Fmt.dateLabel(day.date)).font(.headline)
                 Spacer()
                 if day.unusual { Image(systemName: "exclamationmark.circle").foregroundStyle(.orange) }
-                if day.metrics.quality?.usable == false { Image(systemName: "applewatch.slash").foregroundStyle(.secondary) }
+                if away {
+                    Image(systemName: "suitcase").foregroundStyle(.secondary)
+                } else if day.metrics.quality?.usable == false {
+                    Image(systemName: "applewatch.slash").foregroundStyle(.secondary)
+                }
             }
             if let sleep = day.metrics.sleep {
                 Text("\(Fmt.duration(sleep.asleepMin))（効率 \(Fmt.percent(sleep.efficiency))・寝つき \(Fmt.duration(sleep.latencyMin))）")
                     .font(.subheadline)
-                Text("CO2 最高 \(Fmt.number(day.metrics.room?.co2Max, unit: "ppm"))・室温 \(Fmt.number(day.metrics.room?.temperatureAvg, digits: 1, unit: "℃"))")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                if !away {
+                    Text("CO2 最高 \(Fmt.number(day.metrics.room?.co2Max, unit: "ppm"))・室温 \(Fmt.number(day.metrics.room?.temperatureAvg, digits: 1, unit: "℃"))")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             } else {
                 Text("睡眠のデータなし").font(.subheadline).foregroundStyle(.secondary)
             }
@@ -98,9 +106,16 @@ struct NightDetailView: View {
     let day: DayView?
     @State private var timeline: TimelineResponse?
     @State private var errorMessage: String?
+    /// 家で寝なかったと印をつけた夜（部屋の値を出さない）
+    @State private var away = false
 
     var body: some View {
         List {
+            Section {
+                AwayNightToggle(title: "この夜は家で寝ていない", night: date, isAway: $away)
+            } footer: {
+                Text("印をつけた夜は、分析から外します。部屋の値も使いません")
+            }
             if let errorMessage {
                 Text(errorMessage).foregroundStyle(.red)
             }
@@ -110,11 +125,13 @@ struct NightDetailView: View {
                     StageChart(segments: timeline.sleep?.segments ?? [], domain: domain)
                     SeriesChart(title: "心拍数", unit: "回/分", points: timeline.heartRate.timePoints, domain: domain, color: .pink)
                 }
-                Section("部屋") {
-                    SeriesChart(title: "CO2", unit: "ppm", points: timeline.series.co2.timePoints, domain: domain, threshold: 1000, color: .green)
-                    SeriesChart(title: "室温", unit: "℃", points: timeline.series.temperature.timePoints, domain: domain, color: .orange)
-                    SeriesChart(title: "湿度", unit: "%", points: timeline.series.humidity.timePoints, domain: domain, color: .teal)
-                    SeriesChart(title: "明るさ（枕元）", unit: "1〜20", points: timeline.series.lightLevel.timePoints, domain: domain, color: .yellow)
+                if !away {
+                    Section("部屋") {
+                        SeriesChart(title: "CO2", unit: "ppm", points: timeline.series.co2.timePoints, domain: domain, threshold: 1000, color: .green)
+                        SeriesChart(title: "室温", unit: "℃", points: timeline.series.temperature.timePoints, domain: domain, color: .orange)
+                        SeriesChart(title: "湿度", unit: "%", points: timeline.series.humidity.timePoints, domain: domain, color: .teal)
+                        SeriesChart(title: "明るさ（枕元）", unit: "1〜20", points: timeline.series.lightLevel.timePoints, domain: domain, color: .yellow)
+                    }
                 }
                 if !timeline.events.isEmpty {
                     Section("出来事") {
@@ -128,7 +145,7 @@ struct NightDetailView: View {
                 }
             }
             if let day {
-                DaySummarySections(day: day)
+                DaySummarySections(day: day, away: away)
             }
         }
         .navigationTitle(Fmt.dateLabel(date))
@@ -142,6 +159,8 @@ struct NightDetailView: View {
         } catch {
             errorMessage = error.localizedDescription
         }
+        // 印の状態。この iPhone の記録を優先し、なければサーバーの値を使う
+        away = await Recorder.isAwayNight(night: date, server: day?.metrics.quality?.away ?? timeline?.away)
     }
 }
 
@@ -227,6 +246,8 @@ struct SeriesChart: View {
 /// 1日 = 1行の表の値を、区分ごとに並べる
 struct DaySummarySections: View {
     let day: DayView
+    /// 家で寝なかったと印をつけた夜（寝る前の部屋の値を出さない）
+    let away: Bool
 
     var body: some View {
         let m = day.metrics
@@ -252,18 +273,20 @@ struct DaySummarySections: View {
                 MetricRow(label: "安静時心拍数のいつもとの差", value: Fmt.number(z, digits: 1))
             }
         }
-        Section("寝る前（2時間）") {
-            // シーリングライトがある部屋だけ（ない部屋では、人感センサーの照度で見る）
-            if m.preBed?.lightOnMin != nil {
-                MetricRow(label: "照明がついていた", value: Fmt.duration(m.preBed?.lightOnMin))
-                MetricRow(label: "照明の明るさ / 色温度", value: "\(Fmt.number(m.preBed?.lightBrightnessAvg, unit: "%")) / \(Fmt.number(m.preBed?.lightColorTemperatureAvg, unit: "K"))")
-                MetricRow(label: "消灯", value: Fmt.time(m.preBed?.lightsOffAt))
+        if !away {
+            Section("寝る前（2時間）") {
+                // シーリングライトがある部屋だけ（ない部屋では、人感センサーの照度で見る）
+                if m.preBed?.lightOnMin != nil {
+                    MetricRow(label: "照明がついていた", value: Fmt.duration(m.preBed?.lightOnMin))
+                    MetricRow(label: "照明の明るさ / 色温度", value: "\(Fmt.number(m.preBed?.lightBrightnessAvg, unit: "%")) / \(Fmt.number(m.preBed?.lightColorTemperatureAvg, unit: "K"))")
+                    MetricRow(label: "消灯", value: Fmt.time(m.preBed?.lightsOffAt))
+                }
+                MetricRow(label: "部屋が明るかった", value: Fmt.duration(m.preBed?.roomBrightMin))
+                MetricRow(label: "部屋の明るさ（1〜20）", value: Fmt.number(m.preBed?.roomLightLevelAvg, digits: 1))
+                MetricRow(label: "部屋が暗くなった", value: Fmt.time(m.preBed?.roomDarkAt))
+                MetricRow(label: "テレビ", value: Fmt.duration(m.preBed?.tvOnMin))
+                MetricRow(label: "布団に入ったときの CO2", value: Fmt.number(m.room?.co2AtBed, unit: "ppm"))
             }
-            MetricRow(label: "部屋が明るかった", value: Fmt.duration(m.preBed?.roomBrightMin))
-            MetricRow(label: "部屋の明るさ（1〜20）", value: Fmt.number(m.preBed?.roomLightLevelAvg, digits: 1))
-            MetricRow(label: "部屋が暗くなった", value: Fmt.time(m.preBed?.roomDarkAt))
-            MetricRow(label: "テレビ", value: Fmt.duration(m.preBed?.tvOnMin))
-            MetricRow(label: "布団に入ったときの CO2", value: Fmt.number(m.room?.co2AtBed, unit: "ppm"))
         }
         Section("行動") {
             MetricRow(label: "入浴から就寝まで", value: Fmt.duration(m.behavior?.bathToBedMin))

@@ -73,3 +73,21 @@ struct DayCheckinForm: View {
         }
     }
 }
+
+/// 家で寝なかった夜の印をつけ外しするスイッチ。
+/// 記録するのは、利用者が切り替えたときだけ（画面を開いて印の状態を読み込み、isAway を変えただけでは記録しない）
+struct AwayNightToggle: View {
+    let title: String
+    let night: String
+    @Binding var isAway: Bool
+
+    var body: some View {
+        Toggle(title, isOn: Binding(
+            get: { isAway },
+            set: { away in
+                isAway = away
+                Task { await Recorder.setAwayNight(night: night, away: away) }
+            }
+        ))
+    }
+}

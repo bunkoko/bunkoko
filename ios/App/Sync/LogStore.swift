@@ -2,7 +2,7 @@ import Foundation
 
 /// 記録の種類（サーバーの kind と同じ）
 enum LogKind: String, Codable {
-    case meal, morningFeeling, dayCheckin, bath, caffeine, alcohol, charger, screenUsage
+    case meal, morningFeeling, dayCheckin, bath, caffeine, alcohol, charger, screenUsage, awayNight
 }
 
 /// 端末の中の記録

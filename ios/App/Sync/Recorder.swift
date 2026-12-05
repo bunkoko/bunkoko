@@ -30,8 +30,21 @@ enum Recorder {
         return data
     }
 
+    /// 家で寝なかった夜の印。1つの夜に1つ。外すときも消さずに away: false で上書きする（端末に前の記録がなくても外せるように）
+    static func setAwayNight(night: String, away: Bool) async {
+        await LogStore.shared.add(.awayNight, data: LogData(night: night, away: away), id: awayID(night: night))
+        await sendSoon()
+    }
+
+    /// その夜に印がついているか。この端末の記録を優先し、なければサーバーの値を使う
+    static func isAwayNight(night: String, server: Bool?) async -> Bool {
+        let local = await LogStore.shared.log(id: awayID(night: night))?.data.away
+        return local ?? server ?? false
+    }
+
     static func feelingID(day: String) -> String { "feeling-\(day)" }
     static func checkinID(day: String) -> String { "checkin-\(day)" }
+    static func awayID(night: String) -> String { "away-\(night)" }
 
     static func bath(at date: Date = Date()) async {
         await LogStore.shared.add(.bath, at: date)

@@ -68,6 +68,9 @@ struct LogData: Codable, Hashable {
     var day: String? = nil
     var condition: Int? = nil
     var stress: Int? = nil
+    /// 家で寝なかった夜の印: その夜の日付（起きた日。"2026-12-05"）と、印がついているか（外すときは false）
+    var night: String? = nil
+    var away: Bool? = nil
 }
 
 struct LogDTO: Encodable {
@@ -249,6 +252,8 @@ struct QualityMetrics: Decodable {
     let roomCoverage: Double?
     let presenceAvailable: Bool?
     let usable: Bool
+    /// 家で寝なかったと印をつけた夜（この項目より前に計算した行にはない。ないときは印なし）
+    let away: Bool?
 }
 
 struct DayMetrics: Decodable {
@@ -311,6 +316,8 @@ struct TimelineEvent: Decodable, Identifiable, Hashable {
 
 struct TimelineResponse: Decodable {
     let date: String
+    /// 家で寝なかったと印をつけた夜（前のサーバーは返さない）
+    let away: Bool?
     let window: TimelineWindow
     let sleep: SleepMetrics?
     let heartRate: [[Double]]
