@@ -7,7 +7,8 @@ struct HomeView: View {
     @State private var feeling: Int?
     /// 体感を入れる前に、昨夜の数字を見ることにした
     @State private var revealNight = false
-    /// 昨夜は家で寝ていない、と印をつけた
+    /// 昨夜（今朝起きた夜）に、家で寝ていない印がついているか。この iPhone の記録を優先し、なければサーバーの値。
+    /// 昨夜の表示はこれに従う（スイッチで外したら、サーバーがまだ印ありのままでも、ふつうの夜に戻す）
     @State private var awayLastNight = false
     /// 入れ忘れていた昨日のふり返りの日（入れ忘れがなければ nil）
     @State private var missingCheckinDay: String?
@@ -51,7 +52,7 @@ struct HomeView: View {
 
                 if feeling != nil || revealNight || !isMorning {
                     if let night = home?.lastNight {
-                        LastNightSection(day: night, away: (awayLastNight && night.date == Fmt.dateString(now)) || night.metrics.quality?.away == true)
+                        LastNightSection(day: night, away: night.date == Fmt.dateString(now) ? awayLastNight : night.metrics.quality?.away == true)
                     } else if home != nil {
                         Section("昨夜") { Text("まだ昨夜のデータがありません").foregroundStyle(.secondary) }
                     }
@@ -115,7 +116,11 @@ struct HomeView: View {
         feeling = await LogStore.shared.log(id: Recorder.feelingID(day: today))?.data.score
         await findMissingCheckin()
         do {
-            home = try await APIClient.shared.home()
+            let fetched = try await APIClient.shared.home()
+            // 昨夜の印は、新しい昨夜を出す前に決める（あとから決めると、印のついた夜の部屋の値が一瞬出る）。
+            // この iPhone の記録を優先し、なければサーバーの値を使う（サーバーの値は、今朝起きた夜の分だけ）
+            awayLastNight = await Recorder.isAwayNight(night: today, server: fetched.lastNight?.date == today ? fetched.lastNight?.metrics.quality?.away : nil)
+            home = fetched
             errorMessage = nil
             // 別の iPhone などで入れた体感も、サーバーにあれば使う
             if feeling == nil, let night = home?.lastNight, night.date == today, let score = night.metrics.morning?.feeling {
@@ -124,7 +129,7 @@ struct HomeView: View {
         } catch {
             errorMessage = error.localizedDescription
         }
-        // 昨夜の印。この iPhone の記録を優先し、なければサーバーの値を使う（サーバーにつながらなくても、この iPhone でつけた印は出す）
+        // サーバーにつながらなかったときも、この iPhone でつけた印は出す（つながったときは、上と同じ値を読み直すだけ）
         awayLastNight = await Recorder.isAwayNight(night: today, server: home?.lastNight?.date == today ? home?.lastNight?.metrics.quality?.away : nil)
     }
 
