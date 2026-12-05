@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clock, formatDay, formatDevice, formatNight, hm, maskSecrets } from "../scripts/admin";
+import { clock, formatDay, formatDevice, formatNight, hm, maskSecrets, type NightView } from "../scripts/admin";
 import { cleanPastedValue, secretsToUpload } from "../scripts/setup-secrets";
 import { webhookUrl } from "../scripts/switchbot-cli";
 
@@ -63,8 +63,9 @@ describe("手元のコマンド", () => {
     // 正午より前は 11/26、あとは 11/25（日本時間）
     const t = (hhmm: string) => Date.parse(`2026-11-${hhmm < "12:00" ? "26" : "25"}T${hhmm}:00+09:00`);
     const points = (values: [string, number][]): [number, number][] => values.map(([hhmm, v]) => [t(hhmm), v]);
-    const lines = formatNight({
+    const view: NightView = {
       date: "2026-11-26",
+      away: false,
       window: { start: t("22:24"), end: t("01:21") },
       sleep: { inBedStart: t("00:24"), onset: t("00:49"), wake: t("08:21") },
       heartRate: points([["00:45", 60], ["00:50", 58], ["01:00", 56], ["01:05", 55], ["01:10", 55]]),
@@ -79,7 +80,8 @@ describe("手元のコマンド", () => {
         { t: t("23:15"), kind: "roomDark" },
         { t: t("23:40"), kind: "windowOpen" },
       ],
-    });
+    };
+    const lines = formatNight(view);
     expect(lines).toEqual([
       "2026-11-26 の夜（15分ごと）",
       "        19:30 食事（カレー）",
@@ -102,5 +104,7 @@ describe("手元のコマンド", () => {
       "        8:21 起きた",
       "明るさ: 人感センサーの値（1〜20。5 より下を「暗い」とみなしている）。布団・心拍: 15分のうち記録があった数（5分ごと）",
     ]);
+    // 家以外で寝た夜は、部屋の値が「-」なのがセンサーの不具合ではないとわかるように、見出しに出す
+    expect(formatNight({ ...view, away: true })[0]).toBe("2026-11-26 の夜（15分ごと）（家以外で寝た夜）");
   });
 });

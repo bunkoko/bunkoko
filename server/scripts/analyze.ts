@@ -69,8 +69,8 @@ export function toNights(rows: AnalysisDay[], timeZone: string): { nights: Night
   const byDate = new Map(sorted.map((row) => [row.date, row]));
   // 家以外で寝た印のある夜は、わけを分けて数えるため、先に外す（noSleep・lowData は印のない夜だけで数える）
   const away = sorted.filter((row) => row.metrics.quality?.away === true).length;
-  const marked = sorted.filter((row) => row.metrics.quality?.away !== true);
-  const usable = marked.filter((row) => row.metrics.sleep && row.metrics.quality?.usable);
+  const unmarked = sorted.filter((row) => row.metrics.quality?.away !== true);
+  const usable = unmarked.filter((row) => row.metrics.sleep && row.metrics.quality?.usable);
   const onsets = usable.map((row) => ({ date: row.date, onsetMin: minutesFrom18(row.metrics.sleep!.onset, timeZone) }));
 
   const nights: Night[] = [];
@@ -102,8 +102,8 @@ export function toNights(rows: AnalysisDay[], timeZone: string): { nights: Night
       usualOnsetMin: history.length >= USUAL_MIN_NIGHTS ? median(history.map((past) => past.onsetMin)) : null,
     });
   });
-  const noSleep = marked.filter((row) => !row.metrics.sleep).length;
-  return { nights, excluded: { away, noSleep, lowData: marked.length - usable.length - noSleep, unusual } };
+  const noSleep = unmarked.filter((row) => !row.metrics.sleep).length;
+  return { nights, excluded: { away, noSleep, lowData: unmarked.length - usable.length - noSleep, unusual } };
 }
 
 /** 再現できる乱数（同じデータなら、毎回同じ結果になるように） */

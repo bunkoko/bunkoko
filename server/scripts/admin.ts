@@ -91,7 +91,7 @@ export function formatDay(row: DayRow): string {
 type Point = [number, number];
 
 /** 夜の詳細（アプリと同じ GET /api/nights/:date/timeline）のうち、表に使うところ */
-export type NightView = Pick<TimelineView, "date" | "window" | "heartRate" | "events"> & {
+export type NightView = Pick<TimelineView, "date" | "away" | "window" | "heartRate" | "events"> & {
   sleep: Pick<NonNullable<TimelineView["sleep"]>, "inBedStart" | "onset" | "wake"> | null;
   series: Pick<TimelineView["series"], "lightLevel" | "inBed" | "co2" | "temperature">;
 };
@@ -143,7 +143,8 @@ export function formatNight(view: NightView): string[] {
   const inSlot = (points: Point[], slot: number) => points.filter(([t]) => t >= slot && t < slot + SLOT_MS).map(([, v]) => v);
   const mean = (values: number[]) => values.reduce((sum, v) => sum + v, 0) / values.length;
 
-  const lines = [`${view.date} の夜（15分ごと）`, ...markLines(-Infinity, first)];
+  // 家以外で寝た夜は部屋の値を出さないので、部屋の列（明るさ・布団・CO2・室温）がすべて「-」になる。センサーの不具合と見分けられるように見出しに出す
+  const lines = [`${view.date} の夜（15分ごと）${view.away ? "（家以外で寝た夜）" : ""}`, ...markLines(-Infinity, first)];
   lines.push(pad("時刻", 6) + pad("明るさ", 8) + pad("布団", 6) + pad("CO2", 6) + pad("室温", 6) + "心拍");
   for (let slot = first; slot < last; slot += SLOT_MS) {
     const light = inSlot(view.series.lightLevel, slot);

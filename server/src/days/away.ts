@@ -2,6 +2,10 @@
 
 import type { DayMetrics } from "./compute";
 
+/**
+ * 寝る前の値のうち、印のある夜にも残すもの。ここにない項目は、部屋の値として空にする。
+ * 部屋の値ではない項目を preBed に足したら、ここにも足す（足さないと、印のある夜に消えてしまう）
+ */
 const PRE_BED_KEPT = new Set(["start", "end", "heartRateAvg"]);
 
 export function withAwayNight(metrics: DayMetrics): DayMetrics {

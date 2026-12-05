@@ -124,6 +124,8 @@ describe("buildHome / buildTimeline（1晩のデータで）", () => {
     expect(view?.sleep?.asleepMin).toBe(425);
     expect(view?.series.co2).toEqual([]);
     expect(view?.series.inBed).toEqual([]);
+    // 部屋の値は、どの種類も出さない（CO2センサーの代わりに、ハブ3 の温度などが出ることもない）
+    expect(Object.values(view!.series).every((s) => s.length === 0)).toBe(true);
     expect(view?.events.map((event) => event.kind)).toEqual(["meal", "alcohol", "bath", "charger", "phoneLastUse"]);
   });
 

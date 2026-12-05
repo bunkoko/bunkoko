@@ -247,8 +247,12 @@ describe("POST /api/logs/batch", () => {
     });
     expect(response.status).toBe(400);
     const body = (await response.json()) as { details: string[] };
-    // E: 点数が範囲外（と、どれも入っていない）、F: 日付の形、G: どれも入っていない、ほか4件
+    // E: 点数が範囲外（と、どれも入っていない）、F: 日付の形、G: どれも入っていない、H〜J: 夜の印の中身、ほか4件
     expect(body.details).toHaveLength(11);
+    // H・I は夜の日付、J は away の値で断る（種類を知らないときの kind の問題ではない）
+    expect(body.details.some((d) => d.startsWith("logs[7].data.night:"))).toBe(true);
+    expect(body.details.some((d) => d.startsWith("logs[8].data.night:"))).toBe(true);
+    expect(body.details.some((d) => d.startsWith("logs[9].data.away:"))).toBe(true);
   });
 });
 
