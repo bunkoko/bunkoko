@@ -92,6 +92,7 @@ describe("buildHome / buildTimeline（1晩のデータで）", () => {
 
   it("夜の詳細: 寝る前2時間〜起きて1時間後の、心拍・部屋の値・出来事", async () => {
     const view = await buildTimeline(db.d1, "me", D, settings);
+    expect(view?.away).toBe(false);
     expect(view?.window).toEqual({ start: at(PREV, "21:10"), end: at(D, "07:50") });
     expect(view?.sleep?.asleepMin).toBe(425);
     expect(view?.heartRate).toHaveLength(24 + 86); // 寝る前の24個 + 睡眠中の86個
@@ -110,6 +111,20 @@ describe("buildHome / buildTimeline（1晩のデータで）", () => {
       "phoneLastUse",
     ]);
     expect(view?.events[0]).toEqual({ t: at(PREV, "20:30"), kind: "meal", label: "豚骨ラーメン、餃子" });
+  });
+
+  it("夜の詳細: 家で寝なかった印のある夜は、部屋の値と窓の出来事を出さない", async () => {
+    db.sqlite
+      .prepare(`INSERT INTO user_logs (user_id, id, kind, occurred_at, data_json, deleted, created_at, updated_at) VALUES ('me', ?, 'awayNight', ?, ?, 0, 0, 0)`)
+      .run(`away-${D}`, at(D, "09:00"), JSON.stringify({ night: D, away: true }));
+    db.sqlite.prepare(`INSERT INTO day_queue (user_id, date, queued_at) VALUES ('me', ?, 0)`).run(D);
+    await processDayQueue(db.d1, "me", settings, at(D, "09:10"));
+    const view = await buildTimeline(db.d1, "me", D, settings);
+    expect(view?.away).toBe(true);
+    expect(view?.sleep?.asleepMin).toBe(425);
+    expect(view?.series.co2).toEqual([]);
+    expect(view?.series.inBed).toEqual([]);
+    expect(view?.events.map((event) => event.kind)).toEqual(["meal", "alcohol", "bath", "charger", "phoneLastUse"]);
   });
 
   it("夜の詳細: シーリングライトがなければ、人感センサーの照度から「部屋が暗くなった」を出す", async () => {

@@ -49,6 +49,7 @@ describe("手元のコマンド", () => {
     expect(line).toContain("CO2最高 1450ppm 室温 21.5℃");
     expect(line).toContain("部屋が暗くなった 1:55");
     // まだない値は「-」
+    expect(formatDay({ date: "2026-12-05", metrics: { sleep: null, quality: { usable: false, away: true }, morning: {}, nextDay: {}, room: {}, preBed: {} } })).toContain("家以外で寝た夜");
     expect(formatDay({ date: "2026-11-01", metrics: { sleep: null, quality: {}, morning: {}, nextDay: {}, room: {}, preBed: {} } })).toContain("布団に入った -");
     expect(line).toContain("効率 92%");
     expect(line).toContain("心拍の記録 96%");

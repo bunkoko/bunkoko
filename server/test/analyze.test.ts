@@ -8,7 +8,7 @@ const TZ = "Asia/Tokyo";
 const at = (date: string, hhmm: string) => localTimeOn(date, hhmm, TZ);
 
 /** 1日 = 1行の表の1行（ここで使う項目だけ）。onset は起きた日の時刻（"01:00"）か、前の日の時刻（"-23:30"） */
-function day(date: string, values: { onset?: string; asleepMin?: number; steps?: number | null; usable?: boolean; unusual?: boolean; noSleep?: boolean } = {}): AnalysisDay {
+function day(date: string, values: { onset?: string; asleepMin?: number; steps?: number | null; usable?: boolean; unusual?: boolean; noSleep?: boolean; away?: boolean } = {}): AnalysisDay {
   const onsetText = values.onset ?? "01:00";
   const onset = onsetText.startsWith("-") ? at(addDays(date, -1), onsetText.slice(1)) : at(date, onsetText);
   const asleepMin = values.asleepMin ?? 420;
@@ -21,7 +21,7 @@ function day(date: string, values: { onset?: string; asleepMin?: number; steps?:
       day: { steps: values.steps ?? 8000, daylightMin: 20, morningDaylightMin: 10, workoutMin: 0 },
       morning: { feeling: null },
       nextDay: { condition: null },
-      quality: { usable: values.noSleep ? false : (values.usable ?? true) },
+      quality: { usable: values.noSleep || values.away ? false : (values.usable ?? true), ...(values.away ? { away: true } : {}) },
     },
   };
 }
@@ -88,12 +88,14 @@ describe("夜の表", () => {
       day("2026-02-04"),
       day("2026-02-05", { noSleep: true }),
       day("2026-02-06", { noSleep: true }),
+      day("2026-02-07", { away: true }),
+      day("2026-02-08", { away: true, noSleep: true }),
     ];
     const { nights, excluded } = toNights(rows, TZ);
     expect(nights.map((night) => night.date)).toEqual(["2026-02-01", "2026-02-04"]);
-    expect(excluded).toEqual({ noSleep: 2, lowData: 1, unusual: 1 });
+    expect(excluded).toEqual({ away: 2, noSleep: 2, lowData: 1, unusual: 1 });
     expect(formatReport(analyze(rows, TZ))[0]).toBe(
-      "対象: 2026-02-01〜2026-02-06 の 2夜（外した夜: Watch の睡眠の記録がない 2、Watch のデータが少ない 1、体調がいつもと違う 1）",
+      "対象: 2026-02-01〜2026-02-08 の 2夜（外した夜: 家以外で寝た 2、Watch の睡眠の記録がない 2、Watch のデータが少ない 1、体調がいつもと違う 1）",
     );
   });
 

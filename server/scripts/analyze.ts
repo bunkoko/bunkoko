@@ -25,7 +25,7 @@ export interface AnalysisDay {
     day?: { steps?: number | null; daylightMin?: number | null; morningDaylightMin?: number | null; workoutMin?: number | null };
     morning?: { feeling?: number | null };
     nextDay?: { condition?: number | null };
-    quality?: { usable?: boolean };
+    quality?: { usable?: boolean; away?: boolean };
   };
 }
 
@@ -55,8 +55,9 @@ export interface Night {
 
 const minutesFrom18 = (epochMs: number, timeZone: string) => (localMinuteOfDay(epochMs, timeZone) - 18 * 60 + 24 * 60) % (24 * 60);
 
-/** 外した夜の数。noSleep: Watch の睡眠の記録がない、lowData: 記録はあるが Watch のデータが少ない、unusual: 体調がいつもと違う */
+/** 外した夜の数。away: 家以外で寝た印のある夜、noSleep: Watch の睡眠の記録がない、lowData: 記録はあるが Watch のデータが少ない、unusual: 体調がいつもと違う */
 export interface Excluded {
+  away: number;
   noSleep: number;
   lowData: number;
   unusual: number;
@@ -66,7 +67,10 @@ export interface Excluded {
 export function toNights(rows: AnalysisDay[], timeZone: string): { nights: Night[]; excluded: Excluded } {
   const sorted = [...rows].sort((a, b) => a.date.localeCompare(b.date));
   const byDate = new Map(sorted.map((row) => [row.date, row]));
-  const usable = sorted.filter((row) => row.metrics.sleep && row.metrics.quality?.usable);
+  // 家以外で寝た印のある夜は、わけを分けて数えるため、先に外す（noSleep・lowData は印のない夜だけで数える）
+  const away = sorted.filter((row) => row.metrics.quality?.away === true).length;
+  const marked = sorted.filter((row) => row.metrics.quality?.away !== true);
+  const usable = marked.filter((row) => row.metrics.sleep && row.metrics.quality?.usable);
   const onsets = usable.map((row) => ({ date: row.date, onsetMin: minutesFrom18(row.metrics.sleep!.onset, timeZone) }));
 
   const nights: Night[] = [];
@@ -98,8 +102,8 @@ export function toNights(rows: AnalysisDay[], timeZone: string): { nights: Night
       usualOnsetMin: history.length >= USUAL_MIN_NIGHTS ? median(history.map((past) => past.onsetMin)) : null,
     });
   });
-  const noSleep = sorted.filter((row) => !row.metrics.sleep).length;
-  return { nights, excluded: { noSleep, lowData: sorted.length - usable.length - noSleep, unusual } };
+  const noSleep = marked.filter((row) => !row.metrics.sleep).length;
+  return { nights, excluded: { away, noSleep, lowData: marked.length - usable.length - noSleep, unusual } };
 }
 
 /** 再現できる乱数（同じデータなら、毎回同じ結果になるように） */
@@ -323,7 +327,7 @@ function signed(value: number, unit: Unit): string {
 /** 結果を、ここに貼れる長さの文字にする */
 export function formatReport(report: Report): string[] {
   const lines = [
-    `対象: ${report.from ?? "-"}〜${report.to ?? "-"} の ${report.nights}夜（外した夜: Watch の睡眠の記録がない ${report.excluded.noSleep}、Watch のデータが少ない ${report.excluded.lowData}、体調がいつもと違う ${report.excluded.unusual}）`,
+    `対象: ${report.from ?? "-"}〜${report.to ?? "-"} の ${report.nights}夜（外した夜: 家以外で寝た ${report.excluded.away}、Watch の睡眠の記録がない ${report.excluded.noSleep}、Watch のデータが少ない ${report.excluded.lowData}、体調がいつもと違う ${report.excluded.unusual}）`,
     "見方: 差 = 1つ目の夜の平均 − 2つ目の夜の平均。差の範囲が0をまたぐときは「差ははっきりしない」。前半と後半の両方で同じ向きなら「気づきの候補」",
   ];
   let subjectiveMissing = false;

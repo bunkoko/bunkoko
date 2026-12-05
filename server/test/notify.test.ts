@@ -66,6 +66,11 @@ const metrics = (overrides: Partial<DayMetrics> = {}): DayMetrics =>
   }) as unknown as DayMetrics;
 
 describe("morningReport", () => {
+  it("家で寝なかった夜は、データが少ないとは言わず、分析から外したと伝える", () => {
+    const report = morningReport(metrics({ room: { co2Max: null, temperatureMin: null, temperatureMax: null } as DayMetrics["room"], quality: { usable: false, away: true } as DayMetrics["quality"] }), settings);
+    expect(report?.body).toBe("6時間40分眠りました（寝つき12分・中途覚醒1回）。家以外で寝た夜として、分析から外しています。");
+  });
+
   it("睡眠時間・寝つき・中途覚醒と、部屋で目立ったことを伝える", () => {
     expect(morningReport(metrics(), settings)).toEqual({
       title: "昨夜の睡眠",

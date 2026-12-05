@@ -67,7 +67,7 @@ export function formatDay(row: DayRow): string {
     latencyMin?: number | null;
     inBedStart?: number | null;
   } | null;
-  const quality = (m.quality ?? {}) as { heartRateCoverage?: number | null; usable?: boolean };
+  const quality = (m.quality ?? {}) as { heartRateCoverage?: number | null; usable?: boolean; away?: boolean };
   const morning = (m.morning ?? {}) as { feeling?: number | null };
   const nextDay = (m.nextDay ?? {}) as { condition?: number | null; stress?: number | null };
   const room = (m.room ?? {}) as { co2Max?: number | null; temperatureAvg?: number | null };
@@ -80,7 +80,7 @@ export function formatDay(row: DayRow): string {
     sleep ? `深い ${value(sleep.deepMin, "分")} レム ${value(sleep.remMin, "分")}` : "",
     sleep ? `中途覚醒 ${value(sleep.awakenings, "回")} 寝つき ${value(sleep.latencyMin, "分")}` : "",
     `心拍の記録 ${quality.heartRateCoverage === null || quality.heartRateCoverage === undefined ? "-" : `${Math.round(quality.heartRateCoverage * 100)}%`}`,
-    quality.usable ? "使える夜" : "使えない夜",
+    quality.away === true ? "家以外で寝た夜" : quality.usable ? "使える夜" : "使えない夜",
     `体感 ${value(morning.feeling)} 調子 ${value(nextDay.condition)} ストレス ${value(nextDay.stress)}`,
     `CO2最高 ${value(room.co2Max, "ppm")} 室温 ${value(room.temperatureAvg, "℃")}`,
     `部屋が暗くなった ${clock(preBed.roomDarkAt)}`,

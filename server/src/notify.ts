@@ -94,7 +94,8 @@ export function morningReport(metrics: DayMetrics, settings: UserSettings): Apns
   } else if (temperatureMax !== null && t.temperatureMax !== null && t.temperatureMax > temperatureMax) {
     parts.push(`室温が ${n(t.temperatureMax, 1)}℃ まで上がりました。`);
   }
-  if (!metrics.quality.usable) parts.push("Apple Watch のデータが少なめの夜でした。");
+  if (metrics.quality.away === true) parts.push("家以外で寝た夜として、分析から外しています。");
+  else if (!metrics.quality.usable) parts.push("Apple Watch のデータが少なめの夜でした。");
   return { title: "昨夜の睡眠", body: parts.join(""), data: { kind: "morning", date: metrics.date } };
 }
 

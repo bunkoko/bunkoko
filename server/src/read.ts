@@ -183,6 +183,8 @@ type Point = [number, number];
 
 export interface TimelineView {
   date: string;
+  /** 利用者が「家で寝ていない」と印をつけた夜（部屋の値と窓・ドアの出来事は出さない） */
+  away: boolean;
   window: { start: number; end: number };
   sleep: DayMetrics["sleep"];
   heartRate: Point[];
@@ -213,7 +215,11 @@ export async function buildTimeline(
   const start = metrics.preBed.start;
   const end = metrics.sleep ? metrics.sleep.wake + HOUR_MS : start + 12 * HOUR_MS;
   const roles = await loadRoles(db, userId, settings.deviceRoles);
-  const devices = [...new Set([...roles.co2, ...roles.hub, ...roles.bedPresence, ...roles.ceilingLight, ...roles.window, ...roles.door])];
+  const away = metrics.quality.away === true;
+  // 印のある夜の部屋は誰もいないので、部屋の機器の読み取りは作らない
+  const devices = away
+    ? []
+    : [...new Set([...roles.co2, ...roles.hub, ...roles.bedPresence, ...roles.ceilingLight, ...roles.window, ...roles.door])];
 
   const [readings, buckets, logs] = await db.batch([
     db
@@ -282,6 +288,7 @@ export async function buildTimeline(
 
   return {
     date,
+    away,
     window: { start, end },
     sleep: metrics.sleep,
     heartRate: (buckets.results as { bucket_start: number; avg: number | null }[])
