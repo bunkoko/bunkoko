@@ -184,7 +184,8 @@ struct LastNightSection: View {
                     .foregroundStyle(.orange)
             }
             // 印のついた夜も usable は false になるが、データが少なかったわけではないので出さない
-            if !away, day.metrics.quality?.usable == false {
+            // （印を外したばかりで、サーバーがまだ印ありのまま計算している行も）
+            if !away, day.metrics.quality?.away != true, day.metrics.quality?.usable == false {
                 Label("Apple Watch のデータが少なめの夜でした", systemImage: "applewatch.slash")
                     .font(.callout)
                     .foregroundStyle(.secondary)
