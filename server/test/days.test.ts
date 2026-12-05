@@ -20,6 +20,28 @@ beforeEach(() => {
 });
 
 describe("computeDay", () => {
+  it("家で寝なかった印のある夜は、使えない夜にして、部屋の値を空にする。睡眠と体の値は残す", async () => {
+    seedNight();
+    // 印は、何日かあとにつけてもよい
+    insertLog(`away-${D}`, "awayNight", at(addDays(D, 3), "09:00"), { night: D, away: true });
+    const metrics = await computeDay(db.d1, "me", D, settings, await loadRoles(db.d1, "me", {}));
+    expect(metrics.quality).toMatchObject({ away: true, usable: false, roomCoverage: null, hasSleep: true });
+    expect(Object.values(metrics.room).every((value) => value === null)).toBe(true);
+    expect(metrics.preBed).toMatchObject({ temperatureAvg: null, lightsOffAt: null, roomLightLevelAvg: null, roomDarkAt: null, windowOpenMin: null });
+    expect(metrics.preBed.start).toBe(at(PREV, "21:10"));
+    expect(metrics.sleep?.asleepMin).toBe(425);
+    expect(metrics.body.hrAvg).toBe(55);
+  });
+
+  it("印は away: false で外れ、前の夜の印は、この夜に移らない", async () => {
+    seedNight();
+    insertLog(`away-${D}`, "awayNight", at(D, "09:00"), { night: D, away: false });
+    insertLog(`away-${PREV}`, "awayNight", at(PREV, "09:00"), { night: PREV, away: true });
+    const metrics = await computeDay(db.d1, "me", D, settings, await loadRoles(db.d1, "me", {}));
+    expect(metrics.quality).toMatchObject({ away: false, usable: true });
+    expect(metrics.room.co2Max).toBe(1200);
+  });
+
   it("1晩のデータから、睡眠・体・部屋・寝る前・行動・日中・翌朝の値を出す", async () => {
     seedNight();
     const roles = await loadRoles(db.d1, "me", {});
@@ -125,7 +147,7 @@ describe("computeDay", () => {
 
     expect(metrics.morning).toEqual({ feeling: 4 });
     expect(metrics.nextDay).toEqual({ condition: null, stress: null });
-    expect(metrics.quality).toEqual({ hasSleep: true, heartRateCoverage: 1, roomCoverage: 1, presenceAvailable: true, usable: true });
+    expect(metrics.quality).toEqual({ hasSleep: true, heartRateCoverage: 1, roomCoverage: 1, presenceAvailable: true, usable: true, away: false });
   });
 
   it("朝の体感は 18時までに入れたものを使う", async () => {
@@ -247,7 +269,7 @@ describe("computeDay", () => {
     expect(metrics.preBed.end).toBe(at(PREV, "23:30"));
     expect(metrics.day.start).toBe(at(PREV, "07:00"));
     expect(metrics.room.co2Avg).toBeNull();
-    expect(metrics.quality).toEqual({ hasSleep: false, heartRateCoverage: null, roomCoverage: null, presenceAvailable: false, usable: false });
+    expect(metrics.quality).toEqual({ hasSleep: false, heartRateCoverage: null, roomCoverage: null, presenceAvailable: false, usable: false, away: false });
   });
 
   it("心拍が数分おきにしか記録されていなくても、着けていた夜は「使える夜」にする", async () => {

@@ -2,6 +2,7 @@
 // 行の日付は「起きた日」。1行には、前の日に起きてから布団に入るまで（日中）・寝る前・睡眠・翌朝が入る。
 // 無料プランの処理時間に収めるため、部屋の値の集計はデータベース（SQL）で行う。
 
+import { withAwayNight } from "./away";
 import type { RoleMap } from "../roles";
 import type { UserSettings } from "../settings";
 import { HOUR_MS, MINUTE_MS, addDays, localMidnight, localTimeOn } from "../time";
@@ -168,6 +169,8 @@ export interface DayMetrics {
     roomCoverage: number | null;
     presenceAvailable: boolean;
     usable: boolean;
+    /** 家で寝なかった、と印をつけた夜。分析から外し、部屋の値を空にする */
+    away: boolean;
   };
 }
 
@@ -320,7 +323,7 @@ export async function computeDay(
   const sleepEnd = night?.wake ?? bedRef;
   const ceiling = JSON.stringify(roles.ceilingLight);
 
-  const [aggregateResult, lightResult, lightsOffResult, roomDarkResult, openingsResult, bucketResult, workoutResult, logResult, checkinResult] = await db.batch([
+  const [aggregateResult, lightResult, lightsOffResult, roomDarkResult, openingsResult, bucketResult, workoutResult, logResult, checkinResult, awayResult] = await db.batch([
     db
       .prepare(
         `SELECT device_id, metric,
@@ -423,6 +426,14 @@ export async function computeDay(
          ORDER BY occurred_at`,
       )
       .bind(userId, localMidnight(addDays(date, -1), tz), localMidnight(addDays(date, 3), tz), addDays(date, -1), date),
+    // 家で寝なかった印: 何日もあとにつけた印も拾うため、記録した時刻では絞らない
+    db
+      .prepare(
+        `SELECT data_json FROM user_logs INDEXED BY idx_user_logs_kind_time
+         WHERE user_id = ?1 AND kind = 'awayNight' AND deleted = 0 AND data_json ->> '$.night' = ?2
+         ORDER BY occurred_at DESC LIMIT 1`,
+      )
+      .bind(userId, date),
   ]);
 
   // --- 4. 部屋
@@ -556,7 +567,10 @@ export async function computeDay(
       .reduce((sum, row) => sum + (Math.min(row.end_at, bedRef) - Math.max(row.start_at, preStart)), 0),
   );
 
-  return {
+  const awayRow = awayResult.results[0] as { data_json: string } | undefined;
+  const away = awayRow ? JSON.parse(awayRow.data_json).away === true : false;
+
+  const metrics: DayMetrics = {
     algoVersion: ALGO_VERSION,
     date,
     sleep: night
@@ -671,6 +685,8 @@ export async function computeDay(
       roomCoverage: round(roomCoverage, 2),
       presenceAvailable: observations.length > 0,
       usable: night !== null && (heartRateCoverage ?? 0) >= MIN_COVERAGE,
+      away: false,
     },
   };
+  return away ? withAwayNight(metrics) : metrics;
 }
