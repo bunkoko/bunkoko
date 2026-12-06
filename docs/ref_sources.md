@@ -97,6 +97,18 @@ uv run koten ref show --passage lunyu:1.1
   - `ref build` は、使えなくなった資料を、ほかの行に問題があって止まるときも先に SSD で使えなくし、本文を外します。
   - `ref check` は、SSD でまだ使える扱いの資料があれば知らせます。
 
+### 6. 先人の古典の本文を照らす（docs/senjin.md）
+
+先人の台帳の古典の行（era が classic）の原文は、Mac で一節ごとに照らします。
+
+```sh
+uv run koten ref show --passage tsurezure:52
+```
+
+- 一節の番号（`tsurezure:52` など）は、下書きの passage_id と同じ config/canon.yaml の付け方です。
+- 出た本文と、下書きの行いの文・原文を見比べます。合えばスマホのカードで確かめた印を付けます。
+- 何も出ないときは、その一節が renderings.csv に無いか、verified でないか、`ref build` がまだです。上の 4・5 で書き起こして入れるか、`--all` で状態を見ます。
+
 ## 国会図書館（NDL）の資料
 
 方針（利用者）：NDL の資料は継続的には取りません。使う資料を一度にまとめて取り、そのあとは HDD の写しだけを使います。
