@@ -333,7 +333,7 @@ def test_joins_tick_is_saved_and_the_note_by_the_buttons_says_what_no_tick_means
     page = _open(browser, html)
     page.wait_for_function("() => !document.getElementById('no').disabled")
     _show(page, "work_rate")
-    note = "つないだ境の印が無いまま「合っている」を押すと、つながずに入ります"
+    note = "つないだ境のチェックが無いまま「合っている」を押すと、つながずに入ります"
     assert page.inner_text("#why") == note and not page.is_disabled("#yes")  # 止めはしない
     page.check("#ck-joins")
     assert page.inner_text("#why") == ""
@@ -579,7 +579,8 @@ def test_finding_card_shows_the_use_and_the_paid_card_refuses_an_untried_interve
     )
     assert page.is_disabled("#yes")
     page.select_option("#in-fix_design", "experiment")
-    assert page.inner_text("#why") == "本文の結果と、取り下げ・訂正の2つに印を付けると押せます"
+    want = "本文の結果と、取り下げ・訂正の2つにチェックを入れると押せます"
+    assert page.inner_text("#why") == want
     assert not page.errors
 
 
@@ -597,7 +598,7 @@ def test_senjin_card_needs_the_read_tick(browser, conf, tmp_path):
     assert SENJIN["text_ja"] in text and "原文の一節" in text
     assert page.get_attribute("#main a.open", "href") == SENJIN["source_url"]
     assert page.is_disabled("#yes")
-    assert page.inner_text("#why") == "出典の本文で確かめた印を付けると押せます"
+    assert page.inner_text("#why") == "出典の本文で確かめたチェックを入れると押せます"
     page.check("#ck-read")
     assert not page.is_disabled("#yes")
     page.click("summary:has-text('言い方を直す')")

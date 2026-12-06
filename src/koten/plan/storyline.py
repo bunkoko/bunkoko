@@ -21,6 +21,7 @@ import sqlite3
 import unicodedata
 from dataclasses import asdict, dataclass
 from datetime import datetime
+from decimal import Decimal
 from typing import Any
 
 from koten.db import human_checked
@@ -36,6 +37,7 @@ from koten.stats.series import (
     period_label,
     segments,
     spoken_year_notes,
+    to_decimal,
     value_num,
 )
 from koten.worries.master import keyword_block
@@ -54,6 +56,10 @@ BRIEF_MAX = 500  # R2-9
 LABEL_MAX = 80
 NO_SAY = "調べ方が変わった"  # 区切りに言い方（say）が無いときの言い方（R2-34）
 RECENT = "最近の5回で使った（後ろに回した）"
+# 昔と比べる組で、始めの値の 5% 未満しか動いていなければ「動きが小さい」として後ろに回す
+# （ほぼ横ばいの数を「上がった」と読まないため。2026-12-06 オーナー「はい」）
+SMALL_MOVE = Decimal("0.05")
+SMALL = "動きが小さい（始めの値の5%未満。後ろに回した）"
 _FOUR_DIGITS = re.compile(r"[0-9０-９]{4}")
 _PART_OF = "のうち、"
 
@@ -213,6 +219,7 @@ class _Cand:
     series: Series | None = None  # stats.csv の行は None
     points: tuple[Point, ...] = ()
     close: float = 0.0  # 悩みの文との近さ（同点を分けるだけ）
+    small: bool = False  # 組の 2 点の動きが始めの値の 5% 未満（small_move）
 
 
 @dataclass(frozen=True)
@@ -222,6 +229,17 @@ class _Pick:
     key: str
     years: tuple[str, ...]
     entry: dict[str, Any]  # resolve_key の答え
+
+
+def small_move(value1: str, value2: str) -> bool:
+    """value1 から value2 への動きが、始めの値（value1）の大きさの 5% 未満か（SMALL_MOVE）。
+    始めが 0 なら、動いていないときだけ小さい。数として読めなければ小さいとは言わない。"""
+    a, b = to_decimal(value1), to_decimal(value2)
+    if a is None or b is None:
+        return False
+    if a == 0:
+        return b == 0
+    return abs(b - a) < SMALL_MOVE * abs(a)
 
 
 def _owner_checked(d: dict[str, Any] | None) -> bool:
@@ -287,6 +305,7 @@ def _series_cands(
         )
         p1 = next((y for y in olds if not spoken_year_notes(s, y, p2)), olds[0] if olds else "")
         rank = min(themes.index(t) for t in mine)
+        by = {p.period: p.value for p in nums}
         # オーナーの確かめは記号の答えの unchecked で見る（割合の系列は分子・分母の行も。§6.10）
         d, _why = resolve_key(conn, f"{sid}@{p2}")
         out.append(
@@ -305,6 +324,7 @@ def _series_cands(
                 trend_ok=bool(row["trend_ok"]),
                 series=s,
                 points=tuple(points),
+                small=bool(p1) and small_move(by[p1], by[p2]),
             )
         )
     return out
@@ -389,6 +409,8 @@ def _item(p: _Pick) -> Item:
         why.append(RECENT)
     if p.kind == "past" and c.trend_ok:
         why.append("増え方を確かめてある")
+    if p.kind == "past" and c.small:
+        why.append(SMALL)
     brk = ("", "")
     if p.kind == "past":
         years, move = f"{d['period_label1']}→{d['period_label2']}", d["move"]
@@ -426,7 +448,9 @@ def choose(
     """悩みの統計の流れを選ぶ（SSD だけを読む）。足りなければ StorylineError。
 
     並べ方は (テーマの順位, 最近, オーナーの確かめが無い, −近さ, ID)、組の候補は
-    (テーマの順位, 増え方の確かめが無い, 最近, オーナーの確かめが無い, 割合に譲る分子, −近さ, ID)。
+    (テーマの順位, 増え方の確かめが無い, 最近, オーナーの確かめが無い, 割合に譲る分子,
+    動きが小さい, −近さ, ID)。動きが小さい＝組の 2 点の動きが始めの値の 5% 未満（small_move。
+    後ろに回すだけ。2026-12-06 オーナー）。
     最近＝ID が recent にある（後ろに回すだけ）。割合に譲る分子＝オーナーが確かめた割合の系列
     （組の候補）の分子。同じ表の割合と人数は同じ調査で組は 1 つなので、割合で比べる（2026-12-04
     オーナー。分子は今の値には選ばれうる）。
@@ -458,7 +482,7 @@ def choose(
 
     def pair_order(c: _Cand) -> tuple:
         give = c.source_id in yields
-        return (c.rank, not c.trend_ok, c.recent, not c.owner, give, -c.close, c.source_id)
+        return (c.rank, not c.trend_ok, c.recent, not c.owner, give, c.small, -c.close, c.source_id)
 
     pairs = sorted((c for c in series if c.pair_key), key=pair_order)
     nows = sorted(series, key=now_order) + sorted(rows, key=now_order)

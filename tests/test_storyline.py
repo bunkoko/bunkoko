@@ -18,6 +18,7 @@ from koten.embed.encoder import HashEncoder
 from koten.plan.storyline import (
     BRIEF_MAX,
     LABEL_MAX,
+    SMALL,
     Item,
     StorylineError,
     break_of,
@@ -25,6 +26,7 @@ from koten.plan.storyline import (
     make_brief,
     norm_survey,
     short_label,
+    small_move,
 )
 from koten.stats.keys import resolve_key
 from koten.stats.series import meta_dir_for, parse_points, parse_series
@@ -315,6 +317,77 @@ def test_survey_limits_and_same_numbers_use_the_normalized_survey_name(tmp_path)
     # l_leave は s_leave の組の 2025 年と同じ数。l_stress24 は、労働安全衛生調査の今の値が
     # 系列でもう 2 つあるので入らない（どちらも名前の括弧は見ない）
     assert set(line.now_keys()) == {"s_stress@2025", "s_stress2@2025", "l_busy"}
+
+
+def test_small_move():  # 2026-12-06 オーナー「はい」：始めの値の 5% 未満は「動きが小さい」
+    assert small_move("30.4", "31.0")  # 約 2%
+    assert not small_move("32.3", "40.8")  # 約 26%
+    assert small_move("100", "104.9")
+    assert not small_move("100", "105")  # ちょうど 5% は小さくない
+    assert small_move("100", "95.1")  # 下がるときも同じ
+    assert small_move("-10", "-10.4")  # 始めが負の数でも、始めの値の大きさで比べる
+    assert small_move("0", "0")
+    assert not small_move("0", "0.1")  # 0 からの動きは小さくない
+    assert not small_move("x", "1")  # 数として読めなければ、小さいとは言わない
+
+
+def test_a_pair_that_barely_moved_goes_behind_in_the_same_survey(tmp_path):
+    # 同じ調査（組は 1 つ）の 2 系列。悩みの文に近い方がほぼ動いていなければ、動いた方を組にする
+    # （W0011：賃金が減った人の割合 30.4→31.0 より、増えた人の割合 32.3→40.8。2026-12-06 オーナー）
+    near = {
+        **C_PAIR,
+        "series_id": "w_near",
+        "themes": "仕事の量",
+        "survey": "架空の調査W",
+        "label": "業務が終わらない人の割合",
+    }
+    far = {**near, "series_id": "w_far", "label": "通勤の時間が長い人の割合"}
+
+    def pick(near_2025, tmp):
+        points = [
+            ("w_near", "2015", "30.4"),
+            ("w_near", "2025", near_2025),
+            ("w_far", "2015", "32.3"),
+            ("w_far", "2025", "40.8"),
+        ]
+        sdb = sdb_of(
+            tmp,
+            only={"s_long", "s_stress", "s_over"},
+            extra_series=[near, far],
+            extra_points=points,
+        )
+        line = choose_s(sdb)
+        return [k for k in line.past_keys() if k.startswith("w_")], line
+
+    # どちらも動いていれば、今までどおり悩みの文に近い方
+    keys, _ = pick("38.0", tmp_path / "a")
+    assert keys == ["w_near@2015~2025"]
+    # 近い方がほぼ動いていなければ（2%）、動いた方
+    keys, line = pick("31.0", tmp_path / "b")
+    assert keys == ["w_far@2015~2025"]
+    assert "w_near@2025" in line.now_keys()  # 近い方は今の値にはなれる
+
+
+def test_a_barely_moved_pair_still_comes_when_nothing_else_can(tmp_path):
+    # ほかに組にできる候補が無ければ、動きの小さい組も選び、理由にそう書く
+    near = {
+        **C_PAIR,
+        "series_id": "w_near",
+        "themes": "仕事の量",
+        "survey": "架空の調査W",
+        "label": "業務が終わらない人の割合",
+    }
+    points = [("w_near", "2015", "30.4"), ("w_near", "2025", "31.0")]
+    sdb = sdb_of(
+        tmp_path,
+        only={"s_long", "s_stress", "s_week", "s_over"},
+        extra_series=[near],
+        extra_points=points,
+    )
+    line = choose_s(sdb)
+    assert "w_near@2015~2025" in line.past_keys()
+    item = {i.key: i for i in line.items}["w_near@2015~2025"]
+    assert item.reason.endswith(SMALL)
 
 
 def _now_only(sid, label, survey, **cells):

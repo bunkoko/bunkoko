@@ -567,10 +567,10 @@ function blocker(it) {
   const f = form(it), x = f.fix || {};
   if (it.kind === "series" && it.selector_note) return it.selector_note;
   if (it.kind === "series" && !it.has_numbers) return "数が入るまで押せません（「あとで」）";
-  if (it.kind === "senjin" && !f.read) return "出典の本文で確かめた印を付けると押せます";
-  if (it.kind === "finding" && !(f.read && f.retr)) return "本文の結果と、取り下げ・訂正の2つに印を付けると押せます";
+  if (it.kind === "senjin" && !f.read) return "出典の本文で確かめたチェックを入れると押せます";
+  if (it.kind === "finding" && !(f.read && f.retr)) return "本文の結果と、取り下げ・訂正の2つにチェックを入れると押せます";
   if (it.kind === "private_survey") {
-    if (!f.terms) return "引用の決まりを読んだ印を付けると押せます";
+    if (!f.terms) return "引用の決まりを読んだチェックを入れると押せます";
     if (!(x.label || "").trim() || !/\d/.test(x.value || "") || !/^\d{4}$/.test((x.year || "").trim())) return "何の数字か・数字・調査の年（西暦4桁）を書くと押せます";
   }
   if (it.kind === "paid_paper") {
@@ -579,7 +579,7 @@ function blocker(it) {
     if (["mixed", "not_tested"].includes(x.replication) && !(x.limits_ja || "").trim()) return "追試がまちまち・まだのときは、限界を書くと押せます";
     if (x.replication === "failed") return "再現しなかった研究は使いません（「使わない」を押す）";
     if (x.use === "intervention" && !INTERVENTION_DESIGNS.includes(x.design)) return "試して確かめた研究にできるのは、実験・現場での実験・メタ分析だけ";
-    if (!(f.read && f.retr)) return "本文の結果と、取り下げ・訂正の2つに印を付けると押せます";
+    if (!(f.read && f.retr)) return "本文の結果と、取り下げ・訂正の2つにチェックを入れると押せます";
   }
   return "";
 }
@@ -587,7 +587,7 @@ function blocker(it) {
 // 止めずに、ボタンの上で知らせる（m9）
 function joinsNote(it) {
   return it.kind === "series" && (it.joins || []).some((j) => j.used) && !form(it).joins
-    ? "つないだ境の印が無いまま「合っている」を押すと、つながずに入ります" : "";
+    ? "つないだ境のチェックが無いまま「合っている」を押すと、つながずに入ります" : "";
 }
 function updateButtons() {
   if (cur < 0) return;
