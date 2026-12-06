@@ -2165,6 +2165,55 @@ def cmd_textml(args):
     return out
 
 
+def cmd_preearn(args):
+    """決算を、選んでまたぐ検証 P1〜P3（docs/pre_earnings.md。事前登録の案 2026-12-01）。--check は計算の前の点検（年ごとの数と期間だけ。成績は出さない）。
+
+    --check を付けなければ、点検のあと 1 回だけ計算する（⚠ があれば計算しない。印 P.MARKER・P.RESULT があれば動かない）。
+    """
+    import json
+
+    from cfdbot.agents import collector as C
+    from cfdbot.agents import earnings as N
+    from cfdbot.agents import preearn as P
+
+    p = paths(args.root)
+    only_check = bool(getattr(args, "check", False))
+    if not only_check and (P.RESULT or P.MARKER.exists()):
+        sys.exit("決算を選んでまたぐ検証: もう計算した（1 回だけ。結果は docs/pre_earnings.md の記録）。動かし直さない")
+    disc = C.load_disclosures(p["disclosures"])
+    if disc.empty:
+        sys.exit("開示の一覧が無い（先に ./cfd agents collect）")
+    data = Path(args.data)
+    if not (data / "universe_jp.csv").exists():
+        sys.exit(f"{data / 'universe_jp.csv'}（業種の表）が無い。先に ./cfd stocks --fetch を実行する")
+    _, close = prices(data)
+    sector = pd.read_csv(data / "universe_jp.csv").set_index("ticker")["sector"]
+    print("決算を選んでまたぐ検証: 決算の数字の表を読む（数分かかることがある）", flush=True)
+    feat = N.build(disc, p["disclosures"].parent, log=lambda s: print(s, flush=True), extra=True, skip_corrections=True)
+    print("決算を選んでまたぐ検証: 点検（年ごとの数と期間だけ。成績は出していない）", flush=True)
+    lines, warns = P.check(disc, feat, close, sector)
+    for line in lines + warns:
+        print(line, flush=True)
+    if only_check:
+        print("点検だけ。成績は出していない・何も計算していない。" + ("⚠ の行を、そのまま指令役に見せる（計算しない）" if warns else "⚠ は無い。計算は ./cfd agents preearn（1 回だけ）"), flush=True)
+        return None
+    if warns and not getattr(args, "warnings_seen", False):
+        sys.exit("決算を選んでまたぐ検証: 点検に ⚠ があるので、計算しない。\n" + "\n".join(warns)
+                 + "\nそのまま指令役に見せる。指令役が「進めてよい」と docs/pre_earnings.md 8 章に書いた後だけ --warnings-seen")
+    print("決算を選んでまたぐ検証: 計算する（1 回だけ。数分）", flush=True)
+    result = P.study(disc, feat, close, sector, log=lambda s: print(s, flush=True))
+    out = Path(args.out) / datetime.now().strftime("%Y%m%d-%H%M") / "preearn.md"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    text = P.report(result)
+    out.write_text(text, encoding="utf-8")
+    P.MARKER.parent.mkdir(parents=True, exist_ok=True)
+    P.MARKER.write_text(json.dumps({"date": f"{datetime.now():%Y-%m-%d %H:%M}", "report": str(out), "trials": P.TRIALS,
+                                    "verdicts": {k: result[k]["verdict"] for k in P.KEYS}}, ensure_ascii=False), encoding="utf-8")
+    print(text.split("## 2. ")[0].rstrip(), flush=True)
+    print(f"\n保存先: {out}（判定は 1 章。2 章は参考）。1 回だけの計算は済んだ（印 {P.MARKER}。消さない・動かし直さない）", flush=True)
+    return out
+
+
 REREAD_SAMPLE = 300                       # reread --check で読んでみる数（全体に散らばるように選ぶ）
 
 
@@ -2854,13 +2903,13 @@ def cmd_schedule(args) -> None:
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("command", choices=["collect", "ir", "select", "decide", "evaluate", "run", "status", "schedule", "earnings", "extra",
-                                        "check", "orders", "manual", "premium", "shap", "rank", "residual", "series", "inventory", "reread", "digest", "textml"])
+                                        "check", "orders", "manual", "premium", "shap", "rank", "residual", "series", "inventory", "reread", "digest", "textml", "preearn"])
     p.add_argument("--fetch", action="store_true", help="extra: 先に出来高・終値・株式分割を Yahoo から取る（1 秒に 1 社。取得済みは飛ばす）")
     p.add_argument("--reuse", action="store_true", help="extra: 入力を足した銘柄選定の点数が書いてあれば、学び直さずに使う")
     p.add_argument("--off", action="store_true", help="schedule: 自動実行を外す")
     p.add_argument("--check", action="store_true",
-                   help="reread: 見るだけ（一部を原本から読んでみて数える。何も書かない・消さない）。textml: 計算の前の点検だけ（年ごとの数と期間。成績は出さない）")
-    p.add_argument("--warnings-seen", action="store_true", help="textml: 点検の ⚠ を指令役が見て「進めてよい」と docs/ir_text.md 6 章に書いた後だけ付ける")
+                   help="reread: 見るだけ（一部を原本から読んでみて数える。何も書かない・消さない）。textml・preearn: 計算の前の点検だけ（年ごとの数と期間。成績は出さない）")
+    p.add_argument("--warnings-seen", action="store_true", help="textml・preearn: 点検の ⚠ を指令役が見て「進めてよい」と文書（docs/ir_text.md 6 章・docs/pre_earnings.md 8 章）に書いた後だけ付ける")
     p.add_argument("--date", help="digest: どの日の開示の一覧か（YYYY-MM-DD。言わなければ、開示がそろっている、いちばん新しい日）")
     p.add_argument("--auto", action="store_true",
                    help="自動実行から呼ぶとき。digest: 一覧のまだ無い日（直近 7 日のそろった日）の分を作る。collect --text-history: 数えがあと 1 日なら、その朝の収集を 2 時間まで待つ")
@@ -2919,7 +2968,7 @@ def main() -> None:
     {"collect": cmd_collect, "ir": cmd_ir, "select": cmd_select, "decide": cmd_decide, "evaluate": cmd_evaluate,
      "run": cmd_run, "status": cmd_status, "schedule": cmd_schedule, "earnings": cmd_earnings, "extra": cmd_extra,
      "check": cmd_check, "orders": cmd_orders, "manual": cmd_manual, "premium": cmd_premium, "shap": cmd_shap, "rank": cmd_rank, "residual": cmd_residual,
-     "series": cmd_series, "inventory": cmd_inventory, "reread": cmd_reread, "digest": cmd_digest, "textml": cmd_textml}[args.command](args)
+     "series": cmd_series, "inventory": cmd_inventory, "reread": cmd_reread, "digest": cmd_digest, "textml": cmd_textml, "preearn": cmd_preearn}[args.command](args)
 
 
 if __name__ == "__main__":
