@@ -269,6 +269,19 @@ def test_the_days_left_out_when_dividends_cannot_be_used():
                     "09-24", "09-25", "09-26", "09-27", "09-30", "10-01", "10-02"]
 
 
+def test_a_table_that_ends_or_starts_inside_the_month_leaves_out_only_the_real_days():
+    days = lambda idx: [f"{t:%m-%d}" for t in idx[S.ex_window(idx)]]
+    assert days(pd.bdate_range("2026-08-03", "2026-09-04")) == []           # 9 月の途中で終わる表: 最後の 4 行は、月の最後の 5 営業日ではない
+    assert days(pd.bdate_range("2026-08-03", "2026-09-28")) == ["09-24", "09-25", "09-28"]   # 平日で数えた最後の 5 日のうち、表にある日だけ
+    assert days(pd.bdate_range("2026-08-03", "2026-09-30")) == ["09-24", "09-25", "09-28", "09-29", "09-30"]
+    assert days(pd.bdate_range("2026-10-05", "2026-11-30")) == []           # 10 月の途中から始まる表: 最初の 2 行は、月の最初の 2 営業日ではない
+    assert days(pd.bdate_range("2026-10-02", "2026-11-30")) == ["10-02"]
+    holiday = pd.bdate_range("2018-09-03", "2018-10-31").drop(pd.Timestamp("2018-09-24"))   # 月がそろっていれば、休みの日を飛ばして 5 営業日
+    assert days(holiday) == ["09-21", "09-25", "09-26", "09-27", "09-28", "10-01", "10-02"]
+    closed = pd.bdate_range("2018-09-03", "2018-10-31").drop(pd.Timestamp("2018-10-02"))    # 月の 2 日目に取引が無ければ、その次の日まで
+    assert days(closed)[-2:] == ["10-01", "10-03"]
+
+
 # --------------------------------------------------------------------------- 調整後の値の向き
 def test_adjusted_prices_that_are_right_are_used_as_they_are(tmp_path):
     p = S.load_panel(world(tmp_path).root, log=None)

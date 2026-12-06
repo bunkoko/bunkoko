@@ -5,7 +5,7 @@
     python scripts/jquants.py fetch --from 2024-12-01 --to 2026-07-31             # 日足・財務・月末の一覧を日付ごとに取る（続きから取れる。Free は 13 秒に 1 件）
     python scripts/jquants.py fetch --from 2008-05-07 --to 2026-10-30 --plan premium   # 有料の 1 か月の間に（契約は利用者がはっきり頼んだときだけ）
     python scripts/jquants.py status         # 何を何日分・何行取ったか（ネットにはつながない）
-    python scripts/jquants.py recheck --check   # 確かめ直しの計算の前の点検（数と名前だけ。ネットにはつながない。docs/survivorship.md 8.7）
+    python scripts/jquants.py recheck --check   # 確かめ直しの計算の前の点検と、道具の 2 つ目の予行（数と名前だけ。ネットにはつながない。docs/survivorship.md 8.7）
 
 キーは J-Quants のダッシュボードの設定（Settings → API Key）で発行する（登録は利用者が行う）。
 取ったものは data/jquants/ に置く（コミットしない。規約: 個人の私的利用のみ・再配布は不可）。
@@ -137,6 +137,15 @@ def _recheck(args) -> Path:
     except J.Stop as e:
         raise SystemExit(f"止めた: {e}")
     print("\n".join(lines + warns))
+    try:                                                    # 道具の 2 つ目の予行（数だけ）。何が通らないかを知るためのものなので、止まった所もそのまま出す
+        from cfdbot import recheck as R
+        more, more_warns = R.rehearse(root, universe=Path(args.universe))
+    except Exception as e:  # noqa: BLE001  予行は診断のためのもの。止まった所を出して、点検の行は残す
+        import traceback
+        at = traceback.extract_tb(e.__traceback__)[-1]
+        more, more_warns = [], [f"⚠ 道具の 2 つ目の予行が途中で止まった: {type(e).__name__}: {e}（{Path(at.filename).name}:{at.lineno}）"]
+    print("\n".join(more + more_warns))
+    warns = warns + more_warns
     if warns:
         raise SystemExit(f"⚠ が {len(warns)} 行ある。この行をそのまま利用者に伝えて、指令役に見せてもらう（判定の計算は、⚠ が無くなってから）")
     print("⚠ は無い")

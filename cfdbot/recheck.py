@@ -11,15 +11,19 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, replace
+from itertools import pairwise
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
+from . import jquants as J
 from . import stocks as ST
 from . import stocks_short as H
 from . import survivorship as S
 from .agents import evaluator as E
 from .agents import extra as X
+from .agents import manual as M
 
 START, SPLIT = "2010-01-01", "2018-01-01"   # 判定の期間の始まりと、前半・後半の境（4.2・4.3）
 HOLD, COST = H.HOLD, H.COST                 # 5 日持つ・往復 0.10%（元のまま）
@@ -257,11 +261,15 @@ def forward_excess(r: np.ndarray, b: np.ndarray, hold: int = HOLD, skip: np.ndar
     return out
 
 
-def confirm(w: World, sel: np.ndarray, elig: pd.DataFrame | np.ndarray, draws: int = DRAWS, seed: int = SEED + 1) -> dict:
+def confirm(w: World, sel: np.ndarray, elig: pd.DataFrame | np.ndarray, draws: int = DRAWS, seed: int = SEED + 1,
+            fx: np.ndarray | None = None) -> dict:
     """使っていない会社での確認（4.1）。時点ごとの版が選んだ株のうち、今の 490 社に入っていない会社の株（選び直さない）の、
-    その後 5 日の「株 − 対象の平均」の平均を、同じ日に同じ数を、今の 490 社に入っていない対象の会社からでたらめに選んだ場合と比べる。"""
+    その後 5 日の「株 − 対象の平均」の平均を、同じ日に同じ数を、今の 490 社に入っていない対象の会社からでたらめに選んだ場合と比べる。
+
+    fx を渡すと、その表（選んだ日 × 会社の、持つあいだの「株 − 対象の平均」。数えない所は NaN）で比べる（週 1 回の形）。
+    """
     e = np.asarray(elig, dtype=bool)
-    fx = forward_excess(w.r, bench(w.r, e), HOLD, w.skip)
+    fx = forward_excess(w.r, bench(w.r, e), HOLD, w.skip) if fx is None else fx
     pool = e & ~w.now.to_numpy() & np.asarray(w.index >= START)[:, None] & np.isfinite(fx)
     chosen = sel & pool
     days, names = int(chosen.sum()), int(chosen.any(axis=0).sum())
@@ -320,17 +328,23 @@ def last_days(close: pd.DataFrame, n: int) -> np.ndarray:
     return to_end < n
 
 
-def reference_d(w: World, a: dict, base: dict | None = None, r: np.ndarray | None = None, rule: World | None = None) -> pd.Series:
+def cohort_book(u: World, x: dict) -> np.ndarray:
+    """点数の上位 10% を 5 日持つ帳の重み（u の決まりで。除く日に始まる組み入れは作らない）。"""
+    return H.cohort_weights(entries(u, E.top_k(x["score"], H.TOP_SHARE, H.MIN_VALID)), HOLD)
+
+
+def reference_d(w: World, a: dict, base: dict | None = None, r: np.ndarray | None = None, rule: World | None = None,
+                weights: Callable[[World, dict], np.ndarray] = cohort_book) -> pd.Series:
     """同じ点数のまま、損益の数え方だけを替えた d（月ごと）。base を渡すと、差（入力を足した版 − 今の版）で数える。
 
     r: 値動きの列を替える（切り捨てない列など。比べる相手も同じ列から作る）。rule: 配当の扱いを替えた World（除く日が変わる）。
+    weights: 帳の重みの作り方（既定は 5 日持つ形。週 1 回の形は weekly_book）。
     """
     u = rule or w
     r = u.r if r is None else r
 
     def daily(x: dict) -> pd.Series:
-        sel = entries(u, E.top_k(x["score"], H.TOP_SHARE, H.MIN_VALID))
-        return book(u, sel, x["elig"], COST, r)["d"]
+        return pnl(r, weights(u, x), bench(r, x["elig"]), COST, u.skip, u.index)["d"]
 
     if base is None:
         return ST.month_sum(daily(a)[w.index >= START])
@@ -338,7 +352,7 @@ def reference_d(w: World, a: dict, base: dict | None = None, r: np.ndarray | Non
     return diff[diff.index >= START].resample("ME").sum()
 
 
-def references(w: World, a: dict, base: dict | None = None) -> dict:
+def references(w: World, a: dict, base: dict | None = None, weights: Callable[[World, dict], np.ndarray] = cohort_book) -> dict:
     """参考の数字（判定しない・試した数に入れない）。
 
     - unclipped: ±30% にそろえない版（8.3）。big は、持っていた株の延べのうち ±30% を超えた日の数（うち下側・うち上場をやめる前の 20 営業日の内）
@@ -350,15 +364,164 @@ def references(w: World, a: dict, base: dict | None = None) -> dict:
         return {"n": len(d), "mean": float(d.mean()) if len(d) else float("nan"), "t": ST.t_value(d)}
 
     raw = w.r_raw
-    held = np.vstack([np.zeros((1, raw.shape[1]), dtype=bool), H.cohort_weights(a["sel"], HOLD)[:-1] > 0]) & np.asarray(w.index >= START)[:, None]
+    held = np.vstack([np.zeros((1, raw.shape[1]), dtype=bool), weights(w, a)[:-1] > 0]) & np.asarray(w.index >= START)[:, None]
     with np.errstate(invalid="ignore"):
         over = held & (np.abs(raw) > ST.CLIP)
         down = over & (raw < 0)
-    out = {"unclipped": stat(reference_d(w, a, base, r=raw)),
+    out = {"unclipped": stat(reference_d(w, a, base, r=raw, weights=weights)),
            "big": {"held": int(held.sum()), "over": int(over.sum()), "down": int(down.sum()),
                    "near_end": int((over & last_days(w.close, NEAR_END)).sum())},
-           "last_days": stat(reference_d(w, a, base, r=np.where(last_days(w.close, LAST_DAYS), 0.0, w.r))), "other_dividends": None}
+           "last_days": stat(reference_d(w, a, base, r=np.where(last_days(w.close, LAST_DAYS), 0.0, w.r), weights=weights)), "other_dividends": None}
     if not w.dividends and not np.asarray(w.ret["yield"]).any():
         return out                                                               # 配当金のデータが無い: 配当込みの版は作れない
-    out["other_dividends"] = stat(reference_d(w, a, base, rule=replace(w, dividends=not w.dividends)))
+    out["other_dividends"] = stat(reference_d(w, a, base, rule=replace(w, dividends=not w.dividends), weights=weights))
     return out
+
+
+# --------------------------------------------------------------------------- S-M2b: 週 1 回・10 銘柄・1 日遅れ（8.5。docs/agents.md 13.2 の M2b）
+week_starts = M.week_starts
+
+
+def weekly_entries(w: World, picks: np.ndarray, starts: np.ndarray) -> np.ndarray:
+    """配当を使えないときは、買う日（選んだ次の営業日）が除く日に当たる週の組み入れを作らない（その週は現金）。"""
+    if w.skip is None:
+        return picks
+    out = picks.copy()
+    buys = starts + M.DELAY
+    inside = buys < len(w.skip)
+    out[starts[inside][w.skip[buys[inside]]]] = False
+    return out
+
+
+def weekly_book(u: World, x: dict) -> np.ndarray:
+    """週の最初の営業日に選んだ 10 銘柄を、次の営業日の引けで等分に買い、次の週の買いの日の引けまで持つ帳の重み（元の M.weekly_weights）。"""
+    return M.weekly_weights(weekly_entries(u, x["picks"], x["starts"]), x["starts"])
+
+
+def weekly_forward(r: np.ndarray, b: np.ndarray, starts: np.ndarray, delay: int = M.DELAY, skip: np.ndarray | None = None) -> np.ndarray:
+    """週の最初の営業日 s に選んだ株の、持つあいだ（s+delay 日の引け → 次の週の買いの日の引け）の「株 − その日の対象の平均」の合計。
+
+    日 × 会社。値は s の行だけ（ほかの行と、次の買いの日が表に無い最後の週は NaN）。値の無い日は現金（0）、skip の日の分は数えない。
+    """
+    ex = np.nan_to_num(r) - b[:, None]
+    if skip is not None:
+        ex[skip] = 0.0
+    cs = np.cumsum(ex, axis=0)
+    out = np.full(ex.shape, np.nan)
+    for s, nxt in pairwise(starts):
+        if nxt + delay < len(ex):
+            out[s] = cs[nxt + delay] - cs[s + delay]
+    return out
+
+
+def weekly_arm(w: World, score: pd.DataFrame, elig: pd.DataFrame, draws: int = DRAWS, seed: int = SEED) -> dict:
+    """S-M2 の点数の、週の最初の営業日の上位 10 銘柄を持つ帳（S-M2b）。偶然との比べは、同じ日に同じ数を、その日の対象からでたらめに選ぶ（元と同じ）。"""
+    e = elig.to_numpy()
+    picks, starts = M.weekly_selection(score, elig)
+    out = {"elig": e, "score": score.to_numpy(dtype=float), "picks": picks, "starts": starts}
+    sel = weekly_entries(w, picks, starts)
+    m = np.asarray(w.index >= START)
+    r0, b, skip = np.nan_to_num(w.r), bench(w.r, e), w.skip
+    p = pnl(w.r, M.weekly_weights(sel, starts), b, COST, skip, w.index)
+    rng = np.random.default_rng(seed)
+    null = np.array([_gross(r0, M.weekly_weights(H.random_like(sel, e, rng), starts), b, skip)[0][m].mean() for _ in range(draws)])
+    real = float(p["gross"].to_numpy()[m].mean())
+    return {**out, "sel": sel, "pnl": p, "daily": p["d"][m], "d": ST.month_sum(p["d"][m]), "real": real, "null": null,
+            "placebo": float(np.mean(null < real)) if draws else None}
+
+
+# --------------------------------------------------------------------------- 予行（数だけ。./cfd jquants recheck --check に出す）
+def learnable(index: pd.DatetimeIndex, elig: np.ndarray, y: pd.DataFrame, year: int, embargo: int = H.EMBARGO) -> int:
+    """year 年の予測のために学べる行の数（H.walk_forward と同じ数え方: その年より前・直前の embargo 営業日を除く・対象で答えのある行）。"""
+    end = max(int(index.searchsorted(pd.Timestamp(f"{year}-01-01"))) - embargo, 0)
+    return int((np.asarray(elig, dtype=bool)[:end] & np.isfinite(y.to_numpy(dtype=float)[:end])).sum())
+
+
+def rehearse(root: Path = J.DATA_DIR, universe: Path = S.UNIVERSE, plan: str | None = None,
+             log: Callable[[str], None] | None = None) -> tuple[list[str], list[str]]:
+    """道具の 2 つ目の予行: 取ったデータから、表・入力・答えを作れるかを、数で見る（値動きの成績は出さない。何度でもよい）。
+
+    返り値は（出す行、⚠ の行）。配当金のデータは使わない（代わりの主の形で作る）。学習・選ぶ・損益は動かさない。
+    """
+    head = ["道具の 2 つ目の予行（docs/survivorship.md 8.7 の 5〜7。数だけで、値動きの成績は出さない）"]
+    panel = S.load_panel(root, plan, log=log)
+    lists, _ = S.month_lists(root, panel.plan)
+    if not lists:
+        return head, ["⚠ 予行はできない: 月末の一覧が無い（その時点の TOPIX500 を作れない）"]
+    tickers = pd.read_csv(universe, dtype=str)["ticker"].dropna().tolist() if Path(universe).exists() else []
+    w = build(panel, lists, tickers)
+    cols = w.close.columns
+    L, W = counts(w, *(f[cols].to_numpy(dtype=float) for f in (panel.raw, panel.volume, panel.value)))
+    return head + L, W
+
+
+def counts(w: World, raw: np.ndarray, vo: np.ndarray, va: np.ndarray) -> tuple[list[str], list[str]]:
+    """予行の中身（表から数えるだけ）。raw・vo・va は、取ったままの終値・出来高・売買代金（日 × 会社。w と同じ並び）。"""
+    L: list[str] = []
+    W: list[str] = []
+    idx = w.index
+    pit, now = w.pit.to_numpy(), w.now.to_numpy()
+    L.append(f"- 計算に使う表: {len(idx):,} 日 × 会社 {w.close.shape[1]:,}（その時点の TOPIX500 に 1 日でも入った {int(pit.any(axis=0).sum()):,}・"
+             f"今の 490 社 {int(now.any(axis=0).sum()):,}）")
+    on = pit.any(axis=1)
+    if not on.any():
+        return L, ["⚠ 予行はできない: その時点の TOPIX500 のある日が無い"]
+    if not now.any():
+        W.append("⚠ 今の 490 社が 1 社も見つからない（対照の表が空）")
+    e_pit, e_now = eligible(w, w.pit).to_numpy(), eligible(w, w.now).to_numpy()
+    cells = int(e_pit.sum())
+    share = lambda a: "–" if not cells else f"{int(a.sum()) / cells:.1%}"
+
+    def by_year(part: np.ndarray, base: np.ndarray | None = None) -> str:
+        a = pd.Series(part.sum(axis=1), index=idx).groupby(idx.year).sum()
+        if base is None:
+            return "、".join(f"{y}: {int(v):,}" for y, v in a.items())
+        b = pd.Series(base.sum(axis=1), index=idx).groupby(idx.year).sum()
+        return "、".join(f"{y}: {a[y] / b[y]:.0%}" for y in a.index if b[y])
+
+    n_pit, n_now = e_pit.sum(axis=1)[on], e_now.sum(axis=1)[on]
+    L.append(f"- その日に売買できる対象の会社（1 日あたり。対象のある {int(on.sum()):,} 日）: 時点ごと 最小 {int(n_pit.min())}〜最大 {int(n_pit.max())}、"
+             f"対照 最小 {int(n_now.min())}〜最大 {int(n_now.max())}")
+    few = int((n_pit < H.MIN_VALID).sum()), int((n_now < H.MIN_VALID).sum())
+    if any(few):
+        W.append(f"⚠ 売買できる対象の会社が {H.MIN_VALID} 社に届かない日がある（時点ごと {few[0]:,} 日・対照 {few[1]:,} 日。その日は選ばない）")
+    names, x = inputs(w, w.pit, volume_inputs(w))
+    own = len(names) - 5                                                          # 元の 24 個。後ろの 5 個が出来高の入力
+    L.append("- 入力 24 個が全部そろっている割合（その時点の対象 × 日のうち。年ごと）: " + by_year(np.isfinite(x[:, :, :own]).all(axis=2) & e_pit, e_pit))
+    L.append("- 出来高の入力 5 個が全部そろっている割合（同じ）: " + by_year(np.isfinite(x[:, :, own:]).all(axis=2) & e_pit, e_pit))
+    never = [n for i, n in enumerate(names) if not np.isfinite(x[:, :, i][e_pit]).any()]
+    if never:
+        W.append("⚠ 1 つも値の無い入力がある（学習では使われない）: " + "、".join(never))
+    else:
+        L.append("- 1 つも値の無い入力: 無い")
+    L.append(f"- 出来高のある割合 {share((vo > 0) & e_pit)}・売買代金のある割合 {share((va > 0) & e_pit)}（その時点の対象 × 日のうち）")
+    with np.errstate(divide="ignore", invalid="ignore"):
+        unit = va / (raw * vo)
+        ratio = raw / w.close.to_numpy(dtype=float)
+    unit = unit[e_pit & np.isfinite(unit) & (unit > 0)]
+    mid = float(np.median(unit)) if len(unit) else float("nan")
+    moved = int(((vo > 0) & np.isfinite(ratio) & (np.abs(ratio - 1) > 1e-6)).sum())
+    L.append(f"- 売買代金 ÷（調整前の終値 × 出来高）: まん中 {mid:.3f}（1 の近くなら、出来高は株数・売買代金は円）。"
+             f"分割・併合の前の出来高を、今の株数にそろえ直した {moved:,}（会社 × 日）")
+    if not 0.8 <= mid <= 1.25:
+        W.append("⚠ 売買代金 ÷（調整前の終値 × 出来高）のまん中が 1 から離れている（出来高か売買代金の単位が、見込みと違うおそれ）")
+    if min(int(((vo > 0) & e_pit).sum()), int(((va > 0) & e_pit).sum())) < 0.95 * cells:
+        W.append("⚠ 出来高か売買代金の欠けが多い（その時点の対象 × 日の 5% より多い）")
+    y = answers(w, eligible(w, w.pit))
+    has_y = np.isfinite(y.to_numpy(dtype=float)) & e_pit
+    L.append(f"- 答え（これから {HOLD} 日の値動きの順位）のある割合: {share(has_y)}。学習に使える行（その時点の対象で、答えのある会社 × 日。年ごと）: " + by_year(has_y))
+    first = pd.Timestamp(START).year
+    if idx[0].year >= first:
+        L.append(f"- 最初の年（{first} 年）の学習: {first} 年より前の日が無いので、このデータでは数えられない（無料の試しでは当たり前）")
+    else:
+        rows = learnable(idx, e_pit, y, first), learnable(idx, e_now, answers(w, eligible(w, w.now)), first)
+        L.append(f"- 最初の年（{first} 年）の学習に使える行: 時点ごと {rows[0]:,}・対照 {rows[1]:,}（10,000 行以上が要る）")
+        if min(rows) < 10_000:
+            W.append(f"⚠ 最初の年（{first} 年）の学習に使える行が 10,000 行に届かない（その年は予測が出ない）")
+    ahead = np.zeros(len(idx), dtype=bool)
+    ahead[:-HOLD] = True                                                          # 先が 5 日そろっている日
+    pool = e_pit & ~now & (np.asarray(idx >= START) & ahead)[:, None]
+    L.append(f"- 使っていない会社での確認の母集団（その時点の対象で、今の 490 社に入っていない会社。{START[:7]}〜）: "
+             f"延べ {int(pool.sum()):,}・会社 {int(pool.any(axis=0).sum()):,}")
+    L.append(f"- 配当金のデータは渡していない（この予行は、代わりの主の形。除く日 {int(S.ex_window(idx).sum()):,} 日）")
+    return L, W

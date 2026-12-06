@@ -689,3 +689,250 @@ def test_the_tables_are_built_from_the_fetched_files(tmp_path):
     assert w2.r[30, 0] == pytest.approx(w.r[30, 0] + 10.0 / float(panel.raw[T.A].iloc[29])) and (w2.r[31:] == w.r[31:]).all()
     w3 = R.build(panel, lists, tickers, dividends=div, use_dividends=False)
     assert w3.skip is not None and w3.r[30, 0] == w.r[30, 0] and float(w3.ret["yield"].iloc[30, 0]) > 0
+
+
+# --------------------------------------------------------------------------- 予行（数だけ。./cfd jquants recheck --check に出る）
+def _files(tmp_path):
+    from tests import test_survivorship as T
+
+    T.world(tmp_path / "jq")
+    uni = tmp_path / "universe.csv"
+    uni.write_text("ticker\n1001.T\n1002.T\n9999.T\n")                    # 今の一覧: A・B と、J-Quants に無い会社
+    return tmp_path / "jq", uni
+
+
+def test_the_rehearsal_counts_what_the_second_part_would_use(tmp_path):
+    root, uni = _files(tmp_path)
+    lines, warns = R.rehearse(root, universe=uni)
+    text = "\n".join(lines)
+    assert "61 日 × 会社 5（その時点の TOPIX500 に 1 日でも入った 5・今の 490 社 2）" in text
+    assert "時点ごと 最小 2〜最大 4、対照 最小 2〜最大 2" in text           # 2 月は A・B・C（C は 20 日まで）、3 月は A・B・D・F
+    assert "出来高のある割合 100.0%・売買代金のある割合 100.0%" in text
+    assert "まん中 1.000" in text and "そろえ直した 29" in text             # B の、2 つに分ける前の 29 日
+    assert "2024: 117" in text                                            # 学習に使える行: A・B 36 日ずつ、C 13 日、D・F 16 日ずつ
+    assert "延べ 45・会社 3" in text                                       # 今の一覧に無い C・D・F
+    assert "配当金のデータは渡していない" in text and "除く日 5 日" in text  # 3 月の最後の 5 営業日（4 月の分は、表に無い）
+    never = next(x for x in warns if "1 つも値の無い入力" in x)             # 61 日しか無いので、250 日の窓は作れない
+    assert "ret_250" in never and "vol_trend" in never and "night_5、" not in never and "gap" not in never
+    assert any("50 社に届かない日" in x and "時点ごと 41 日・対照 41 日" in x for x in warns)
+    assert not any("単位" in x or "欠けが多い" in x for x in warns)
+
+
+def test_the_rehearsal_warns_when_the_turnover_is_not_in_yen_or_is_missing(tmp_path, monkeypatch):
+    root, uni = _files(tmp_path)
+    panel = S.load_panel(root, log=quiet)
+    monkeypatch.setattr(S, "load_panel", lambda *a, **k: replace(panel, value=panel.value / 1000))
+    lines, warns = R.rehearse(root, universe=uni)
+    assert any("まん中 0.001" in x for x in lines) and any("単位" in x for x in warns)
+    monkeypatch.setattr(S, "load_panel", lambda *a, **k: replace(panel, value=panel.value * np.nan))
+    lines, warns = R.rehearse(root, universe=uni)
+    assert any("売買代金のある割合 0.0%" in x for x in lines) and any("欠けが多い" in x for x in warns)
+
+
+def test_the_rehearsal_says_whether_the_first_year_can_be_learned(tmp_path, monkeypatch):
+    root, uni = _files(tmp_path)
+    lines, warns = R.rehearse(root, universe=uni)
+    assert any("2010 年より前の日が無い" in x for x in lines) and not any("10,000 行" in x for x in warns)
+    monkeypatch.setattr(R, "START", "2025-01-01")                         # 判定の始まりより前の日がある（有料のデータの形）
+    lines, warns = R.rehearse(root, universe=uni)
+    assert any("最初の年（2025 年）の学習に使える行: 時点ごと 113・対照 70" in x for x in lines)   # 最後の 6 営業日を除く
+    assert any("10,000 行に届かない" in x for x in warns)
+    open_, close = plain(420, 60)                                         # 2009-01-05 から。2010 年の最初の行は 259 番
+    w = make(open_, close)
+    elig = R.eligible(w, w.pit)
+    y = R.answers(w, elig)
+    assert R.learnable(w.index, elig.to_numpy(), y, 2010) == 60 * (259 - 6 - 1)   # 最初の日は、前の終値が無い
+    y.iloc[100, :10] = np.nan
+    assert R.learnable(w.index, elig.to_numpy(), y, 2010) == 60 * (259 - 6 - 1) - 10   # 答えの無い行は、学習に入らない
+
+
+def test_the_rehearsal_counts_the_judged_period_only_where_the_rules_say_so(tmp_path, monkeypatch):
+    root, uni = _files(tmp_path)
+    monkeypatch.setattr(R, "START", "2024-03-01")                         # 表と同じ年に、判定が始まる
+    lines, warns = R.rehearse(root, universe=uni)
+    assert any("2024 年より前の日が無い" in x for x in lines) and not any("10,000 行" in x for x in warns)
+    assert any("延べ 32・会社 2" in x for x in lines)                      # 確認の母集団は、判定の期間（3 月〜）の D・F だけ
+    monkeypatch.setattr(H, "MIN_VALID", 3)                                # 時点ごとは 2 月 21〜29 日の 7 日だけ 2 社、対照はいつも 2 社
+    lines, warns = R.rehearse(root, universe=uni)
+    assert any("時点ごと 7 日・対照 41 日" in x for x in warns)
+
+
+def test_the_rehearsal_reports_the_24_inputs_and_the_5_volume_inputs_apart():
+    open_, close = plain(420, 60)
+    rng = np.random.default_rng(3)
+    volume = pd.DataFrame(rng.integers(1000, 9000, close.shape).astype(float), close.index, close.columns)
+    value = close * volume
+    value.iloc[200:, :10] = np.nan                                        # 10 社は、途中から売買代金が無い（出来高の入力だけが欠ける）
+    now = mask(close)
+    now.iloc[:, :30] = True                                               # 対照は半分の 30 社
+    w = make(open_, close, now=now, volume=volume, value=value)
+    lines, warns = R.counts(w, close.to_numpy(), volume.to_numpy(), value.to_numpy())
+    elig = R.eligible(w, w.pit).to_numpy()
+    x24 = np.isfinite(R.inputs(w, w.pit)[1]).all(axis=2) & elig
+    x5 = np.isfinite(np.stack([v.to_numpy() for v in R.volume_inputs(w).values()], axis=2)).all(axis=2) & elig
+    year = lambda m, y: m[w.index.year == y].sum() / elig[w.index.year == y].sum()
+    assert 0 < year(x24, 2009) < year(x5, 2009) < 1 and year(x24, 2010) == 1 and year(x5, 2010) == pytest.approx(50 / 60)
+    assert f"- 入力 24 個が全部そろっている割合（その時点の対象 × 日のうち。年ごと）: 2009: {year(x24, 2009):.0%}、2010: 100%" in lines
+    assert f"- 出来高の入力 5 個が全部そろっている割合（同じ）: 2009: {year(x5, 2009):.0%}、2010: 83%" in lines
+    assert "- 1 つも値の無い入力: 無い" in lines and not any("値の無い入力" in x for x in warns)
+    assert any("最初の年（2010 年）の学習に使える行: 時点ごと 15,120・対照 7,560" in x for x in lines)
+    assert any("10,000 行に届かない" in x for x in warns) and any("欠けが多い" in x for x in warns)
+
+
+def test_the_rehearsal_stops_politely_without_lists(tmp_path, monkeypatch):
+    root, uni = _files(tmp_path)
+    monkeypatch.setattr(S, "month_lists", lambda *a, **k: ({}, []))
+    lines, warns = R.rehearse(root, universe=uni)
+    assert lines and len(warns) == 1 and "月末の一覧が無い" in warns[0]
+
+
+def test_the_check_command_also_prints_the_rehearsal_and_survives_when_it_breaks(tmp_path, capsys, monkeypatch):
+    from tests import test_survivorship as T
+
+    root, uni = _files(tmp_path)
+    m = T._script("jq_recheck_rehearsal")
+    with pytest.raises(SystemExit) as e:
+        m.main(["recheck", "--check", "--dir", str(root), "--universe", str(uni)])
+    out = capsys.readouterr().out
+    assert out.index("確かめ直しの点検") < out.index("道具の 2 つ目の予行") and "延べ 45・会社 3" in out
+    marks = lambda text: sum(x.startswith("⚠") for x in text.splitlines())
+    assert f"⚠ が {marks(out)} 行ある" in str(e.value) and marks(out) >= 3              # 点検の ⚠ と、予行の ⚠ を合わせて数える
+    monkeypatch.setattr(R, "rehearse", lambda *a, **k: (_ for _ in ()).throw(ValueError("形が違う")))
+    with pytest.raises(SystemExit) as e:
+        m.main(["recheck", "--check", "--dir", str(root), "--universe", str(uni)])
+    out = capsys.readouterr().out
+    assert "確かめ直しの点検" in out and "⚠ 道具の 2 つ目の予行が途中で止まった: ValueError: 形が違う（test_recheck.py:" in out
+    assert f"⚠ が {marks(out)} 行ある" in str(e.value)
+
+
+# --------------------------------------------------------------------------- S-M2b（週 1 回・10 銘柄・1 日遅れ。docs/agents.md 13.2）
+def _weekly_world(days: int = 420, names: int = 60, first: int = 200, drop: str | None = None, **kw):
+    open_, close = plain(days, names)
+    if drop:                                                              # 休みの日を 1 日作る
+        open_, close = open_.drop(pd.Timestamp(drop)), close.drop(pd.Timestamp(drop))
+    w = make(open_, close, **kw)
+    elig = R.eligible(w, w.pit)
+    score = pd.DataFrame(np.random.default_rng(5).standard_normal(close.shape), close.index, close.columns).where(elig)
+    score.iloc[:first] = np.nan
+    return w, elig, score
+
+
+def test_the_weekly_form_is_the_original_one_in_the_plain_world():
+    from cfdbot.agents import manual as M
+
+    w, elig, score = _weekly_world()
+    orig = M.evaluate(score, w.open, w.close, placebo=0)["M2b"]
+    a = R.weekly_arm(w, score, elig, draws=12)
+    assert np.allclose(a["d"].to_numpy(), ST.month_sum(orig["d_daily"]).to_numpy(), atol=1e-12) and len(a["d"]) == len(ST.month_sum(orig["d_daily"]))
+    cc = H.parts(w.open, w.close)["cc"]
+    tradable = (w.close.notna() & H.parts(w.open, w.close)["night"].notna()).to_numpy()
+    wsel, starts = M.weekly_selection(score, w.close.notna() & H.parts(w.open, w.close)["night"].notna())
+    m = np.asarray(cc.index >= pd.Timestamp(M.START))
+    null = M._placebo(lambda s: M.weekly_weights(s, starts), wsel, tradable, cc, m, 12, np.random.default_rng(R.SEED))
+    assert (a["sel"] == wsel).all() and a["sel"].sum(axis=1).max() == 10 and np.allclose(a["null"], null, atol=1e-12)
+    assert a["placebo"] == float(np.mean(null < a["real"])) and a["real"] == pytest.approx(orig["gross_ann"] / 252)
+
+
+def test_the_weekly_form_picks_among_members_and_keeps_a_holding_that_left():
+    open_, close = plain(420, 80)
+    pit = mask(close, True)
+    pit.iloc[:, 60:] = False                                              # 後ろの 20 社は対象の外
+    pit.iloc[300:, 0] = False                                             # 0 番は 300 日目から対象の外
+    w = make(open_, close, pit=pit)
+    elig = R.eligible(w, w.pit)
+    score = pd.DataFrame(np.random.default_rng(5).standard_normal(close.shape), close.index, close.columns)
+    score.iloc[:, 60:] += 10.0                                            # 対象の外の会社は、点数が高くても選ばない
+    score.iloc[:, 0] += 20.0                                              # 0 番は、対象のあいだはいつも選ばれる
+    a = R.weekly_arm(w, score.where(elig), elig, draws=0)
+    early = a["starts"][(a["starts"] > 0) & (a["starts"] < 300)]          # 最初の日は、前の終値が無いので選べない
+    assert not a["sel"][:, 60:].any() and a["sel"][early, 0].all() and not a["sel"][300:, 0].any() and not a["sel"][0].any()
+    last = a["starts"][a["starts"] < 300][-1]                             # 外れる前の最後の週に選んだ分は、次の入れ替えまで持つ
+    nxt = a["starts"][a["starts"] >= 300][0]
+    assert last == 295 and nxt == 300                                     # 295 番（月曜）に選び、296 番の引けで買い、301 番の引けまで持つ
+    weights = np.vstack([np.zeros((1, 80)), R.weekly_book(w, a)[:-1]])
+    assert (weights[297:302, 0] == 0.1).all() and weights[302, 0] == 0 and weights[296, 0] == 0.1 and a["placebo"] is None
+
+
+def test_the_weekly_form_starts_no_basket_on_a_left_out_day_when_dividends_cannot_be_used():
+    w, elig, score = _weekly_world(first=30, drop="2009-03-23", dividends=False)   # 3 月 23 日（月）が休み → その週は 24 日（火）に選び、25 日（水）に買う
+    skip = w.skip
+    a = R.weekly_arm(w, score, elig, draws=0)
+    full = R.weekly_arm(replace(w, dividends=True), score, elig, draws=0)
+    buys = a["starts"] + 1
+    bad = a["starts"][(buys < len(skip)) & skip[np.minimum(buys, len(skip) - 1)]]
+    edge = w.index.get_loc(pd.Timestamp("2009-03-24"))
+    assert edge in bad and not skip[edge] and skip[edge + 1]              # 選ぶ日は除く日でないが、買う日が除く日（3 月の最後の 5 営業日）
+    late = w.index.get_loc(pd.Timestamp("2009-03-30"))                    # 次の週: 30 日（月。除く日）に選び、31 日（除く日）に買う
+    after = w.index.get_loc(pd.Timestamp("2009-04-06"))                   # その次の週: 選ぶ日も買う日も、除く日の後
+    assert late in bad and after not in bad and len(bad) == 4            # 2009 年 3 月の 2 週と、2009 年 9 月・2010 年 3 月の 1 週ずつ
+    assert not a["sel"][bad].any() and full["sel"][bad].sum() == 10 * len(bad) and (a["picks"] == full["picks"]).all()
+    rest = np.setdiff1d(a["starts"], bad)
+    assert (a["sel"][rest] == full["sel"][rest]).all() and a["sel"][after].sum() == 10
+    weights, plain_weights = R.weekly_book(w, a), R.weekly_book(replace(w, dividends=True), a)
+    assert (weights[edge + 1:after + 1] == 0).all() and (plain_weights[edge + 1] > 0).sum() == 10   # その 2 週は現金
+    assert (weights[after + 1] > 0).sum() == 10 and (a["pnl"]["gross"].to_numpy()[skip] == 0).all()  # 除く日の値動きは数えない
+
+
+def test_the_weekly_forward_excess_runs_from_the_buy_day_to_the_next_buy_day():
+    r = np.zeros((12, 2))
+    r[:, 0] = np.arange(12) / 100                                         # 0 番の値動きは、日の番号 %
+    b = np.full(12, 0.001)
+    starts = np.array([0, 5, 10])
+    fx = R.weekly_forward(r, b, starts)
+    assert fx[0, 0] == pytest.approx(sum(range(2, 7)) / 100 - 5 * 0.001)   # 0 番の日に選ぶ → 1 番の日の引けで買う → 2〜6 番の日の値動き
+    assert fx[0, 1] == pytest.approx(-5 * 0.001) and np.isnan(fx[1:5]).all() and np.isnan(fx[10]).all()   # 選ぶ日の行だけ。次の週が無い最後の週は数えない
+    assert fx[5, 0] == pytest.approx(sum(range(7, 12)) / 100 - 5 * 0.001)  # 次の買いの日（11 番）まで表にあれば数える
+    assert np.isnan(R.weekly_forward(r[:11], b[:11], starts)[5]).all()    # 次の買いの日が表に無ければ数えない
+    skip = np.zeros(12, dtype=bool)
+    skip[3] = True
+    assert R.weekly_forward(r, b, starts, skip=skip)[0, 0] == pytest.approx((2 + 4 + 5 + 6) / 100 - 4 * 0.001)
+    full = R.weekly_forward(r, b, np.array([0, 5, 9]))
+    assert full[5, 0] == pytest.approx(sum(range(7, 11)) / 100 - 4 * 0.001)   # 短い週（祝日）は、その週の日数だけ
+
+
+def test_the_weekly_form_is_confirmed_on_companies_outside_todays_list():
+    open_, close = plain(520, 80, start="2010-01-04")
+    now = mask(close, True)
+    now.iloc[:, 40:] = False
+    w = make(open_, close, now=now)
+    elig = R.eligible(w, w.pit)
+    e = elig.to_numpy()
+    starts = R.week_starts(w.index)
+    fx = R.weekly_forward(w.r, R.bench(w.r, e), starts)
+    good = np.zeros(close.shape, dtype=bool)
+    order = np.argsort(-np.nan_to_num(fx[:, 40:], nan=-9), axis=1)
+    np.put_along_axis(good[:, 40:], order[:, :6], True, axis=1)            # 外の会社のうち、その週が良かった 6 社（答えを見た選び方）
+    good[:, :4] = True
+    keep = np.zeros(len(close), dtype=bool)
+    keep[starts] = True
+    good &= e & keep[:, None]
+    c = R.confirm(w, good, elig, draws=40, fx=fx)
+    weeks = int(np.isfinite(fx[starts[1:], 40]).sum())                    # 最初の日（前の終値が無い）と、最後の週は数えない
+    assert weeks == len(starts) - 2 == 102
+    assert c["days"] == 6 * weeks and c["names"] == 40 and c["pool"] == 40 * weeks and c["status"] == "通る" and c["real"] > c["null"].max()
+    assert c["real"] == pytest.approx(fx[good & ~now.to_numpy() & np.isfinite(fx)].mean())
+
+
+def test_the_weekly_reference_columns_use_the_weekly_book():
+    open_, close = plain(420, 60)
+    close.iloc[330:, 6] *= 1.5                                            # 6 番が 330 日目に +50%
+    open_.iloc[331:, 6] *= 1.5
+    w = make(open_, close)
+    elig = R.eligible(w, w.pit)
+    score = pd.DataFrame(np.random.default_rng(7).standard_normal(close.shape), close.index, close.columns)
+    score.iloc[:, 6] += 10.0
+    score = score.where(elig)
+    score.iloc[:262] = np.nan
+    a = R.weekly_arm(w, score, elig, draws=0)
+    ref = R.references(w, a, weights=R.weekly_book)
+    weights = np.vstack([np.zeros((1, 60)), R.weekly_book(w, a)[:-1]])
+    assert weights[330, 6] == 0.1 and ref["big"] == {"held": int((weights[262:] > 0).sum()), "over": 1, "down": 0, "near_end": 0}
+    raw_d = R.reference_d(w, a, r=w.r_raw, weights=R.weekly_book)
+    jump = float(w.close.iloc[330, 6] / w.close.iloc[329, 6] - 1)
+    april = pd.Timestamp("2010-04-30")
+    assert (raw_d - a["d"])[april] == pytest.approx((1 / 10 - 1 / 60) * (jump - 0.3)) and ref["unclipped"]["mean"] == pytest.approx(raw_d.mean())
+    other = R.weekly_arm(replace(w, dividends=False), score, elig, draws=0)["d"]   # 配当のもう一方の作り方も、最後の 5 日を除いた版も、週 1 回の帳で
+    assert ref["other_dividends"] == {"n": len(other), "mean": pytest.approx(other.mean()), "t": pytest.approx(ST.t_value(other))}
+    assert ref["last_days"]["mean"] == pytest.approx(a["d"].mean()) and abs(other.mean() - a["d"].mean()) > 1e-6   # 消えた会社が無ければ、主と同じ
+    five = R.arm(w, score, elig, draws=0)["d"]
+    assert abs(five.mean() - a["d"].mean()) > 1e-5                        # 5 日持つ帳とは別の帳

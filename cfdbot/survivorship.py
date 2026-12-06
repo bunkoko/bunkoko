@@ -282,10 +282,13 @@ def ex_window(index: pd.DatetimeIndex) -> np.ndarray:
     out = np.zeros(len(index), dtype=bool)
     for m in per.unique():
         pos = np.flatnonzero(per == m)
-        if m.month in EX_MONTHS:
-            out[pos[-EX_LAST:]] = True
-        if m.month - 1 in EX_MONTHS:
-            out[pos[:EX_FIRST]] = True
+        weekdays = pd.bdate_range(m.start_time.normalize(), m.end_time.normalize())
+        if m.month in EX_MONTHS:                          # 表が月の途中で終わるときは、平日で数えた最後の 5 日のうち、表にある日だけ
+            whole = index[pos[-1]] >= weekdays[-1]
+            out[pos[-EX_LAST:] if whole else pos[index[pos].isin(weekdays[-EX_LAST:])]] = True
+        if m.month - 1 in EX_MONTHS:                      # 表が月の途中から始まるときも同じ
+            whole = index[pos[0]] <= weekdays[0]
+            out[pos[:EX_FIRST] if whole else pos[index[pos].isin(weekdays[:EX_FIRST])]] = True
     return out
 
 
