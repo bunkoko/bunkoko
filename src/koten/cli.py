@@ -1364,8 +1364,9 @@ def _echo_thesis(conn, result: dict, senjin: dict | None = None) -> None:
 
     先人の行（§6.6）は、研究とその強さと提案とその根拠のあいだ（章の中の順。§6.3）に、対処法の
     章ごとに「先人：{人}（{出典}）{行いの文の頭 40 字}」（2本立ては（仕事面）（気持ちの面））。
-    行は senjin（senjin_id → 台帳の行。_plan_senjin）から引く。章の senjin_id が None なら「なし」。
-    版 1.4 の企画（章に senjin_id の鍵が無い）は出さない。"""
+    行は senjin（senjin_id → 台帳の行。_plan_senjin）から引く。章の senjin_id が None なら「なし」
+    （この章の型に当たる行を同じ回のほかの章が使ったなら、その章で使ったと書く。1 つの行は 1 回に
+    1 度）。版 1.4 の企画（章に senjin_id の鍵が無い）は出さない。"""
     from koten.findings import APPROACH_JA, load_findings, strength_label
 
     th = result["thesis"]
@@ -1415,12 +1416,30 @@ def _echo_thesis(conn, result: dict, senjin: dict | None = None) -> None:
             return f"関係の研究 {pr['why']} から考えた手"
         return "研究なし"
 
+    # 対処法の章 → （章の名前, 章の型の鍵）。先人の「なし」の理由に使う
+    sides = {
+        "coping_work": ("仕事面", (work or {}).get("target_id")),
+        "coping": ("気持ちの面", th.get("target_id")),
+    }
+
+    def used_by_other(role: str) -> str | None:
+        """この章の型に当たる行を、同じ回のほかの章が使ったなら、その章の名前。"""
+        mine = sides[role][1]
+        for other, (name, _) in sides.items():
+            r = (senjin or {}).get((ch.get(other) or {}).get("senjin_id"))
+            if other != role and r is not None and mine in r.targets:
+                return name
+        return None
+
     def echo_senjin(label: str, role: str) -> None:
         c = ch.get(role) or {}
         if "senjin_id" not in c:  # 版 1.4 の企画
             return
         if (sid := c["senjin_id"]) is None:
-            text = "なし（台帳にオーナーが確かめた行が無い）"
+            if other := used_by_other(role):  # 1 つの行は 1 回に 1 度（台帳に無いのではない）
+                text = f"なし（オーナーが確かめた行は{other}の章で使った）"
+            else:
+                text = "なし（台帳にオーナーが確かめた行が無い）"
         elif (r := (senjin or {}).get(sid)) is None:
             text = f"{sid}（台帳に無い）"
         else:

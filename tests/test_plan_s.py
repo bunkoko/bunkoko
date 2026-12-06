@@ -1336,6 +1336,15 @@ def test_dry_run_senjin_lines(s_env, monkeypatch):  # 2本立ての設計 §6.6
         < out.index("  先人（気持ちの面）：")
         < out.index("  提案とその根拠（仕事面）：")
     )
+    # 2 つの型に当たる 1 行を仕事面の章が使った：気持ちの面の「なし」は、台帳に無いとは言わない
+    write_senjin(
+        s_env.config_dir,
+        owned(senjin_id="SJ-both", targets="work_a;mind_a", person_ja="先人丙", source_ja="丙の書"),
+    )
+    out = dry_run()
+    assert f"  先人（仕事面）：先人丙（丙の書）{SJ_GOOD['text_ja']}\n" in out
+    assert "  先人（気持ちの面）：なし（オーナーが確かめた行は仕事面の章で使った）\n" in out
+    assert "台帳にオーナーが確かめた行が無い" not in out
     nothing = "なし（台帳にオーナーが確かめた行が無い）"
     write_senjin(s_env.config_dir)  # 列の行だけ
     out = dry_run()
