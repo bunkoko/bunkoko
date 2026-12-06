@@ -605,14 +605,14 @@ def test_the_reference_columns_of_the_added_inputs_are_differences_of_two_books(
 
 # --------------------------------------------------------------------------- 作った世界（8.7 の 9）
 def toy(seed: int = 0, days: int = 1300, alive: int = 300, sigma: float = 0.012, share: float = 0.08, hazard: float = 0.01,
-        crash: float = 0.28):
+        crash: float = 0.28, start: str = "2008-06-02"):
     """どの会社も期待リターンが同じで、何も予測できない世界 ＋ 消える会社。
 
     直近 20 日の下げが大きい会社（下位 share）は、毎日 hazard の確率で −crash して消える。消えなかった日は、その分だけ少し上がる
     （合わせると、ほかの会社と同じ期待リターン）。消えた会社の分は、次の日に新しい会社が上場する。
     """
     rng = np.random.default_rng(seed)
-    idx = pd.bdate_range("2008-06-02", periods=days)
+    idx = pd.bdate_range(start, periods=days)
     total = alive + int(days * alive * share * hazard * 1.6) + 60
     close, open_ = np.full((days, total), np.nan), np.full((days, total), np.nan)
     price, live, nxt = np.full(total, 1000.0), np.zeros(total, dtype=bool), alive
@@ -936,3 +936,351 @@ def test_the_weekly_reference_columns_use_the_weekly_book():
     assert ref["last_days"]["mean"] == pytest.approx(a["d"].mean()) and abs(other.mean() - a["d"].mean()) > 1e-6   # 消えた会社が無ければ、主と同じ
     five = R.arm(w, score, elig, draws=0)["d"]
     assert abs(five.mean() - a["d"].mean()) > 1e-5                        # 5 日持つ帳とは別の帳
+
+
+# --------------------------------------------------------------------------- 判定の後の分かれ道（4.5 と 8.2 の 8 の表）
+GOOD, MAYBE, BAD = "使えそう", "まだ判断できない", "使えない"
+PASS, FAIL, THIN = "通る", "通らない", "判定できない"
+
+
+@pytest.mark.parametrize("verdict, check, control, row", [
+    (GOOD, PASS, GOOD, "候補"), (GOOD, PASS, MAYBE, "候補"), (MAYBE, PASS, GOOD, "続ける"), (MAYBE, PASS, MAYBE, "続ける"),
+    (GOOD, PASS, BAD, "候補"), (MAYBE, PASS, BAD, "続ける"),                # 対照の方が弱い: 行は変えず、注を付ける（8.2 の 8）
+    (GOOD, THIN, GOOD, "確認できない"), (MAYBE, THIN, BAD, "確認できない"),   # 件数が足りない: 候補にしない・続ける
+    (BAD, PASS, GOOD, "偏りの産物"), (BAD, FAIL, MAYBE, "偏りの産物"), (BAD, THIN, GOOD, "偏りの産物"),
+    (GOOD, FAIL, GOOD, "偏りの産物"), (MAYBE, FAIL, MAYBE, "偏りの産物"),    # 確認が通らず、対照は効いて見える
+    (BAD, PASS, BAD, "頑健でない"), (BAD, FAIL, BAD, "頑健でない"), (BAD, THIN, BAD, "頑健でない"),
+    (GOOD, FAIL, BAD, "確かめられなかった"), (MAYBE, FAIL, BAD, "確かめられなかった"),
+    (BAD, PASS, None, "閉じる"), (GOOD, FAIL, None, "閉じる"), (BAD, THIN, THIN, "閉じる"),   # 対照を計算できなかった: 理由は決められない
+    (GOOD, PASS, None, "候補"), (MAYBE, THIN, None, "確認できない"),
+    (THIN, PASS, GOOD, "判定しない"), (THIN, THIN, None, "判定しない"),
+])
+def test_the_row_of_the_table_after_the_verdict(verdict, check, control, row):
+    got = R.outcome(verdict, check, control)
+    assert got["row"] == row and got["text"]
+    assert got["closed"] == (row in ("偏りの産物", "頑健でない", "確かめられなかった", "閉じる"))
+    assert got["money"] == (row == "候補")                                # お金を入れる検討に進めるのは、1 行目だけ
+
+
+def test_the_table_adds_the_notes_the_rules_ask_for():
+    assert "見込みと逆" in R.outcome(GOOD, PASS, BAD)["text"] and "見込みと逆" not in R.outcome(GOOD, PASS, GOOD)["text"]
+    assert "見込みと逆" in R.outcome(MAYBE, PASS, BAD)["text"]            # 「続ける」の行にも付く
+    assert "見込みと逆" not in R.outcome(GOOD, THIN, BAD)["text"] and "見込みと逆" not in R.outcome(BAD, PASS, BAD)["text"]     # 確認が通った行だけ
+    assert "生存者バイアス" in R.outcome(BAD, FAIL, GOOD)["text"] and "生存者バイアス" not in R.outcome(BAD, FAIL, BAD)["text"].replace("生存者バイアスのせいとは書かない", "")
+    assert "理由は決められない" in R.outcome(BAD, PASS, None)["text"]
+    base = R.outcome(GOOD, PASS, GOOD, base_closed=True)                  # 入力を足す形は、土台の S-M2 が閉じたら候補にしない
+    assert base["row"] == "土台が閉じた" and not base["money"] and base["closed"]
+    cut = R.outcome(GOOD, PASS, GOOD, unclipped_mean=-0.0001)             # 切り捨てない版の平均が 0 以下なら、候補にしない（8.3）
+    assert cut["row"] == "候補" and not cut["money"] and "切り捨てに頼った利益" in cut["text"]
+    assert R.outcome(GOOD, PASS, GOOD, unclipped_mean=0.0001)["money"] and R.outcome(MAYBE, PASS, GOOD, unclipped_mean=-1.0)["row"] == "続ける"
+    assert not R.outcome(GOOD, PASS, GOOD, unclipped_mean=0.0)["money"] and not R.outcome(GOOD, PASS, GOOD, unclipped_mean=float("nan"))["money"]
+    assert "切り捨てに頼った利益" not in R.outcome(BAD, PASS, BAD, unclipped_mean=-1.0)["text"]      # 閉じた行には、足さない
+    for row, got in (("土台が閉じた", R.outcome(MAYBE, PASS, GOOD, base_closed=True)), ("土台が閉じた", R.outcome(GOOD, THIN, GOOD, base_closed=True)),
+                     ("頑健でない", R.outcome(BAD, PASS, BAD, base_closed=True)), ("偏りの産物", R.outcome(GOOD, FAIL, GOOD, base_closed=True)),
+                     ("判定しない", R.outcome(THIN, PASS, GOOD, base_closed=True))):
+        assert got["row"] == row and not got["money"]                     # 自分で閉じた行・判定しない行は、その理由のまま
+    seen = R.outcome(GOOD, PASS, GOOD, tradable_mean=0.0)                 # S-E1: 運用で買える開示だけの版がプラスでなければ、候補にしない（8.4）
+    assert seen["row"] == "候補" and not seen["money"] and "運用で買える形では利益が見えていない" in seen["text"]
+    assert R.outcome(GOOD, PASS, GOOD, tradable_mean=0.0001, unclipped_mean=0.0001)["money"]
+    assert not R.outcome(MAYBE, PASS, GOOD, tradable_mean=1.0, unclipped_mean=1.0)["money"]            # 続ける行は、どちらが良くてもお金は入れない
+    with pytest.raises(ValueError, match="確認の言葉"):
+        R.outcome(GOOD, "とおる", GOOD)
+
+
+# --------------------------------------------------------------------------- 偶然でもいくつ通るか
+def test_the_three_conditions_are_given_with_the_verdicts():
+    assert R.verdicts(_months(0.005, 0.005), 0.10, 97)["pass3"] is True   # ④（偶然より良い割合）は、ここでは見ない
+    assert R.verdicts(_months(0.005, 0.005), 0.10, 97)["verdict_first"] == "使えない"
+    assert R.verdicts(_months(0.008, 0.001), 0.99, 97)["pass3"] is False  # ② 後半だけの t 値が足りない
+    assert R.verdicts(_months(0.01, -0.0001), 0.99, 97)["pass3"] is False and R.verdicts(_months(0.002, 0.002), 0.99, 97)["pass3"] is False
+    late = R.verdicts(_months(0.0005, 0.0036), 0.99, 97)                  # ③ 後半だけなら 1.65 を超えるが、全期間では届かない
+    assert late["t2"] > ST.T_MIN > late["t"] > 0 and late["mean1"] > 0 and late["pass3"] is False and late["verdict_first"] == "使えない"
+    early = R.verdicts(_months(-0.0001, 0.008), 0.99, 97)                 # ① 前半がマイナス（t 値は、どちらも足りている）
+    assert early["t2"] > ST.T_MIN and early["t"] > ST.T_MIN and early["pass3"] is False and early["verdict_first"] == "使えない"
+    assert R.verdicts(pd.Series(dtype=float), None, 97)["pass3"] is False
+
+
+def _flips_by_hand(series: dict, months: pd.DatetimeIndex, n: int, seed: int) -> np.ndarray:
+    """符号の入れ替えを 1 回ずつ、元の部品（ST.t_value）で数え直す。"""
+    signs = np.random.default_rng(seed).choice((-1.0, 1.0), size=(n, len(months)))
+    want = np.zeros(n, dtype=int)
+    for i in range(n):
+        for d in series.values():
+            x = d * pd.Series(signs[i], months).reindex(d.index)
+            a, b = x[x.index < R.SPLIT], x[x.index >= R.SPLIT]
+            want[i] += bool(len(a) and len(b) and a.mean() > 0 and b.mean() > 0 and ST.t_value(b) >= ST.T_MIN and ST.t_value(x) >= ST.T_MIN)
+    return want
+
+
+def test_counting_how_many_pass_by_chance_flips_whole_months_and_splits_at_the_date():
+    rng = np.random.default_rng(5)
+    months = pd.date_range("2016-01-31", periods=48, freq="ME")
+    base = 0.004 * rng.standard_normal(48)
+    series = {"a": pd.Series(0.004 + base, months), "b": pd.Series(0.003 + base + 0.001 * rng.standard_normal(48), months)[6:],
+              "c": pd.Series(0.002 + 0.004 * rng.standard_normal(20), months[:20]),             # 後半（2018-01〜）が無い: 通らない
+              "d": pd.Series(0.01 + 0.001 * rng.standard_normal(26), months[22:])}              # 前半は 2 か月だけ
+    got = R.flip_counts(series, n=300, seed=3)
+    assert (got == _flips_by_hand(series, months, 300, 3)).all() and got.max() >= 2 and 0 < got.mean() < 1
+    few = pd.date_range("2017-10-31", periods=6, freq="ME")              # 月が少ないとき: t 値は、月の数 − 1 で割るばらつきから（ST.t_value と同じ）
+    edge = {"e": pd.Series([0.045, -0.015, 0.01, 0.010, 0.011, 0.012], few)}
+    assert 1.51 < ST.t_value(edge["e"]) < ST.T_MIN and ST.t_value(edge["e"]) * np.sqrt(6 / 5) > ST.T_MIN
+    by_hand = _flips_by_hand(edge, few, 400, 4)
+    signs = np.random.default_rng(4).choice((-1.0, 1.0), size=(400, 6))
+    assert (signs > 0).all(axis=1).any() and (R.flip_counts(edge, n=400, seed=4) == by_hand).all() and by_hand.any()
+    assert not R.flip_counts({"c": series["c"]}, n=50).any()                                    # 片方の半分が無ければ、1 回も通らない
+    two = pd.Series([0.01, 0.011], pd.to_datetime(["2018-01-31", "2018-02-28"]))               # 後半が 2 か月だけ: t 値が無いので通らない
+    assert not R.flip_counts({"x": pd.concat([series["a"][:24], two])}, n=200).any()
+    assert len(R.flip_counts(series, n=0)) == 0 and len(R.flip_counts(series, n=1001)) == 1001
+    late = R.flip_counts(series, split="2019-01-01", n=300, seed=3)
+    assert (late != got).any()                                                                  # 境の日付を変えれば、数も変わる
+
+
+# --------------------------------------------------------------------------- 通しの計算（S-M2・S-F1・S-M2b）
+def _study_world(days: int = 330, names: int = 130, seed: int = 0):
+    """2017-07 から 15 か月。対象は 90 社（途中で 20 社が入れ替わる）、今の一覧は別の 90 社。出来高・売買代金つき。"""
+    open_, close = plain(days, names, seed=seed, start="2017-07-03")
+    cols = np.arange(names)
+    half = (np.arange(days) >= days // 2)[:, None]
+    pit = pd.DataFrame(np.where(half, (cols >= 20) & (cols < 110), cols < 90), close.index, close.columns)
+    now = pd.DataFrame(np.broadcast_to(cols >= 40, (days, names)).copy(), close.index, close.columns)
+    volume = pd.DataFrame(np.random.default_rng(seed + 1).integers(1_000, 90_000, size=close.shape).astype(float), close.index, close.columns)
+    return make(open_, close, pit=pit, now=now, volume=volume, value=close * volume)
+
+
+def _scorer(noise: float, calls: list | None = None):
+    """点数の作り方の替え玉: これから 5 日の値動き ＋ 雑音（noise が小さいほど良く当たる。足す入力があるときは、別の雑音）。"""
+    def scorer(u: R.World, member: pd.DataFrame, extra):
+        if calls is not None:
+            calls.append((bool(member.equals(u.pit)), None if extra is None else sorted(extra)))
+        ahead = u.close.shift(-5) / u.close - 1
+        rng = np.random.default_rng(7 if extra is None else 8)
+        return (ahead.fillna(0.0) + noise * rng.standard_normal(ahead.shape)).where(R.eligible(u, member))
+    return scorer
+
+
+def test_the_study_puts_the_parts_together_for_both_universes():
+    w = _study_world()
+    calls: list = []
+    scorer = _scorer(0.03, calls)
+    res = R.study(w, 103, 6, "first", True, scorer=scorer, draws=20, flips=200, log=quiet)
+    assert res["trials"] == 109 and res["threshold"] == pytest.approx(2.5608, abs=1e-4) and res["before"] == 103 and res["planned"] == 6
+    assert res["reading"] == "first" and res["dividends"] is True and res["names"] == 130 and res["done"] == ["S-M2", "S-F1", "S-M2b"]
+    assert (res["first"], res["last"]) == (w.index[0], w.index[-1])
+    volume_names = sorted(R.volume_inputs(w))
+    assert calls == [(True, None), (True, volume_names), (False, None), (False, volume_names)] and len(volume_names) == 5
+    e_pit, e_now = R.eligible(w, w.pit), R.eligible(w, w.now)
+    m2, m2c = R.arm(w, scorer(w, w.pit, None), e_pit, 20), R.arm(w, scorer(w, w.now, None), e_now, 20)
+    f1, f1c = R.compare(w, scorer(w, w.pit, {"x": 1}), m2, 20), R.compare(w, scorer(w, w.now, {"x": 1}), m2c, 20)
+    keys = ("status", "days", "names", "pool", "real", "share")
+    for name, a, c, base in (("S-M2", m2, m2c, None), ("S-F1", f1, f1c, m2)):
+        t = res["tests"][name]
+        assert t["pit"] == R.verdicts(a["d"], a["placebo"], 109) and t["control"] == R.verdicts(c["d"], c["placebo"], 109)
+        assert t["pit"]["mean"] != t["control"]["mean"] and t["bias"] == R.bias(c["d"], a["d"]) and t["gross"] == a["real"]
+        check = R.confirm(w, a["sel"], e_pit, 20)
+        assert t["check"] == {k: check[k] for k in keys} and check["days"] >= R.MIN_DAYS and check["names"] >= R.MIN_NAMES
+        assert t["refs"] == R.references(w, a, base=base) and t["d"].equals(a["d"])
+    s2 = res["tests"]["S-M2"]
+    assert s2["pit"]["verdict_first"] == "使えそう" and s2["check"]["status"] == "通る" and s2["rows"]["verdict_first"]["row"] == "候補"
+    assert s2["rows"]["verdict_first"] == R.outcome("使えそう", "通る", s2["control"]["verdict_first"], unclipped_mean=s2["refs"]["unclipped"]["mean"])
+    assert s2["rows"]["verdict"] == R.outcome(s2["pit"]["verdict"], "通る", s2["control"]["verdict"], unclipped_mean=s2["refs"]["unclipped"]["mean"])
+    b, bc = R.weekly_arm(w, scorer(w, w.pit, None), e_pit, 20), R.weekly_arm(w, scorer(w, w.now, None), e_now, 20)
+    t = res["tests"]["S-M2b"]
+    assert t["pit"] == R.verdicts(b["d"], b["placebo"], 109) and t["control"] == R.verdicts(bc["d"], bc["placebo"], 109) and t["bias"] == R.bias(bc["d"], b["d"])
+    fx = R.weekly_forward(w.r, R.bench(w.r, e_pit.to_numpy()), b["starts"], skip=w.skip)
+    check = R.confirm(w, b["sel"], e_pit, 20, fx=fx)
+    assert t["check"] == {k: check[k] for k in keys} and t["check"]["days"] > 100 and t["check"] != {k: R.confirm(w, b["sel"], e_pit, 20)[k] for k in keys}
+    assert t["refs"] == R.references(w, b, weights=R.weekly_book) and t["refs"] != R.references(w, b)
+    series = {n: res["tests"][n]["d"] for n in res["done"]}
+    real = sum(res["tests"][n]["pit"]["pass3"] for n in res["done"])
+    assert res["chance"] == R.W.chance(real, R.flip_counts(series, n=200)) and res["chance"]["real"] == real >= 1 and res["original"] is None
+
+
+def test_the_weekly_form_is_not_computed_when_the_base_is_closed_or_not_chosen():
+    w = _study_world()
+    off = R.study(w, 103, 4, "registered", False, scorer=_scorer(0.03), draws=5, flips=0, log=quiet)
+    assert off["done"] == ["S-M2", "S-F1"] and "案 B" in off["tests"]["S-M2b"]["skipped"] and off["trials"] == 107 and off["chance"] is None
+    noise = R.study(w, 103, 6, "first", True, scorer=_scorer(50.0), draws=5, flips=50, log=quiet)      # でたらめな点数: S-M2 は「使えない」→ 閉じる
+    s2 = noise["tests"]["S-M2"]
+    assert s2["pit"]["verdict_first"] == "使えない" and s2["rows"]["verdict_first"]["closed"] and noise["done"] == ["S-M2", "S-F1"]
+    assert "S-M2 が閉じた" in noise["tests"]["S-M2b"]["skipped"]
+    f1 = noise["tests"]["S-F1"]["rows"]["verdict_first"]
+    assert f1["closed"] and not f1["money"]                              # 土台が閉じたら、足した版も候補にしない
+
+
+def test_a_good_added_version_is_still_no_candidate_when_the_base_is_closed():
+    w = _study_world()
+
+    def scorer(u, member, extra):                                         # 今の版はでたらめ、足した版だけ良く当たる
+        return _scorer(50.0 if extra is None else 0.005)(u, member, extra)
+
+    res = R.study(w, 103, 6, "first", True, scorer=scorer, draws=20, flips=0, log=quiet)
+    f1 = res["tests"]["S-F1"]
+    assert res["tests"]["S-M2"]["rows"]["verdict_first"]["closed"] and f1["pit"]["verdict_first"] == "使えそう" and f1["check"]["status"] == "通る"
+    assert f1["rows"]["verdict_first"]["row"] == "土台が閉じた" and not f1["rows"]["verdict_first"]["money"]
+
+
+def test_the_study_refuses_an_unknown_reading_and_a_world_without_volume():
+    w = _study_world(days=120)
+    with pytest.raises(ValueError, match="読み方"):
+        R.study(w, 103, 6, "1 回目", True, scorer=_scorer(1.0), draws=1, flips=0, log=quiet)
+    with pytest.raises(ValueError, match="出来高"):
+        R.study(replace(w, volume=None), 103, 6, "first", True, scorer=_scorer(1.0), draws=1, flips=0, log=quiet)
+    with pytest.raises(ValueError, match="出来高"):
+        R.study(replace(w, value=None), 103, 6, "first", True, scorer=_scorer(1.0), draws=1, flips=0, log=quiet)
+
+
+def test_the_study_learns_with_the_real_scores_unless_told_otherwise(monkeypatch):
+    w = _study_world(days=120)
+    seen: list = []
+
+    def fake(u, member, extra=None, log=print, **kw):
+        seen.append((bool(member.equals(u.pit)), None if extra is None else len(extra), kw))
+        log("学んだ")
+        return _scorer(1.0)(u, member, extra)
+
+    monkeypatch.setattr(R, "scores", fake)
+    said: list = []
+    R.study(w, 103, 6, "first", False, draws=1, flips=0, log=said.append)
+    assert seen == [(True, None, {}), (True, 5, {}), (False, None, {}), (False, 5, {})] and said.count("学んだ") == 4
+
+
+def test_the_gap_to_the_original_m2_is_the_control_minus_the_given_series():
+    w = _study_world()
+    scorer = _scorer(0.03)
+    m2c = R.arm(w, scorer(w, w.now, None), R.eligible(w, w.now), 5)["d"]
+    original = (m2c - 0.001).iloc[2:]                                     # 元の M2 の月ごとの系列（2 か月短い）
+    res = R.study(w, 103, 6, "first", False, scorer=scorer, draws=5, flips=0, original=original, log=quiet)
+    assert res["original"]["n"] == len(m2c) - 2 and res["original"]["mean"] == pytest.approx(0.001)
+
+
+# --------------------------------------------------------------------------- 報告
+def _report_result(**kw):
+    args = {"before": 103, "planned": 6, "reading": "first", "weekly": True, "scorer": _scorer(0.03), "draws": 20, "flips": 200, "log": quiet}
+    return R.study(_study_world(), **{**args, **kw})
+
+
+def test_the_report_gives_the_verdicts_with_both_readings_and_the_row_of_the_table():
+    res = _report_result()
+    s2 = res["tests"]["S-M2"]
+    s2["pit"]["verdict"] = s2["control"]["verdict"] = "まだ判断できない"    # 登録どおりの読みでは線に届かなかった、という場合（時点ごとの版も、対照も）
+    s2["rows"]["verdict"] = R.outcome("まだ判断できない", "通る", s2["control"]["verdict"])
+    assert s2["control"]["verdict_first"] == "使えそう"
+    text = R.report(res, checks=["- 点検の行 1", "- 点検の行 2"], made="2027-01-10 09:30")
+    assert text.count("参考の読みでは") == 1                               # 2 つの読みで行が同じ検証には、書かない
+    head, one, two, three, four = text.split("\n## ")
+    assert one.startswith("1. 判定") and two.startswith("2. 対照") and three.startswith("3. 参考") and four.startswith("4. 点検")
+    assert "nan" not in text and "None" not in text and "NaT" not in text
+    assert "計算した日時: 2027-01-10 09:30" in head and "2017-07-03〜2018-10-05" in head and "会社 130" in head
+    assert "計算の前 103 ＋ この文書で計画した 6 ＝ 109" in head and "2.561" in head and "計算したのは 3 つ（S-M2・S-F1・S-M2b）" in head
+    assert "**配当込み**" in head and "代わりの主" not in head
+    assert "判定の読み方**（計算の前に利用者が決めた）: 1 回目として" in head and "もう一方の読み（登録どおり" in head
+    row = next(x for x in one.splitlines() if x.startswith("| S-M2（"))
+    cells = [c.strip() for c in row.strip("|").split("|")]
+    v = s2["pit"]
+    assert cells[1] == "**使えそう**" and cells[2] == "まだ判断できない" and cells[3] == str(v["n"]) and len(cells) == 12
+    assert cells[4] == f"{v['mean'] * 100:+.2f}%（{v['mean'] * 1200:+.1f}%）" and cells[5] == f"{v['mean1'] * 100:+.2f}%" and cells[6] == f"{v['mean2'] * 100:+.2f}%"
+    assert cells[7] == f"{v['t']:.2f}" and cells[8] == f"{v['t2']:.2f}" and cells[9] == f"{v['placebo'] * 100:.1f}%"
+    assert cells[10] == "通る" and cells[11] == "使えそう"
+    assert "- **S-M2 → 候補**: 少額の本番の候補" in one and "（参考の読みでは「続ける」）" in one
+    c = s2["check"]
+    assert f"**通る** — 延べ {c['days']:,}（最低 500）・会社 {c['names']:,}（最低 30）" in one and f"でたらめより良い割合 {c['share'] * 100:.1f}%" in one
+    assert "お金を入れる検討に進めるもの: " + "・".join(n for n in res["done"] if res["tests"][n]["rows"]["verdict_first"]["money"]) in one
+    ch = res["chance"]
+    assert f"本物で満たしたのは {ch['real']} つ" in one and f"平均 {ch['mean']:.3f} つ" in one and f"本物の数以上が通る割合は {ch['atleast'] * 100:.1f}%" in one
+    assert f"S-M2 {s2['gross'] * 100:+.3f}%" in one
+    k, b = s2["control"], s2["bias"]
+    crow = [x.strip() for x in next(x for x in two.splitlines() if x.startswith("| S-M2 |")).strip("|").split("|")]
+    assert crow[1] == f"{k['mean'] * 100:+.2f}%（{k['mean'] * 1200:+.1f}%）" and crow[2] == f"{k['t']:.2f}" and crow[5] == "使えそう（まだ判断できない）"
+    assert crow[6] == f"{b['mean'] * 100:+.2f}%／{b['mean'] * 1200:+.1f}%" and crow[7] == f"{b['t']:.2f}" and crow[8] == str(b["n"])
+    assert "元の M2 の月ごとの系列を渡していない" in two
+    f = s2["refs"]
+    assert f"月の平均 {f['unclipped']['mean'] * 100:+.2f}%（年率 {f['unclipped']['mean'] * 1200:+.1f}%）・t 値 {f['unclipped']['t']:.2f}" in three
+    assert f"持っていた株の延べ {f['big']['held']:,} のうち" in three and f"最後の 5 取引日を除いた版（4.1）: 月の平均 {f['last_days']['mean'] * 100:+.2f}%" in three
+    assert f"配当のもう一方の作り方（4.1）: 月の平均 {f['other_dividends']['mean'] * 100:+.2f}%" in three
+    assert four.splitlines()[2:] == ["- 点検の行 1", "- 点検の行 2"]
+
+
+def test_the_report_swaps_the_columns_for_the_registered_reading_and_names_what_was_skipped():
+    original = pd.Series([0.001, 0.003, 0.002], pd.to_datetime(["2018-03-31", "2018-04-30", "2018-05-31"]))
+    res = _report_result(reading="registered", weekly=False, original=original)
+    s2 = res["tests"]["S-M2"]
+    s2["pit"]["verdict"] = "まだ判断できない"
+    s2["rows"]["verdict"] = R.outcome("まだ判断できない", "通る", s2["control"]["verdict"])
+    s2["refs"]["other_dividends"] = None
+    text = R.report(res)
+    row = next(x for x in text.splitlines() if x.startswith("| S-M2（"))
+    assert "| **まだ判断できない** | 使えそう |" in row and "- **S-M2 → 続ける**" in text and "（参考の読みでは「候補」）" in text
+    assert "判定の読み方**（計算の前に利用者が決めた）: 登録どおり" in text and "もう一方の読み（1 回目として" in text
+    assert "- **S-M2b（週 1 回・上位 10 銘柄・次の日の引けで買う）: 計算していない** — 8.5 の案 B" in text and "| S-M2b" not in text
+    assert "計算したのは 2 つ（S-M2・S-F1）" in text and "偶然でもいくつ通るか" in text
+    g = res["original"]
+    assert f"対照の S-M2 − 元の M2（Yahoo）の月ごとの差: 平均 {g['mean'] * 100:+.2f}%（年率 {g['mean'] * 1200:+.1f}%）・t 値 {g['t']:.2f}・3 か月" in text
+    assert "配当のもう一方の作り方（4.1）: 作れない（配当金のデータが無い）" in text and "計算した日時" not in text
+    assert "（点検の行は、計算の前に画面に出したもの）" in text and "nan" not in text and "None" not in text
+    res["dividends"], res["chance"] = False, None
+    text = R.report(res)
+    assert "**代わりの主**" in text and "**配当込み**" not in text and "偶然でもいくつ通るか" not in text
+
+
+def test_the_report_shows_dashes_when_there_is_no_verdict():
+    res = _report_result(scorer=_scorer(50.0), draws=2, flips=20)
+    t = res["tests"]["S-F1"]
+    t["pit"] = R.verdicts(pd.Series(dtype=float), None, 109)             # 月が足りず、判定の言葉を出せなかった場合
+    t["control"] = R.verdicts(pd.Series(dtype=float), None, 109)
+    t["bias"] = R.bias(pd.Series(dtype=float), pd.Series(dtype=float))
+    t["rows"] = {k: R.outcome("判定できない", "判定できない", "判定できない") for k in ("verdict", "verdict_first")}
+    text = R.report(res)
+    row = next(x for x in text.splitlines() if x.startswith("| S-F1（"))
+    assert "| **判定できない** | 判定できない | 0 | –（–） | – | – | – | – | – |" in row and "- **S-F1 → 判定しない**" in text
+    assert "nan" not in text and "None" not in text and "計算していない** — S-M2 が閉じた" in text
+
+
+def test_the_control_is_judged_with_its_own_numbers_and_decides_the_row():
+    w = _study_world()
+
+    def scorer(u, member, extra):                                         # その時点の対象では良く当たり、今の一覧ではでたらめ
+        return _scorer(0.03 if member.equals(u.pit) else 50.0)(u, member, extra)
+
+    res = R.study(replace(w, dividends=False), 103, 6, "first", False, scorer=scorer, draws=20, flips=0, log=quiet)
+    assert res["dividends"] is False
+    t = res["tests"]["S-M2"]
+    assert t["pit"]["placebo"] == 1.0 and t["control"]["placebo"] < 0.95 and t["control"]["verdict_first"] == "使えない"
+    assert t["pit"]["verdict_first"] == "使えそう" and t["check"]["status"] == "通る"
+    assert t["rows"]["verdict_first"]["row"] == "候補" and "見込みと逆" in t["rows"]["verdict_first"]["text"]     # 対照の方が弱い: 行は変えず、注が付く
+
+
+def test_a_profit_that_needs_the_cut_at_30_percent_is_no_candidate():
+    good, weak = _months(0.01, 0.01), _months(0.004, 0.004)
+    check = {"status": "通る", "days": 900, "names": 60, "pool": 5000, "real": 0.01, "share": 1.0, "null": np.zeros(3)}
+    arm = {"d": good, "placebo": 1.0, "real": 0.0005}
+
+    def refs(mean: float) -> dict:
+        return {"unclipped": {"n": 192, "mean": mean, "t": 1.0}}
+
+    cut = R._one(arm, {"d": weak, "placebo": 0.99, "real": 0.0002}, check, refs(-0.0001), 109)
+    assert cut["pit"]["verdict_first"] == "使えそう" and cut["rows"]["verdict_first"]["row"] == "候補" and not cut["rows"]["verdict_first"]["money"]
+    assert "切り捨てに頼った利益" in cut["rows"]["verdict_first"]["text"] and "null" not in cut["check"] and cut["gross"] == 0.0005
+    fine = R._one(arm, {"d": weak, "placebo": 0.99, "real": 0.0002}, check, refs(0.0001), 109)
+    assert fine["rows"]["verdict_first"]["money"] and fine["rows"]["verdict"]["money"] and fine["bias"]["mean"] == pytest.approx(-0.006)
+
+
+def test_in_a_world_where_nothing_can_be_predicted_the_study_closes_m2_as_a_product_of_the_bias():
+    """8.7 の 9 の世界を、通しの計算に流す（本物の学習で）: 時点ごとの版は 0 の近く、今残っている会社だけの版は良く見える → 4.5 の 4 行目。"""
+    open_, close, lists = toy(days=700, alive=150, start="2016-06-01")
+    pit = S.topix500(lists, close.index, close.columns)
+    now = R.control_members(close, close.iloc[-1].notna().to_numpy(), pit.to_numpy().any(axis=1))
+    volume = pd.DataFrame(np.random.default_rng(0).integers(1_000, 90_000, size=close.shape).astype(float), close.index, close.columns).where(close.notna())
+    w = make(open_, close, pit=pit, now=now, volume=volume, value=close * volume)
+    res = R.study(w, 103, 6, "first", True, draws=30, flips=200, log=quiet,
+                  scorer=lambda u, member, extra: R.scores(u, member, extra, params=dict(FAST, max_leaf_nodes=8), log=quiet))
+    m2, f1 = res["tests"]["S-M2"], res["tests"]["S-F1"]
+    assert m2["pit"]["verdict_first"] == "使えない" and abs(m2["pit"]["t"]) < 1.65                # 時点ごとの版: 何も見えない
+    assert m2["control"]["verdict_first"] == "使えそう" and m2["control"]["t"] > 5                 # 今残っている会社だけの版: 良く見える
+    assert m2["bias"]["mean"] * 12 > 0.15 and m2["bias"]["t"] > 3                                  # 偏りの大きさ（年 +15% より大きい世界に作ってある）
+    assert m2["check"]["status"] == "通らない" and m2["check"]["days"] >= R.MIN_DAYS and m2["check"]["names"] >= R.MIN_NAMES
+    assert m2["rows"]["verdict_first"]["row"] == m2["rows"]["verdict"]["row"] == "偏りの産物" and m2["rows"]["verdict_first"]["closed"]
+    assert "S-M2 が閉じた" in res["tests"]["S-M2b"]["skipped"] and res["done"] == ["S-M2", "S-F1"]
+    assert f1["rows"]["verdict_first"]["closed"] and not f1["rows"]["verdict_first"]["money"] and res["chance"]["real"] == 0
+    assert m2["refs"]["last_days"]["mean"] > m2["refs"]["unclipped"]["mean"] + 0.01               # 消える前の最後の 5 日を除くと、良く見える（参考の列）
+    text = R.report(res)
+    assert "- **S-M2 → 偏りの産物**: 生存者バイアスの産物として閉じる" in text and "お金を入れる検討に進めるもの: 無い" in text and "nan" not in text
