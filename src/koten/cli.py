@@ -2524,6 +2524,40 @@ def targets_list(settings: SettingsOpt = None) -> None:
     )
 
 
+senjin_app = typer.Typer(
+    no_args_is_help=True,
+    help="先人の台帳（config/senjin.csv。歴史上の人が実際にしたこと。オーナーが確かめる。設計 §7）",
+)
+app.add_typer(senjin_app, name="senjin")
+
+
+@senjin_app.command("list")
+def senjin_list(settings: SettingsOpt = None) -> None:
+    """先人の台帳を読んで見る（○ はオーナーが確かめた行、△ はまだの行）。
+
+    台帳に問題があれば、全部を赤で出して止まる（終わりの値 2）。
+    """
+    from koten.plan.targets import TargetsError, read_targets
+    from koten.senjin import SENJIN_FILE, SenjinError, read_senjin
+
+    s = _settings(settings)
+    try:
+        keys = [t.target_id for t in read_targets(s.config_dir).targets]
+        rows = read_senjin(s.config_dir, target_ids=keys)
+    except (SenjinError, TargetsError) as e:
+        typer.secho(str(e), fg="red", err=True)
+        raise typer.Exit(2) from e
+    if not rows:
+        typer.echo(f"先人の行はまだありません（config/{SENJIN_FILE}）")
+        return
+    for r in rows:
+        mark = "○" if r.owner_ok() else "△"
+        typer.echo(
+            f"{mark} {r.senjin_id}［{'・'.join(r.targets)}］"
+            f"{r.person_ja}（{r.source_ja}）{r.text_ja}"
+        )
+
+
 @targets_app.command("accept")
 def targets_accept(
     target_id: Annotated[

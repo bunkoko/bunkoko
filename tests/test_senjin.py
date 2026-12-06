@@ -1,0 +1,153 @@
+"""先人の台帳（config/senjin.csv。設計 §7）。"""
+
+from __future__ import annotations
+
+import csv
+import shutil
+from dataclasses import replace
+
+import pytest
+from typer.testing import CliRunner
+
+from koten.cli import app
+from koten.config import DEFAULT_CONFIG_DIR
+from koten.db import HUMAN_CHECKER
+from koten.senjin import (
+    SENJIN_COLUMNS,
+    SENJIN_FILE,
+    SenjinError,
+    read_senjin,
+    row_of,
+    senjin_sha,
+)
+from tests.s_fixture import config_copy, settings_in, write_targets
+
+GOOD = {
+    "senjin_id": "SJ-a",
+    "targets": "work_a",
+    "person_ja": "ベンジャミン・フランクリン",
+    "person_id": "",
+    "era": "modern",
+    "text_ja": "毎晩、その日に何をしたかを振り返って書き留めた",
+    "interp_id": "",
+    "passage_id": "lunyu:1.1",
+    "source_ja": "フランクリンの自伝",
+    "source_title": "The Autobiography of Benjamin Franklin",
+    "source_where": "第9章",
+    "edition": "1791",
+    "source_url": "https://www.gutenberg.org/ebooks/148",
+    "rights": "public_domain",
+    "evidence": "Gutenberg 版 第9章の本文",
+    "status": "draft",
+    "checked_by": "",
+    "checked_at": "",
+    "checked_sha": "",
+    "note": "",
+}
+
+
+def write_senjin(conf, *rows):
+    with (conf / SENJIN_FILE).open("w", encoding="utf-8", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=list(SENJIN_COLUMNS))
+        w.writeheader()
+        for r in rows:
+            w.writerow({**GOOD, **r})
+
+
+@pytest.fixture
+def conf(tmp_path):
+    d = tmp_path / "sconf"
+    d.mkdir()
+    for name in ("canon.yaml", "blocked_keywords.yaml"):
+        shutil.copy(DEFAULT_CONFIG_DIR / name, d / name)
+    return d
+
+
+def test_reads_a_good_row(conf):
+    write_senjin(conf, {})
+    rows = read_senjin(conf, target_ids={"work_a"})
+    assert rows[0].targets == ("work_a",)
+    assert row_of(rows[0])["targets"] == "work_a"
+
+
+@pytest.mark.parametrize(
+    "patch, words",
+    [
+        ({"senjin_id": "S-x"}, "SJ- で始まる"),
+        ({"targets": "nope"}, "型の一覧に無い"),
+        ({"era": "old"}, "era は classic か modern"),
+        ({"rights": "free"}, "rights は public_domain か copyrighted"),
+        ({"text_ja": "あ" * 121}, "120字まで"),
+        ({"text_ja": "毎朝の段取りで仕事が改善した"}, "効き目"),
+        ({"text_ja": "研究によれば朝に計画した"}, "研究と調査"),
+        ({"text_ja": "朝に計画しました"}, "です・ます"),
+        ({"rights": "copyrighted", "text_ja": "「点と点」を語った"}, "引用"),
+        ({"interp_id": "X-1"}, "interp_id"),
+        ({"passage_id": "nowork:1"}, "作品記号"),
+        ({"source_url": "https://ja.wikipedia.org/wiki/x"}, "ウィキペディア"),
+        ({"evidence": ""}, "evidence が空"),
+        ({"person_id": "someone"}, "person_id"),
+    ],
+)
+def test_refused(conf, patch, words):
+    write_senjin(conf, patch)
+    with pytest.raises(SenjinError, match=words):
+        read_senjin(conf, target_ids={"work_a"})
+
+
+def test_years_in_text_are_allowed(conf):
+    write_senjin(conf, {"text_ja": "1726年から毎晩、一日を振り返った"})
+    assert read_senjin(conf, target_ids={"work_a"})
+
+
+def test_all_or_nothing(conf):
+    write_senjin(conf, {}, {"senjin_id": "SJ-b", "era": "old", "evidence": ""})
+    with pytest.raises(SenjinError) as e:
+        read_senjin(conf, target_ids={"work_a"})
+    assert "era は classic か modern" in str(e.value)
+    assert "evidence が空" in str(e.value)
+
+
+def test_owner_ok_breaks_when_text_changes(conf):
+    write_senjin(conf, {})
+    s = read_senjin(conf, target_ids={"work_a"})[0]
+    assert not s.owner_ok()
+    ok = replace(s, checked_by=HUMAN_CHECKER, checked_sha=senjin_sha(s))
+    assert ok.owner_ok()
+    assert not replace(ok, text_ja=ok.text_ja + "た").owner_ok()
+    assert replace(ok, note="メモ", status="verified").owner_ok()
+
+
+def test_empty_file_is_empty(conf):
+    assert read_senjin(conf, target_ids=set()) == []
+    write_senjin(conf)
+    assert read_senjin(conf, target_ids=set()) == []
+
+
+def test_cli_list(tmp_path, settings_file):
+    cfg = config_copy(tmp_path)
+    st = ["--settings", str(settings_in(cfg, settings_file))]
+    r = CliRunner().invoke(app, ["senjin", "list", *st])
+    assert r.exit_code == 0 and "先人の行はまだありません" in r.output
+    from tests.test_targets import _sw
+
+    write_targets(cfg, [_sw("work_a")])
+    s = {**GOOD}
+    write_senjin(cfg, {})
+    r = CliRunner().invoke(app, ["senjin", "list", *st])
+    assert r.exit_code == 0, r.output
+    assert (
+        f"△ SJ-a［work_a］ベンジャミン・フランクリン（フランクリンの自伝）{s['text_ja']}"
+        in r.output
+    )
+    # オーナーの印
+    sj = read_senjin(cfg, target_ids={"work_a"})[0]
+    write_senjin(
+        cfg,
+        {"checked_by": HUMAN_CHECKER, "checked_at": "2026-12-05", "checked_sha": senjin_sha(sj)},
+    )
+    r = CliRunner().invoke(app, ["senjin", "list", *st])
+    assert "○ SJ-a［work_a］" in r.output
+    write_senjin(cfg, {"era": "old"})
+    r = CliRunner().invoke(app, ["senjin", "list", *st])
+    assert r.exit_code == 2
