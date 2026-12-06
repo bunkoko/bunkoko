@@ -1339,14 +1339,33 @@ def _echo_storyline(line: dict) -> None:
     typer.echo(f"  要約：{'／'.join(line['brief'].splitlines())}")
 
 
-def _echo_thesis(conn, result: dict) -> None:
+def _plan_senjin(config_dir: Path, result: dict) -> dict:
+    """企画の対処法の章の senjin_id の、先人の台帳の行（dry-run の先人の行。2本立ての設計 §6.6）。
+
+    どの章にも先人の行が無ければ、台帳を読まない。"""
+    from koten.plan.targets import read_targets
+    from koten.senjin import read_senjin
+
+    ids = {c.get("senjin_id") for c in result["chapters"]} - {None}
+    if not ids:
+        return {}
+    keys = [t.target_id for t in read_targets(config_dir).targets]
+    return {r.senjin_id: r for r in read_senjin(config_dir, target_ids=keys) if r.senjin_id in ids}
+
+
+def _echo_thesis(conn, result: dict, senjin: dict | None = None) -> None:
     """形式 S の企画の 4 行（設計 §6.7。回の章の順：問い → 研究とその強さ → 提案とその根拠 →
     この場面が見せること。R2-46）。研究の強さは SSD の研究の表から（strength_label）。
 
     2本立ての回（thesis.work がある。2本立ての設計 §6.6）は、研究とその強さ・提案とその根拠を
     （仕事面）（気持ちの面）の 2 行ずつにする。仕事面の研究は coping_work の章の basis から、今の
     働く人では（2 つの型の研究を合わせた章）は気持ちの面の行に。版 1.4 の企画（work も coping_work
-    の章も無い）は 1 つの型の回の 4 行。"""
+    の章も無い）は 1 つの型の回の 4 行。
+
+    先人の行（§6.6）は、研究とその強さと提案とその根拠のあいだ（章の中の順。§6.3）に、対処法の
+    章ごとに「先人：{人}（{出典}）{行いの文の頭 40 字}」（2本立ては（仕事面）（気持ちの面））。
+    行は senjin（senjin_id → 台帳の行。_plan_senjin）から引く。章の senjin_id が None なら「なし」。
+    版 1.4 の企画（章に senjin_id の鍵が無い）は出さない。"""
     from koten.findings import APPROACH_JA, load_findings, strength_label
 
     th = result["thesis"]
@@ -1396,6 +1415,18 @@ def _echo_thesis(conn, result: dict) -> None:
             return f"関係の研究 {pr['why']} から考えた手"
         return "研究なし"
 
+    def echo_senjin(label: str, role: str) -> None:
+        c = ch.get(role) or {}
+        if "senjin_id" not in c:  # 版 1.4 の企画
+            return
+        if (sid := c["senjin_id"]) is None:
+            text = "なし（台帳にオーナーが確かめた行が無い）"
+        elif (r := (senjin or {}).get(sid)) is None:
+            text = f"{sid}（台帳に無い）"
+        else:
+            text = f"{r.person_ja}（{r.source_ja}）{r.text_ja[:40]}"
+        typer.echo(f"  先人{label}：{text}")
+
     typer.echo(
         f"  問い：{th['question_first']}。{th['question_second']}。"
         f"（答え：{th['answer']}。的 {th['target_id']}・言い回し {th['question_no']}）"
@@ -1405,6 +1436,8 @@ def _echo_thesis(conn, result: dict) -> None:
         wp = work["proposal"]
         typer.echo("  研究とその強さ（仕事面）：" + research(work_basis, False))
         typer.echo("  研究とその強さ（気持ちの面）：" + research(basis, True))
+        echo_senjin("（仕事面）", "coping_work")
+        echo_senjin("（気持ちの面）", "coping")
         typer.echo(
             f"  提案とその根拠（仕事面）：{wp['text']}（{ground(wp)}。的 {work['target_id']}）"
         )
@@ -1413,6 +1446,7 @@ def _echo_thesis(conn, result: dict) -> None:
         )
     else:
         typer.echo("  研究とその強さ：" + research(basis, True))
+        echo_senjin("", "coping")
         typer.echo(f"  提案とその根拠：{pr['text']}（{ground(pr)}）")
     shows = (ch.get("story") or {}).get("shows") or "（無い。物語の当たりが弱い）"
     typer.echo(f"  この場面が見せること：{shows}")
@@ -1559,7 +1593,7 @@ def plan(
     if result.get("question"):
         typer.echo(f"  問いかけ：{result['question']}")
     if s_plan:
-        _echo_thesis(p.conn, result)
+        _echo_thesis(p.conn, result, senjin=_plan_senjin(s.config_dir, result))
         for note in result.get("notes") or []:
             typer.secho(f"  ※{note}", fg="yellow")
         if dry_run and p.last_select_tokens is not None:

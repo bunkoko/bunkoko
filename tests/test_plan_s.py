@@ -4,8 +4,9 @@ R2-38・R2-41・R2-43・R2-46、裁き R7-2・R7-3）。
 統計の流れ → 回の的と研究 → 物語の順に決め、章は opening・stats_now・stats_past・study（研究が
 あるときだけ）・coping・story・ending（版 1.5。1.4 の企画も読める）。dry-run の 4 行と、既定の
 形式 S の自動の企画も。2本立て（仕事面の型と気持ちの面の型。2本立ての設計 §6）の回は coping の前に
-coping_work の章がある。試しの作品・統計・研究・的の一覧は tests/s_fixture.py と
-tests/m4_corpus.py のもの。
+coping_work の章がある。対処法の章には先人の台帳（config/senjin.csv）の行の senjin_id
+（§6.4・§6.5）。試しの作品・統計・研究・的の一覧は tests/s_fixture.py と tests/m4_corpus.py の
+もの。
 """
 
 from __future__ import annotations
@@ -22,9 +23,10 @@ import pytest
 import yaml
 from typer.testing import CliRunner
 
+from koten.canon.build import author_id
 from koten.cli import _echo_thesis, app
 from koten.config import DEFAULT_CONFIG_DIR, load_settings
-from koten.db import connect
+from koten.db import HUMAN_CHECKER, connect
 from koten.findings import build_findings, read_findings
 from koten.index.build import cache_path
 from koten.plan.planner import (
@@ -37,8 +39,10 @@ from koten.plan.planner import (
     used_target_ids,
 )
 from koten.plan.targets import Basis, read_targets, target_sha
+from koten.ref.texts import load_canon
 from koten.script.data import EpisodeData
 from koten.script.run import ScriptStateError, schema_errors
+from koten.senjin import SENJIN_FILE, Senjin, read_senjin, senjin_sha
 from tests.m4_corpus import MODEL, FakePlanLLM, build
 from tests.s_fixture import (
     PROPOSAL,
@@ -54,6 +58,8 @@ from tests.s_fixture import (
 from tests.s_fixture import s_env as make_s_env
 from tests.test_plan import NOW, make_planner
 from tests.test_script import FakeScriptLLM, run
+from tests.test_senjin import GOOD as SJ_GOOD
+from tests.test_senjin import write_senjin
 
 S_CFG = PlanConfig(skip_series=("s_deno",))  # 割合の分母の試しの系列は外す（R2-8）
 
@@ -1035,6 +1041,9 @@ def test_old_14_plan_still_reads(s_env, capsys):  # Review Focus 1
     p = make_planner(s_env, cfg=S_CFG)
     plan14 = p.plan("S", worry_id="W0007", now=NOW)  # 1 つの型の回は、版 1.4 の企画と同じ形
     plan14["schema_version"] = "1.4"
+    for c in plan14["chapters"]:  # 版 1.4 の企画には、章の senjin_id も回の senjin も無い
+        c.pop("senjin_id", None)
+    del plan14["senjin"]
     assert "work" not in plan14["thesis"]
     assert "coping_work" not in {c["role"] for c in plan14["chapters"]}
     out = refresh_facts(p.conn, copy.deepcopy(plan14), p.formats)
@@ -1052,7 +1061,13 @@ def test_old_14_plan_still_reads(s_env, capsys):  # Review Focus 1
     # 版 1.4 の企画を最近の回に持っていても、2本立ての企画が作れる（仕事面の言い回しは 1 から）
     p.save(plan14, now=NOW)
     use_pair(s_env)
-    th = make_planner(s_env, cfg=S_CFG).plan("S", worry_id="W0007", now=NOW, force=True)["thesis"]
+    write_senjin(s_env.config_dir, owned(senjin_id="SJ-m", targets="mind_a"))
+    plan = make_planner(s_env, cfg=S_CFG).plan("S", worry_id="W0007", now=NOW, force=True)
+    assert coping_senjin(plan) == {
+        "coping_work": None,
+        "coping": "SJ-m",
+    }  # 1.4 の回は最近に数えない
+    th = plan["thesis"]
     assert (th["target_id"], th["work"]["target_id"], th["work"]["question_no"]) == (
         "mind_a",
         "work_a",
@@ -1114,3 +1129,221 @@ def test_dry_run_lines_two_part(s_env, monkeypatch):  # 2本立ての設計 §6.
     assert "（答え：仕事は終わらなくても、仕事の終わりは決められる。的 mind_a・言い回し 1）" in out
     assert re.search(r"  ch4 coping_work（\d+秒）　研究 FN-w-why, FN-w-try\n", out)
     assert re.search(r"  ch5 coping（\d+秒）　研究 FN-m-why, FN-m-try\n", out)
+
+
+def test_story_pick_sees_no_work_target(s_env):  # 2本立ての設計 §6.6：選び役の入力は気持ちの面の型
+    use_pair(s_env)
+    llm = FakePlanLLM()
+    plan = make_planner(s_env, llm=llm, cfg=S_CFG).plan("S", worry_id="W0007", now=NOW)
+    assert plan["thesis"]["work"]["target_id"] == "work_a"
+    select = [u for _, u in llm.seen if "候補：" in u]
+    assert select and all(MIND_A["target"] in u and MIND_A["answer"] in u for u in select)
+    for system, user in llm.seen:  # 物語の検索の言い換えにも、選び役にも、仕事面の型の文は無い
+        for text in (WORK_A["target"], WORK_A["answer"], W_TRY_TEXT):
+            assert text not in system + user
+
+
+def test_work_notes_are_not_doubled(s_env):  # 研究の表が古いときの注は 1 度だけ
+    use_pair(s_env)
+    p = make_planner(s_env, cfg=S_CFG)
+    with p.conn:
+        p.conn.execute("DROP TABLE findings")
+    notes = p.plan("S", worry_id="W0007", now=NOW)["notes"]
+    old = [n for n in notes if "研究の表に use の列が無い" in n]
+    assert old == [
+        "研究の表に use の列が無い（古い表か、表が無い。uv run koten findings build で作り直す）"
+    ]
+
+
+# --- 先人（2本立ての設計 §6.4〜§6.6。版 1.5） ------------------------------------------------
+
+
+def owned(**kw) -> dict:
+    """先人の台帳の 1 行（tests/test_senjin.py の GOOD に kw を当てる）に、今の sha でオーナーの
+    印を付ける。"""
+    row = {**SJ_GOOD, **kw}
+    s = Senjin(**{**row, "targets": tuple(row["targets"].split(";"))})
+    return {
+        **row,
+        "checked_by": HUMAN_CHECKER,
+        "checked_at": "2026-12-05",
+        "checked_sha": senjin_sha(s),
+    }
+
+
+def coping_senjin(plan) -> dict[str, str | None]:
+    """対処法の章（coping_work・coping）の senjin_id。"""
+    return {c["role"]: c["senjin_id"] for c in plan["chapters"] if "senjin_id" in c}
+
+
+def test_senjin_ids_on_chapters(s_env):  # 2本立ての設計 §6.4・§6.5
+    use_pair(s_env)
+    write_senjin(
+        s_env.config_dir,
+        owned(senjin_id="SJ-w", targets="work_a", era="classic"),
+        owned(senjin_id="SJ-m", targets="mind_a", era="classic"),
+        owned(senjin_id="SJ-m2", targets="mind_a", era="modern"),
+        {"senjin_id": "SJ-a0", "targets": "mind_a", "era": "classic"},  # オーナーの印が無い
+    )
+    p = make_planner(s_env, cfg=S_CFG)
+    plan = p.plan("S", worry_id="W0007", now=NOW)
+    ch = {c["role"]: c for c in plan["chapters"]}
+    assert ch["coping_work"]["senjin_id"] == "SJ-w" and ch["coping"]["senjin_id"] == "SJ-m"
+    assert coping_senjin(plan) == {"coping_work": "SJ-w", "coping": "SJ-m"}  # ほかの章には無い
+    rows = {r.senjin_id: r for r in read_senjin(s_env.config_dir, target_ids={"mind_a", "work_a"})}
+    assert plan["senjin"] == {"SJ-w": senjin_sha(rows["SJ-w"]), "SJ-m": senjin_sha(rows["SJ-m"])}
+    assert plan["target_total_sec"] == 720  # 先人の秒は企画の秒に入れない（台本の G7 だけ）
+    assert plan["notes"] == []
+    # 版 1.5 の企画は、事実を付け直しても先人の欄はそのまま
+    after = refresh_facts(p.conn, copy.deepcopy(plan), p.formats)
+    assert coping_senjin(after) == coping_senjin(plan) and after["senjin"] == plan["senjin"]
+    # 最近の回（直近 stat_episodes 回）で使った行は後ろ（仕事面は 1 行だけなので同じ行）
+    p.save(plan, now=NOW)
+    again = p.plan("S", worry_id="W0007", now=NOW, force=True)
+    assert coping_senjin(again) == {"coping_work": "SJ-w", "coping": "SJ-m2"}
+    # targets が "work_a;mind_a" の 1 行は、1 回の中で 1 度だけ（仕事面の章が先に取る）
+    write_senjin(s_env.config_dir, owned(senjin_id="SJ-both", targets="work_a;mind_a"))
+    plan = make_planner(s_env, cfg=S_CFG).plan("S", worry_id="W0007", now=NOW, force=True)
+    assert coping_senjin(plan) == {"coping_work": "SJ-both", "coping": None}
+    assert list(plan["senjin"]) == ["SJ-both"]
+    # 1 つの型の回は coping の章だけ
+    use_pair(s_env, targets=(MIND_A,), owner=("mind_a",))
+    write_senjin(s_env.config_dir, owned(senjin_id="SJ-m", targets="mind_a"))
+    plan = make_planner(s_env, cfg=S_CFG).plan("S", worry_id="W0007", now=NOW, force=True)
+    assert coping_senjin(plan) == {"coping": "SJ-m"} and list(plan["senjin"]) == ["SJ-m"]
+
+
+def test_no_senjin_is_none(s_env):  # 2本立ての設計 §6.4：オーナーの行が無ければ飛ばす
+    single = planned_s(s_env)  # config の senjin.csv は列の行だけ
+    assert coping_senjin(single) == {"coping": None} and single["senjin"] == {}
+    use_pair(s_env)
+    none = {"coping_work": None, "coping": None}
+    plan = planned_s(s_env)
+    assert coping_senjin(plan) == none and plan["senjin"] == {}
+    write_senjin(s_env.config_dir, {"senjin_id": "SJ-w", "targets": "work_a"})  # 印が無い
+    plan = planned_s(s_env)
+    assert coping_senjin(plan) == none and plan["senjin"] == {}
+    (s_env.config_dir / SENJIN_FILE).unlink()  # 台帳が無い
+    plan = planned_s(s_env)
+    assert coping_senjin(plan) == none and plan["senjin"] == {}
+    write_senjin(s_env.config_dir, {"era": "old"})  # 台帳に問題があれば企画を作らない
+    with pytest.raises(PlanError, match="(?s)先人の台帳に問題がある.*era は classic か modern"):
+        planned_s(s_env)
+
+
+def test_senjin_person_and_work_left_out_of_story(s_env, monkeypatch):  # 2本立ての設計 §6.4
+    use_pair(s_env)
+    write_senjin(
+        s_env.config_dir,
+        owned(senjin_id="SJ-w", targets="work_a", passage_id="tsurezure:52", person_id=""),
+        owned(senjin_id="SJ-m", targets="mind_a", passage_id="", person_id="aozora:person:000081"),
+    )
+    p = make_planner(s_env, cfg=S_CFG)
+    with p.conn:  # 同じ人の別名の ID
+        p.conn.execute(
+            "INSERT INTO persons(person_id, canonical_id, name) "
+            "VALUES ('aozora:person:000082', 'aozora:person:000081', '別名')"
+        )
+    seen: dict = {}
+    real = p.story_pick
+
+    def spy(*a, **kw):
+        seen.update(kw)
+        return real(*a, **kw)
+
+    monkeypatch.setattr(p, "story_pick", spy)
+    plan = p.plan("S", worry_id="W0007", now=NOW)
+    kenko = author_id(load_canon(s_env.config_dir)["tsurezure"])
+    assert kenko == "canon:person:兼好"
+    assert seen["exclude_work_ids"] == ["canon:tsurezure"]
+    assert seen["exclude_author_ids"] == sorted(
+        [kenko, "aozora:person:000081", "aozora:person:000082"]
+    )
+    # 最近の回の作品・人の数（usage の表）には入れない
+    eid = p.save(plan, now=NOW)
+    used = p.conn.execute(
+        "SELECT work_id, author_id FROM usage WHERE episode_id = ?", (eid,)
+    ).fetchall()
+    assert {r[0] for r in used} == {plan["selection"][0]["work_id"]}
+    assert not {kenko, "aozora:person:000081", "aozora:person:000082"} & {r[1] for r in used}
+    # person_id を書いた行は、passage_id があっても人は person_id（作品は passage_id の作品）
+    write_senjin(
+        s_env.config_dir,
+        owned(
+            senjin_id="SJ-m", targets="mind_a", passage_id="hojoki:1", person_id="aozora:person:9"
+        ),
+    )
+    seen.clear()
+    p.plan("S", worry_id="W0007", now=NOW, force=True)
+    assert seen["exclude_work_ids"] == ["canon:hojoki"]
+    assert seen["exclude_author_ids"] == ["aozora:person:9"]
+
+
+def test_missing_interp_is_noted(s_env):  # 2本立ての設計 §7.1：原文は確かめ済みの解釈を ID で指す
+    use_pair(s_env)
+    write_senjin(
+        s_env.config_dir,
+        owned(senjin_id="SJ-m", targets="mind_a", interp_id="I-test-52", passage_id="tsurezure:52"),
+    )
+    p = make_planner(s_env, cfg=S_CFG)
+    plan = p.plan("S", worry_id="W0007", now=NOW)
+    assert coping_senjin(plan)["coping"] == "SJ-m"  # 行は使う
+    note = "先人 SJ-m の原文は飛ばす（時代の解釈 I-test-52 が SSD に無い。uv run koten ref build）"
+    assert plan["notes"] == [note]
+    with p.conn:
+        p.conn.execute(
+            "INSERT INTO renderings(rendering_id, passage_key, ref_id, role, lang, text, locator, "
+            "status, text_sha) VALUES ('I-test-52', 'tsurezure:52', 'R-test', 'original', 'ja', "
+            "'本文', '第52段', 'verified', 'x')"
+        )
+    assert p.plan("S", worry_id="W0007", now=NOW)["notes"] == []
+
+
+W_SENJIN = (
+    "毎朝、その日に手をつける仕事を紙に書き出し、書いた順に一つずつ片づけ、夜にはその日に"
+    "したことを振り返って書き留めた"
+)
+
+
+def test_dry_run_senjin_lines(s_env, monkeypatch):  # 2本立ての設計 §6.6
+    use_pair(s_env)
+    write_senjin(
+        s_env.config_dir,
+        owned(
+            senjin_id="SJ-w",
+            targets="work_a",
+            person_ja="先人甲",
+            source_ja="甲の自伝",
+            text_ja=W_SENJIN,
+        ),
+        owned(senjin_id="SJ-m", targets="mind_a", person_ja="先人乙", source_ja="乙の日記"),
+    )
+    assert len(W_SENJIN) > 40
+    st = cli_args(s_env.path, monkeypatch)
+
+    def dry_run() -> str:
+        r = CliRunner().invoke(app, ["plan", "--worry", "W0007", "--dry-run", *st])
+        assert r.exit_code == 0, r.output
+        return r.output
+
+    out = dry_run()
+    assert f"  先人（仕事面）：先人甲（甲の自伝）{W_SENJIN[:40]}\n" in out
+    assert f"  先人（気持ちの面）：先人乙（乙の日記）{SJ_GOOD['text_ja']}\n" in out
+    assert "  先人：" not in out
+    assert (
+        out.index("  研究とその強さ（気持ちの面）：")
+        < out.index("  先人（仕事面）：")
+        < out.index("  先人（気持ちの面）：")
+        < out.index("  提案とその根拠（仕事面）：")
+    )
+    nothing = "なし（台帳にオーナーが確かめた行が無い）"
+    write_senjin(s_env.config_dir)  # 列の行だけ
+    out = dry_run()
+    assert f"  先人（仕事面）：{nothing}\n" in out and f"  先人（気持ちの面）：{nothing}\n" in out
+    # 1 つの型の回は「先人：」の 1 行
+    use_pair(s_env, targets=(MIND_A,), owner=("mind_a",))
+    assert f"  先人：{nothing}\n" in dry_run()
+    write_senjin(s_env.config_dir, owned(senjin_id="SJ-m", targets="mind_a", person_ja="先人乙"))
+    out = dry_run()
+    assert f"  先人：先人乙（フランクリンの自伝）{SJ_GOOD['text_ja']}\n" in out
+    assert out.index("  研究とその強さ：") < out.index("  先人：") < out.index("  提案とその根拠：")

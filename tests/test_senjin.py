@@ -15,7 +15,9 @@ from koten.db import HUMAN_CHECKER
 from koten.senjin import (
     SENJIN_COLUMNS,
     SENJIN_FILE,
+    Senjin,
     SenjinError,
+    choose_senjin,
     read_senjin,
     row_of,
     senjin_sha,
@@ -151,3 +153,46 @@ def test_cli_list(tmp_path, settings_file):
     write_senjin(cfg, {"era": "old"})
     r = CliRunner().invoke(app, ["senjin", "list", *st])
     assert r.exit_code == 2
+
+
+def sj(*, owner: bool = True, **kw) -> Senjin:
+    """GOOD の行（targets は work_a）に kw を当てた Senjin。owner なら、今の sha でオーナーの
+    印を付ける。"""
+    s = Senjin(**{**GOOD, "targets": ("work_a",), **kw})
+    return replace(s, checked_by=HUMAN_CHECKER, checked_sha=senjin_sha(s)) if owner else s
+
+
+def test_choose_owner_rows_classic_first():  # 2本立ての設計 §6.4
+    rows = [
+        sj(senjin_id="SJ-d", era="modern"),
+        sj(senjin_id="SJ-e", era="classic"),
+        sj(senjin_id="SJ-c", era="classic"),
+        sj(senjin_id="SJ-b", era="classic", owner=False),  # オーナーの印が無い
+        sj(senjin_id="SJ-a", era="classic", targets=("mind_a",)),  # 別の型
+    ]
+
+    def pick(**kw):
+        s = choose_senjin(rows, "work_a", **{"recent": set(), "taken": set(), **kw})
+        return s and s.senjin_id
+
+    assert pick() == "SJ-c"  # 古典の人が先、同じなら senjin_id の順
+    assert pick(recent={"SJ-c"}) == "SJ-e"
+    assert pick(recent={"SJ-c", "SJ-e"}) == "SJ-d"  # 最近の回で使った行は後ろ（古典でも）
+    assert pick(recent={"SJ-c", "SJ-d", "SJ-e"}) == "SJ-c"  # 全部最近なら、その中で古典 → ID
+    assert pick(taken={"SJ-c", "SJ-d", "SJ-e"}) is None  # オーナーでない行・別の型の行は選ばない
+    got = choose_senjin(rows, "mind_a", recent=set(), taken=set())
+    assert got is not None and got.senjin_id == "SJ-a"
+    # 文が変わってオーナーの印が外れた行も選ばない
+    changed = [replace(r, text_ja=r.text_ja + "た") for r in rows]
+    assert choose_senjin(changed, "work_a", recent=set(), taken=set()) is None
+
+
+def test_same_senjin_row_used_once():  # Review Focus 5：1 つの先人の行は 1 回の中で 1 度だけ
+    both = sj(senjin_id="SJ-both", era="classic", targets=("work_a", "mind_a"))
+    other = sj(senjin_id="SJ-m", era="modern", targets=("mind_a",))
+    taken: set[str] = set()
+    w = choose_senjin([both, other], "work_a", recent=set(), taken=taken)
+    assert w is both and taken == set()  # 選ぶだけ（taken に足すのは企画）
+    taken.add(w.senjin_id)
+    assert choose_senjin([both, other], "mind_a", recent=set(), taken=taken) is other
+    assert choose_senjin([both], "mind_a", recent=set(), taken=taken) is None

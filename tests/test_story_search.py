@@ -498,6 +498,19 @@ def test_unsafe_story_works_and_the_intervals(s_env):  # R2-17・D-043
     assert not {"aozora:101", "aozora:102", "aozora:103"} & shown()
 
 
+def test_story_pick_leaves_out_the_given_works_and_people(s_env):  # 2本立ての設計 §6.4（先人）
+    p, llm, w, line, t = parts(s_env)
+    q = p.story_queries(w, line, t)
+
+    def shown(**kw):
+        p.story_pick(w, line, t, q, **kw)
+        return {c.split("#")[0] for c in re.findall(r"^- (\S+?)｜", llm.seen[-1][1], flags=re.M)}
+
+    assert {"aozora:101", "aozora:102", "aozora:103"} <= shown()
+    got = shown(exclude_work_ids=["aozora:101"], exclude_author_ids=["aozora:person:p102"])
+    assert "aozora:103" in got and not {"aozora:101", "aozora:102"} & got
+
+
 def test_a_to_d_select_messages_are_unchanged(s_env):  # 形式 A〜D の選び役の文は 1 字も変えない
     p = make_planner(s_env)
     worry = {"worry_id": "W0001", "text_general": "同期の昇進を素直に喜べない"}

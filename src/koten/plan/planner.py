@@ -8,8 +8,10 @@
 - 候補が足りないときは企画を作らない（PlanError）
 - 形式 S（設計 §6。版 1.5）：統計の流れ（storyline.choose）→ 回の的と研究（的の一覧と研究の台帳）→
   物語の順に決める（_plan_s）。組の仕事面の型があれば 2本立て（仕事面の章 coping_work と気持ちの面の
-  章 coping。2本立ての設計 §6）。物語は統計の流れの要約と回の的の文で探し（story_queries）、作品の
-  終わりを外し、物語の種類を回して、選び役が「この場面が見せること」つきで 1 つ選ぶ（story_pick）。
+  章 coping。2本立ての設計 §6）。対処法の章ごとに先人の台帳（config/senjin.csv）のオーナーが
+  確かめた行を 1 つまで選び、その人と作品は同じ回の物語から外す（§6.4）。物語は統計の流れの要約と
+  回の的の文で探し（story_queries）、作品の終わりを外し、物語の種類を回して、選び役が「この場面が
+  見せること」つきで 1 つ選ぶ（story_pick）。
   回ごとの変化（D-040）：最近の 5 回で使った統計の系列・的・研究と、直近 2 つの S の企画の物語の
   種類は後ろに回し、問いの言い回しと確かめ方の形は順に使う
 """
@@ -28,6 +30,7 @@ from typing import Any
 import yaml
 
 from koten.authors import author_label
+from koten.canon.build import author_id
 from koten.db import HUMAN_CHECKER
 from koten.embed.encoder import Encoder
 from koten.facts.select import recently_used, select_facts
@@ -40,6 +43,7 @@ from koten.number_words import KANJI_NUM, NUMBER_CLAIM
 from koten.plan.storyline import Storyline, StorylineError, choose
 from koten.plan.targets import (
     HOWTO_SLOT,
+    OLD_TABLE_NOTE,
     QUESTIONS_COUNT,
     STUDY_MAX,
     Basis,
@@ -58,6 +62,7 @@ from koten.plan.targets import (
     target_sha,
 )
 from koten.ref.store import entries_for_words, ref_shas
+from koten.ref.texts import load_canon
 from koten.retrieve.search import (
     Queries,
     Reranker,
@@ -68,6 +73,7 @@ from koten.retrieve.search import (
     transform_query,
 )
 from koten.script.placeholders import short_section
+from koten.senjin import Senjin, SenjinError, choose_senjin, read_senjin, senjin_sha
 from koten.stats.keys import KeyFormatError, key_sha, parse_key
 from koten.worries.master import load_blocked_keywords
 
@@ -77,8 +83,9 @@ from koten.worries.master import load_blocked_keywords
 PLAN_SCHEMA_VERSION = "1.3"
 # 形式 S の企画（R2-1・R2-41）：storyline・stats（記号の sha）・thesis（回の筋）・notes・synopses・
 # scenes と、章の basis（coping）・heading（study）・shows・kind（story）。A〜D は 1.3 のまま
-# 1.5：2本立ての回の thesis.work（仕事面の型の回の筋）と章 coping_work（2本立ての設計 §6.5）。
-# 1.4 の企画（thesis.work も coping_work の章も無い）は 1 つの型の回として読み、版も 1.4 のまま
+# 1.5：2本立ての回の thesis.work（仕事面の型の回の筋）と章 coping_work、対処法の章（coping_work・
+# coping）の senjin_id と回の senjin（先人の行の sha。2本立ての設計 §6.5）。1.4 の企画（thesis.work
+# も coping_work の章も senjin_id も無い）は 1 つの型の回として読み、版も 1.4 のまま
 PLAN_SCHEMA_VERSION_S = "1.5"
 S_PLAN_VERSIONS = ("1.4", PLAN_SCHEMA_VERSION_S)  # refresh_facts が版を変えない形式 S の企画
 STATS_ROLES = ("stats_now", "stats_past")  # 形式 S の統計の 2 章（秒の余りと足りない分を回す）
@@ -105,6 +112,7 @@ WEAK_STORY_NOTE = (
     "物語の当たりが弱い（選び役が選べず、検索の 1 位を使った。作り直すか、悩みを替えるかを決める）"
 )
 OLD_INDEX_NOTE = "索引に作品の終わり・種類の印が無い（uv run koten index build で作り直す）"
+SENJIN_ROLES = ("coping_work", "coping")  # 先人の行を読む章（senjin_id を持つ。2本立ての設計 §6.3）
 
 
 class PlanError(RuntimeError):
@@ -709,7 +717,12 @@ class Planner:
 
         組の仕事面の型があれば 2本立て（2本立ての設計 §6）：仕事面の対処法の組も作り、回の筋に
         work を、章に coping_work を足す。回の問い・答え・確かめ方と物語の選び役に渡す文は、気持ちの
-        面の型のまま（§6.2・§6.6。選び役の入力の長さも今のまま）。"""
+        面の型のまま（§6.2・§6.6。選び役の入力の長さも今のまま）。
+
+        先人（§6.4）は物語より前に、対処法の章ごと（coping_work → coping）に台帳から 1 行まで
+        選び（_pick_senjin）、章に senjin_id、回に senjin（行の sha）を書く。その人と作品は同じ回の
+        物語の候補から外すが、最近の回の作品・人の数（usage の表）には入れない。台帳に問題が
+        あれば PlanError（全部か何もしないか）。"""
         _, key = parse_question(question)  # 形の違う --question は、LLM を呼ぶ前に断る
         q = self.queries(worry)
         blocked = load_blocked_keywords(self.config_dir)
@@ -756,11 +769,29 @@ class Planner:
             },
         )
         thesis = self._thesis(worry, target, basis, targets.howto_forms, question)
+        notes = list(basis.notes)
         if work is not None and work_basis is not None:
             thesis["work"] = self._thesis_work(work, work_basis, targets.howto_forms)
+            # 仕事面の型の注には「仕事面の型 鍵：」を付ける。研究の表が古いときの注は型に
+            # よらないので付けない。同じ注は 2 度書かない
+            for n in work_basis.notes:
+                note = n if n == OLD_TABLE_NOTE else f"仕事面の型 {work.target_id}：{n}"
+                if note not in notes:
+                    notes.append(note)
+        # 先人は物語より前に、仕事面の章 → 気持ちの面の章の順に選ぶ（同じ行は 1 回に 1 度。§6.4）
+        senjin = self._pick_senjin(targets, {"coping_work": work, "coping": target}, recent)
+        chosen = [x for x in senjin.values() if x is not None]
+        notes += senjin_notes(self.conn, chosen)
+        ex_works, ex_people = self._senjin_story_excludes(chosen)
         sq = self.story_queries(worry, line, target)
         pick, by_llm = self.story_pick(
-            worry, line, target, sq, recent_kinds=self._recent_story_kinds()
+            worry,
+            line,
+            target,
+            sq,
+            recent_kinds=self._recent_story_kinds(),
+            exclude_work_ids=ex_works,
+            exclude_author_ids=ex_people,
         )
         chapters = self._chapters_s(
             [worry],
@@ -773,10 +804,8 @@ class Planner:
             work=work,
             work_basis=work_basis,
             study_heading=heading,
+            senjin_ids={role: x.senjin_id if x else None for role, x in senjin.items()},
         )
-        notes = list(basis.notes)
-        if work is not None and work_basis is not None:
-            notes += [f"仕事面の型 {work.target_id}：{n}" for n in work_basis.notes]
         if not by_llm:
             notes.append(WEAK_STORY_NOTE)
         for t in (target, work):
@@ -793,6 +822,8 @@ class Planner:
             storyline=line.as_json(),
             stats={k: key_sha(d) for k, d in line.stats.items()},
             thesis=thesis,
+            # 先人の行の指紋（台本のときに変わっていれば知らせる。統計・あらすじと同じ。§6.5）
+            senjin={x.senjin_id: senjin_sha(x) for x in chosen},
             notes=notes,
             synopses={},  # あらすじ・人物の状況の台帳は段3a（R2-17）
             scenes={},
@@ -843,6 +874,56 @@ class Planner:
             )
         return pair_for(targets, t)
 
+    def _pick_senjin(
+        self,
+        targets: Targets,
+        sides: Mapping[str, Target | None],
+        recent: Iterable[Mapping[str, Any]],
+    ) -> dict[str, Senjin | None]:
+        """対処法の章（sides：章の役 → 型。coping_work → coping の順）ごとの先人の行（2本立ての設計
+        §6.4）。型の無い章（1 つの型の回の coping_work）は入れない。
+
+        最近の行は、recent の企画（直近 stat_episodes 回）の章の senjin_id（版 1.4 の企画には無い
+        ので数えない）。同じ行は 1 回の中で 1 度だけ（前の章が選んだ行は taken）。台帳が無い・列の
+        行だけなら、どの章も None。台帳に問題があれば PlanError。"""
+        try:
+            rows = read_senjin(self.config_dir, target_ids=[t.target_id for t in targets.targets])
+        except SenjinError as e:
+            raise PlanError(f"先人の台帳に問題がある（{e}）") from e
+        used = {
+            str(c["senjin_id"])
+            for p in recent
+            for c in p.get("chapters") or []
+            if c.get("senjin_id")
+        }
+        taken: set[str] = set()
+        out: dict[str, Senjin | None] = {}
+        for role, t in sides.items():
+            if t is None:
+                continue
+            got = choose_senjin(rows, t.target_id, recent=used, taken=taken)
+            if got is not None:
+                taken.add(got.senjin_id)
+            out[role] = got
+        return out
+
+    def _senjin_story_excludes(self, rows: Iterable[Senjin]) -> tuple[list[str], list[str]]:
+        """先人の行の作品と人（同じ回の物語の候補から外す。2本立ての設計 §6.4）：作品は
+        passage_id の作品記号の canon:{作品記号}、人は person_id か、無ければ canon.yaml のその
+        作品の作者（author_id）。人は別名の ID も足す（_with_aliases）。"""
+        canon = load_canon(self.config_dir)
+        works: list[str] = []
+        people: list[str] = []
+        for r in rows:
+            key = r.passage_id.partition(":")[0] if r.passage_id else ""
+            if key:
+                works.append(f"canon:{key}")
+            if r.person_id:
+                people.append(r.person_id)
+            elif key and (aid := author_id(canon.get(key) or {})):
+                people.append(aid)
+        return sorted(set(works)), self._with_aliases(people)
+
     def _thesis(
         self,
         worry: dict[str, Any],
@@ -861,20 +942,8 @@ class Planner:
         no, _ = parse_question(question)
         q_no = no or sum(t == target.target_id for t in used) % len(target.questions) + 1
         h_no = sum(bool(t) for t in used) % len(forms) + 1
-        q = target.questions[q_no - 1]
         return {
-            "target_id": target.target_id,
-            "target": target.target,
-            "question_no": q_no,
-            "question_first": q.first,
-            "question_second": q.second,
-            "answer": target.answer,
-            "proposal": {
-                "kind": basis.kind,
-                "tested": basis.tested,
-                "why": basis.why,
-                "text": basis.proposal,
-            },
+            **thesis_body(target, basis, q_no),
             "howto_no": h_no,
             "howto": forms[h_no - 1].replace(HOWTO_SLOT, target.howto_note),
             "sha": target_sha(target, forms),
@@ -891,22 +960,7 @@ class Planner:
             for p in self._recent_plans()
         ]
         q_no = sum(t == work.target_id for t in used) % len(work.questions) + 1
-        q = work.questions[q_no - 1]
-        return {
-            "target_id": work.target_id,
-            "target": work.target,
-            "question_no": q_no,
-            "question_first": q.first,
-            "question_second": q.second,
-            "answer": work.answer,
-            "proposal": {
-                "kind": basis.kind,
-                "tested": basis.tested,
-                "why": basis.why,
-                "text": basis.proposal,
-            },
-            "sha": target_sha(work, forms),
-        }
+        return {**thesis_body(work, basis, q_no), "sha": target_sha(work, forms)}
 
     def _study_s(
         self,
@@ -979,24 +1033,35 @@ class Planner:
         q: Queries,
         *,
         recent_kinds: Collection[str] = (),
+        exclude_work_ids: Collection[str] = (),
+        exclude_author_ids: Collection[str] = (),
     ) -> tuple[dict[str, Any], bool]:
         """物語の一節を 1 つ選ぶ（R2-27・R2-35〜R2-37）。戻り値は（選び, LLM の選びを使ったか）。
 
         今の決まり（直近の回の作品・人と注意の印）に、あらすじが安全の理由で使えない作品と作品の
-        終わりの一節を足して外し、人が重ならない候補を cfg.story_shortlist まで集める。直近の物語の
-        種類（recent_kinds）の候補は後ろに回す（索引に種類の印があり、種類が分かるものだけ）。
+        終わりの一節、渡された作品と人（exclude_work_ids・exclude_author_ids。同じ回の先人の作品と
+        人。2本立ての設計 §6.4）を足して外し、人が重ならない候補を cfg.story_shortlist まで
+        集める。直近の物語の種類（recent_kinds）の候補は後ろに回す（索引に種類の印があり、種類が
+        分かるものだけ）。
         選び役のプロンプトが STORY_PROMPT_MAX 字を超えれば、最後の候補から外す（前後の文は
         短くしない）。選び役が条件に合う 1 つを返せなければ並びの 1 つ目を選び、shows（この場面が
         見せること）は空。"""
         flt = self.base_filter()
         flt = replace(
             flt,
-            exclude_work_ids=[*flt.exclude_work_ids, *sorted(unsafe_story_works(self.conn))],
+            exclude_work_ids=[
+                *flt.exclude_work_ids,
+                *sorted(unsafe_story_works(self.conn)),
+                *exclude_work_ids,
+            ],
+            exclude_author_ids=[*flt.exclude_author_ids, *exclude_author_ids],
             exclude_ending=True,
         )
         shortlist = self.diverse(self.search(q, flt), self.cfg.story_shortlist, key="person")
         if not shortlist:
-            raise PlanError("物語の候補が見つかりません（直近の回の作品・人と注意の印で外れた）")
+            raise PlanError(
+                "物語の候補が見つかりません（直近の回の作品・人、先人の作品・人と注意の印で外れた）"
+            )
         if self.index.has_marks and recent_kinds:
 
             def later(s: Scored) -> bool:
@@ -1176,6 +1241,7 @@ class Planner:
         work: Target | None = None,
         work_basis: Basis | None = None,
         study_heading: str | None = None,
+        senjin_ids: Mapping[str, str | None] | None = None,
     ) -> list[dict[str, Any]]:
         """形式 S の章（formats.yaml の並び：opening・stats_now・stats_past・study・coping_work・
         coping・story・ending。R2-43）。どの章にも stat_ids・candidate_ids・worry_ids・finding_ids・
@@ -1186,15 +1252,16 @@ class Planner:
         coping_work・coping（なぜ・試した研究）だけ（R2-11）。coping_work（仕事面の対処法）は
         2本立て（work と work_basis がある）の回だけ作る。1 つの研究は 1 回に 1 度：仕事面の章で
         読む研究は、気持ちの面の章（coping）の finding_ids と basis から外す（2本立ての設計 §6.3）。
-        物語の章は回のまとめを兼ね、人の一言の枠を持つ（summary の章は無い）。秒は s_range の範囲で
-        720 秒にそろえ、届かない分と丸めの差は統計の 2 章に回す（R2-38）。範囲の下の端の和が 720 秒
-        を超える回は、統計の 2 章を下の端より短くせず、合計が 720 秒を超えてよい（2本立ての設計
-        §6.1）。"""
+        対処法の章（coping_work・coping）には senjin_id（senjin_ids の章の役の先人の行。無ければ
+        None。§6.5）を持たせる。物語の章は回のまとめを兼ね、人の一言の枠を持つ（summary の章は
+        無い）。秒は s_range の範囲で 720 秒にそろえ、届かない分と丸めの差は統計の 2 章に回す
+        （R2-38）。範囲の下の端の和が 720 秒を超える回は、統計の 2 章を下の端より短くせず、合計が
+        720 秒を超えてよい（2本立ての設計 §6.1）。"""
         worry_ids = [worries[0]["worry_id"]]
         used_facts = recently_used(self.conn, self.cfg.fact_episodes)
         taken: set[str] = set()
         two = work is not None and work_basis is not None
-        in_work = {x for x in (work_basis.why, work_basis.tested) if x} if work_basis else set()
+        in_work: set[str] = set()  # 仕事面の章で読む研究（その章を作るときだけ。coping より前の章）
         chapters: list[dict[str, Any]] = []
         for spec in self.formats["S"]["chapters"]:
             role = spec["role"]
@@ -1217,8 +1284,12 @@ class Planner:
             elif role == "study":
                 ch.update(finding_ids=list(study), heading=study_heading or target.study_heading)
             elif role == "coping_work" and work_basis is not None:
+                in_work = {x for x in (work_basis.why, work_basis.tested) if x}
                 ch.update(basis_chapter(work_basis))
             elif role == "coping":
+                # 仕事面の章で読んだ研究は、ここでは飛ばす。thesis.proposal は元の根拠（why・
+                # tested・kind）のままなので、段3 は章で読む研究を thesis.proposal.kind でなく、
+                # 章の finding_ids・basis から読む
                 ch.update(basis_chapter(basis, skip=in_work))
             elif role == "story":
                 ch.update(
@@ -1228,6 +1299,8 @@ class Planner:
                     shows=pick.get("shows", ""),
                     kind=story_kind(self._row(pick)),
                 )
+            if role in SENJIN_ROLES:
+                ch["senjin_id"] = (senjin_ids or {}).get(role)  # 先人の行（無ければ None。§6.5）
             ch["target_sec"] = list(s_range(spec, ch, study=bool(study)))
             if role == "story":
                 # 背景の事実を付け、付けば fact_sec を足す（s_range は事実を付ける前なので足さない）
@@ -1368,6 +1441,45 @@ def used_target_ids(plan: dict[str, Any]) -> list[str]:
     return [x for x in ids if x]
 
 
+def thesis_body(t: Target, basis: Basis, q_no: int) -> dict[str, Any]:
+    """回の筋の、型ごとに同じ形の欄（R2-41。2本立ての設計 §6.5）：鍵・文・問いの言い回しの番号と
+    文・答え・提案。thesis（気持ちの面の型。確かめ方と sha を足す）と thesis.work（仕事面の型。
+    sha だけ足す）が同じ形になるように、ここだけで組む。文は的の一覧から写す。"""
+    q = t.questions[q_no - 1]
+    return {
+        "target_id": t.target_id,
+        "target": t.target,
+        "question_no": q_no,
+        "question_first": q.first,
+        "question_second": q.second,
+        "answer": t.answer,
+        "proposal": {
+            "kind": basis.kind,
+            "tested": basis.tested,
+            "why": basis.why,
+            "text": basis.proposal,
+        },
+    }
+
+
+def senjin_notes(conn: sqlite3.Connection, rows: Iterable[Senjin]) -> list[str]:
+    """先人の行の注（dry-run に出す）：原文を指す時代の解釈（interp_id）が SSD の renderings の表に
+    無ければ、原文は飛ばすと知らせる（行は使う。2本立ての設計 §7.1）。"""
+    out = []
+    for r in rows:
+        if not r.interp_id:
+            continue
+        found = conn.execute(
+            "SELECT 1 FROM renderings WHERE rendering_id = ?", (r.interp_id,)
+        ).fetchone()
+        if found is None:
+            out.append(
+                f"先人 {r.senjin_id} の原文は飛ばす（時代の解釈 {r.interp_id} が SSD に無い。"
+                "uv run koten ref build）"
+            )
+    return out
+
+
 def _select_line(s: Scored) -> str:
     """形式 A〜D の選び役の候補 1 行（今のまま変えない）。"""
     return (
@@ -1491,10 +1603,10 @@ def basis_chapter(b: Basis, *, skip: Collection[str] = ()) -> dict[str, Any]:
 
 def s_range(spec: dict[str, Any], ch: dict[str, Any], *, study: bool) -> tuple[int, int]:
     """形式 S の章の秒の範囲（R2-38・裁き R7-2）。formats.yaml の target_sec に、対処法（coping と
-    2本立ての仕事面の coping_work）は試した研究があれば tested_sec を足し、なぜの研究も回の「今の
-    働く人では」の章（study）も無ければ bare_sec（研究が 1 件も無い章。formats.yaml に無ければ
-    target_sec のまま）にする。背景の事実が付いた章（物語）は fact_sec を足す。
-    _chapters_s と refresh_facts が使う。"""
+    2本立ての仕事面の coping_work）は試した研究があれば tested_sec を足す。試した研究が無く、その
+    章のなぜの研究も、回の「今の働く人では」の章（study。回の単位で見る）も無ければ bare_sec に
+    する（formats.yaml に bare_sec の無い章は target_sec のまま。coping_work には無い）。背景の
+    事実が付いた章（物語）は fact_sec を足す。_chapters_s と refresh_facts が使う。"""
     lo, hi = spec.get("target_sec") or (ch["target_sec"], ch["target_sec"])
     if ch["role"] in ("coping", "coping_work"):
         b = ch.get("basis") or {}

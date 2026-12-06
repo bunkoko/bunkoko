@@ -7,6 +7,7 @@ config/senjin.csv（Claude が下書きし、オーナーが確かめる）。�
 - 権利が copyrighted の出典は、文を引用しない（「」を使わない。自分の言葉で書く）
 - ウィキペディアは出典にも、確かめた本文の場所（evidence）にも使わない（SPEC R2）
 - オーナーの印（checked_by・checked_sha）は、文・出典などが変わると外れる
+- 企画は型ごとに 1 行まで選ぶ（choose_senjin。2本立ての設計 §6.4）
 """
 
 from __future__ import annotations
@@ -14,7 +15,7 @@ from __future__ import annotations
 import csv
 import json
 import re
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, fields
 from datetime import date
 from pathlib import Path
@@ -216,3 +217,17 @@ def read_senjin(config_dir: Path, *, target_ids: Collection[str]) -> list[Senjin
     if problems:
         raise SenjinError(f"{path.name} に問題があります：\n" + "\n".join(problems))
     return out
+
+
+def choose_senjin(
+    rows: Sequence[Senjin], target_id: str, *, recent: set[str], taken: set[str]
+) -> Senjin | None:
+    """型 target_id の章で読む先人の行を 1 つ（2本立ての設計 §6.4）。無ければ None。
+
+    オーナーが確かめた行（owner_ok）で、targets に型の鍵があり、同じ回でまだ使っていない（taken に
+    無い）行を、最近の回で使っていない行 → 古典の人（era: classic）→ senjin_id の順に並べた 1 つ目。
+    taken は変えない（選んだ行を足すのは企画。1 つの行は 1 回の中で 1 度だけ）。"""
+    ok = [r for r in rows if r.owner_ok() and target_id in r.targets and r.senjin_id not in taken]
+    return min(
+        ok, key=lambda r: (r.senjin_id in recent, r.era != "classic", r.senjin_id), default=None
+    )

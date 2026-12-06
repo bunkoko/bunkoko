@@ -51,7 +51,8 @@ formats:
       - {role: compare, target_sec: [90, 120]}
       - {role: ending, target_sec: [30, 60]}
   # 形式 S（設計 §6.1。物語は最後の「物語で振り返る」章に 1 つ）。tested_sec：試した研究を読む回に
-  # coping へ足す秒。bare_sec：研究が 1 件も無い回の coping の目安（target_sec の代わり）。
+  # coping へ足す秒。bare_sec：coping の章に試した研究もなぜの研究も無く、回に「今の働く人では」の
+  # 章（study）も無いときの coping の目安（target_sec の代わり。study は回の単位で見る）。
   # finding_sec：研究を読んだ章の G7 の上の端に足す秒。coping_work：2本立ての回の仕事面の対処法
   # （組の仕事面の型があるときだけ。coping は気持ちの面。2本立ての設計 §6.1）。senjin_sec：先人の
   # 行を読んだ章の G7 の上の端に足す秒（企画の秒には入れない）
