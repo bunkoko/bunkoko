@@ -2,8 +2,10 @@
 R2-38・R2-41・R2-43・R2-46、裁き R7-2・R7-3）。
 
 統計の流れ → 回の的と研究 → 物語の順に決め、章は opening・stats_now・stats_past・study（研究が
-あるときだけ）・coping・story・ending（版 1.4）。dry-run の 4 行と、既定の形式 S の自動の企画も。
-試しの作品・統計・研究・的の一覧は tests/s_fixture.py と tests/m4_corpus.py のもの。
+あるときだけ）・coping・story・ending（版 1.5。1.4 の企画も読める）。dry-run の 4 行と、既定の
+形式 S の自動の企画も。2本立て（仕事面の型と気持ちの面の型。2本立ての設計 §6）の回は coping の前に
+coping_work の章がある。試しの作品・統計・研究・的の一覧は tests/s_fixture.py と
+tests/m4_corpus.py のもの。
 """
 
 from __future__ import annotations
@@ -13,14 +15,17 @@ import json
 import re
 from collections import Counter
 from dataclasses import replace
+from types import SimpleNamespace
 
 import pyarrow.parquet as pq
 import pytest
 import yaml
 from typer.testing import CliRunner
 
-from koten.cli import app
+from koten.cli import _echo_thesis, app
 from koten.config import DEFAULT_CONFIG_DIR, load_settings
+from koten.db import connect
+from koten.findings import build_findings, read_findings
 from koten.index.build import cache_path
 from koten.plan.planner import (
     NoTargetError,
@@ -31,17 +36,19 @@ from koten.plan.planner import (
     spill_to_stats,
     used_target_ids,
 )
-from koten.plan.targets import read_targets
+from koten.plan.targets import Basis, read_targets, target_sha
 from koten.script.data import EpisodeData
 from koten.script.run import ScriptStateError, schema_errors
 from tests.m4_corpus import MODEL, FakePlanLLM, build
 from tests.s_fixture import (
     PROPOSAL,
     QUESTIONS,
+    S_FINDINGS,
     T_AFTER,
     T_LONELY,
     T_OTHER,
     TRY_TEXT,
+    write_findings,
     write_targets,
 )
 from tests.s_fixture import s_env as make_s_env
@@ -171,7 +178,7 @@ def test_plan_s_shape(s_env):  # R2-43：物語は最後のまとめの章（202
     assert [c["role"] for c in plan["chapters"]] == ROLES
     assert [c["chapter_id"] for c in plan["chapters"]] == [f"ch{i}" for i in range(7)]
     assert (plan["schema_version"], plan["format"], plan["format_name"]) == (
-        "1.4",
+        "1.5",
         "S",
         "統計から考える",
     )
@@ -388,7 +395,7 @@ def test_refusals_and_versions(s_env):
     for fmt, wid, why in (("S", "W0001", "統計が足りない"), ("E", "W0007", "形式 E はありません")):
         with pytest.raises(PlanError, match=why):
             p.plan(fmt, worry_id=wid, now=NOW)
-    assert refresh_facts(p.conn, planned_s(s_env), p.formats)["schema_version"] == "1.4"
+    assert refresh_facts(p.conn, planned_s(s_env), p.formats)["schema_version"] == "1.5"
     a_plan = p.plan("A", worry_id="W0001", now=NOW)
     assert refresh_facts(p.conn, a_plan, p.formats)["schema_version"] == "1.3"
 
@@ -734,3 +741,376 @@ def test_script_schema_accepts_format_s():
     script = {**MINIMAL_SCRIPT, "format": "S"}
     assert not [e for e in schema_errors(script) if e.startswith("format")]
     assert [e for e in schema_errors({**MINIMAL_SCRIPT, "format": "E"}) if e.startswith("format")]
+
+
+def test_pick_target_passes_the_worry_text_and_encoder(s_env, monkeypatch):  # 設計 §5
+    """--question の鍵が無いとき、_pick_target は choose_target に悩みの文・企画の encoder・
+    query_prefix を渡す（近さの並び。ファイルの autouse の fixture は encoder を None にするので、
+    ここでは choose_target を偽のものに替えて、渡したものだけを見る）。"""
+    import koten.plan.planner as planner_mod
+
+    seen: dict = {}
+
+    def fake(conn, targets, themes, **kw):
+        seen.update(kw, themes=themes)
+        return targets.get("t_after")
+
+    monkeypatch.setattr(planner_mod, "choose_target", fake)
+    p = make_planner(s_env, cfg=replace(S_CFG, query_prefix="q: "))
+    ts = read_targets(s_env.config_dir)
+    worry = {"text_general": "仕事の量が多すぎて業務が終わらない"}
+    pick = p._pick_target(ts, worry, ["仕事の量"], None, recent={"t_other"}, blocked={"x": ["y"]})
+    assert pick.mind.target_id == "t_after" and pick.work is None
+    assert seen["worry_text"] == worry["text_general"]
+    assert seen["encoder"] is p.encoder and seen["query_prefix"] == "q: "
+    assert (seen["themes"], seen["recent"], seen["blocked"]) == (
+        ["仕事の量"],
+        {"t_other"},
+        {"x": ["y"]},
+    )
+
+
+# --- 2本立て（仕事面の型と気持ちの面の型。2本立ての設計 §6。版 1.5） ------------------------------
+
+PAIR_ROLES = [
+    "opening",
+    "stats_now",
+    "stats_past",
+    "study",
+    "coping_work",
+    "coping",
+    "story",
+    "ending",
+]
+W_TRY_TEXT = "朝のうちに、その日に手をつける仕事を書き出し、書いた順に手をつける"
+# 気持ちの面の型 mind_a（t_after と同じ文。物語の検索も t_after の回と同じになる）と、組の仕事面の型
+# work_a（見出しは「職場では」）。研究は型ごとに、なぜ・試した方法・関係の研究
+MIND_A = {
+    **T_AFTER,
+    "id": "mind_a",
+    "proposal": {
+        "why": "FN-m-why",
+        "untested": PROPOSAL["untested"],
+        "tested": [{"finding": "FN-m-try", "text": TRY_TEXT}],
+    },
+}
+WORK_A = {
+    **T_OTHER,
+    "id": "work_a",
+    "side": "work",
+    "with": "mind_a",
+    "study_heading": "職場では",
+    "proposal": {
+        "why": "FN-w-why",
+        "untested": T_OTHER["proposal"]["untested"],
+        "tested": [{"finding": "FN-w-try", "text": W_TRY_TEXT}],
+    },
+}
+_WHY, _TRY = S_FINDINGS[0], S_FINDINGS[1]  # 関係を調べた調査と、組に分けて試した実験の行
+PAIR_FINDINGS = [
+    {**_WHY, "finding_id": "FN-m-why", "target": "mind_a"},
+    {**_TRY, "finding_id": "FN-m-try", "target": "mind_a"},
+    {**_WHY, "finding_id": "FN-m-study1", "target": "mind_a"},
+    {**_WHY, "finding_id": "FN-w-why", "target": "work_a"},
+    {**_TRY, "finding_id": "FN-w-try", "target": "work_a"},
+    {**_WHY, "finding_id": "FN-w-study1", "target": "work_a"},
+    {**_WHY, "finding_id": "FN-w-study2", "target": "work_a"},
+]
+
+
+def use_pair(s, *, targets=(MIND_A, WORK_A), findings=PAIR_FINDINGS, owner=("mind_a", "work_a")):
+    """的の一覧を targets（owner の型にオーナーの印）に、研究の台帳を findings にし、SSD の研究の
+    表を作り直す。"""
+    write_findings(s.config_dir, findings)
+    write_targets(s.config_dir, list(targets), owner=owner)
+    conn = connect(s.ssd_root)
+    build_findings(conn, read_findings(s.config_dir))
+    conn.close()
+
+
+def add_story_fact(p, plan) -> None:
+    """企画の物語の作品に背景の事実を 1 つ足す（物語の章が 150〜200 秒になる）。"""
+    with p.conn:
+        p.conn.execute(
+            "INSERT INTO facts(fact_id, subject_type, subject_id, scope, kind, text_ja, slots, "
+            "origin, status, interest, text_sha) VALUES ('A-s-story', 'work', ?, 'work', "
+            "'first_pub', '試しの作品は、ある年に出た。', '{}', 'auto', 'auto', 2, 'x')",
+            (plan["selection"][0]["work_id"],),
+        )
+
+
+def test_two_part_chapters_in_order(s_env):  # 2本立ての設計 §6.1・§6.5
+    use_pair(s_env)
+    p = make_planner(s_env, cfg=S_CFG)
+    plan = p.plan("S", worry_id="W0007", now=NOW)
+    roles = [c["role"] for c in plan["chapters"]]
+    assert roles == PAIR_ROLES
+    assert [c["chapter_id"] for c in plan["chapters"]] == [f"ch{i}" for i in range(8)]
+    assert plan["schema_version"] == "1.5"
+    th = plan["thesis"]
+    assert th["target_id"] == "mind_a" and th["work"]["target_id"] == "work_a"
+    assert "howto" in th and "howto" not in th["work"] and "howto_no" not in th["work"]
+    ts = read_targets(s_env.config_dir)
+    assert th["work"] == {
+        "target_id": "work_a",
+        "target": WORK_A["target"],
+        "question_no": 1,
+        "question_first": WORK_A["questions"][0]["first"],
+        "question_second": WORK_A["questions"][0]["second"],
+        "answer": WORK_A["answer"],
+        "proposal": {"kind": "tested", "tested": "FN-w-try", "why": "FN-w-why", "text": W_TRY_TEXT},
+        "sha": target_sha(ts.get("work_a"), ts.howto_forms),
+    }
+    # 回の問い・答え・確かめ方は気持ちの面の型から（2本立ての設計 §6.2・§6.3）
+    assert (th["question_first"], th["answer"]) == (QUESTIONS[0]["first"], MIND_A["answer"])
+    assert T_AFTER["howto_note"] in th["howto"]
+    assert th["proposal"] == {
+        "kind": "tested",
+        "tested": "FN-m-try",
+        "why": "FN-m-why",
+        "text": TRY_TEXT,
+    }
+    ch = {c["role"]: c for c in plan["chapters"]}
+    assert ch["coping_work"]["finding_ids"] == ["FN-w-why", "FN-w-try"]
+    assert ch["coping_work"]["basis"] == {"why": "FN-w-why", "tested": "FN-w-try", "differs": None}
+    assert ch["coping"]["finding_ids"] == ["FN-m-why", "FN-m-try"]
+    assert ch["coping"]["basis"] == {"why": "FN-m-why", "tested": "FN-m-try", "differs": None}
+    keys = {"stat_ids", "candidate_ids", "worry_ids", "finding_ids", "ref_ids"}
+    assert all(keys <= set(c) for c in plan["chapters"])
+    assert set(plan["findings"]) == {
+        "FN-m-why",
+        "FN-m-try",
+        "FN-w-why",
+        "FN-w-try",
+        "FN-m-study1",
+        "FN-w-study1",
+    }
+    assert [c["role"] for c in plan["chapters"] if c.get("human_take")] == ["story"]
+    assert plan["notes"] == [] and used_target_ids(plan) == ["mind_a", "work_a"]
+    # 版 1.5 の企画は、事実を付け直しても 1.5 のまま（2本立ての章と回の筋もそのまま）
+    after = refresh_facts(p.conn, copy.deepcopy(plan), p.formats)
+    assert after["schema_version"] == "1.5" and after["thesis"] == plan["thesis"]
+    assert [c["role"] for c in after["chapters"]] == PAIR_ROLES
+
+
+def test_single_mind_plan_has_no_work(s_env):  # 組の無い気持ちの面の型は、今の 1 つの型の回
+    plan = planned_s(s_env)  # t_after（仕事面の型の無い一覧）
+    assert [c["role"] for c in plan["chapters"]] == ROLES and "work" not in plan["thesis"]
+    assert plan["schema_version"] == "1.5"
+    use_pair(
+        s_env, targets=(MIND_A,), owner=("mind_a",)
+    )  # 研究の台帳に work_a の行はあるが型は無い
+    plan = make_planner(s_env, cfg=S_CFG).plan("S", worry_id="W0007", now=NOW)
+    assert [c["role"] for c in plan["chapters"]] == ROLES and "work" not in plan["thesis"]
+    study = next(c for c in plan["chapters"] if c["role"] == "study")
+    assert study["finding_ids"] == ["FN-m-study1"]  # 型の無い work_a の研究は使わない
+    assert plan["target_total_sec"] == 720
+
+
+def test_question_number_is_for_mind(s_env):  # Review Focus 2
+    use_pair(s_env)
+    p = make_planner(s_env, cfg=S_CFG)
+    th = p.plan("S", worry_id="W0007", now=NOW, question="2")["thesis"]
+    assert (th["question_no"], th["work"]["question_no"]) == (2, 1)
+    assert th["question_first"] == MIND_A["questions"][1]["first"]
+    assert (th["work"]["question_first"], th["work"]["question_second"]) == (
+        WORK_A["questions"][0]["first"],
+        WORK_A["questions"][0]["second"],
+    )
+    p.save(p.plan("S", worry_id="W0007", now=NOW, question="2"), now=NOW)
+    # 仕事面の言い回しは、仕事面の型を使った回の数 % 3 + 1。確かめ方の形は回ごとに 1 つだけ進む
+    th = p.plan("S", worry_id="W0007", now=NOW, force=True, question="2")["thesis"]
+    assert (th["question_no"], th["work"]["question_no"], th["howto_no"]) == (2, 2, 2)
+    assert th["work"]["question_first"] == WORK_A["questions"][1]["first"]
+    # --question に仕事面の型の鍵：組になり、問いは気持ちの面の型の言い回し（mind_a の回は 1 つ）
+    th = p.plan("S", worry_id="W0007", now=NOW, force=True, question="work_a")["thesis"]
+    assert (th["target_id"], th["question_no"]) == ("mind_a", 2)
+    assert (th["work"]["target_id"], th["work"]["question_no"]) == ("work_a", 2)
+    p.save(p.plan("S", worry_id="W0007", now=NOW, force=True), now=NOW)
+    th = p.plan("S", worry_id="W0007", now=NOW, force=True)["thesis"]
+    assert (th["question_no"], th["work"]["question_no"]) == (3, 3)
+    with p.conn:  # 取り消した回は数えない
+        p.conn.execute("UPDATE episodes SET state = 'discarded'")
+    th = p.plan("S", worry_id="W0007", now=NOW, question="2")["thesis"]
+    assert (th["question_no"], th["work"]["question_no"]) == (2, 1)
+
+
+def test_study_takes_mind_first_up_to_two(s_env):  # 2本立ての設計 §6.3
+    use_pair(s_env)  # mind に関係の研究 1 件、work に 2 件
+    study = next(c for c in planned_s(s_env)["chapters"] if c["role"] == "study")
+    assert study["finding_ids"] == ["FN-m-study1", "FN-w-study1"]
+    assert study["heading"] == "今の働く人では"  # 1 件目（気持ちの面の型）の見出し
+    left_out = {"FN-m-study1", "FN-w-study2"}  # mind に 0 件、work に 1 件
+    use_pair(s_env, findings=[r for r in PAIR_FINDINGS if r["finding_id"] not in left_out])
+    study = next(c for c in planned_s(s_env)["chapters"] if c["role"] == "study")
+    assert study["finding_ids"] == ["FN-w-study1"] and study["heading"] == "職場では"
+
+
+def test_same_why_read_once_in_work_chapter(s_env):  # 2本立ての設計 §6.3
+    """2 つの型の「なぜ」が同じ研究なら、仕事面の章で読み、気持ちの面の章では飛ばす（台帳の target
+    は 1 つの鍵なので今は起きない。Basis を作って _chapters_s に渡す）。"""
+    use_pair(s_env)
+    p = make_planner(s_env, cfg=S_CFG)
+    plan = p.plan("S", worry_id="W0007", now=NOW)  # 索引の行を読む（物語の一節を使う）
+    ts = read_targets(s_env.config_dir)
+    line = SimpleNamespace(now_keys=lambda: ["k_now"], past_keys=lambda: ["k_past"])
+
+    def chapters(mind_basis, work_basis):
+        out = p._chapters_s(
+            [{"worry_id": "W0007"}],
+            line,
+            plan["selection"][0],
+            themes=["仕事の量"],
+            target=ts.get("mind_a"),
+            basis=mind_basis,
+            study=[],
+            work=ts.get("work_a"),
+            work_basis=work_basis,
+        )
+        return {c["role"]: c for c in out}
+
+    work_b = Basis("FN-x", "FN-w-try", None, "tested", W_TRY_TEXT, ())
+    ch = chapters(Basis("FN-x", "FN-m-try", None, "tested", TRY_TEXT, ()), work_b)
+    assert ch["coping_work"]["finding_ids"] == ["FN-x", "FN-w-try"]
+    assert ch["coping_work"]["basis"] == {"why": "FN-x", "tested": "FN-w-try", "differs": None}
+    assert ch["coping"]["finding_ids"] == ["FN-m-try"]
+    assert ch["coping"]["basis"] == {"why": None, "tested": "FN-m-try", "differs": None}
+    # なぜも試した方法も仕事面の章で読むなら、気持ちの面の章は研究の無い章（bare_sec）
+    ch = chapters(Basis("FN-x", "FN-w-try", None, "tested", TRY_TEXT, ()), work_b)
+    assert ch["coping"]["finding_ids"] == []
+    assert ch["coping"]["basis"] == {"why": None, "tested": None, "differs": None}
+    assert 45 <= ch["coping"]["target_sec"] <= 75
+
+
+def test_seconds_floor_keeps_stats(s_env):  # Review Focus 4・2本立ての設計 §6.1
+    spec = {
+        c["role"]: c
+        for c in yaml.safe_load((DEFAULT_CONFIG_DIR / "formats.yaml").read_text("utf-8"))[
+            "formats"
+        ]["S"]["chapters"]
+    }
+
+    def coping_work(**basis):
+        return {"role": "coping_work", "basis": basis}
+
+    assert s_range(spec["coping_work"], coping_work(why="W", tested="T"), study=False) == (105, 135)
+    assert s_range(spec["coping_work"], coping_work(why="W"), study=False) == (75, 105)
+    assert s_range(spec["coping_work"], coping_work(), study=False) == (75, 105)  # bare_sec は無い
+    floors = {"stats_now": 150, "stats_past": 120}
+    chapters = [
+        {"role": r, "target_sec": n}
+        for r, n in (("opening", 30), ("stats_now", 153), ("stats_past", 121), ("ending", 20))
+    ]
+    spill_to_stats(chapters, 318, floors=floors)  # 6 秒多い：下の端までだけ引き、2 秒は残す
+    assert [c["target_sec"] for c in chapters] == [30, 150, 120, 20]
+    chapters[1]["target_sec"], chapters[2]["target_sec"] = 160, 120
+    spill_to_stats(chapters, 324, floors=floors)  # stats_past は下の端：stats_now から全部引く
+    assert [c["target_sec"] for c in chapters] == [30, 154, 120, 20]
+    spill_to_stats(chapters, 330, floors=floors)  # 足りない分は今までどおり半分ずつ足す
+    assert [c["target_sec"] for c in chapters] == [30, 157, 123, 20]
+    spill_to_stats(chapters, 318)  # floors が無ければ今までどおり（下の端より下げてよい）
+    assert [c["target_sec"] for c in chapters] == [30, 151, 117, 20]
+    # 1 つの型の回：物語に事実が付いても合計は 720（今と同じ）
+    p = make_planner(s_env, cfg=S_CFG)
+    add_story_fact(p, p.plan("S", worry_id="W0007", now=NOW))
+    single = p.plan("S", worry_id="W0007", now=NOW)
+    assert single["target_total_sec"] == sum(secs(single).values()) == 720
+    # 2本立てで両方に試した研究：下の端の和は 720、物語に事実が付くと 740（合計が 720 を超える）
+    use_pair(s_env)
+    p = make_planner(s_env, cfg=S_CFG)
+    plan = p.plan("S", worry_id="W0007", now=NOW)
+    story = next(c for c in plan["chapters"] if c["role"] == "story")
+    assert story["fact_ids"] == ["A-s-story"]  # mind_a は t_after と同じ文なので同じ物語
+    for got in (plan, refresh_facts(p.conn, copy.deepcopy(plan), p.formats)):
+        sec = secs(got)
+        assert got["target_total_sec"] == sum(sec.values()) == 740
+        assert sec["stats_now"] >= 150 and sec["stats_past"] >= 120
+        assert sec["stats_now"] + sec["stats_past"] >= sec["story"]
+    with p.conn:  # 事実が無ければ下の端の和の 720 のまま
+        p.conn.execute("DELETE FROM facts WHERE fact_id = 'A-s-story'")
+    assert refresh_facts(p.conn, copy.deepcopy(plan), p.formats)["target_total_sec"] == 720
+
+
+def test_old_14_plan_still_reads(s_env, capsys):  # Review Focus 1
+    p = make_planner(s_env, cfg=S_CFG)
+    plan14 = p.plan("S", worry_id="W0007", now=NOW)  # 1 つの型の回は、版 1.4 の企画と同じ形
+    plan14["schema_version"] = "1.4"
+    assert "work" not in plan14["thesis"]
+    assert "coping_work" not in {c["role"] for c in plan14["chapters"]}
+    out = refresh_facts(p.conn, copy.deepcopy(plan14), p.formats)
+    assert out["schema_version"] == "1.4" and out["target_total_sec"] == 720
+    assert out["thesis"] == plan14["thesis"]
+    _echo_thesis(p.conn, plan14)
+    lines = capsys.readouterr().out.splitlines()
+    assert [x.split("：")[0] for x in lines] == [
+        "  問い",
+        "  研究とその強さ",
+        "  提案とその根拠",
+        "  この場面が見せること",
+    ]
+    assert lines[2] == f"  提案とその根拠：{TRY_TEXT}（試した研究 FN-s-try の手）"
+    # 版 1.4 の企画を最近の回に持っていても、2本立ての企画が作れる（仕事面の言い回しは 1 から）
+    p.save(plan14, now=NOW)
+    use_pair(s_env)
+    th = make_planner(s_env, cfg=S_CFG).plan("S", worry_id="W0007", now=NOW, force=True)["thesis"]
+    assert (th["target_id"], th["work"]["target_id"], th["work"]["question_no"]) == (
+        "mind_a",
+        "work_a",
+        1,
+    )
+    assert th["howto_no"] == 2  # 版 1.4 の回も確かめ方の形の数に入る
+
+
+def test_two_part_notes(s_env):  # 仕事面の型の注（オーナーの確かめ・対処法の組）
+    work = {**WORK_A, "proposal": {**WORK_A["proposal"], "tested": []}}
+    findings = [r for r in PAIR_FINDINGS if r["finding_id"] != "FN-w-try"]
+    use_pair(s_env, targets=(MIND_A, work), findings=findings, owner=("mind_a",))
+    plan = make_planner(s_env, cfg=S_CFG).plan("S", worry_id="W0007", now=NOW)
+    assert plan["notes"] == [
+        "仕事面の型 work_a：試した研究なし",
+        "的 work_a の文は、オーナーがまだ確かめていない（uv run koten targets list）",
+    ]
+    assert plan["thesis"]["work"]["proposal"] == {
+        "kind": "untested",
+        "tested": None,
+        "why": "FN-w-why",
+        "text": T_OTHER["proposal"]["untested"],
+    }
+
+
+def test_dry_run_lines_two_part(s_env, monkeypatch):  # 2本立ての設計 §6.6
+    use_pair(s_env)
+    st = cli_args(s_env.path, monkeypatch)
+    r = CliRunner().invoke(app, ["plan", "--worry", "W0007", "--dry-run", *st])
+    assert r.exit_code == 0, r.output
+    out = r.output
+    survey = "テスト大学の、関係を調べた調査（2019年）"
+    tried = "テスト大学が、組に分けて試した実験（2019年）。手：考え方（マインドセット）"
+    differs = "違う結果 なし（台帳に当たる行が無い。§6.6）"
+    assert (
+        f"  研究とその強さ（仕事面）：なぜ FN-w-why（{survey}）／試した方法 FN-w-try（{tried}）"
+        f"／{differs}\n"
+    ) in out
+    assert (
+        f"  研究とその強さ（気持ちの面）：なぜ FN-m-why（{survey}）／試した方法 FN-m-try（{tried}）"
+        f"／{differs}／今の働く人では FN-m-study1（{survey}）・FN-w-study1（{survey}）\n"
+    ) in out
+    assert (
+        f"  提案とその根拠（仕事面）：{W_TRY_TEXT}（試した研究 FN-w-try の手。的 work_a）\n" in out
+    )
+    assert (
+        f"  提案とその根拠（気持ちの面）：{TRY_TEXT}（試した研究 FN-m-try の手。的 mind_a）\n"
+        in out
+    )
+    assert "  研究とその強さ：" not in out and "  提案とその根拠：" not in out
+    assert (
+        out.index("  問い：")
+        < out.index("  研究とその強さ（仕事面）：")
+        < out.index("  研究とその強さ（気持ちの面）：")
+        < out.index("  提案とその根拠（仕事面）：")
+        < out.index("  提案とその根拠（気持ちの面）：")
+        < out.index("  この場面が見せること：")
+    )
+    assert "（答え：仕事は終わらなくても、仕事の終わりは決められる。的 mind_a・言い回し 1）" in out
+    assert re.search(r"  ch4 coping_work（\d+秒）　研究 FN-w-why, FN-w-try\n", out)
+    assert re.search(r"  ch5 coping（\d+秒）　研究 FN-m-why, FN-m-try\n", out)

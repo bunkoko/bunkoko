@@ -6,8 +6,9 @@
 - 一節は MMR で作品・著者が重ならないように候補を絞り、最終判断は LLM が理由つきで行う。
   LLM の選択が条件を満たさなければ、検索の順位で選ぶ（理由にそう書く）
 - 候補が足りないときは企画を作らない（PlanError）
-- 形式 S（設計 §6。版 1.4）：統計の流れ（storyline.choose）→ 回の的と研究（的の一覧と研究の台帳）→
-  物語の順に決める（_plan_s）。物語は統計の流れの要約と回の的の文で探し（story_queries）、作品の
+- 形式 S（設計 §6。版 1.5）：統計の流れ（storyline.choose）→ 回の的と研究（的の一覧と研究の台帳）→
+  物語の順に決める（_plan_s）。組の仕事面の型があれば 2本立て（仕事面の章 coping_work と気持ちの面の
+  章 coping。2本立ての設計 §6）。物語は統計の流れの要約と回の的の文で探し（story_queries）、作品の
   終わりを外し、物語の種類を回して、選び役が「この場面が見せること」つきで 1 つ選ぶ（story_pick）。
   回ごとの変化（D-040）：最近の 5 回で使った統計の系列・的・研究と、直近 2 つの S の企画の物語の
   種類は後ろに回し、問いの言い回しと確かめ方の形は順に使う
@@ -18,7 +19,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -40,6 +41,7 @@ from koten.plan.storyline import Storyline, StorylineError, choose
 from koten.plan.targets import (
     HOWTO_SLOT,
     QUESTIONS_COUNT,
+    STUDY_MAX,
     Basis,
     Pick,
     Target,
@@ -75,7 +77,11 @@ from koten.worries.master import load_blocked_keywords
 PLAN_SCHEMA_VERSION = "1.3"
 # 形式 S の企画（R2-1・R2-41）：storyline・stats（記号の sha）・thesis（回の筋）・notes・synopses・
 # scenes と、章の basis（coping）・heading（study）・shows・kind（story）。A〜D は 1.3 のまま
-PLAN_SCHEMA_VERSION_S = "1.4"
+# 1.5：2本立ての回の thesis.work（仕事面の型の回の筋）と章 coping_work（2本立ての設計 §6.5）。
+# 1.4 の企画（thesis.work も coping_work の章も無い）は 1 つの型の回として読み、版も 1.4 のまま
+PLAN_SCHEMA_VERSION_S = "1.5"
+S_PLAN_VERSIONS = ("1.4", PLAN_SCHEMA_VERSION_S)  # refresh_facts が版を変えない形式 S の企画
+STATS_ROLES = ("stats_now", "stats_past")  # 形式 S の統計の 2 章（秒の余りと足りない分を回す）
 # 1章に渡す研究の一文の数（渡す章は koten.findings.FINDING_ROLES。研究は脇役。D-034）
 FINDINGS_PER_CHAPTER = 2
 EPISODE_TOTAL_SEC = 720  # 12分の回を基準にする（SPEC §2）
@@ -694,12 +700,16 @@ class Planner:
     def _plan_s(
         self, worry: dict[str, Any], now: datetime, *, question: str | None = None
     ) -> dict[str, Any]:
-        """形式 S の企画（設計 §6。版 1.4）。決める順は R2-28：統計の流れ → 回の的と研究 → 物語。
+        """形式 S の企画（設計 §6。版 1.5）。決める順は R2-28：統計の流れ → 回の的と研究 → 物語。
 
         統計が足りなければ StatsShortError、悩みのテーマに合う的が一覧に無ければ NoTargetError
         （どちらも保存せず、自動の企画は次の悩みへ）。回の問い・答え・提案・確かめ方の文は的の一覧
         から写す（LLM に書かせない）。テーマはどれも悩みの検索のテーマ q.themes（悩み自身のものが
-        先・3 つまで。§6.4）、除外の言葉はどれも config の blocked_keywords.yaml。"""
+        先・3 つまで。§6.4）、除外の言葉はどれも config の blocked_keywords.yaml。
+
+        組の仕事面の型があれば 2本立て（2本立ての設計 §6）：仕事面の対処法の組も作り、回の筋に
+        work を、章に coping_work を足す。回の問い・答え・確かめ方と物語の選び役に渡す文は、気持ちの
+        面の型のまま（§6.2・§6.6。選び役の入力の長さも今のまま）。"""
         _, key = parse_question(question)  # 形の違う --question は、LLM を呼ぶ前に断る
         q = self.queries(worry)
         blocked = load_blocked_keywords(self.config_dir)
@@ -730,13 +740,14 @@ class Planner:
             recent={t for p in recent for t in used_target_ids(p)},
             blocked=blocked,
         )
-        target = pick_t.mind  # 仕事面の型を章にするのは次の段
+        target, work = pick_t.mind, pick_t.work
         basis = coping_basis(self.conn, target, blocked=blocked)
-        study = study_findings(
-            self.conn,
-            target.target_id,
+        work_basis = coping_basis(self.conn, work, blocked=blocked) if work else None
+        study, heading = self._study_s(
+            target,
+            work,
+            used={x for b in (basis, work_basis) if b for x in (b.why, b.tested) if x},
             blocked=blocked,
-            exclude={x for x in (basis.why, basis.tested) if x},
             recent={
                 f
                 for p in recent
@@ -745,21 +756,35 @@ class Planner:
             },
         )
         thesis = self._thesis(worry, target, basis, targets.howto_forms, question)
+        if work is not None and work_basis is not None:
+            thesis["work"] = self._thesis_work(work, work_basis, targets.howto_forms)
         sq = self.story_queries(worry, line, target)
         pick, by_llm = self.story_pick(
             worry, line, target, sq, recent_kinds=self._recent_story_kinds()
         )
         chapters = self._chapters_s(
-            [worry], line, pick, themes=q.themes, target=target, basis=basis, study=study
+            [worry],
+            line,
+            pick,
+            themes=q.themes,
+            target=target,
+            basis=basis,
+            study=study,
+            work=work,
+            work_basis=work_basis,
+            study_heading=heading,
         )
         notes = list(basis.notes)
+        if work is not None and work_basis is not None:
+            notes += [f"仕事面の型 {work.target_id}：{n}" for n in work_basis.notes]
         if not by_llm:
             notes.append(WEAK_STORY_NOTE)
-        if not owner_ok(target, targets.howto_forms):
-            notes.append(
-                f"的 {target.target_id} の文は、オーナーがまだ確かめていない"
-                "（uv run koten targets list）"
-            )
+        for t in (target, work):
+            if t is not None and not owner_ok(t, targets.howto_forms):
+                notes.append(
+                    f"的 {t.target_id} の文は、オーナーがまだ確かめていない"
+                    "（uv run koten targets list）"
+                )
         if not self.index.has_marks:
             notes.append(OLD_INDEX_NOTE)
         plan = self._plan_json("S", [worry], q.themes, chapters, [pick], by_llm, [q, sq], now)
@@ -829,7 +854,9 @@ class Planner:
         """回の筋（R2-30・R2-41）。問い・答え・提案・確かめ方の文は的の一覧から写す（LLM に
         書かせない・言い換えさせない。2026-11-30 オーナー：1a・2a）。問いの言い回しは --question の
         番号か、同じ的を使った回の数 % 3 + 1 番目。確かめ方の形は、的を使った回（どの的でも）の
-        数 % 3 + 1 番目。どちらも取り消した回は数えない。"""
+        数 % 3 + 1 番目。どちらも取り消した回は数えない。2本立ての回では target は気持ちの面の型で、
+        数えるのも thesis.target_id だけ（確かめ方の形は回ごとに 1 つ進む。仕事面の型の回の筋は
+        _thesis_work）。"""
         used = [(p.get("thesis") or {}).get("target_id") for p in self._recent_plans()]
         no, _ = parse_question(question)
         q_no = no or sum(t == target.target_id for t in used) % len(target.questions) + 1
@@ -852,6 +879,63 @@ class Planner:
             "howto": forms[h_no - 1].replace(HOWTO_SLOT, target.howto_note),
             "sha": target_sha(target, forms),
         }
+
+    def _thesis_work(self, work: Target, basis: Basis, forms: tuple[str, ...]) -> dict[str, Any]:
+        """2本立ての回の仕事面の型の回の筋（thesis.work。2本立ての設計 §6.2・§6.5）：鍵・文・
+        問いの言い回しの番号と文・答え・提案・型の sha。文は的の一覧から写す（_thesis と同じ）。
+        言い回しは、取り消していない回のうち thesis.work.target_id が同じ回の数 % 3 + 1 番目
+        （型ごとに数える。--question の番号は気持ちの面の問いの番号）。確かめ方は持たない（気持ちの
+        面の章で 1 回だけ。§6.3）。work の無い企画（版 1.4・1 つの型の回）は数えない。"""
+        used = [
+            ((p.get("thesis") or {}).get("work") or {}).get("target_id")
+            for p in self._recent_plans()
+        ]
+        q_no = sum(t == work.target_id for t in used) % len(work.questions) + 1
+        q = work.questions[q_no - 1]
+        return {
+            "target_id": work.target_id,
+            "target": work.target,
+            "question_no": q_no,
+            "question_first": q.first,
+            "question_second": q.second,
+            "answer": work.answer,
+            "proposal": {
+                "kind": basis.kind,
+                "tested": basis.tested,
+                "why": basis.why,
+                "text": basis.proposal,
+            },
+            "sha": target_sha(work, forms),
+        }
+
+    def _study_s(
+        self,
+        mind: Target,
+        work: Target | None,
+        *,
+        used: set[str],
+        blocked: dict[str, list[str]],
+        recent: set[str],
+    ) -> tuple[list[str], str]:
+        """「今の働く人では」の章の研究と見出し（R2-32。2本立ての設計 §6.3）：対処法で使った研究
+        （used）を除いた関係の研究を、気持ちの面の型 → 仕事面の型の順に、合わせて STUDY_MAX 件
+        まで（同じ研究は 1 度だけ）。見出しは 1 件目の研究の型の study_heading（研究が無ければ
+        気持ちの面の型の見出し。章は作らない）。"""
+        found: list[tuple[str, Target]] = []
+        for t in (mind, work):
+            if t is None:
+                continue
+            ids = study_findings(
+                self.conn,
+                t.target_id,
+                blocked=blocked,
+                exclude=used | {f for f, _ in found},
+                recent=recent,
+            )
+            found += [(f, t) for f in ids]
+        found = found[:STUDY_MAX]
+        heading = found[0][1].study_heading if found else mind.study_heading
+        return [f for f, _ in found], heading
 
     # --- 形式 S の物語（設計 §6.5） -------------------------------------------
 
@@ -1089,23 +1173,35 @@ class Planner:
         target: Target,
         basis: Basis,
         study: list[str],
+        work: Target | None = None,
+        work_basis: Basis | None = None,
+        study_heading: str | None = None,
     ) -> list[dict[str, Any]]:
-        """形式 S の章（formats.yaml の並び：opening・stats_now・stats_past・study・coping・story・
-        ending。R2-43）。どの章にも stat_ids・candidate_ids・worry_ids・finding_ids・ref_ids を
-        持たせる。
+        """形式 S の章（formats.yaml の並び：opening・stats_now・stats_past・study・coping_work・
+        coping・story・ending。R2-43）。どの章にも stat_ids・candidate_ids・worry_ids・finding_ids・
+        ref_ids を持たせる。
 
         統計の記号は stats_now（今の値）と stats_past（昔と比べる組）だけ。研究の一文は study（今の
-        働く人では。研究があるときだけ作る）と coping（なぜ・試した研究）だけ（R2-11）。物語の章は
-        回のまとめを兼ね、人の一言の枠を持つ（summary の章は無い）。秒は s_range の範囲で 720 秒に
-        そろえ、届かない分と丸めの差は統計の 2 章に回す（R2-38）。"""
+        働く人では。研究があるときだけ作る。見出しは study_heading、無ければ target の見出し）と
+        coping_work・coping（なぜ・試した研究）だけ（R2-11）。coping_work（仕事面の対処法）は
+        2本立て（work と work_basis がある）の回だけ作る。1 つの研究は 1 回に 1 度：仕事面の章で
+        読む研究は、気持ちの面の章（coping）の finding_ids と basis から外す（2本立ての設計 §6.3）。
+        物語の章は回のまとめを兼ね、人の一言の枠を持つ（summary の章は無い）。秒は s_range の範囲で
+        720 秒にそろえ、届かない分と丸めの差は統計の 2 章に回す（R2-38）。範囲の下の端の和が 720 秒
+        を超える回は、統計の 2 章を下の端より短くせず、合計が 720 秒を超えてよい（2本立ての設計
+        §6.1）。"""
         worry_ids = [worries[0]["worry_id"]]
         used_facts = recently_used(self.conn, self.cfg.fact_episodes)
         taken: set[str] = set()
+        two = work is not None and work_basis is not None
+        in_work = {x for x in (work_basis.why, work_basis.tested) if x} if work_basis else set()
         chapters: list[dict[str, Any]] = []
         for spec in self.formats["S"]["chapters"]:
             role = spec["role"]
-            if spec.get("optional") and not (role == "study" and study):
-                continue  # 「今の働く人では」の章は、同じ的の関係の研究があるときだけ
+            if spec.get("optional") and not (
+                (role == "study" and study) or (role == "coping_work" and two)
+            ):
+                continue  # 「今の働く人では」は関係の研究があるとき、仕事面の章は 2本立てのときだけ
             ch: dict[str, Any] = {
                 "role": role,
                 "candidate_ids": [],
@@ -1119,10 +1215,11 @@ class Planner:
             elif role == "stats_past":
                 ch["stat_ids"] = line.past_keys()
             elif role == "study":
-                ch.update(finding_ids=list(study), heading=target.study_heading)
+                ch.update(finding_ids=list(study), heading=study_heading or target.study_heading)
+            elif role == "coping_work" and work_basis is not None:
+                ch.update(basis_chapter(work_basis))
             elif role == "coping":
-                ch["finding_ids"] = [x for x in (basis.why, basis.tested) if x]
-                ch["basis"] = {"why": basis.why, "tested": basis.tested, "differs": basis.differs}
+                ch.update(basis_chapter(basis, skip=in_work))
             elif role == "story":
                 ch.update(
                     candidate_ids=[pick["candidate_id"]],
@@ -1138,7 +1235,9 @@ class Planner:
                 ch["human_take"] = True  # 人の一言の枠（まとめを兼ねる物語の章。SPEC §8.7）
             chapters.append(ch)
         _assign_seconds(chapters, EPISODE_TOTAL_SEC)
-        spill_to_stats(chapters, EPISODE_TOTAL_SEC)
+        spill_to_stats(
+            chapters, EPISODE_TOTAL_SEC, floors=stats_floors(self.formats["S"]["chapters"])
+        )
         for i, c in enumerate(chapters):
             c["chapter_id"] = f"ch{i}"
         return chapters
@@ -1378,13 +1477,26 @@ def parse_question(question: str | None) -> tuple[int | None, str | None]:
     )
 
 
+def basis_chapter(b: Basis, *, skip: Collection[str] = ()) -> dict[str, Any]:
+    """対処法の章（coping_work・coping）の finding_ids と basis。skip の研究（2本立ての回で仕事面の
+    章が読む研究）は、なぜ・試した方法とも None にして外す（1 つの研究は 1 回に 1 度。2本立ての
+    設計 §6.3）。"""
+    why = b.why if b.why not in skip else None
+    tested = b.tested if b.tested not in skip else None
+    return {
+        "finding_ids": [x for x in (why, tested) if x],
+        "basis": {"why": why, "tested": tested, "differs": b.differs},
+    }
+
+
 def s_range(spec: dict[str, Any], ch: dict[str, Any], *, study: bool) -> tuple[int, int]:
-    """形式 S の章の秒の範囲（R2-38・裁き R7-2）。formats.yaml の target_sec に、対処法（coping）は
-    試した研究があれば tested_sec を足し、なぜの研究も回の「今の働く人では」の章（study）も無ければ
-    bare_sec（研究が 1 件も無い回）にする。背景の事実が付いた章（物語）は fact_sec を足す。
+    """形式 S の章の秒の範囲（R2-38・裁き R7-2）。formats.yaml の target_sec に、対処法（coping と
+    2本立ての仕事面の coping_work）は試した研究があれば tested_sec を足し、なぜの研究も回の「今の
+    働く人では」の章（study）も無ければ bare_sec（研究が 1 件も無い章。formats.yaml に無ければ
+    target_sec のまま）にする。背景の事実が付いた章（物語）は fact_sec を足す。
     _chapters_s と refresh_facts が使う。"""
     lo, hi = spec.get("target_sec") or (ch["target_sec"], ch["target_sec"])
-    if ch["role"] == "coping":
+    if ch["role"] in ("coping", "coping_work"):
         b = ch.get("basis") or {}
         if b.get("tested"):
             t_lo, t_hi = spec.get("tested_sec") or (0, 0)
@@ -1397,17 +1509,37 @@ def s_range(spec: dict[str, Any], ch: dict[str, Any], *, study: bool) -> tuple[i
     return int(lo), int(hi)
 
 
-def spill_to_stats(chapters: list[dict[str, Any]], total: int) -> None:
+def stats_floors(specs: Iterable[Mapping[str, Any]]) -> dict[str, int]:
+    """形式 S の統計の 2 章の秒の下の端（formats.yaml の target_sec の下の端。spill_to_stats の
+    floors）。"""
+    return {c["role"]: int(c["target_sec"][0]) for c in specs if c["role"] in STATS_ROLES}
+
+
+def spill_to_stats(
+    chapters: list[dict[str, Any]], total: int, *, floors: Mapping[str, int] | None = None
+) -> None:
     """形式 S の合計を total にそろえる（R2-38）：_assign_seconds のあとの total との差（範囲の
     上の端の和が届かない分と、丸めの差）を、統計の 2 章（stats_now・stats_past）に半分ずつ足す。
-    端数は stats_now。上の端を超えてよい（本筋は統計。設計 §6.1）。"""
+    端数は stats_now。上の端を超えてよい（本筋は統計。設計 §6.1）。
+
+    floors（章の役 → 秒の下の端）を渡すと、多すぎる分（差が負）を引くとき、統計の 2 章をその秒
+    より短くしない：片方が下の端に着けば残りはもう片方から引き、それでも引けない分は残す（合計が
+    total を超えてよい。2本立ての設計 §6.1）。floors が None なら今までどおり半分ずつ引く。"""
     diff = total - sum(c["target_sec"] for c in chapters)
     if not diff:
         return
     roles = {c["role"]: c for c in chapters}
     half = int(diff / 2)  # 0 の向きに切る（端数は stats_now）
-    roles["stats_past"]["target_sec"] += half
-    roles["stats_now"]["target_sec"] += diff - half
+    add = {"stats_past": half, "stats_now": diff - half}
+    if diff < 0 and floors is not None:
+        room = {r: max(roles[r]["target_sec"] - int(floors[r]), 0) for r in STATS_ROLES}
+        now_cut = min(-add["stats_now"], room["stats_now"])
+        past_cut = min(-diff - now_cut, room["stats_past"])
+        # stats_past が下の端に着いて引けなかった分は、stats_now から引く
+        now_cut = min(-diff - past_cut, room["stats_now"])
+        add = {"stats_past": -past_cut, "stats_now": -now_cut}
+    for role, n in add.items():
+        roles[role]["target_sec"] += n
 
 
 def ref_sec(spec: dict[str, Any], ch: dict[str, Any]) -> tuple[int, int]:
@@ -1428,8 +1560,10 @@ def refresh_facts(
     """作った企画に、今の事実の表から背景の事実を付け直し、尺の目安を割り直す。
 
     一節の選び方は変えない（koten facts accept のあとで、企画を作り直さずに事実を足すため）。
-    形式 S の企画は、章の範囲を s_range で決め、720 秒に届かない分を統計の 2 章に回す（R2-38）。
-    統計の流れ・記号の sha・回の筋・対処法の組・この場面が見せることは、そのまま。
+    形式 S の企画は、章の範囲を s_range で決め、720 秒に届かない分を統計の 2 章に回す（R2-38。
+    統計の 2 章は下の端より短くしない。2本立ての設計 §6.1）。統計の流れ・記号の sha・回の筋（2本立て
+    の work も）・対処法の組・この場面が見せることは、そのまま。版 1.4 の企画（thesis.work も
+    coping_work の章も無い）も同じに読む。
     """
     specs = {c["role"]: c for c in formats[plan["format"]]["chapters"]}
     s_plan = plan["format"] == "S"
@@ -1479,12 +1613,16 @@ def refresh_facts(
         ch["target_sec"] = [lo + r_lo, hi + r_hi]
     _assign_seconds(plan["chapters"], EPISODE_TOTAL_SEC)
     if s_plan:
-        spill_to_stats(plan["chapters"], EPISODE_TOTAL_SEC)
+        spill_to_stats(
+            plan["chapters"], EPISODE_TOTAL_SEC, floors=stats_floors(formats["S"]["chapters"])
+        )
     plan["target_total_sec"] = sum(c["target_sec"] for c in plan["chapters"])
     plan["facts"] = fact_shas(conn, [f for c in plan["chapters"] for f in c["fact_ids"]])
-    # 版（R2-1）：形式 S は 1.4。ほかは 1.3（1.0〜1.2 の古い企画も、事実を付け直すと 1.3 に上がる）
+    # 版（R2-1）：形式 S は 1.4 か 1.5 のまま（1.4 の企画を 1.5 に上げない。2本立ての設計 §6.5）。
+    # ほかは 1.3（1.0〜1.2 の古い企画も、事実を付け直すと 1.3 に上がる）
     if s_plan:
-        plan["schema_version"] = PLAN_SCHEMA_VERSION_S
+        if plan.get("schema_version") not in S_PLAN_VERSIONS:
+            plan["schema_version"] = PLAN_SCHEMA_VERSION_S
     else:
         plan["schema_version"] = PLAN_SCHEMA_VERSION
     return plan

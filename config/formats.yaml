@@ -52,7 +52,9 @@ formats:
       - {role: ending, target_sec: [30, 60]}
   # 形式 S（設計 §6.1。物語は最後の「物語で振り返る」章に 1 つ）。tested_sec：試した研究を読む回に
   # coping へ足す秒。bare_sec：研究が 1 件も無い回の coping の目安（target_sec の代わり）。
-  # finding_sec：研究を読んだ章の G7 の上の端に足す秒
+  # finding_sec：研究を読んだ章の G7 の上の端に足す秒。coping_work：2本立ての回の仕事面の対処法
+  # （組の仕事面の型があるときだけ。coping は気持ちの面。2本立ての設計 §6.1）。senjin_sec：先人の
+  # 行を読んだ章の G7 の上の端に足す秒（企画の秒には入れない）
   S:
     name: 統計から考える
     description: 統計で今と昔を知って問いを立て、研究と提案で答え、最後に物語の一つの場面で振り返る
@@ -62,6 +64,7 @@ formats:
       - {role: stats_now,  target_sec: [150, 180]}
       - {role: stats_past, target_sec: [120, 150]}
       - {role: study,      optional: true, target_sec: [45, 75], finding_sec: [30, 60]}
-      - {role: coping,     target_sec: [90, 120], tested_sec: [30, 30], bare_sec: [45, 75], finding_sec: [30, 60]}
+      - {role: coping_work, optional: true, target_sec: [75, 105], tested_sec: [30, 30], finding_sec: [30, 60], senjin_sec: [20, 30]}
+      - {role: coping,     target_sec: [90, 120], tested_sec: [30, 30], bare_sec: [45, 75], finding_sec: [30, 60], senjin_sec: [20, 30]}
       - {role: story,      target_sec: [130, 170], facts: 2, fact_sec: [20, 30]}
       - {role: ending,     target_sec: [20, 30]}

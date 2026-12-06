@@ -93,8 +93,9 @@ OPEN_LICENSES = ("CC_BY", "CC0")
 LICENSES = ("CC0", "CC_BY", "COPYRIGHTED")
 # 研究の一文を渡す章（古典の章には渡さない。企画と G1 の両方で使う）
 FINDING_ROLES = {"context", "research", "summary", "worry_block", "compare"}
-# 形式 S で研究の一文を渡す章：今の働く人では（study）と対処法（coping）だけ（設計 §6.6。R2-11）
-S_FINDING_ROLES = {"study", "coping"}
+# 形式 S で研究の一文を渡す章：今の働く人では（study）と対処法（coping。2本立ての回は仕事面の
+# coping_work も）だけ（設計 §6.6。R2-11。2本立ての設計 §6.3）
+S_FINDING_ROLES = {"study", "coping_work", "coping"}
 # 研究の一文と限界（台帳の決まった文。書き手が短くできない）を読む秒の目安（1件あたり）。
 # G7 で、研究を使った章の長さの上の端に足す（formats.yaml の章に finding_sec があればそれ）
 FINDING_SEC = (30, 60)
@@ -170,7 +171,7 @@ class FindingsError(ValueError):
 
 
 def finding_roles(fmt: str) -> set[str]:
-    """研究の一文を渡す章（形式 S は study・coping、ほかは FINDING_ROLES）。"""
+    """研究の一文を渡す章（形式 S は study・coping_work・coping、ほかは FINDING_ROLES）。"""
     return set(S_FINDING_ROLES if fmt == "S" else FINDING_ROLES)
 
 

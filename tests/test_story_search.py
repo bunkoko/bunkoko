@@ -239,9 +239,20 @@ def test_story_kinds_of_ndc():  # R2-37
 def test_format_s_puts_the_story_last():  # R2-43。config/formats.yaml の S
     spec = yaml.safe_load((DEFAULT_CONFIG_DIR / "formats.yaml").read_text("utf-8"))["formats"]["S"]
     ch = {c["role"]: c for c in spec["chapters"]}
-    roles = ["opening", "stats_now", "stats_past", "study", "coping", "story", "ending"]
+    # coping_work は 2本立ての回だけの仕事面の章（2本立ての設計 §6.1）
+    roles = [
+        "opening",
+        "stats_now",
+        "stats_past",
+        "study",
+        "coping_work",
+        "coping",
+        "story",
+        "ending",
+    ]
     assert [c["role"] for c in spec["chapters"]] == roles
     assert spec["passages"] == {"min": 1, "max": 1} and ch["study"]["optional"]
+    assert ch["coping_work"]["optional"] and not ch["coping"].get("optional")
     assert "summary" not in ch
     story = [a + b for a, b in zip(ch["story"]["target_sec"], ch["story"]["fact_sec"], strict=True)]
     assert story == [150, 200]  # 事実が付けば 150〜200 秒

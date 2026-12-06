@@ -1341,14 +1341,26 @@ def _echo_storyline(line: dict) -> None:
 
 def _echo_thesis(conn, result: dict) -> None:
     """形式 S の企画の 4 行（設計 §6.7。回の章の順：問い → 研究とその強さ → 提案とその根拠 →
-    この場面が見せること。R2-46）。研究の強さは SSD の研究の表から（strength_label）。"""
+    この場面が見せること。R2-46）。研究の強さは SSD の研究の表から（strength_label）。
+
+    2本立ての回（thesis.work がある。2本立ての設計 §6.6）は、研究とその強さ・提案とその根拠を
+    （仕事面）（気持ちの面）の 2 行ずつにする。仕事面の研究は coping_work の章の basis から、今の
+    働く人では（2 つの型の研究を合わせた章）は気持ちの面の行に。版 1.4 の企画（work も coping_work
+    の章も無い）は 1 つの型の回の 4 行。"""
     from koten.findings import APPROACH_JA, load_findings, strength_label
 
     th = result["thesis"]
+    work = th.get("work")
     ch = {c["role"]: c for c in result["chapters"]}
     basis = (ch.get("coping") or {}).get("basis") or {}
+    work_basis = (ch.get("coping_work") or {}).get("basis") or {}
     study = (ch.get("study") or {}).get("finding_ids") or []
-    ids = [x for x in (basis.get("why"), basis.get("tested"), basis.get("differs")) if x]
+    ids = [
+        x
+        for b in (basis, work_basis)
+        for x in (b.get("why"), b.get("tested"), b.get("differs"))
+        if x
+    ]
     rows = load_findings(conn, [*ids, *study])
 
     def strength(fid: str) -> str:
@@ -1358,33 +1370,50 @@ def _echo_thesis(conn, result: dict) -> None:
             else "研究の表に無い（koten findings build で消えた）"
         )
 
+    def research(b: dict, with_study: bool) -> str:
+        parts = [f"なぜ {w}（{strength(w)}）" if (w := b.get("why")) else "なぜ なし"]
+        if t := b.get("tested"):
+            approach = APPROACH_JA.get((rows.get(t) or {}).get("approach") or "") or "なし"
+            parts.append(f"試した方法 {t}（{strength(t)}。手：{approach}）")
+        else:
+            parts.append("試した方法 なし（試した研究なし）")
+        if (d := b.get("differs")) is not None:
+            parts.append(f"違う結果 {d}（{strength(d)}）")
+        else:
+            parts.append("違う結果 なし（台帳に当たる行が無い。§6.6）")
+        if not with_study:
+            return "／".join(parts)
+        if study:
+            parts.append("今の働く人では " + "・".join(f"{f}（{strength(f)}）" for f in study))
+        else:
+            parts.append("今の働く人では なし（章を作らない）")
+        return "／".join(parts)
+
+    def ground(pr: dict) -> str:
+        if pr.get("tested"):
+            return f"試した研究 {pr['tested']} の手"
+        if pr.get("why"):
+            return f"関係の研究 {pr['why']} から考えた手"
+        return "研究なし"
+
     typer.echo(
         f"  問い：{th['question_first']}。{th['question_second']}。"
         f"（答え：{th['answer']}。的 {th['target_id']}・言い回し {th['question_no']}）"
     )
-    parts = [f"なぜ {w}（{strength(w)}）" if (w := basis.get("why")) else "なぜ なし"]
-    if t := basis.get("tested"):
-        approach = APPROACH_JA.get((rows.get(t) or {}).get("approach") or "") or "なし"
-        parts.append(f"試した方法 {t}（{strength(t)}。手：{approach}）")
-    else:
-        parts.append("試した方法 なし（試した研究なし）")
-    if (d := basis.get("differs")) is not None:
-        parts.append(f"違う結果 {d}（{strength(d)}）")
-    else:
-        parts.append("違う結果 なし（台帳に当たる行が無い。§6.6）")
-    if study:
-        parts.append("今の働く人では " + "・".join(f"{f}（{strength(f)}）" for f in study))
-    else:
-        parts.append("今の働く人では なし（章を作らない）")
-    typer.echo("  研究とその強さ：" + "／".join(parts))
     pr = th["proposal"]
-    if pr.get("tested"):
-        ground = f"試した研究 {pr['tested']} の手"
-    elif pr.get("why"):
-        ground = f"関係の研究 {pr['why']} から考えた手"
+    if work:
+        wp = work["proposal"]
+        typer.echo("  研究とその強さ（仕事面）：" + research(work_basis, False))
+        typer.echo("  研究とその強さ（気持ちの面）：" + research(basis, True))
+        typer.echo(
+            f"  提案とその根拠（仕事面）：{wp['text']}（{ground(wp)}。的 {work['target_id']}）"
+        )
+        typer.echo(
+            f"  提案とその根拠（気持ちの面）：{pr['text']}（{ground(pr)}。的 {th['target_id']}）"
+        )
     else:
-        ground = "研究なし"
-    typer.echo(f"  提案とその根拠：{pr['text']}（{ground}）")
+        typer.echo("  研究とその強さ：" + research(basis, True))
+        typer.echo(f"  提案とその根拠：{pr['text']}（{ground(pr)}）")
     shows = (ch.get("story") or {}).get("shows") or "（無い。物語の当たりが弱い）"
     typer.echo(f"  この場面が見せること：{shows}")
 
