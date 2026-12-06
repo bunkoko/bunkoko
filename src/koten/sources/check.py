@@ -36,7 +36,7 @@ import os
 import re
 import shutil
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from pathlib import Path
@@ -63,7 +63,18 @@ from koten.findings import (
     strength_label,
 )
 from koten.findings import COLUMNS as FINDING_COLUMNS
+from koten.plan.targets import TargetsError, read_targets
+from koten.ref.registry import read_registry
+from koten.ref.texts import load_canon, read_renderings
 from koten.script.placeholders import format_stat, is_ratio_unit
+from koten.senjin import (
+    SENJIN_COLUMNS,
+    SENJIN_FILE,
+    Senjin,
+    SenjinError,
+    read_senjin,
+    senjin_sha,
+)
 from koten.stats.estat import OFFICIAL_LABELS
 from koten.stats.files import FILE_URL, cell_pos, read_grid
 from koten.stats.keys import KeyFormatError, StatKey, parse_key, series_entry
@@ -161,11 +172,43 @@ def lead_key(d: dict[str, Any]) -> str:
     return _key("l", str(d.get("lead_id", "")), str(d.get("url", "")))
 
 
+def senjin_key(d: dict[str, Any]) -> str:
+    """先人の行の鍵。文・出典のどれかを直したら、確かめ直してもらう。"""
+    return _key(
+        "j",
+        *(
+            str(d.get(c, ""))
+            for c in (
+                "senjin_id",
+                "targets",
+                "person_ja",
+                "text_ja",
+                "interp_id",
+                "passage_id",
+                "source_ja",
+                "source_url",
+            )
+        ),
+    )
+
+
+def interp_texts(config_dir: Path) -> dict[str, str]:
+    """renderings.csv の rendering_id -> 文（display_text、空なら text）。先人のカードに出す。
+
+    読めなければ空（ページは作れる）。"""
+    try:
+        works = {w.ref_id: w for w in read_registry(config_dir)}
+        rows = read_renderings(config_dir, works, load_canon(config_dir))
+    except Exception:  # noqa: BLE001 - 台帳が無い・壊れていてもページは作る
+        return {}
+    return {r.rendering_id: (r.display_text or r.text) for r in rows}
+
+
 def read_drafts(path: Path) -> dict[str, Any]:
     data = json.loads(path.read_text("utf-8"))
     if not isinstance(data, dict):
         raise SourcesError(f"{path} は下書きの形ではありません")
-    for part in ("stats", "findings", "leads", "series"):
+    for part in ("stats", "findings", "leads", "series", "senjin"):
         data.setdefault(part, [])
         if not isinstance(data[part], list):
             raise SourcesError(f"{path} の {part} が並びではありません")
@@ -173,7 +216,15 @@ def read_drafts(path: Path) -> dict[str, Any]:
 
 
 # 鍵・照らし合わせに使う ID と種類。下書きでも台帳でも、前後の空白を1回だけ取る（R26）
-_ID_FIELDS = ("series_id", "stat_id", "finding_id", "lead_id", "source_kind", "period_kind")
+_ID_FIELDS = (
+    "series_id",
+    "stat_id",
+    "finding_id",
+    "lead_id",
+    "senjin_id",
+    "source_kind",
+    "period_kind",
+)
 
 
 def _strip_ids(d: Any) -> Any:
@@ -188,7 +239,7 @@ def normalize_drafts(drafts: dict[str, Any]) -> dict[str, Any]:
     ページの鍵と取り込みの鍵・台帳との照らし合わせ・書く行が、同じ値になるように。何度でも同じ。
     """
     out = dict(drafts)
-    for part in ("stats", "findings", "leads", "series"):
+    for part in ("stats", "findings", "leads", "series", "senjin"):
         if isinstance(drafts.get(part), list):
             out[part] = [_strip_ids(d) for d in drafts[part]]
     return out
@@ -864,8 +915,11 @@ def page_items(
     drafts: dict[str, Any],
     *,
     excerpt: Callable[[dict[str, Any]], dict[str, Any] | None] | None = None,
+    renderings: Mapping[str, str] | None = None,
 ) -> list[dict[str, Any]]:
-    """ページに出す1件ずつ。統計・研究は下書きの文、民間の調査・有料の論文は書誌だけ。"""
+    """ページに出す1件ずつ。統計・研究は下書きの文、民間の調査・有料の論文は書誌だけ。
+
+    先人の行には、interp_id の文を renderings（rendering_id -> 文）から interp_text に入れる。"""
     drafts = normalize_drafts(drafts)
     out: list[dict[str, Any]] = []
     for d in drafts["stats"]:
@@ -958,6 +1012,32 @@ def page_items(
                 "authors_ja": d.get("authors_ja", ""),
             }
         out.append(item)
+    for d in drafts.get("senjin") or []:
+        out.append(
+            {
+                "k": senjin_key(d),
+                "kind": "senjin",
+                "id": d["senjin_id"],
+                "theme": _targets_text(d),
+                "person": d.get("person_ja", ""),
+                "era": {"classic": "古典", "modern": "近代・現代"}.get(
+                    d.get("era", ""), d.get("era", "")
+                ),
+                "text": d.get("text_ja", ""),
+                "interp_text": (renderings or {}).get(str(d.get("interp_id") or "").strip(), ""),
+                "interp_id": d.get("interp_id", ""),
+                "passage_id": d.get("passage_id", ""),
+                "source": d.get("source_ja", ""),
+                "source_title": d.get("source_title", ""),
+                "source_where": d.get("source_where", ""),
+                "edition": d.get("edition", ""),
+                "url": d.get("source_url", ""),
+                "rights": d.get("rights", ""),
+                "evidence": d.get("evidence", ""),
+                "check_note": d.get("check_note", ""),
+                "f": {"text_ja": str(d.get("text_ja", ""))},
+            }
+        )
     # appId の入った下書きの系列はページに出さない（値は文に出さない。S3）。全部を一度に出す
     if leaks := [n for d in drafts.get("series") or [] if (n := app_id_note(d))]:
         raise SourcesError("、".join(leaks))
@@ -967,6 +1047,11 @@ def page_items(
     if len(keys) != len(set(keys)):
         raise SourcesError("下書きに同じ中身の行が2つあります")
     return out
+
+
+def _targets_text(d: dict[str, Any]) -> str:
+    t = d.get("targets", "")
+    return ";".join(str(x) for x in t) if isinstance(t, list) else str(t)
 
 
 def _script_json(value: Any) -> str:
@@ -983,13 +1068,18 @@ def build_page(
     *,
     excerpt: Callable[[dict[str, Any]], dict[str, Any] | None] | None = None,
     items: list[dict[str, Any]] | None = None,
+    renderings: Mapping[str, str] | None = None,
 ) -> str:
     html = TEMPLATE.read_text("utf-8")
     if ITEMS_MARK not in html or MADE_MARK not in html:
         raise ValueError(f"{TEMPLATE.name} に差し込む印がない")
     return html.replace(
         ITEMS_MARK,
-        _script_json(items if items is not None else page_items(drafts, excerpt=excerpt)),
+        _script_json(
+            items
+            if items is not None
+            else page_items(drafts, excerpt=excerpt, renderings=renderings)
+        ),
     ).replace(MADE_MARK, _script_json(str(drafts.get("made", ""))))
 
 
@@ -1028,6 +1118,8 @@ class MergeResult:
     series_joins_unused: list[str] = field(default_factory=list)
     # 人が増え方に印を付けたが、つないだ境を外したので増え方が言えなくなった（入れなかった）
     series_trend_dropped: list[str] = field(default_factory=list)
+    # 人が「合っている」を押して senjin.csv に書いた先人の行
+    senjin_added: list[str] = field(default_factory=list)
 
 
 def _day(at: Any) -> str:
@@ -1120,6 +1212,50 @@ def _finding_row(
         note=_text(c.get("note", ""))[:200] or row.get("note", ""),
     )
     return row
+
+
+def _senjin_row(d: dict[str, Any], c: dict[str, Any], *, day: str) -> dict[str, str]:
+    """senjin.csv の1行：人が「合っている」を押した行。行いの文は直した文があればそれ。
+    checked_sha は直したあとの文の指紋。"""
+    v = {col: _text(d.get(col, "")) for col in SENJIN_COLUMNS}
+    v["targets"] = _text(_targets_text(d))
+    if _text((c.get("fix") or {}).get("text_ja")):
+        v["text_ja"] = _text(c["fix"]["text_ja"])
+    targets = tuple(t.strip() for t in re.split(r"[;；]", v["targets"]) if t.strip())
+    v["targets"] = ";".join(targets)
+    v.update(
+        status="verified",
+        checked_by=CHECKER,
+        checked_at=day,
+        note=_text(c.get("note", ""))[:200] or v["note"],
+    )
+    s = Senjin(**{**v, "targets": targets})
+    return {**v, "checked_sha": senjin_sha(s)}
+
+
+def _senjin_text(config_dir: Path, new_rows: list[dict[str, str]]) -> str:
+    """今の senjin.csv に新しい行を足した（同じ senjin_id は置き換え）全部を、read_senjin で確かめて
+    から CSV の文字にする。1行でも決まりに合わなければ SourcesError（どの台帳も書かない）。"""
+    cols, old = _read_csv(config_dir / SENJIN_FILE)
+    if cols and tuple(cols) != SENJIN_COLUMNS:
+        raise SourcesError(f"{SENJIN_FILE} の列が決まりと違うので書きません")
+    old = [_strip_ids(r) for r in old]
+    by_new = {r["senjin_id"]: r for r in new_rows}
+    rows = [by_new.pop(r.get("senjin_id", ""), r) for r in old]
+    rows += list(by_new.values())
+    text = _csv_text(list(SENJIN_COLUMNS), rows)
+    try:
+        target_ids = [t.target_id for t in read_targets(config_dir).targets]
+        with tempfile.TemporaryDirectory() as tmp:
+            trial = Path(tmp)
+            (trial / SENJIN_FILE).write_text(text, "utf-8")
+            for name in ("canon.yaml", "blocked_keywords.yaml"):
+                if (config_dir / name).exists():
+                    shutil.copy(config_dir / name, trial / name)
+            read_senjin(trial, target_ids=target_ids)
+    except (SenjinError, TargetsError) as e:
+        raise SourcesError(f"{SENJIN_FILE} に問題が出るので書きません：{e}") from e
+    return text
 
 
 def _series_cell(col: str, v: Any) -> str:
@@ -1345,6 +1481,8 @@ def merge_checks(
         by_key[lead_key(d)] = (d.get("kind", ""), d)
     for d in drafts["series"]:
         by_key[series_key(d)] = ("series", d)
+    for d in drafts.get("senjin") or []:
+        by_key[senjin_key(d)] = ("senjin", d)
     res.unknown = [k for k in checks if k not in by_key]
     res.unchecked = sum(1 for k in by_key if k not in checks)
 
@@ -1367,12 +1505,18 @@ def merge_checks(
 
     new_stats: list[dict[str, str]] = []
     new_findings: list[dict[str, str]] = []
+    new_senjin: list[dict[str, str]] = []
     removes: set[str] = set()
     ledger_series = {r["series_id"]: r for r in old_series}
     for key, (kind, d) in by_key.items():
         c = checks.get(key)
         name = (
-            d.get("stat_id") or d.get("finding_id") or d.get("lead_id") or d.get("series_id") or key
+            d.get("stat_id")
+            or d.get("finding_id")
+            or d.get("lead_id")
+            or d.get("series_id")
+            or d.get("senjin_id")
+            or key
         )
         if kind == "series" and (leak := app_id_note(d)):
             # 下書きの欄に appId：押した結果があっても、その系列は何も書かない（値は出さない。S3）
@@ -1490,6 +1634,11 @@ def merge_checks(
                     day=day,
                 )
             )
+        elif kind == "senjin":
+            if not c.get("read"):
+                res.skipped.append(f"{name}：出典の本文で確かめた印が要る")
+                continue
+            new_senjin.append(_senjin_row(d, c, day=day))
         elif kind in ("finding", "paid_paper"):
             if not (c.get("read") and c.get("retr")):
                 res.skipped.append(f"{name}：本文の結果の節と、取り下げ・訂正を確かめた印が要る")
@@ -1547,7 +1696,11 @@ def merge_checks(
             except FindingsError as e:
                 raise SourcesError(f"findings.csv に問題が出るので書きません：{e}") from e
 
+    senjin_text = _senjin_text(config_dir, new_senjin) if new_senjin else ""
+
     writes: list[tuple[Path, str]] = []
+    if new_senjin:
+        writes.append((config_dir / SENJIN_FILE, senjin_text))
     if new_stats or res.stats_removed:
         writes.append((stats_path, _csv_text(columns, stats_rows)))
     if new_findings:
@@ -1559,6 +1712,7 @@ def merge_checks(
     res.series_added = [
         r["series_id"] for r in new_series if r["series_id"] not in ai_series | held
     ]
+    res.senjin_added = [r["senjin_id"] for r in new_senjin]
     ai_stats, ai_findings = set(res.stats_ai), set(res.findings_ai)
     res.stats_added = [r["stat_id"] for r in new_stats if r["stat_id"] not in ai_stats]
     res.findings_added = [
@@ -1574,7 +1728,14 @@ DRAFTS_GLOB = "docs/research/*-source-drafts.json"
 
 def collect_drafts(paths: list[Path]) -> dict[str, Any]:
     """下書きのファイルをまとめる。同じ ID は後のファイルを使う（ファイル名の日付の順に渡す）。"""
-    out: dict[str, Any] = {"made": "", "stats": {}, "findings": {}, "leads": {}, "series": {}}
+    out: dict[str, Any] = {
+        "made": "",
+        "stats": {},
+        "findings": {},
+        "leads": {},
+        "series": {},
+        "senjin": {},
+    }
     for path in paths:
         d = read_drafts(path)
         out["made"] = str(d.get("made") or out["made"])
@@ -1583,6 +1744,7 @@ def collect_drafts(paths: list[Path]) -> dict[str, Any]:
             ("findings", "finding_id"),
             ("leads", "lead_id"),
             ("series", "series_id"),
+            ("senjin", "senjin_id"),
         ):
             for x in d[part]:
                 x = _strip_ids(x)

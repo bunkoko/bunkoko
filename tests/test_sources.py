@@ -2898,3 +2898,148 @@ def test_a_break_note_that_says_changed_still_blocks_approval(kdb, settings_file
     gone = f"台本のあとで使えなくなった：{key}：調べ方が変わっている（{note}）"
     assert any(b.startswith(gone) for b in blockers), blockers
     assert not any(w.startswith("台本のあとで変わった：") for w in warnings), warnings
+
+
+# --- 先人の行（設計 §7） -------------------------------------------------------------
+
+SENJIN = {
+    "senjin_id": "SJ-a",
+    "targets": "t_other",
+    "person_ja": "ベンジャミン・フランクリン",
+    "person_id": "",
+    "era": "modern",
+    "text_ja": "毎晩、その日に何をしたかを振り返って書き留めた",
+    "interp_id": "",
+    "passage_id": "lunyu:1.1",
+    "source_ja": "フランクリンの自伝",
+    "source_title": "The Autobiography of Benjamin Franklin",
+    "source_where": "第9章",
+    "edition": "1791",
+    "source_url": "https://www.gutenberg.org/ebooks/148",
+    "rights": "public_domain",
+    "evidence": "Gutenberg 版 第9章の本文",
+    "check_note": "第9章に書いてある",
+}
+
+
+@pytest.fixture
+def sjconf(config_dir):
+    from tests.s_fixture import T_OTHER, write_targets
+
+    shutil.copy(DEFAULT_CONFIG_DIR / "canon.yaml", config_dir / "canon.yaml")
+    write_targets(config_dir, [T_OTHER])
+    return config_dir
+
+
+def _sj_drafts(*rows):
+    return {"made": "2026-12-05", "stats": [], "findings": [], "leads": [], "senjin": list(rows)}
+
+
+def _sj_read(conf):
+    from koten.plan.targets import read_targets
+    from koten.senjin import read_senjin
+
+    return read_senjin(conf, target_ids=[t.target_id for t in read_targets(conf).targets])
+
+
+def _sj_tap(**kw):
+    return {"v": "ok", "at": 1764892800000, "read": True, **kw}  # 2025-12-05 JST 9:00
+
+
+def test_senjin_ok_becomes_owner_row(sjconf):
+    from koten.sources.check import senjin_key
+
+    res = merge_checks(_sj_drafts(SENJIN), {senjin_key(SENJIN): _sj_tap(note="確かめた")}, sjconf)
+    row = _sj_read(sjconf)[0]
+    assert res.senjin_added == ["SJ-a"] and row.owner_ok() and row.status == "verified"
+    assert row.checked_by == "オーナー" and row.checked_at == "2025-12-05"
+    assert row.note == "確かめた" and "check_note" not in (sjconf / "senjin.csv").read_text("utf-8")
+
+
+def test_senjin_fix_text_is_written_and_hashed(sjconf):
+    from koten.sources.check import senjin_key
+
+    fix = {"text_ja": "毎晩、一日を振り返って書き留めた"}
+    merge_checks(_sj_drafts(SENJIN), {senjin_key(SENJIN): _sj_tap(fix=fix)}, sjconf)
+    row = _sj_read(sjconf)[0]
+    assert row.text_ja == fix["text_ja"] and row.owner_ok()
+
+
+def test_senjin_needs_the_read_tick(sjconf):
+    from koten.sources.check import senjin_key
+
+    res = merge_checks(_sj_drafts(SENJIN), {senjin_key(SENJIN): _sj_tap(read=False)}, sjconf)
+    assert res.senjin_added == [] and "SJ-a" in res.skipped[0]
+    assert not (sjconf / "senjin.csv").exists()
+
+
+def test_senjin_never_from_accept_rest(sjconf):
+    res = merge_checks(_sj_drafts(SENJIN), {}, sjconf, accept_rest=True)
+    assert res.senjin_added == [] and res.unchecked == 1
+    assert not (sjconf / "senjin.csv").exists()
+
+
+def test_senjin_ng_not_written(sjconf):
+    from koten.sources.check import senjin_key
+
+    res = merge_checks(_sj_drafts(SENJIN), {senjin_key(SENJIN): {"v": "ng", "at": 1}}, sjconf)
+    assert res.rejected == ["SJ-a"] and not (sjconf / "senjin.csv").exists()
+
+
+def test_senjin_replaces_the_same_id_and_keeps_others(sjconf):
+    from koten.sources.check import senjin_key
+
+    other = {**SENJIN, "senjin_id": "SJ-b", "text_ja": "朝に五分、予定を書き出した"}
+    merge_checks(
+        _sj_drafts(SENJIN, other),
+        {senjin_key(SENJIN): _sj_tap(), senjin_key(other): _sj_tap()},
+        sjconf,
+    )
+    new = {**SENJIN, "text_ja": "毎晩、振り返りを書き留めた"}
+    merge_checks(_sj_drafts(new), {senjin_key(new): _sj_tap()}, sjconf)
+    rows = _sj_read(sjconf)
+    assert [r.senjin_id for r in rows] == ["SJ-a", "SJ-b"]
+    assert rows[0].text_ja == new["text_ja"] and rows[1].owner_ok()
+
+
+def test_bad_senjin_writes_no_ledger(sjconf):
+    from koten.sources.check import senjin_key
+
+    stat_before = (sjconf / "stats.csv").read_text("utf-8")
+    good = _sj_tap()
+    merge_checks(_sj_drafts(SENJIN), {senjin_key(SENJIN): good}, sjconf)
+    sj_before = (sjconf / "senjin.csv").read_text("utf-8")
+    bad = {**SENJIN, "senjin_id": "SJ-bad", "text_ja": "朝に計画しました"}  # です・ます
+    drafts = {**_sj_drafts(bad), "stats": [STAT]}
+    checks = {senjin_key(bad): _sj_tap(), stat_key(STAT): {"v": "ok", "at": 1}}
+    with pytest.raises(SourcesError, match="senjin.csv"):
+        merge_checks(drafts, checks, sjconf)
+    assert (sjconf / "senjin.csv").read_text("utf-8") == sj_before
+    assert (sjconf / "stats.csv").read_text("utf-8") == stat_before
+    assert not (sjconf / "findings.csv").exists()
+    assert not list(sjconf.glob("*.tmp"))
+
+
+def test_page_items_senjin(sjconf):
+    items = page_items(_sj_drafts(SENJIN), renderings={"I-x": "原文の文"})
+    it = items[0]
+    assert (it["kind"], it["id"], it["text"], it["source"], it["url"], it["evidence"]) == (
+        "senjin",
+        "SJ-a",
+        SENJIN["text_ja"],
+        "フランクリンの自伝",
+        SENJIN["source_url"],
+        SENJIN["evidence"],
+    )
+    assert it["interp_text"] == "" and it["check_note"] == "第9章に書いてある"
+    with_interp = page_items(
+        _sj_drafts({**SENJIN, "interp_id": "I-x"}), renderings={"I-x": "原文の文"}
+    )
+    assert with_interp[0]["interp_text"] == "原文の文"
+    assert "先人のやり方" in build_page(_sj_drafts(SENJIN), items=items)
+
+
+def test_interp_texts_falls_back_to_empty(tmp_path):
+    from koten.sources.check import interp_texts
+
+    assert interp_texts(tmp_path / "nowhere") == {}

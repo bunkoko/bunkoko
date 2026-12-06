@@ -2679,12 +2679,18 @@ def sources_page(
     """
     from pathlib import Path
 
-    from koten.sources.check import SourcesError, build_page, page_items, with_series_data
+    from koten.sources.check import (
+        SourcesError,
+        build_page,
+        interp_texts,
+        page_items,
+        with_series_data,
+    )
 
     s = _settings(settings)
     try:
         data = with_series_data(_source_drafts(drafts, todo, s), s.config_dir)
-        items = page_items(data, excerpt=_series_excerpt(s))
+        items = page_items(data, excerpt=_series_excerpt(s), renderings=interp_texts(s.config_dir))
         html = build_page(data, items=items)
     except (OSError, ValueError, KeyError, SourcesError) as e:
         typer.secho(f"下書きを読めません：{e}", fg="red", err=True)
@@ -2692,9 +2698,12 @@ def sources_page(
     dest = Path(out)
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_text(html, "utf-8")
-    kinds = {k: sum(1 for x in items if x["kind"] == k) for k in ("stat", "finding", "series")}
+    kinds = {
+        k: sum(1 for x in items if x["kind"] == k) for k in ("stat", "finding", "series", "senjin")
+    }
     leads = len(items) - sum(kinds.values())
     series = f"統計の系列 {kinds['series']}・" if kinds["series"] else ""
+    series += f"先人の行 {kinds['senjin']}・" if kinds["senjin"] else ""
     typer.echo(
         f"{dest} に、統計 {kinds['stat']}・研究 {kinds['finding']}・{series}"
         f"あなたが読む資料 {leads} 件のページを書きました"
@@ -2718,7 +2727,7 @@ def sources_merge(
     ] = False,
     settings: SettingsOpt = None,
 ) -> None:
-    """ページで押した結果を、config/stats.csv・findings.csv・stat_series.csv に書く。
+    """ページで押した結果を、config/stats.csv・findings.csv・stat_series.csv・senjin.csv に書く。
 
     書いたあとは `uv run koten db init`（統計・統計の系列）と `uv run koten findings build`
     （研究）で SSD に入れる。押した結果が無いときは {} だけの JSON を --from に渡す。
@@ -2763,6 +2772,8 @@ def sources_merge(
     ):
         if ids:
             typer.echo(f"  {name}：{'、'.join(ids)}")
+    if res.senjin_added:
+        typer.echo(f"先人の行：{len(res.senjin_added)}（{'、'.join(res.senjin_added)}）")
     for why in res.skipped:
         typer.secho(f"  入れなかった：{why}", fg="yellow")
     if res.unchecked and not accept_rest:

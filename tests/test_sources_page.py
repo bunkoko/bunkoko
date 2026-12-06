@@ -581,3 +581,31 @@ def test_finding_card_shows_the_use_and_the_paid_card_refuses_an_untried_interve
     page.select_option("#in-fix_design", "experiment")
     assert page.inner_text("#why") == "本文の結果と、取り下げ・訂正の2つに印を付けると押せます"
     assert not page.errors
+
+
+def test_senjin_card_needs_the_read_tick(browser, conf, tmp_path):
+    from tests.test_sources import SENJIN
+
+    drafts = {**_sdrafts(), "senjin": [{**SENJIN, "interp_id": "I-x"}]}
+    items = page_items(drafts, renderings={"I-x": "原文の一節"})
+    html = tmp_path / "sj.html"
+    html.write_text(build_page(drafts, items=items), "utf-8")
+    page = _open(browser, html)
+    page.wait_for_function("() => !document.getElementById('no').disabled")
+    text = page.inner_text("#main .card")
+    assert "先人のやり方｜t_other｜SJ-a" in text
+    assert SENJIN["text_ja"] in text and "原文の一節" in text
+    assert page.get_attribute("#main a.open", "href") == SENJIN["source_url"]
+    assert page.is_disabled("#yes")
+    assert page.inner_text("#why") == "出典の本文で確かめた印を付けると押せます"
+    page.check("#ck-read")
+    assert not page.is_disabled("#yes")
+    page.click("summary:has-text('言い方を直す')")
+    assert page.input_value("#in-fix_text_ja") == SENJIN["text_ja"]
+    page.fill("#in-fix_text_ja", "毎晩、一日を振り返って書き留めた")
+    page.click("#yes")
+    page.wait_for_function(f"() => !!window.__fake.store[{items[0]['k']!r}]")
+    doc = _stored(page, items[0]["k"])
+    assert doc["v"] == "ok" and doc["read"] is True and doc["kind"] == "senjin"
+    assert doc["fix"] == {"text_ja": "毎晩、一日を振り返って書き留めた"}
+    assert not page.errors

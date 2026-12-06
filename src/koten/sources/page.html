@@ -140,6 +140,7 @@ const PARTS = [
   ["stat", "統計（国・公的機関）", "画像の赤い枠の数字と、誰のうちの数か・調査の年が、台本に入る文と同じなら「合っている」。"],
   ["series", "統計の系列（年ごとの数）", "何の数か・分類・変わり目・読む文が元の資料のとおりなら「合っている」。数そのものは見比べません（プログラムが写した数）。違えば「違う」。"],
   ["finding", "研究（誰でも読める論文）", "論文の該当の文で、一文・限界・調べた人を確かめ、取り下げが無いのを見たら「合っている」。"],
+  ["senjin", "先人のやり方", "出典を開き、行いの文が出典に書いてあることだけで、作り話や言い換えでないのを確かめたら「合っている」。"],
   ["private_survey", "民間の調査（あなたが読む）", "引用の決まりを読み、数字を1つ書いたら「入れる」。"],
   ["paid_paper", "有料の論文（あなたが読む）", "本文を読んで、あなたの言葉で一文・限界・調べた人を書いたら「入れる」。"],
 ].filter(([kind]) => ITEMS.some((it) => it.kind === kind));
@@ -487,6 +488,31 @@ function cardFinding(it) {
   return kids;
 }
 
+function cardSenjin(it) {
+  const kids = [
+    el("div", { class: "kind" }, `先人のやり方｜${it.theme}｜${it.id}`),
+    el("p", { class: "small" }, `${it.person}｜${it.era}`),
+    el("div", { class: "lines" }, el("span", { class: "label" }, "台本に入る形（行いの文）"), el("p", {}, it.text)),
+  ];
+  if (it.interp_text) kids.push(el("div", {}, el("span", { class: "label" }, `原文や訳（${it.interp_id}）`), el("p", { class: "passage" }, it.interp_text)));
+  kids.push(
+    opener(it.url, "出典を開く"),
+    el("div", {}, el("span", { class: "label" }, "出典・書誌"),
+      el("p", { class: "small" }, [it.source, it.source_title, it.source_where, it.edition].filter(Boolean).join("｜")),
+      el("p", { class: "small" }, `権利：${it.rights}`)),
+  );
+  if (it.evidence) kids.push(el("details", {}, el("summary", {}, "確かめた場所（evidence）"), el("div", {}, el("pre", { class: "evidence" }, it.evidence))));
+  if (it.check_note) kids.push(el("p", { class: "note" }, `見直し役のメモ：${it.check_note}`));
+  kids.push(
+    tick(it, "read", "出典の本文で、行いの文が書いてあることだけだと確かめた"),
+    el("details", {}, el("summary", {}, "言い方を直す"), el("div", {},
+      input(it, "fix.text_ja", "行いの文（その人が何をしたかだけ。効き目・研究・です・ますは書かない）", { long: true }),
+      input(it, "note", "メモ（任意）"),
+    )),
+  );
+  return kids;
+}
+
 function cardPrivate(it) {
   const preview = el("p", { class: "preview" }, statLine(form(it).fix));
   const re = () => (preview.textContent = statLine(form(it).fix));
@@ -540,6 +566,7 @@ function blocker(it) {
   const f = form(it), x = f.fix || {};
   if (it.kind === "series" && it.selector_note) return it.selector_note;
   if (it.kind === "series" && !it.has_numbers) return "数が入るまで押せません（「あとで」）";
+  if (it.kind === "senjin" && !f.read) return "出典の本文で確かめた印を付けると押せます";
   if (it.kind === "finding" && !(f.read && f.retr)) return "本文の結果と、取り下げ・訂正の2つに印を付けると押せます";
   if (it.kind === "private_survey") {
     if (!f.terms) return "引用の決まりを読んだ印を付けると押せます";
@@ -612,7 +639,7 @@ function render() {
   }
   const it = ITEMS[cur];
   const v = verdict(it);
-  const kids = it.kind === "stat" ? cardStat(it) : it.kind === "series" ? cardSeries(it) : it.kind === "finding" ? cardFinding(it) : it.kind === "private_survey" ? cardPrivate(it) : cardPaid(it);
+  const kids = it.kind === "stat" ? cardStat(it) : it.kind === "series" ? cardSeries(it) : it.kind === "finding" ? cardFinding(it) : it.kind === "senjin" ? cardSenjin(it) : it.kind === "private_survey" ? cardPrivate(it) : cardPaid(it);
   const lead = isLead(it);
   const card = el("div", { class: "card" }, ...kids.filter(Boolean));
   const hint = (PARTS.find(([k]) => k === it.kind) || [])[2] || "";
@@ -698,6 +725,7 @@ function answer(v) {
   if (lead) doc.entry = changed; else doc.fix = changed;
   if (it.kind === "stat" || it.kind === "series") doc.trend = !!f.trend;
   if (it.kind === "series") doc.joins = !!f.joins;
+  if (it.kind === "senjin") doc.read = !!f.read;
   if (it.kind === "finding" || it.kind === "paid_paper") { doc.read = !!f.read; doc.retr = !!f.retr; }
   if (it.kind === "private_survey") doc.terms = !!f.terms;
   local[it.k] = doc; pending[it.k] = doc;
