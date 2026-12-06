@@ -12,6 +12,7 @@ from dataclasses import replace
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+import numpy as np
 import pytest
 from typer.testing import CliRunner
 
@@ -29,12 +30,14 @@ from koten.findings import (
 )
 from koten.plan.targets import (
     Basis,
+    Pick,
     Targets,
     TargetsError,
     accept_targets,
     choose_target,
     coping_basis,
     owner_ok,
+    pair_for,
     read_targets,
     study_findings,
     target_sha,
@@ -590,3 +593,69 @@ def test_targets_cli_list_shows_work_side(tmp_path, settings_file):
     lines = r.output.splitlines()
     assert f"△ work_a［仕事の量］仕事面（組：mind_a）{T_OTHER['target']}" in lines
     assert f"△ mind_a［仕事の量］{T_OTHER['target']}" in lines
+
+
+class FakeEncoder:
+    """近さを決めるための偽の encoder。最初の文（悩み）は [1, 0]、あとは文ごとに決めたベクトル。"""
+
+    def __init__(self, vecs: dict[str, list[float]]):
+        self.vecs = vecs
+
+    def encode(self, texts: list[str]) -> np.ndarray:
+        return np.array([self.vecs.get(t, [1.0, 0.0]) for t in texts], dtype=np.float32)
+
+
+def test_closeness_before_research_tier(tconf, conn):
+    # 同じテーマの 2 つの型。研究の段は t_after が上、悩みの文に近いのは t_other
+    ts = read_targets(tconf)
+    enc = FakeEncoder(
+        {
+            "query: w": [1.0, 0.0],
+            "query: " + ts.get("t_after").target: [0.0, 1.0],
+            "query: " + ts.get("t_other").target: [1.0, 0.0],
+        }
+    )
+    t = choose_target(
+        conn, ts, ["仕事の量"], recent=set(), blocked={}, worry_text="w",
+        encoder=enc, query_prefix="query: ",
+    )  # fmt: skip
+    assert t.target_id == "t_other"
+    # 近さより、テーマの順位と最近使ったかが先
+    t = choose_target(
+        conn, ts, ["仕事の量"], recent={"t_other"}, blocked={}, worry_text="w",
+        encoder=enc, query_prefix="query: ",
+    )  # fmt: skip
+    assert t.target_id == "t_after"
+
+
+def test_without_encoder_order_is_tier_then_id(tconf, conn):
+    ts = read_targets(tconf)  # 近さ 0：今の並び（研究の段・鍵）
+    t = choose_target(conn, ts, ["仕事の量"], recent=set(), blocked={}, worry_text="w")
+    assert t.target_id == "t_after"
+
+
+def _pair_targets(ts):
+    base = ts.get("t_other")
+    mind_a = replace(base, target_id="mind_a", themes=("孤独",))
+    work_a = replace(base, target_id="work_a", side="work", partner="mind_a")
+    mind_b = replace(base, target_id="mind_b", themes=("孤独",))
+    return Targets(ts.howto_forms, (mind_a, work_a, mind_b))
+
+
+def test_pair_for_both_directions(tconf):
+    ts = _pair_targets(read_targets(tconf))
+    assert pair_for(ts, ts.get("work_a")) == Pick(ts.get("mind_a"), ts.get("work_a"))
+    assert pair_for(ts, ts.get("mind_a")) == Pick(ts.get("mind_a"), ts.get("work_a"))
+    assert pair_for(ts, ts.get("mind_b")) == Pick(ts.get("mind_b"), None)
+
+
+def test_pair_when_only_one_side_matches_theme(tconf, conn):
+    ts = _pair_targets(read_targets(tconf))
+    # work_a だけが悩みのテーマ（仕事の量）と重なる → 組は mind_a と work_a
+    t = choose_target(conn, ts, ["仕事の量"], recent=set(), blocked={})
+    assert t.target_id == "work_a"
+    assert pair_for(ts, t) == Pick(ts.get("mind_a"), ts.get("work_a"))
+    # mind_a だけが重なる（孤独）：mind_a と mind_b のうち鍵の順で mind_a → 同じ組
+    t = choose_target(conn, ts, ["孤独"], recent=set(), blocked={})
+    assert t.target_id == "mind_a"
+    assert pair_for(ts, t) == Pick(ts.get("mind_a"), ts.get("work_a"))

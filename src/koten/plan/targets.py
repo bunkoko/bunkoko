@@ -27,6 +27,7 @@ from typing import Any
 import yaml
 
 from koten.db import HUMAN_CHECKER
+from koten.embed.encoder import Encoder
 from koten.facts.store import text_sha
 from koten.findings import (
     TARGET_KEY,
@@ -719,6 +720,25 @@ def study_findings(
     return [r["finding_id"] for r in picked[:STUDY_MAX]]
 
 
+@dataclass(frozen=True)
+class Pick:
+    """回の型の組（2本立て）：気持ちの面の型 mind と、仕事面の型 work（組む型が無ければ None）。"""
+
+    mind: Target
+    work: Target | None
+
+
+def pair_for(targets: Targets, t: Target) -> Pick:
+    """t が仕事面ならその相手の気持ちの面と、気持ちの面ならそれを with に書いた仕事面（無ければ
+    None）と組む。read_targets が、仕事面の with は一覧にある気持ちの面を指すと確かめている。"""
+    if t.side == "work":
+        mind = targets.get(t.partner)
+        assert mind is not None  # read_targets が確かめた
+        return Pick(mind, t)
+    work = next((x for x in targets.targets if x.side == "work" and x.partner == t.target_id), None)
+    return Pick(t, work)
+
+
 def choose_target(
     conn: sqlite3.Connection,
     targets: Targets,
@@ -726,26 +746,41 @@ def choose_target(
     *,
     recent: set[str],
     blocked: dict[str, list[str]],
+    worry_text: str = "",
+    encoder: Encoder | None = None,
+    query_prefix: str = "",
 ) -> Target | None:
-    """悩みのテーマと重なる的を 1 つ選ぶ（R2-30）。合う的が無ければ None。
+    """悩みのテーマと重なる型を 1 つ選ぶ（R2-30）。合う型が無ければ None。仕事面の型も候補。
 
-    並びは (テーマの順位, 最近の回で使った, 研究の段, 鍵)。研究の段は台帳を見る（研究で支えられる
-    回を先に）：coping_basis に試した研究があれば 0、なぜの研究か「今の働く人では」の研究
+    並びは (テーマの順位, 最近の回で使った, -悩みの文との近さ, 研究の段, 鍵)。近さは
+    storyline.choose と同じ（悩みの文と型の文の埋め込みの内積。encoder が None なら 0）。
+    研究の段は台帳を見る（研究で支えられる回を先に）：coping_basis に試した研究があれば 0、
+    なぜの研究か「今の働く人では」の研究
     （study_findings。対処法で使わない同じ的の関係の研究）があれば 1、どちらも無ければ 2
     （裁き P11。なぜの研究が隠れても、関係の研究が残れば章ができるので段 1）。"""
     order: dict[str, int] = {}
     for i, theme in enumerate(themes):
         order.setdefault(theme, i)
-    best: tuple[tuple[int, bool, int, str], Target] | None = None
-    for t in targets.targets:
-        ranks = [order[x] for x in t.themes if x in order]
-        if not ranks:
-            continue
+    cands = [t for t in targets.targets if any(x in order for x in t.themes)]
+    close = [0.0] * len(cands)
+    if encoder is not None and cands:
+        vecs = encoder.encode(
+            [query_prefix + worry_text, *(query_prefix + t.target for t in cands)]
+        )
+        close = [float(v @ vecs[0]) for v in vecs[1:]]
+    best: tuple[tuple[int, bool, float, int, str], Target] | None = None
+    for t, c in zip(cands, close, strict=True):
         b = coping_basis(conn, t, blocked=blocked)
         used = {x for x in (b.why, b.tested) if x}
         study = study_findings(conn, t.target_id, blocked=blocked, exclude=used, recent=set())
         tier = 0 if b.tested else 1 if (b.why or study) else 2
-        key = (min(ranks), t.target_id in recent, tier, t.target_id)
+        key = (
+            min(order[x] for x in t.themes if x in order),
+            t.target_id in recent,
+            -c,
+            tier,
+            t.target_id,
+        )
         if best is None or key < best[0]:
             best = (key, t)
     return best[1] if best else None

@@ -41,12 +41,14 @@ from koten.plan.targets import (
     HOWTO_SLOT,
     QUESTIONS_COUNT,
     Basis,
+    Pick,
     Target,
     Targets,
     TargetsError,
     choose_target,
     coping_basis,
     owner_ok,
+    pair_for,
     person_names,
     read_targets,
     shows_problem,
@@ -720,14 +722,15 @@ class Planner:
         except TargetsError as e:
             raise PlanError(f"的の一覧に問題がある（{e}）") from e
         recent = self._recent_plans(self.cfg.stat_episodes)
-        target = self._pick_target(
+        pick_t = self._pick_target(
             targets,
             worry,
             q.themes,
             key,
-            recent={t for p in recent if (t := (p.get("thesis") or {}).get("target_id"))},
+            recent={t for p in recent for t in used_target_ids(p)},
             blocked=blocked,
         )
+        target = pick_t.mind  # 仕事面の型を章にするのは次の段
         basis = coping_basis(self.conn, target, blocked=blocked)
         study = study_findings(
             self.conn,
@@ -780,9 +783,10 @@ class Planner:
         *,
         recent: set[str],
         blocked: dict[str, list[str]],
-    ) -> Target:
+    ) -> Pick:
         """回の的（R2-30）：--question の的の鍵（一覧にあり、悩みのテーマと重なる）か、choose_target
-        （最近の回で使った的は後ろ）。合う的が無ければ NoTargetError。"""
+        （最近の回で使った的は後ろ。悩みの文に近い的が先）の的を、仕事面と気持ちの面の組（Pick）にして
+        返す。合う的が無ければ NoTargetError。"""
         if key is not None:
             t = targets.get(key)
             if t is None:
@@ -795,15 +799,24 @@ class Planner:
                     f"的 {key} のテーマ（{'・'.join(t.themes)}）が、悩みのテーマ"
                     f"（{'、'.join(themes)}）と重ならない"
                 )
-            return t
-        t = choose_target(self.conn, targets, themes, recent=recent, blocked=blocked)
+            return pair_for(targets, t)
+        t = choose_target(
+            self.conn,
+            targets,
+            themes,
+            recent=recent,
+            blocked=blocked,
+            worry_text=worry["text_general"],
+            encoder=self.encoder,
+            query_prefix=self.cfg.query_prefix,
+        )
         if t is None:
             raise NoTargetError(
                 f"的が無い（テーマ：{'、'.join(themes)}。問いは「{worry['text_general']}とき、"
                 "何ができるのか」になる。Claude が config/coping_targets.yaml に的を下書きし、"
                 "オーナーが確かめてから作る）"
             )
-        return t
+        return pair_for(targets, t)
 
     def _thesis(
         self,
@@ -1246,6 +1259,14 @@ class Planner:
                 [(now.isoformat(timespec="seconds"), w) for w in worry_ids],
             )
         return episode_id
+
+
+def used_target_ids(plan: dict[str, Any]) -> list[str]:
+    """回の企画で使った型の鍵：thesis.target_id と、2本立てなら thesis.work.target_id（版 1.4 には
+    work が無い）。最近の型の数え方に使う（2本立ての回は 2 つとも最近に数える）。"""
+    thesis = plan.get("thesis") or {}
+    ids = [thesis.get("target_id"), (thesis.get("work") or {}).get("target_id")]
+    return [x for x in ids if x]
 
 
 def _select_line(s: Scored) -> str:

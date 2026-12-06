@@ -29,7 +29,9 @@ from koten.plan.planner import (
     refresh_facts,
     s_range,
     spill_to_stats,
+    used_target_ids,
 )
+from koten.plan.targets import read_targets
 from koten.script.data import EpisodeData
 from koten.script.run import ScriptStateError, schema_errors
 from tests.m4_corpus import MODEL, FakePlanLLM, build
@@ -47,6 +49,21 @@ from tests.test_plan import NOW, make_planner
 from tests.test_script import FakeScriptLLM, run
 
 S_CFG = PlanConfig(skip_series=("s_deno",))  # 割合の分母の試しの系列は外す（R2-8）
+
+
+@pytest.fixture(autouse=True)
+def _targets_by_tier(monkeypatch):
+    """このファイルの多くの試しは「研究の段・鍵の順」で的が選ばれる前提（t_after が先）。
+    HashEncoder の近さは試しの文では意味が無く順を変えてしまうので、近さを 0 にする（近さの並びは
+    tests/test_targets.py の偽の encoder で確かめる）。"""
+    import koten.plan.planner as planner_mod
+
+    real = planner_mod.choose_target
+    monkeypatch.setattr(
+        planner_mod, "choose_target", lambda *a, **k: real(*a, **{**k, "encoder": None})
+    )
+
+
 ROLES = ["opening", "stats_now", "stats_past", "study", "coping", "story", "ending"]
 # schema.json の必須の鍵だけの台本（章 3 つ・段落 1 つずつ）
 MINIMAL_SCRIPT = {
@@ -324,6 +341,30 @@ def test_question_rotates_and_can_be_chosen(s_env):  # R2-30
         p.conn.execute("UPDATE episodes SET state = 'discarded'")
     th = p.plan("S", worry_id="W0007", now=NOW, question="t_after")["thesis"]
     assert (th["question_no"], th["howto_no"]) == (1, 1)
+
+
+def test_question_key_of_work_target_pairs(s_env):  # 設計 §5
+    base = {**T_OTHER, "themes": ["仕事の量"]}
+    write_targets(
+        s_env.config_dir,
+        [
+            {**base, "id": "mind_a"},
+            {**base, "id": "work_a", "side": "work", "with": "mind_a"},
+        ],
+    )
+    planner = make_planner(s_env, cfg=S_CFG)
+    ts = read_targets(s_env.config_dir)
+    worry = {"text_general": "仕事の量が多すぎて業務が終わらないとき"}
+    pick = planner._pick_target(ts, worry, ["仕事の量"], "work_a", recent=set(), blocked={})
+    assert pick.mind.target_id == "mind_a" and pick.work.target_id == "work_a"
+    pick = planner._pick_target(ts, worry, ["仕事の量"], None, recent=set(), blocked={})
+    assert pick.mind.target_id == "mind_a" and pick.work.target_id == "work_a"
+
+
+def test_recent_counts_both_targets_of_a_pair():
+    assert used_target_ids({"thesis": {"target_id": "m", "work": {"target_id": "w"}}}) == ["m", "w"]
+    assert used_target_ids({"thesis": {"target_id": "m"}}) == ["m"]  # 版 1.4
+    assert used_target_ids({}) == []
 
 
 def test_no_target_is_refused(s_env):  # R2-30
