@@ -5,6 +5,7 @@
     python scripts/jquants.py fetch --from 2024-12-01 --to 2026-07-31             # 日足・財務・月末の一覧を日付ごとに取る（続きから取れる。Free は 13 秒に 1 件）
     python scripts/jquants.py fetch --from 2008-05-07 --to 2026-10-30 --plan premium   # 有料の 1 か月の間に（契約は利用者がはっきり頼んだときだけ）
     python scripts/jquants.py status         # 何を何日分・何行取ったか（ネットにはつながない）
+    python scripts/jquants.py recheck --check   # 確かめ直しの計算の前の点検（数と名前だけ。ネットにはつながない。docs/survivorship.md 8.7）
 
 キーは J-Quants のダッシュボードの設定（Settings → API Key）で発行する（登録は利用者が行う）。
 取ったものは data/jquants/ に置く（コミットしない。規約: 個人の私的利用のみ・再配布は不可）。
@@ -27,6 +28,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from cfdbot import jquants as J  # noqa: E402
+from cfdbot import survivorship as S
 
 
 def _lock() -> Path:
@@ -123,6 +125,24 @@ def _fetch(args, getter, sleep, today: pd.Timestamp) -> Path:
     return root
 
 
+def _recheck(args) -> Path:
+    """確かめ直し（段階 3。docs/survivorship.md 8.7）。今あるのは点検（--check）だけ。判定の計算は、まだ作っている途中。"""
+    root = Path(args.dir)
+    if not args.check:
+        raise SystemExit("確かめ直しの計算は、まだできない（道具を作っている途中。docs/survivorship.md 8.7）。"
+                         "今できるのは点検だけ: ./cfd jquants recheck --check")
+    try:
+        td = J.read_trading_days(Path(args.trading_days)) if args.trading_days else None
+        lines, warns = S.check(root, universe=Path(args.universe), trading_days=td)
+    except J.Stop as e:
+        raise SystemExit(f"止めた: {e}")
+    print("\n".join(lines + warns))
+    if warns:
+        raise SystemExit(f"⚠ が {len(warns)} 行ある。この行をそのまま利用者に伝えて、指令役に見せてもらう（判定の計算は、⚠ が無くなってから）")
+    print("⚠ は無い")
+    return root
+
+
 def _getter():
     key = J.load_key()
     if not key:
@@ -133,7 +153,9 @@ def _getter():
 
 def main(argv: list[str] | None = None, getter=None, sleep=None) -> Path | None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("command", choices=["check", "key", "fetch", "status"])
+    p.add_argument("command", choices=["check", "key", "fetch", "status", "recheck"])
+    p.add_argument("--check", action="store_true", help="recheck: 計算の前の点検だけ（数と名前だけ。成績は出さない。何度でもよい）")
+    p.add_argument("--universe", default=str(S.UNIVERSE), help="recheck: 今の 490 社の一覧（既定 data/stocks/universe_jp.csv）")
     p.add_argument("--today", help="今日として扱う日（試験用）")
     p.add_argument("--interval", type=float, default=None,
                    help="呼び出しの間隔（秒）。遅くする方にだけ効く（プランごとの値より速い数は使わない。Free は 13）")
@@ -169,6 +191,8 @@ def main(argv: list[str] | None = None, getter=None, sleep=None) -> Path | None:
         return Path(args.dir)
     if args.command == "fetch":
         return _fetch(args, getter, sleep, today)
+    if args.command == "recheck":
+        return _recheck(args)
 
     if getter is None:
         getter = _getter()

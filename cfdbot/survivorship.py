@@ -1,0 +1,429 @@
+"""生存者バイアスを取り除いて確かめ直す計算の部品（docs/survivorship.md 4 章・8 章。段階 3）。
+
+J-Quants の取得の道具（cfdbot/jquants.py。`./cfd jquants fetch`）が置いたファイルだけを読む。ネットにはつながない。
+ここにあるのは 8.7 の 1〜4: 読み込み・点検・その時点の TOPIX500・リターン。判定の計算（S-M2 など）は、この後に足す。
+取ったデータと、ここで作る表（data/jquants/ の中）はコミットしない（規約: 再配布は不可）。
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from . import jquants as J
+from .stocks import CLIP
+
+# 日足から使う項目（段階 1 で実物を確かめた名前。docs/survivorship.md 7 章）。2 つ目は長い名前で返ってきたときの備え
+BARS = {"open": ("AdjO", "AdjustmentOpen"), "close": ("AdjC", "AdjustmentClose"), "raw_open": ("O", "Open"), "raw": ("C", "Close"),
+        "volume": ("Vo", "Volume"), "value": ("Va", "TurnoverValue"), "factor": ("AdjFactor", "AdjustmentFactor")}
+NEEDED = ("open", "close", "raw_open", "raw", "factor")
+EXACT = ("open", "close", "raw_open", "raw")           # 値段は倍精度で持つ（ほかは単精度）
+CLOSED_SHARE = 0.2                                     # その日の行のうち、終値のある行がこれより少ない日は「取引の無かった日」として外す
+TOPIX500 = J.TOPIX500
+SIZE_RANGE = (450, 505)                                # 一覧ごとの TOPIX500 の数。この外の一覧があれば ⚠（データを見る前に決めた見当）
+ADJ_OK, ADJ_NEAR, ADJ_DRIFT, ADJ_SAME = 0.99, 0.02, 0.005, 1e-6     # 調整後の値の点検の線（8.2 の 5）
+EX_MONTHS, EX_LAST, EX_FIRST = (3, 9), 5, 2            # 配当を使えないときに除く日（4.1）: 3・9 月の最後の 5 営業日と翌月の最初の 2 営業日
+UNIVERSE = Path("data/stocks/universe_jp.csv")         # 今の 490 社（対照の版と、使っていない会社での確認に使う）
+FINS_MUST = ("Code", "DocType", "DiscDate", "FNP")     # これが無ければ S-E1 は作れない（8.2 の 6）
+FINS_WANTED = (*FINS_MUST, "DiscTime", "CurFYEn", "NP", "NxFNP", "FSales", "FOP", "FEPS")
+
+
+@dataclass
+class Panel:
+    """日 × 会社の表（消えた会社を含む）。index は取引のあった日、columns は 5 桁のコード（文字のまま）。"""
+
+    plan: str
+    open: pd.DataFrame
+    close: pd.DataFrame
+    raw_open: pd.DataFrame
+    raw: pd.DataFrame
+    volume: pd.DataFrame
+    value: pd.DataFrame
+    factor: pd.DataFrame
+    closed: list[str] = field(default_factory=list)    # 取引のほとんど無かった日（外した）
+    doubles: int = 0                                   # 同じ日に同じコードが 2 行以上あった数
+    odd_dates: list[str] = field(default_factory=list)  # 行の日付がファイルの日と違った日
+
+
+def _quiet(_: str) -> None:
+    return None
+
+
+# --------------------------------------------------------------------------- 読み込み（8.7 の 1）
+def only_plan(state: dict) -> str:
+    """判定に使うプラン。取ったものが 1 つのプランだけなら、それ（Free で試した分と有料で取った分は混ぜない。8.2 の 5）。"""
+    plans = sorted({str(e.get("plan")) for ent in state.get("items", {}).values() for e in ent.values() if J._has_rows(e)})
+    if not plans:
+        raise J.Stop("取ったものがまだ無い（./cfd jquants fetch --from … --to …）")
+    if len(plans) > 1:
+        raise J.Stop(f"プランの違う回が混ざっている（{'・'.join(plans)}）。計算は 1 つのプランで続けて取ったひとそろいだけで行う"
+                     "（docs/survivorship.md 8.2 の 5）。同じ命令で取り直して、古い方を無くす")
+    return plans[0]
+
+
+def plan_days(state: dict, kind: str, plan: str) -> list[str]:
+    """そのプランで「行あり」と覚えた日だけ（フォルダの中のファイルは拾わない。前のプランの残りを混ぜないため）。"""
+    ent = state.get("items", {}).get(kind, {})
+    return sorted(d for d, e in ent.items() if J._has_rows(e) and e.get("plan") == plan)
+
+
+def _signature(plan: str, state: dict) -> str:
+    bars = state["items"]["bars"]
+    days = [(d, int(bars[d].get("rows", 0)), str(bars[d].get("at", ""))) for d in plan_days(state, "bars", plan)]
+    return hashlib.sha1(json.dumps([plan, days]).encode()).hexdigest()
+
+
+def _from_cache(f: Path, sig: str) -> Panel | None:
+    try:
+        with np.load(f, allow_pickle=False) as z:
+            if str(z["sig"]) != sig:
+                return None
+            idx, cols = pd.DatetimeIndex(z["days"].astype(str).tolist()), pd.Index(z["codes"].astype(str))
+            frames = {k: pd.DataFrame(z[k], index=idx, columns=cols) for k in BARS}
+            return Panel(plan=str(z["plan"]), closed=z["closed"].astype(str).tolist(), doubles=int(z["doubles"]),
+                         odd_dates=z["odd"].astype(str).tolist(), **frames)
+    except (OSError, ValueError, KeyError):
+        return None                                    # 壊れた・古い形の置き場は、読み直して作り直す
+
+
+def load_panel(root: Path = J.DATA_DIR, plan: str | None = None, cache: bool = True, log: Callable[[str], None] | None = print) -> Panel:
+    """日足を、日 × 会社の表にする。`state.json` にある、1 つのプランの「行あり」の日だけを読む。
+
+    必要な列だけを `root/panel_<プラン>.npz` に置き直す（次からは速い。取得の記録が変われば作り直す）。
+    """
+    say = log or _quiet
+    root = Path(root)
+    state = J.load_state(root)
+    plan = plan or only_plan(state)
+    days = plan_days(state, "bars", plan)
+    if not days:
+        raise J.Stop(f"プラン {plan} で取った日足がまだ無い（./cfd jquants fetch）")
+    sig, f = _signature(plan, state), root / f"panel_{plan}.npz"
+    got = _from_cache(f, sig) if cache and f.exists() else None
+    if got is not None:
+        return got
+    cols: dict[str, int] = {}
+    cap = 8192
+    mats = {k: np.full((len(days), cap), np.nan, dtype=np.float64 if k in EXACT else np.float32) for k in BARS}
+    rows, doubles, odd = np.zeros(len(days), dtype=int), 0, []
+    for i, day in enumerate(days):
+        df = J.read_day(root, "bars", day)
+        names = [str(c) for c in df.columns]
+        code_f = J.pick(names, "Code", "LocalCode")
+        fld = {k: J.pick(names, *v) for k, v in BARS.items()}
+        missing = [BARS[k][0] for k in NEEDED if fld[k] is None] + ([] if code_f else ["Code"])
+        if missing:
+            raise J.Stop(f"{day} の日足に、要る項目が無い: {'・'.join(missing)}（ある項目: {'、'.join(names)}）")
+        date_f = J.pick(names, "Date")
+        if date_f and (df[date_f].astype(str).str.slice(0, 10) != day).any():
+            odd.append(day)
+        j = np.fromiter((cols.setdefault(c, len(cols)) for c in df[code_f].astype(str)), dtype=np.int64, count=len(df))
+        while len(cols) > cap:                           # 会社の数が見込みより多ければ、表を広げる
+            mats = {k: np.hstack([m, np.full((len(days), cap), np.nan, dtype=m.dtype)]) for k, m in mats.items()}
+            cap *= 2
+        rows[i] = len(j)
+        doubles += len(j) - len(np.unique(j))
+        for k, name in fld.items():
+            if name:
+                mats[k][i, j] = pd.to_numeric(df[name], errors="coerce").to_numpy(dtype=float)
+        if (i + 1) % 500 == 0:
+            say(f"  日足を読んでいる… {i + 1:,}/{len(days):,} 日")
+    codes = np.array(list(cols))
+    order = np.argsort(codes)
+    priced = np.isfinite(mats["close"][:, :len(codes)]).sum(axis=1)
+    keep = priced >= CLOSED_SHARE * np.maximum(rows, 1)
+    closed = [d for d, k in zip(days, keep) if not k]
+    kept = [d for d, k in zip(days, keep) if k]
+    mats = {k: np.ascontiguousarray(m[:, :len(codes)][:, order][keep]) for k, m in mats.items()}
+    tmp = root / f"panel_{plan}.tmp.npz"
+    np.savez(tmp, sig=np.array(sig), plan=np.array(plan), days=np.array(kept, dtype="U10"), codes=codes[order].astype("U16"),
+             closed=np.array(closed, dtype="U10"), odd=np.array(odd, dtype="U10"), doubles=np.array(doubles), **mats)
+    tmp.replace(f)
+    idx, columns = pd.DatetimeIndex(kept), pd.Index(codes[order].astype(str))
+    return Panel(plan=plan, closed=closed, doubles=int(doubles), odd_dates=odd,
+                 **{k: pd.DataFrame(m, index=idx, columns=columns) for k, m in mats.items()})
+
+
+# --------------------------------------------------------------------------- その時点の TOPIX500（8.7 の 3。8.2 の 3）
+def month_lists(root: Path = J.DATA_DIR, plan: str | None = None) -> tuple[dict[str, pd.DataFrame], list[str]]:
+    """月末の一覧（その月の最後の取引日）。返ってきた行の日付が指定と違う一覧は使わない（2 つ目の返り値に日を入れる）。"""
+    root = Path(root)
+    state = J.load_state(root)
+    plan = plan or only_plan(state)
+    lists, skipped = {}, []
+    for day in plan_days(state, "master", plan):
+        df = J.read_day(root, "master", day)
+        names = [str(c) for c in df.columns]
+        code_f, scale_f = J.pick(names, "Code", "LocalCode"), J.pick(names, "ScaleCat", "ScaleCategory")
+        if code_f is None or scale_f is None:
+            raise J.Stop(f"{day} の一覧に、銘柄コードか規模の区分の項目が無い（ある項目: {'、'.join(names)}）")
+        date_f, mkt_f = J.pick(names, "Date"), J.pick(names, "Mkt", "MarketCode")
+        if date_f and (df[date_f].astype(str).str.slice(0, 10) != day).any():
+            skipped.append(day)
+            continue
+        lists[day] = pd.DataFrame({"code": df[code_f].astype(str), "scale": df[scale_f].astype(str),
+                                   "market": df[mkt_f].astype(str) if mkt_f else ""})
+    return lists, skipped
+
+
+def membership(lists: dict[str, pd.DataFrame], index: pd.DatetimeIndex, codes, keep: Callable[[pd.DataFrame], pd.Series]) -> pd.DataFrame:
+    """月末の一覧 → 日 × 会社の真偽の表。ある月の最後の取引日の一覧を、次の月の最初の営業日から使う。
+
+    その月の一覧が無ければ、1 つ前の一覧を続けて使う。最初の一覧の月とその前は、対象が無い。
+    """
+    days = sorted(lists)
+    months = pd.PeriodIndex(pd.to_datetime(days), freq="M").asi8
+    col = {c: j for j, c in enumerate(codes)}
+    out = np.zeros((len(index), len(col)), dtype=bool)
+    per = index.to_period("M").asi8
+    for m in np.unique(per):
+        k = int(np.searchsorted(months, m, side="left")) - 1          # 一覧の月が m より前の、最後の一覧
+        if k < 0:
+            continue
+        rows = lists[days[k]]
+        js = [col[c] for c in rows.loc[keep(rows), "code"] if c in col]
+        out[np.ix_(np.flatnonzero(per == m), js)] = True
+    return pd.DataFrame(out, index=index, columns=list(codes))
+
+
+def topix500(lists: dict[str, pd.DataFrame], index: pd.DatetimeIndex, codes) -> pd.DataFrame:
+    """その時点の TOPIX500（規模の区分が Core30・Large70・Mid400）。"""
+    return membership(lists, index, codes, lambda r: r["scale"].isin(TOPIX500))
+
+
+def code5(ticker: str) -> str:
+    """今の 490 社の書き方（7203.T）→ J-Quants の 5 桁（72030）。"""
+    return str(ticker).split(".")[0] + "0"
+
+
+def current_members(codes, tickers) -> np.ndarray:
+    """今の 490 社に入る列（J-Quants の 5 桁の末尾の 0 を外して合わせる。4.1）。"""
+    now = {code5(t) for t in tickers}
+    return np.array([str(c) in now for c in codes], dtype=bool)
+
+
+def list_sizes(lists: dict[str, pd.DataFrame]) -> pd.DataFrame:
+    """一覧ごとの、規模の区分の数と TOPIX500 の数。"""
+    rows = {}
+    for day, df in sorted(lists.items()):
+        n = df["scale"].value_counts().to_dict()
+        rows[day] = {**n, "topix500": int(df["scale"].isin(TOPIX500).sum()), "rows": len(df)}
+    return pd.DataFrame.from_dict(rows, orient="index").fillna(0).astype(int)
+
+
+# --------------------------------------------------------------------------- リターン（8.7 の 4。4.1・8.2 の 4・8.3）
+def dividend_yield(dividends: pd.DataFrame, raw: pd.DataFrame) -> tuple[pd.DataFrame, int]:
+    """権利落ちの日に足す分 = 1 株配当（調整前）÷ その前の取引日の調整前の終値。同じ日の配当（期末と記念など）は足す。
+
+    dividends の列: code・ex_date・amount。置けなかった行（営業日でない日・知らないコード・前の終値が無い）の数も返す。
+    """
+    y = np.zeros(raw.shape)
+    if dividends is None or not len(dividends):
+        return pd.DataFrame(y, index=raw.index, columns=raw.columns), 0
+    base = raw.ffill().shift(1).to_numpy(dtype=float)
+    d = dividends.assign(ex_date=pd.to_datetime(dividends["ex_date"]), code=dividends["code"].astype(str),
+                         amount=pd.to_numeric(dividends["amount"], errors="coerce"))
+    i, j = raw.index.get_indexer(d["ex_date"]), raw.columns.get_indexer(d["code"])
+    a = d["amount"].to_numpy(dtype=float)
+    ok = (i >= 0) & (j >= 0) & np.isfinite(a)
+    ok[ok] &= np.isfinite(base[i[ok], j[ok]]) & (base[i[ok], j[ok]] > 0)
+    np.add.at(y, (i[ok], j[ok]), a[ok] / base[i[ok], j[ok]])
+    return pd.DataFrame(y, index=raw.index, columns=raw.columns), int((~ok).sum())
+
+
+def returns(open_: pd.DataFrame, close: pd.DataFrame, raw: pd.DataFrame | None = None, dividends: pd.DataFrame | None = None,
+            clip: float = CLIP) -> dict:
+    """夜（前の終値 → 寄り）・昼（寄り → 引け）・終値どうしのリターン。
+
+    - 取引の無い日は 0（前の終値のまま）。次に取引のあった日は、前の終値からの値動きを受ける
+    - 上場をやめた株は、最後の終値で手仕舞い、その後は現金（0）。最初の値段の日とその前は「無い」
+    - night・day・cc は配当を足さない列（入力に使う）。night_div・cc_div は配当込みの列（答え・損益・比べる相手）
+    - ±clip にそろえるのは、配当を足した後。そろえない列（cc_raw・cc_div_raw）は参考（8.3）
+    - priced は「その日に本物の値段があり、前の終値もある」（その日に売買できる）
+    """
+    held = close.ffill()
+    prev = held.shift(1)
+    cc = held / prev - 1
+    night = (open_ / prev - 1).where(open_.notna(), 0.0).where(prev.notna())
+    day = (close / open_ - 1).where(open_.notna() & close.notna(), cc.where(close.notna(), 0.0)).where(held.notna())
+    y, unplaced = dividend_yield(dividends, raw) if raw is not None and dividends is not None else (0.0, 0)
+    priced = close.notna() & open_.notna() & prev.notna()
+    return {"night": night.clip(-clip, clip), "day": day.clip(-clip, clip), "cc": cc.clip(-clip, clip), "cc_raw": cc,
+            "night_div": (night + y).clip(-clip, clip), "cc_div": (cc + y).clip(-clip, clip), "cc_div_raw": cc + y,
+            "yield": y, "unplaced": unplaced, "priced": priced}
+
+
+def ex_window(index: pd.DatetimeIndex) -> np.ndarray:
+    """配当金のデータを使えないときに、帳と比べる相手の両方から除く日（4.1 の代わりの主）。"""
+    per = index.to_period("M")
+    out = np.zeros(len(index), dtype=bool)
+    for m in per.unique():
+        pos = np.flatnonzero(per == m)
+        if m.month in EX_MONTHS:
+            out[pos[-EX_LAST:]] = True
+        if m.month - 1 in EX_MONTHS:
+            out[pos[:EX_FIRST]] = True
+    return out
+
+
+# --------------------------------------------------------------------------- 調整後の値の向き（8.2 の 5）
+def adjust_check(raw: pd.DataFrame, adj: pd.DataFrame, factor: pd.DataFrame) -> dict:
+    """調整後の終値を、そのまま使えるか。1) 分割・併合の日に成り立つ割合 2) 最後の日に調整後＝調整前の会社の割合 3) 調整のずれの日の数。"""
+    r, a, f = raw.to_numpy(dtype=float), adj.to_numpy(dtype=float), factor.to_numpy(dtype=float)[1:]
+    with np.errstate(divide="ignore", invalid="ignore"):
+        rr, ar = r[1:] / r[:-1], a[1:] / a[:-1]
+    both = np.isfinite(rr) & np.isfinite(ar) & (rr > 0) & (ar > 0)     # 前の日か当日に値段の無い日は数えない
+    split = both & np.isfinite(f) & (np.abs(f - 1) > 1e-9)
+    fs, ratio, inside = f[split], rr[split] / ar[split], np.abs(ar[split] - 1) <= CLIP
+    as_f, as_inv = np.abs(ratio / fs - 1) <= ADJ_NEAR, np.abs(ratio * fs - 1) <= ADJ_NEAR
+    way = "f" if as_f.sum() >= as_inv.sum() else "1/f"                 # 全部の分割の日で、合う数の多い方に 1 回で決める
+    rate1 = float((inside & (as_f if way == "f" else as_inv)).mean()) if split.any() else 1.0
+    last = np.isfinite(r[-1]) & np.isfinite(a[-1]) & (r[-1] > 0)
+    rate2 = float((np.abs(a[-1][last] / r[-1][last] - 1) <= ADJ_SAME).mean()) if last.any() else float("nan")
+    drift = int((both & ~split & (np.abs(ar - rr) > ADJ_DRIFT)).sum())
+    return {"splits": int(split.sum()), "rate1": rate1, "way": way, "rate2": rate2, "last_n": int(last.sum()), "drift": drift,
+            "ok": bool(rate1 >= ADJ_OK and rate2 >= ADJ_OK and drift == 0)}
+
+
+def rebuild(raw_open: pd.DataFrame, raw: pd.DataFrame, factor: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame, str]:
+    """調整後の始値・終値を、係数から作り直す。向き（分割の日より前の値に係数を掛ける／割る）は、
+    分割の日の前日比の絶対値のまん中が小さい方に、全部の会社で 1 回で決める。"""
+    g = factor.to_numpy(dtype=float)
+    g = np.where(np.isfinite(g) & (g > 0), g, 1.0)
+    back = np.cumprod(g[::-1], axis=0)[::-1]                           # その日から最後の日までの係数の積
+    later = np.vstack([back[1:], np.ones((1, g.shape[1]))])            # その日より後の係数の積
+    r = raw.to_numpy(dtype=float)
+    split = np.abs(g[1:] - 1) > 1e-9
+    best = None
+    for name, k in (("掛ける", later), ("割る", 1.0 / later)):
+        a = r * k
+        with np.errstate(divide="ignore", invalid="ignore"):
+            jump = np.abs(a[1:] / a[:-1] - 1)[split]
+        jump = jump[np.isfinite(jump)]
+        size = float(np.median(jump)) if len(jump) else 0.0
+        if best is None or size < best[0]:
+            best = (size, name, k)
+    _, name, k = best
+    return raw_open * k, raw * k, name
+
+
+def adjusted(panel: Panel) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
+    """計算に使う調整後の始値・終値。点検（8.2 の 5）を通ればそのまま、通らなければ係数から作り直す。作り直しても通らなければ止める。"""
+    first = adjust_check(panel.raw, panel.close, panel.factor)
+    if first["ok"]:
+        return panel.open, panel.close, {"first": first, "rebuilt": False}
+    open_, close, way = rebuild(panel.raw_open, panel.raw, panel.factor)
+    again = adjust_check(panel.raw, close, panel.factor)
+    if again["rate1"] < ADJ_OK:
+        raise J.Stop(f"調整後の値を係数から作り直しても、分割・併合の日の値動きが ±{CLIP:.0%} に収まる割合が {again['rate1']:.1%} で、"
+                     f"{ADJ_OK:.0%} に届かない（分割・併合の日 {again['splits']:,}）。計算を止めて、判定しない（docs/survivorship.md 8.2 の 5）")
+    return open_, close, {"first": first, "rebuilt": True, "way": way, "again": again}
+
+
+# --------------------------------------------------------------------------- 財務の項目名（8.2 の 6。名前と数だけ）
+def fins_fields(root: Path = J.DATA_DIR, plan: str | None = None) -> dict:
+    root = Path(root)
+    state = J.load_state(root)
+    plan = plan or only_plan(state)
+    days = plan_days(state, "fins", plan)
+    out: dict = {"days": len(days), "rows": sum(int(state["items"]["fins"][d]["rows"]) for d in days), "fields": [], "types": {},
+                 "wanted": {k: False for k in FINS_WANTED}}
+    if not days:
+        return out
+    names = [str(c) for c in pd.read_csv(J.day_file(root, "fins", days[-1]), dtype=str, compression="gzip", nrows=0).columns]
+    out["fields"] = names
+    out["wanted"] = {k: J.pick(names, k) is not None for k in FINS_WANTED}
+    doc_f = J.pick(names, "DocType", "TypeOfDocument")
+    if doc_f:
+        types: dict[str, int] = {}
+        for d in days:
+            head = pd.read_csv(J.day_file(root, "fins", d), dtype=str, compression="gzip", nrows=0).columns
+            if doc_f not in head:
+                continue
+            for k, v in pd.read_csv(J.day_file(root, "fins", d), dtype=str, compression="gzip", usecols=[doc_f])[doc_f].value_counts().items():
+                types[str(k)] = types.get(str(k), 0) + int(v)
+        out["types"] = dict(sorted(types.items(), key=lambda kv: -kv[1]))
+    return out
+
+
+# --------------------------------------------------------------------------- 点検（8.7 の 2。数と名前だけで、成績は出さない）
+def check(root: Path = J.DATA_DIR, universe: Path = UNIVERSE, trading_days: set[str] | None = None, plan: str | None = None,
+          log: Callable[[str], None] | None = print) -> tuple[list[str], list[str]]:
+    """計算の前の点検。返り値は（出す行、⚠ の行）。⚠ が 1 行でもあれば、判定の計算はしない。"""
+    root = Path(root)
+    p = load_panel(root, plan, log=log)
+    idx = p.close.index
+    pct = lambda x: "–" if not np.isfinite(x) else f"{x:.1%}"
+    some = lambda xs, n=5: "、".join(xs[:n]) + (f" ほか {len(xs) - n}" if len(xs) > n else "")
+    L = ["確かめ直しの点検（docs/survivorship.md 8.7 の 1〜4。数と名前だけで、値動きの成績は出さない）",
+         f"- 取ったもの: プラン {p.plan}、日足 {len(idx):,} 日（{idx[0]:%Y-%m-%d}〜{idx[-1]:%Y-%m-%d}）、会社 {p.close.shape[1]:,}"]
+    W: list[str] = []
+    n_warn = sum("⚠" in x for x in J.status_lines(J.fetch_status(root, trading_days))[:-1])
+    if n_warn:
+        W.append(f"⚠ 取得の記録に ⚠ が {n_warn} 行ある（./cfd jquants status で見る。1 行でも残っていれば、判定の計算はしない。8.2 の 8）")
+    else:
+        L.append("- 取得の記録: ⚠ は無い")
+    L.append(f"- 取引のほとんど無かった日（休みの日と同じに扱って外す）: {len(p.closed)} 日" + (f"（{some(p.closed)}）" if p.closed else ""))
+    if p.doubles:
+        W.append(f"⚠ 同じ日に同じコードが 2 行以上ある（{p.doubles:,} 行）。どちらを使うか決まっていないので、計算しない")
+    if p.odd_dates:
+        W.append(f"⚠ 行の日付がファイルの日と違う日足 {len(p.odd_dates)} 日: {some(p.odd_dates)}")
+    try:
+        _, _, info = adjusted(p)
+        a = info["first"]
+        L.append(f"- 調整後の値（8.2 の 5）: 分割・併合の日 {a['splits']:,}、1) 成り立つ割合 {pct(a['rate1'])}（係数の向き {a['way']}）、"
+                 f"2) 最後の日に調整後＝調整前の会社 {pct(a['rate2'])}（{a['last_n']:,} 社のうち）、3) 調整のずれ {a['drift']:,} 日 → "
+                 + ("そのまま使う" if not info["rebuilt"] else
+                    f"係数から作り直す（分割の日より前の値に係数を{info['way']}。作り直した後の 1) は {pct(info['again']['rate1'])}）"))
+    except J.Stop as e:
+        W.append(f"⚠ {e}")
+    lists, skipped = month_lists(root, p.plan)
+    if skipped:
+        W.append(f"⚠ 返ってきた行の日付が指定と違う一覧 {len(skipped)}（使わない）: {some(skipped)}")
+    if not lists:
+        return L, [*W, "⚠ 月末の一覧が 1 つも無い（その時点の TOPIX500 を作れない）"]
+    sizes = list_sizes(lists)
+    L.append(f"- 月末の一覧: {len(lists):,} 個（{min(lists)}〜{max(lists)}）")
+    cats = sizes.drop(columns=["rows", "topix500"]).sum().sort_values(ascending=False)
+    L.append("- 規模の区分の名前と数（全部の一覧の合計）: " + "、".join(f"{k} {int(v):,}" for k, v in cats.items()))
+    markets = pd.concat([df["market"] for df in lists.values()]).value_counts()
+    L.append("- 市場区分のコードと数（全部の一覧の合計）: " + "、".join(f"{k or '（空）'} {int(v):,}" for k, v in markets.items()))
+    n500 = sizes["topix500"]
+    L.append(f"- TOPIX500 の数（一覧ごと）: 最小 {int(n500.min())}（{n500.idxmin()[:7]}）〜最大 {int(n500.max())}（{n500.idxmax()[:7]}）")
+    odd = n500[(n500 < SIZE_RANGE[0]) | (n500 > SIZE_RANGE[1])]
+    if len(odd):
+        W.append(f"⚠ TOPIX500 の数が {SIZE_RANGE[0]}〜{SIZE_RANGE[1]} の外の一覧 {len(odd)}: "
+                 + some([f"{d[:7]}（{int(v)}）" for d, v in odd.items()]))
+    member = topix500(lists, idx, p.close.columns)
+    on = member.to_numpy() & p.close.notna().to_numpy()
+    days_on = on.sum(axis=1)
+    if days_on.any():
+        first = idx[np.flatnonzero(days_on > 0)[0]]
+        live = days_on[days_on > 0]
+        L.append(f"- その時点の TOPIX500: 最初の日 {first:%Y-%m-%d}。その日に値段のある会社の数は 最小 {int(live.min())}〜最大 {int(live.max())}")
+    if Path(universe).exists():
+        tickers = pd.read_csv(universe, dtype=str)["ticker"].dropna().tolist()
+        cur = current_members(p.close.columns, tickers)
+        L.append(f"- 今の 490 社（{universe}）: {len(tickers):,} 社のうち、J-Quants に見つかった {int(cur.sum()):,} 社・"
+                 f"見つからない {len(tickers) - int(cur.sum()):,} 社")
+        out = pd.Series((on & ~cur[None, :]).sum(axis=1) / np.maximum(days_on, 1), index=idx)[days_on > 0]
+        if len(out):
+            L.append("- その時点の TOPIX500 のうち、今の 490 社に入っていない会社の割合（年ごとの平均）: "
+                     + "、".join(f"{y}: {v:.0%}" for y, v in out.groupby(out.index.year).mean().items()))
+    else:
+        W.append(f"⚠ 今の 490 社の一覧（{universe}）が無い（対照の版と、使っていない会社での確認に要る）")
+    f = fins_fields(root, p.plan)
+    L.append(f"- 財務: {f['days']:,} 日分・{f['rows']:,} 行。項目名: " + ("、".join(f["fields"]) or "–"))
+    L.append("- 確かめ直しで使う項目（8.2 の 6）: " + "、".join(f"{k} {'ある' if v else '無い'}" for k, v in f["wanted"].items()))
+    if f["types"]:
+        L.append("- 書類の種類と数: " + "、".join(f"{k} {v:,}" for k, v in f["types"].items()))
+    miss = [k for k in FINS_MUST if not f["wanted"][k]]
+    if miss:
+        W.append(f"⚠ 財務に、要る項目が無い: {'・'.join(miss)}（予想の引き上げの検証は作れない。8.2 の 6）")
+    return L, W
