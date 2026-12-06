@@ -60,8 +60,11 @@ TARGET_KEYS = {
     "answer",
     "proposal",
     "howto_note",
+    "side",
+    "with",
     *CHECK_KEYS,
 }
+SIDES = ("mind", "work")  # 気持ちの面・仕事面（仕事面の型は with で気持ちの面の型と組）
 PROPOSAL_KEYS = {"why", "untested", "tested"}
 DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}$")
 
@@ -175,6 +178,8 @@ class Target:
     checked_by: str
     checked_at: str
     checked_sha: str
+    side: str = "mind"  # "mind"（気持ちの面。書かなければこれ）か "work"（仕事面）
+    partner: str = ""  # YAML の with。仕事面の型の組の気持ちの面の型の id（mind の型は ""）
 
 
 @dataclass(frozen=True)
@@ -260,6 +265,9 @@ def target_sha(t: Target, forms: tuple[str, ...]) -> str:
         "howto_note": t.howto_note,
         "howto_forms": list(forms),
     }
+    if t.side == "work":  # 仕事面の型だけ。side のない型の指紋（オーナーの印）は今のまま
+        body["side"] = t.side
+        body["with"] = t.partner
     return text_sha(json.dumps(body, ensure_ascii=False, sort_keys=True))
 
 
@@ -393,6 +401,14 @@ class _Reader:
             fid = _s(x.get("finding"))
             key = f"proposal.tested の {fid or f'{i} つ目'} の text"
             tested.append(Tested(fid, self.text(where, key, x.get("text"), PROPOSAL_MAX)))
+        side = _s(d.get("side")) or "mind"
+        partner = _s(d.get("with"))
+        if side not in SIDES:
+            bad(f"{where}：side は mind か work（{side}）")
+        elif side == "work" and not partner:
+            bad(f"{where}：仕事面の型（side: work）に with が無い（組の気持ちの面の型の id）")
+        elif side == "mind" and partner:
+            bad(f"{where}：気持ちの面の型に with は書かない（with は仕事面の型だけ）")
         t = Target(
             target_id=tid,
             target=target,
@@ -405,9 +421,31 @@ class _Reader:
             tested=tuple(tested),
             howto_note=self.text(where, "howto_note", d.get("howto_note"), HOWTO_NOTE_MAX),
             **{k: _s(d.get(k)) for k in CHECK_KEYS},
+            side=side,
+            partner=partner,
         )
         self.ledger_pairs(where, t)
         return t
+
+    def pairs(self, targets: list[Target]) -> None:
+        """仕事面の型の with（型をまたぐ決まり）：先が一覧にある気持ちの面の型で、1 つの気持ちの面の
+        型を 2 つの仕事面の型が指さない。"""
+        bad = self.problems.append
+        by_id = {t.target_id: t for t in targets}
+        users: dict[str, list[str]] = {}
+        for t in targets:
+            if t.side != "work" or not t.partner:
+                continue
+            other = by_id.get(t.partner)
+            if other is None:
+                bad(f"{t.target_id}：with の {t.partner} が一覧に無い")
+            elif other.side == "work":
+                bad(f"{t.target_id}：with の {t.partner} は仕事面の型（気持ちの面の型を書く）")
+            else:
+                users.setdefault(t.partner, []).append(t.target_id)
+        for mind, works in users.items():
+            if len(works) > 1:
+                bad(f"{mind} を 2 つの仕事面の型（{'・'.join(works)}）が with に書いている")
 
     def ledger_pairs(self, where: str, t: Target) -> None:
         """提案のもとの研究（why）と試した研究（tested）が、台帳のこの的の行か。"""
@@ -489,6 +527,7 @@ def read_targets(config_dir: Path, *, names: Iterable[str] = ()) -> Targets:
         raw = []
     seen: set[str] = set()
     targets = [t for n, d in enumerate(raw, start=1) if (t := r.target(n, d, seen)) is not None]
+    r.pairs(targets)
     if r.problems:
         raise TargetsError(f"{TARGETS_FILE} に問題があります：" + "、".join(r.problems))
     return Targets(forms, tuple(targets))

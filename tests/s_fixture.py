@@ -220,6 +220,8 @@ def target_of(d: Mapping[str, Any]) -> Target:
         checked_by=d.get("checked_by") or "",
         checked_at=d.get("checked_at") or "",
         checked_sha=d.get("checked_sha") or "",
+        side=d.get("side") or "mind",
+        partner=d.get("with") or "",
     )
 
 

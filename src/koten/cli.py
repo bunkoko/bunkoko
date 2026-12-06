@@ -2499,7 +2499,8 @@ def targets_list(settings: SettingsOpt = None) -> None:
         return
     for t in ts.targets:
         ok = owner_ok(t, ts.howto_forms)
-        typer.echo(f"{'○' if ok else '△'} {t.target_id}［{'・'.join(t.themes)}］{t.target}")
+        side = f"仕事面（組：{t.partner}）" if t.side == "work" else ""
+        typer.echo(f"{'○' if ok else '△'} {t.target_id}［{'・'.join(t.themes)}］{side}{t.target}")
         for i, q in enumerate(t.questions, start=1):
             typer.echo(f"    問い {i}：{q.first}。{q.second}。")
         typer.echo(f"    答え：{t.answer}")

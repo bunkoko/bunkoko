@@ -6,6 +6,7 @@ tests/test_findings.py。
 
 from __future__ import annotations
 
+import json
 import shutil
 from dataclasses import replace
 from datetime import datetime
@@ -17,6 +18,7 @@ from typer.testing import CliRunner
 from koten.cli import app
 from koten.config import DEFAULT_CONFIG_DIR
 from koten.db import connect, db_path
+from koten.facts.store import text_sha
 from koten.findings import (
     FINDING_ROLES,
     allowed_findings,
@@ -491,3 +493,100 @@ def test_targets_cli_list_and_accept(tmp_path, settings_file):
     r = run("targets", "accept", "--id", "t_after")
     assert r.exit_code == 2 and "人名" in r.output
     assert (cfg / "coping_targets.yaml").read_text("utf-8") == before
+
+
+# --- side・with（仕事面の型と、組の気持ちの面の型） ---------------------------------------
+
+
+def _sw(tid, **kw):
+    return {**T_OTHER, "id": tid, **kw}
+
+
+def test_side_and_with_are_read(tconf):
+    write_targets(tconf, [_sw("work_a", side="work", **{"with": "mind_a"}), _sw("mind_a")])
+    ts = read_targets(tconf)
+    assert ts.get("work_a").side == "work" and ts.get("work_a").partner == "mind_a"
+    assert ts.get("mind_a").side == "mind" and ts.get("mind_a").partner == ""
+
+
+@pytest.mark.parametrize(
+    "patch, words",
+    [
+        ({"side": "other"}, "side は mind か work"),
+        ({"side": "work"}, "with が無い"),
+        ({"side": "work", "with": "nope"}, "with の nope が一覧に無い"),
+        ({"side": "work", "with": "work_b"}, "with の work_b は仕事面"),
+        ({"with": "mind_b"}, "気持ちの面の型に with は書かない"),
+    ],
+)
+def test_side_and_with_are_refused(tconf, patch, words):
+    write_targets(
+        tconf,
+        [_sw("work_a", **patch), _sw("mind_b"), _sw("work_b", side="work", **{"with": "mind_b"})],
+    )
+    with pytest.raises(TargetsError, match=words):
+        read_targets(tconf)
+
+
+def test_two_work_targets_cannot_share_one_mind(tconf):
+    write_targets(
+        tconf,
+        [
+            _sw("mind_a"),
+            _sw("work_a", side="work", **{"with": "mind_a"}),
+            _sw("work_b", side="work", **{"with": "mind_a"}),
+        ],
+    )
+    with pytest.raises(TargetsError, match="mind_a を 2 つの仕事面の型"):
+        read_targets(tconf)
+
+
+def test_sha_unchanged_without_side(tconf):
+    write_targets(tconf, [T_AFTER])
+    ts = read_targets(tconf)
+    t = ts.get("t_after")
+    old = {
+        "id": t.target_id,
+        "target": t.target,
+        "study_heading": t.study_heading,
+        "questions": [[q.first, q.second] for q in t.questions],
+        "answer": t.answer,
+        "why": t.why,
+        "untested": t.untested,
+        "tested": [[x.finding, x.text] for x in t.tested],
+        "howto_note": t.howto_note,
+        "howto_forms": list(ts.howto_forms),
+    }
+    assert target_sha(t, ts.howto_forms) == text_sha(
+        json.dumps(old, ensure_ascii=False, sort_keys=True)
+    )
+
+
+def test_sha_covers_side_and_with_of_work(tconf):
+    write_targets(
+        tconf,
+        [
+            _sw("mind_a"),
+            _sw("mind_b"),
+            _sw("work_a", side="work", **{"with": "mind_a"}),
+            _sw("work_b", side="work", **{"with": "mind_b"}),
+        ],
+    )
+    ts = read_targets(tconf)
+    a, b = ts.get("work_a"), ts.get("work_b")
+    assert target_sha(a, ts.howto_forms) != target_sha(replace(a, partner="mind_b"), ts.howto_forms)
+    assert target_sha(a, ts.howto_forms) != target_sha(
+        replace(a, side="mind", partner=""), ts.howto_forms
+    )
+    assert b.partner == "mind_b"
+
+
+def test_targets_cli_list_shows_work_side(tmp_path, settings_file):
+    cfg = config_copy(tmp_path)
+    write_targets(cfg, [_sw("mind_a"), _sw("work_a", side="work", **{"with": "mind_a"})])
+    st = ["--settings", str(settings_in(cfg, settings_file))]
+    r = CliRunner().invoke(app, ["targets", "list", *st])
+    assert r.exit_code == 0, r.output
+    lines = r.output.splitlines()
+    assert f"△ work_a［仕事の量］仕事面（組：mind_a）{T_OTHER['target']}" in lines
+    assert f"△ mind_a［仕事の量］{T_OTHER['target']}" in lines
