@@ -18,7 +18,7 @@
       "rights": "public_domain",
       "evidence": "Standard Ebooks 版の本文（GitHub の原本）で、Occupy thyself with few things で始まる段落に、Do what is necessary と Is this one of the unnecessary things? があるのを読んで確かめた。ゆとりが増える等の効き目の部分は文に入れていない。",
       "note": "下書き 2026-12-06（Claude の下書き役）",
-      "check_note": "第4巻の Occupy thyself with few things で始まる段落。この版に節の番号は無く、4.24 は通例の番号（未確認）。"
+      "check_note": "第4巻の Occupy thyself with few things で始まる段落。この版に節の番号は無く、4.24 は通例の番号（未確認）。 見直し：第4巻の頁で Occupy thyself を探す（上から26番目の段落）。文は1文目・2文目と Accordingly で始まる文。"
     },
     {
       "senjin_id": "SJ-franklin-daily-scheme",
@@ -26,7 +26,7 @@
       "person_ja": "ベンジャミン・フランクリン",
       "person_id": "",
       "era": "modern",
-      "text_ja": "フランクリンは、小さな帳面に一日の時間割を書いた。朝はその日の仕事の段取りを考える時間とし、夕方は物を片付け、夕食をとり、音楽や気晴らしや会話にあて、その日を振り返る時間とした。",
+      "text_ja": "フランクリンは、小さな帳面に一日の時間割を書いた。朝にはその日の仕事の段取りを考えることを入れ、仕事の時間のあとの夕方には、物の片付け、夕食、音楽や気晴らしや会話、その日の振り返りを割り当てた。",
       "interp_id": "",
       "passage_id": "",
       "source_ja": "フランクリンの自伝の第9章",
@@ -37,7 +37,7 @@
       "rights": "public_domain",
       "evidence": "Standard Ebooks 版の本文（GitHub の原本）第9章の時間割の表で、朝の Contrive day's business と、夕方の Put things in their places. Supper. Music or diversion, or conversation. Examination of the day. を確かめた。",
       "note": "下書き 2026-12-06（Claude の下書き役）",
-      "check_note": "第9章の後半の時間割の表（The Morning・Evening）。同じ章に、人に会う親方の身では時間割を守り切れなかったとも書いてある（文には入れていない）。"
+      "check_note": "第9章の後半の時間割の表（The Morning・Evening）。同じ章に、人に会う親方の身では時間割を守り切れなかったとも書いてある（文には入れていない）。 見直し：第9章の頁の後半の表。The Morning の Contrive day’s business と、Evening の Put things in their places の行。"
     },
     {
       "senjin_id": "SJ-seneca-pollio-tenth-hour",
@@ -45,7 +45,7 @@
       "person_ja": "アシニウス・ポッリオ",
       "person_id": "",
       "era": "classic",
-      "text_ja": "セネカは、弁論家のアシニウス・ポッリオが、日の出から数えて第十時を過ぎると仕事に手を付けず、新しい心配ごとが起きないように手紙さえ読まず、日の終わりの二時間を一日の疲れを取るのにあてたと書いた。",
+      "text_ja": "セネカは、弁論家のアシニウス・ポッリオが、日の出から数えて第十時を過ぎると仕事に手を付けず、新しい心配ごとが起きないように手紙さえ読まなかったと書いた。",
       "interp_id": "",
       "passage_id": "",
       "source_ja": "セネカ『心の平静について』第17章",
@@ -54,9 +54,9 @@
       "edition": "Aubrey Stewart 訳（1887〜1898）、Standard Ebooks 版 Dialogues",
       "source_url": "https://standardebooks.org/ebooks/seneca/dialogues/aubrey-stewart/text/on-peace-of-mind#on-peace-of-mind-chapter-17",
       "rights": "public_domain",
-      "evidence": "Standard Ebooks 版の本文（GitHub の原本）第17章で、would not attend to any business after the tenth hour と he would not even read letters after that time for fear some new trouble should arise を確かめた。最後の二時は注94。",
+      "evidence": "Standard Ebooks 版の本文（GitHub の原本）第17章で、would not attend to any business after the tenth hour と he would not even read letters after that time for fear some new trouble should arise を確かめた。時の数え方は注94。",
       "note": "下書き 2026-12-06（Claude の下書き役）",
-      "check_note": "第17章の中ほど（Asinius Pollio の名で探す）。セネカが覚えている話として書いている。同じ章の、休むと心がよくなるという部分は文に入れていない。"
+      "check_note": "第17章の中ほど（Asinius Pollio の名で探す）。セネカが覚えている話として書いている。同じ章の、休むと心がよくなるという部分は文に入れていない。 見直し：第17章の頁で Asinius Pollio を探す。時の数え方は同じ所の注94。二時間を一日の疲れを取るのにあてた、という所も効き目に聞こえるので文から外した。"
     },
     {
       "senjin_id": "SJ-marcus-meditations-5-p9",
@@ -64,7 +64,7 @@
       "person_ja": "マルクス・アウレリウス",
       "person_id": "",
       "era": "classic",
-      "text_ja": "マルクス・アウレリウスは自省録に、正しい考えどおりにすべてをやり遂げられなくても、うんざりしたり落胆したりせず、しくじったらまた立ち戻り、していることの多くが人の本性にかなっていればよしとせよと書いた。",
+      "text_ja": "マルクス・アウレリウスは自省録に、すべてを正しい考えどおりに行えなくても、うんざりしたり落胆したりせず、しくじったらまた立ち戻り、していることの多くが人の本性にかなっていればよしとせよと書いた。",
       "interp_id": "",
       "passage_id": "meditations:5.p9",
       "source_ja": "自省録の第5巻",
@@ -75,7 +75,7 @@
       "rights": "public_domain",
       "evidence": "Standard Ebooks 版の本文（GitHub の原本）の Be not disgusted で始まる段落で、when thou hast failed, return back again, and be content if the greater part of what thou doest is consistent with man's nature を確かめた。",
       "note": "下書き 2026-12-06（Claude の下書き役）",
-      "check_note": "第5巻の Be not disgusted で始まる段落の前半。この版に節の番号は無く、5.9 は通例の番号（未確認）。"
+      "check_note": "第5巻の Be not disgusted で始まる段落の前半。この版に節の番号は無く、5.9 は通例の番号（未確認）。 見直し：第5巻の頁で Be not disgusted を探す（上から9番目の段落の1文目）。仕事の量でなく、正しい考えどおりに行うことの話。"
     },
     {
       "senjin_id": "SJ-confucius-lunyu-3-15",
@@ -94,7 +94,7 @@
       "rights": "public_domain",
       "evidence": "Standard Ebooks 版の本文（GitHub の原本）の chapter-3-15 の節で、The Master, when he entered the grand temple, asked about everything. と、人の言葉、This is a rule of propriety. を確かめた。",
       "note": "下書き 2026-12-06（Claude の下書き役）",
-      "check_note": "第3篇の第15章。Legge 訳の grand temple を、日本で言う大廟と書いた。誰に尋ねたかは本文に無い。"
+      "check_note": "第3篇の第15章。Legge 訳の grand temple を、日本で言う大廟と書いた。誰に尋ねたかは本文に無い。 見直し：第3篇の頁の XV（URL の #chapter-3-15 で飛ぶ）の1段落だけ。"
     },
     {
       "senjin_id": "SJ-fukuzawa-eigaku-tomo",
@@ -102,7 +102,7 @@
       "person_ja": "福沢諭吉",
       "person_id": "aozora:person:000296",
       "era": "modern",
-      "text_ja": "福沢諭吉は、学んできたオランダ語が横浜で役に立たないと知ると、蘭学の仲間を訪ねて、英語を一緒に学ぼうと相談して回った。断る人もいたが、応じた原田敬策と二人で学び始めた。",
+      "text_ja": "福沢諭吉は、学んできたオランダ語が横浜で役に立たないと知って英語を学ぶと決めたあと、蘭学の仲間を訪ねて、英語を一緒に学ぼうと相談して回った。断る人もいたが、応じた原田敬策と二人で学び始めた。",
       "interp_id": "",
       "passage_id": "",
       "source_ja": "福翁自伝「大阪を去て江戸に行く」",
@@ -113,7 +113,7 @@
       "rights": "public_domain",
       "evidence": "青空文庫のテキスト（1864_ruby_61551。GitHub の写し aozorahack/aozorabunko_text、2023年3月版）の「英学の友を求む」の段で、朋友に相談しようと神田孝平・村田蔵六に勧めたが応じず、原田敬策と「二人で遣ろう」と決めたことを確かめた。",
       "note": "下書き 2026-12-06（Claude の下書き役）",
-      "check_note": "窓見出し「英学の友を求む」の段。神田孝平は今は自分ではやらないと答え、村田蔵六（大村益次郎）は読まないと断っている。"
+      "check_note": "窓見出し「英学の友を求む」の段。神田孝平は今は自分ではやらないと答え、村田蔵六（大村益次郎）は読まないと断っている。 見直し：図書カードから本文（XHTML）を開き、「英学の友を求む」を探す。この段は、森山に通い辞書を買ったあとの話。"
     },
     {
       "senjin_id": "SJ-fukuzawa-eigaku-hosshin",
@@ -121,18 +121,18 @@
       "person_ja": "福沢諭吉",
       "person_id": "aozora:person:000296",
       "era": "modern",
-      "text_ja": "福沢諭吉は、横浜で看板も読めず落胆したが、帰った翌日には英語を学ぶと決めた。教える人を聞き出して通い、教わる暇が無いと分かると、英蘭の辞書を手に入れて一人で読んだ。",
+      "text_ja": "福沢諭吉は、横浜で店の看板も読めず、帰って落胆したが、翌日には英語を学ぶと決めた。英語を知る人を聞き出して通ったが、相手が忙しく教われず、のちに英蘭の辞書を手に入れて独りで学んだ。",
       "interp_id": "",
       "passage_id": "",
       "source_ja": "福翁自伝「大阪を去て江戸に行く」",
       "source_title": "福翁自伝",
-      "source_where": "「大阪を去て江戸に行く」の窓見出し「英学発心」「小石川に通う」「蕃書調所に入門」の段",
+      "source_where": "「大阪を去て江戸に行く」の窓見出し「英学発心」「小石川に通う」「蕃書調所に入門」の段と、その次の見出しの無い段（辞書を買う所）",
       "edition": "青空文庫（底本：福澤諭吉著作集 第12巻、慶應義塾大学出版会 2003。親本：時事新報社 1899）",
       "source_url": "https://www.aozora.gr.jp/cards/000296/card1864.html",
       "rights": "public_domain",
       "evidence": "青空文庫のテキスト（1864_ruby_61551。GitHub の写し、2023年3月版）で、横浜で看板も読めず落胆したこと、帰った翌日に英語と覚悟を極めたこと、森山多吉郎の家に通ったが暇が無く断念したこと、ホルトロツプの英蘭辞書で独り勉強したことを確かめた。",
       "note": "下書き 2026-12-06（Claude の下書き役）",
-      "check_note": "「英学発心」から「蕃書調所に入門」の段まで。辞書は藩に頼んで買ってもらったと書いてある（お金の話なので文は「手に入れて」とした）。"
+      "check_note": "「英学発心」から「蕃書調所に入門」の段まで。辞書は藩に頼んで買ってもらったと書いてある（お金の話なので文は「手に入れて」とした）。 見直し：本文で「英学発心」を探し、「英学の友を求む」の直前の段（ホルトロツプの辞書）まで読む。森山に教わる暇が無かったのは森山の方。"
     },
     {
       "senjin_id": "SJ-confucius-lunyu-2-17",
@@ -151,7 +151,7 @@
       "rights": "public_domain",
       "evidence": "Standard Ebooks 版の本文（GitHub の原本）の chapter-2-17 の節で、Yû への呼びかけと、When you know a thing, to hold that you know it; and when you do not know a thing, to allow that you do not know it を確かめた。",
       "note": "下書き 2026-12-06（Claude の下書き役）",
-      "check_note": "第2篇の第17章。Legge は呼びかけを Yû と書く（由は子路の名。子路と書き添えたのはこちら）。"
+      "check_note": "第2篇の第17章。Legge は呼びかけを Yû と書く（由は子路の名。子路と書き添えたのはこちら）。 見直し：第2篇の頁の XVII（#chapter-2-17）の1段落だけ。"
     },
     {
       "senjin_id": "SJ-marcus-meditations-12-p19",
@@ -170,7 +170,7 @@
       "rights": "public_domain",
       "evidence": "Standard Ebooks 版の本文（GitHub の原本）で、If it is not right, do not do it: if it is not true, do not say it. で始まる段落を確かめた。このプロジェクトの段落の分け方では、続く段落と一つにまとめて 12.p19 になる。",
       "note": "下書き 2026-12-06（Claude の下書き役）",
-      "check_note": "第12巻の If it is not right, do not do it で始まる一文。12.17 は通例の番号（未確認）。"
+      "check_note": "第12巻の If it is not right, do not do it で始まる一文。12.17 は通例の番号（未確認）。 見直し：第12巻の頁で If it is not right を探す（上から19番目の段落の1文目）。"
     },
     {
       "senjin_id": "SJ-franklin-thirteen-virtues",
@@ -189,7 +189,7 @@
       "rights": "public_domain",
       "evidence": "Standard Ebooks 版の本文（GitHub の原本）第9章で、I included under thirteen names of virtues … and annexed to each a short precept と、続く Temperance から Humility までの13の徳と心得の一覧を確かめた。",
       "note": "下書き 2026-12-06（Claude の下書き役）",
-      "check_note": "第9章のはじめの方。These names of virtues, with their precepts, were: のあとの一覧。"
+      "check_note": "第9章のはじめの方。These names of virtues, with their precepts, were: のあとの一覧。 見直し：第9章の頁の初め、thirteen names of virtues の文と続く一覧。この版は Chastity の心得を載せていない（文の根拠は annexed to each a short precept の文）。"
     },
     {
       "senjin_id": "SJ-epictetus-enchiridion-1",
@@ -208,7 +208,7 @@
       "rights": "public_domain",
       "evidence": "Standard Ebooks 版の本文（GitHub の原本）第1章で、Of things some are in our power, and others are not. と、harsh appearance をまずそれで調べ、及ばないなら it does not concern you と言えるようにせよ、を確かめた。",
       "note": "下書き 2026-12-06（Claude の下書き役）",
-      "check_note": "第1章の2段落目の後半（Straightway then practise saying to every harsh appearance 以下）。同じ章の、誰にも害されない等の言葉は効き目の言い方なので入れていない。"
+      "check_note": "第1章の2段落目の後半（Straightway then practise saying to every harsh appearance 以下）。同じ章の、誰にも害されない等の言葉は効き目の言い方なので入れていない。 見直し：提要の頁の I（#the-enchiridion-1）の2段落目の、Straightway で始まる文から終わりまで。"
     },
     {
       "senjin_id": "SJ-seneca-ira-3-36",
@@ -227,7 +227,7 @@
       "rights": "public_domain",
       "evidence": "Standard Ebooks 版の本文（GitHub の原本）第3巻36章で、灯りと妻の話のあとに I pass the whole day in review とあり、I pardon you this time: see that you never do that anymore と in dealing with other cases of the kind を確かめた。",
       "note": "下書き 2026-12-06（Claude の下書き役）",
-      "check_note": "第3巻第36章の中ほど。同じ章の、振り返ったあとの眠りの心地よさの部分は、効き目の言い方なので入れていない。"
+      "check_note": "第3巻第36章の中ほど。同じ章の、振り返ったあとの眠りの心地よさの部分は、効き目の言い方なので入れていない。 見直し：怒りについての頁の第3巻 XXXVI（#on-anger-book-3-chapter-36）の、I make use of this privilege から A good man の前まで。"
     },
     {
       "senjin_id": "SJ-franklin-errata",
@@ -242,11 +242,11 @@
       "source_title": "The Autobiography of Benjamin Franklin",
       "source_where": "第2章・第4章・第6章（errata・erratum と呼ぶ箇所）、第7章・第8章（正したと書く箇所）",
       "edition": "Standard Ebooks 版（1771〜1790年に書かれた自伝。初版 2016）",
-      "source_url": "https://standardebooks.org/ebooks/benjamin-franklin/the-autobiography-of-benjamin-franklin/text/chapter-7",
+      "source_url": "https://standardebooks.org/ebooks/benjamin-franklin/the-autobiography-of-benjamin-franklin/text/single-page",
       "rights": "public_domain",
       "evidence": "Standard Ebooks 版の本文（GitHub の原本）の第2・4・6・7・8章で、one of the first errata of my life などの箇所と、第7章 that erratum was in some degree corrected、第8章 Thus I corrected that great erratum を確かめた。",
       "note": "下書き 2026-12-06（Claude の下書き役）",
-      "check_note": "URL は第7章（正したと書く箇所）。errata で探すと各章に出る。中身は預かったお金・結婚・人への振る舞いの過ちなので、回では文の一般的な言い方だけを読む。"
+      "check_note": "URL は全文が一つの頁に出る版。中身は預かったお金・結婚・人への振る舞いの過ちなので、回では文の一般的な言い方だけを読む。見直し：頁内検索 errat で7か所（第2・4・6・7・8章）。正した所は that erratum was in some degree corrected（第7章）と Thus I corrected that great erratum（第8章）。"
     },
     {
       "senjin_id": "SJ-soseki-kojinshugi",
@@ -254,7 +254,7 @@
       "person_ja": "夏目漱石",
       "person_id": "aozora:person:000148",
       "era": "modern",
-      "text_ja": "夏目漱石は学習院での講演で、何をすればよいか見当がつかない不安を抱えたまま松山・熊本と移り、ロンドンの下宿で、文学とは何かを自分の力で作り上げるほかないと悟り、そのための本を読み始めたと語った。",
+      "text_ja": "夏目漱石は学習院での講演で、何をすればよいか見当がつかない不安を抱えたまま松山・熊本と移り、ロンドンの下宿で、文学とは何かという考えを自分の力で作り上げるほかないと悟り、そのために文芸とは縁のない本を読み始めたと語った。",
       "interp_id": "",
       "passage_id": "",
       "source_ja": "漱石の講演「私の個人主義」",
@@ -265,7 +265,7 @@
       "rights": "public_domain",
       "evidence": "青空文庫のテキスト（772_ruby_33099。GitHub の写し、2023年3月版）で、何をしてよいか見当がつかず霧の中のようだったこと、同じ不安を連れて松山・熊本・外国へ移ったこと、下宿で文学の概念を自力で作り上げるほかないと悟り、文芸と縁のない書物を読み始めたことを確かめた。",
       "note": "下書き 2026-12-06（Claude の下書き役）",
-      "check_note": "講演の前半。本人の、不安が消えたという言葉は効き目の言い方なので入れていない。のちに病気をし、事業を中断したことも同じ講演にある。"
+      "check_note": "講演の前半。本人の、不安が消えたという言葉は効き目の言い方なので入れていない。のちに病気をし、事業を中断したことも同じ講演にある。 見直し：図書カードから本文（XHTML）を開き、「霧の中」から「縁のない書物」まで。"
     }
   ]
 }
