@@ -154,6 +154,7 @@ case "$cmd" in
            digest = 読む一覧: その日の開示のうち、その会社の「ふだん」と違うものを短い一覧に（値段は使わない。毎朝の収集の後に自動でも作る。docs/ir_text.md 2 章）、
            textml = 本文を使う検証 T1・T2（2026-11-30 に 1 回計算して済み: どちらも使えない。動かしても止まる。--check は点検だけ。docs/ir_text.md 4・7・8 章）、
            preearn = 決算を、選んでまたぐ検証 P1〜P3（--check は点検だけ。計算は 1 回だけ。docs/pre_earnings.md）、
+           buyback = 自社株買いの「残り」J14（--fetch は出来高を取り直して点検まで。--check は点検だけ。計算は 1 回だけ。docs/buyback.md）、
            schedule = 自動実行の登録（--job run: 平日 13:05 の判断、collect: 毎日 8:00 の収集、text_history: 毎日 9:00 の過去の本文の続き。--off で外す）、
            reread = 空の本文を、HDD に残してある原本の PDF から読み直す（--check は見るだけ。--all は原本のある本文を全部。
            --refetch は、空で原本も無い本文を消して次の収集に取り直させる。どれもサイトには取りに行かない。docs/agents.md 10.7）

@@ -2214,6 +2214,125 @@ def cmd_preearn(args):
     return out
 
 
+RAW_OWN = "jp_raw_buyback"                # 自社株買いの検証のために取り直した日足の控え（足した項目の検証の控え jp_raw は、そのまま残す）
+RAW_FRESH_DAYS = 10                       # 出来高の表の終わりが、値段の表の終わりより、これより古ければ「古い」
+RAW_ENOUGH = 0.95                         # 日足のある銘柄が、この割合に届かなければ「取得が途中」
+
+
+def _last_day(path: Path) -> pd.Timestamp | None:
+    """日足のファイルの、最後の行の日付（読めなければ None）。"""
+    try:
+        return pd.Timestamp(path.read_text(encoding="utf-8").rstrip().rsplit("\n", 1)[-1].split(",")[0])
+    except (OSError, ValueError):
+        return None
+
+
+def refresh_raw(data: Path, index: pd.DatetimeIndex, tickers: list[str], log=print) -> None:
+    """配当を調整していない終値・出来高・株式分割を、Yahoo から取り直す（1 秒に 1 社。10 分ほど）。置き場所は data/RAW_OWN。
+
+    途中で止めても、同じコマンドで続きから（取れている銘柄は飛ばす）。終わりの日付が古いファイルだけ、消して取り直す。
+    """
+    from cfdbot.agents import extra as X
+
+    own = data / RAW_OWN
+    own.mkdir(parents=True, exist_ok=True)
+    limit = index[-1] - pd.Timedelta(days=RAW_FRESH_DAYS)
+    old = [q for q in own.glob("*.csv") if (_last_day(q) or pd.Timestamp.min) < limit]
+    for q in old:
+        q.unlink()
+    log(f"自社株買いの検証: 出来高・終値・株式分割を Yahoo から取る（1 秒に 1 社。{len(tickers)} 銘柄で 10 分ほど。古かった {len(old)} 銘柄は取り直す）")
+    for _ in range(3):                                                             # 取れなかった銘柄は、あと 2 回まで試す
+        _, failed = X.fetch_raw(tickers, own, log=log)
+        if failed == 0:
+            break
+
+
+def raw_prices(data: Path, index: pd.DatetimeIndex, tickers: list[str]) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """配当を調整していない終値・出来高（日 × 株）と、株式分割の表。取り直した控え（data/RAW_OWN）があればそれを、無ければ、足した項目の検証の控え（jp_raw）を読む。"""
+    from cfdbot.agents import extra as X
+
+    raw_dir = next((d for d in (data / RAW_OWN, data / "jp_raw") if d.is_dir() and any(d.glob("*.csv"))), None)
+    if raw_dir is None:
+        sys.exit("自社株買いの検証: 出来高のデータが無い。先に ./cfd agents buyback --fetch（Yahoo から 1 秒に 1 社で 10 分ほど）")
+    have = sum((raw_dir / f"{t}.csv").exists() for t in tickers)
+    if have < RAW_ENOUGH * len(tickers):
+        sys.exit(f"自社株買いの検証: 日足のある銘柄が {have}/{len(tickers)} で、取得が途中。もう一度 ./cfd agents buyback --fetch（続きから）")
+    return X.load_raw(raw_dir, index, tickers)
+
+
+def cmd_buyback(args):
+    """自社株買いの「残り」J14（docs/buyback.md。事前登録の案 2026-12-01）。--check は計算の前の点検（読めた開示の数と、月ごとの会社の数だけ。成績は出さない）。
+
+    --fetch は、出来高の表を取り直して、点検までする（計算はしない）。何も付けなければ、点検のあと 1 回だけ計算する（⚠ があれば計算しない。印 B.MARKER・B.RESULT があれば動かない）。
+    """
+    import json
+
+    from cfdbot.agents import buyback as B
+    from cfdbot.agents import collector as C
+
+    p = paths(args.root)
+    fetch = bool(getattr(args, "fetch", False))
+    only_check = bool(getattr(args, "check", False)) or fetch   # 取り直した回は、点検まで（計算は、--fetch を付けずにもう一度）
+    if not only_check and (B.RESULT or B.MARKER.exists()):
+        sys.exit("自社株買いの検証: もう計算した（1 回だけ。結果は docs/buyback.md の記録）。動かし直さない")
+    disc = C.load_disclosures(p["disclosures"])
+    if disc.empty:
+        sys.exit("開示の一覧が無い（先に ./cfd agents collect）")
+    ir_root = p["disclosures"].parent
+    if not C.text_root(ir_root).is_dir():                       # 行き先の無いリンク ＝ 外付けの HDD がつながっていない
+        sys.exit("自社株買いの検証: ⚠ 本文の置き場所が見えない（外付けの HDD がつながっていない？）。つないでから、同じコマンドで")
+    data = Path(args.data)
+    _, close = prices(data)
+    tickers = list(close.columns)
+    if fetch:
+        keep_awake()
+        refresh_raw(data, close.index, tickers, log=lambda s: print(s, flush=True))
+    rawclose, volume, splits = raw_prices(data, close.index, tickers)
+    seen = volume.dropna(how="all").index
+    if not len(seen) or seen[-1] < close.index[-1] - pd.Timedelta(days=RAW_FRESH_DAYS):
+        sys.exit(f"自社株買いの検証: 出来高の表が古い（{f'{seen[-1]:%Y-%m-%d}' if len(seen) else '何も無い'} まで。値段は {close.index[-1]:%Y-%m-%d} まで）。"
+                 "先に ./cfd agents buyback --fetch（Yahoo から 1 秒に 1 社で 10 分ほど。取り直して、点検までする。今ある出来高の表は消さない）")
+    month = dict(zip(disc["id"], disc["time"].str[:7]))
+    kept: dict[str, str | None] = {}
+
+    def read(doc: str) -> str | None:                           # 本文は 1 度だけ読む（点検と計算で同じものを使う）
+        if doc not in kept:
+            try:
+                kept[doc] = (C.text_root(ir_root) / month[doc] / f"{doc}.txt").read_text(encoding="utf-8", errors="replace")
+            except (OSError, KeyError):
+                kept[doc] = None
+        return kept[doc]
+
+    print("自社株買いの検証: 点検（自社株買いの開示の本文を HDD から読む。読めた数と、月ごとの会社の数だけ。成績は出していない）", flush=True)
+    prep = B.prepare(disc, read, close, rawclose, volume, splits)
+    lines, warns = B.check(disc, read, close, rawclose, volume, splits, prep=prep)
+    for line in lines + warns:
+        print(line, flush=True)
+    shown = B.examples(prep)
+    if shown:
+        print("\n読めなかった開示の例（本文の、数字のありそうな所。読み取り方を直す材料。画面で見せるだけで、文書に書き写さない・コミットしない）:", flush=True)
+        for line in shown:
+            print(f"- {line}", flush=True)
+    if only_check:
+        print("点検だけ。成績は出していない・何も計算していない。" + ("⚠ の行を、そのまま指令役に見せる（計算しない）" if warns else "⚠ は無い。計算は ./cfd agents buyback（1 回だけ）"), flush=True)
+        return None
+    if warns and not getattr(args, "warnings_seen", False):
+        sys.exit("自社株買いの検証: 点検に ⚠ があるので、計算しない。\n" + "\n".join(warns)
+                 + "\nそのまま指令役に見せる。指令役が「進めてよい」と docs/buyback.md 7 章に書いた後だけ --warnings-seen")
+    print("自社株買いの検証: 計算する（1 回だけ。数分）", flush=True)
+    result = B.study(disc, read, close, rawclose, volume, splits, log=lambda s: print(s, flush=True), prep=prep)
+    out = Path(args.out) / datetime.now().strftime("%Y%m%d-%H%M") / "buyback.md"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    text = B.report(result)
+    out.write_text(text, encoding="utf-8")
+    B.MARKER.parent.mkdir(parents=True, exist_ok=True)
+    B.MARKER.write_text(json.dumps({"date": f"{datetime.now():%Y-%m-%d %H:%M}", "report": str(out), "trials": B.TRIALS,
+                                    "verdict": result[B.KEY]["verdict"]}, ensure_ascii=False), encoding="utf-8")
+    print(text.split("## 2. ")[0].rstrip(), flush=True)
+    print(f"\n保存先: {out}（判定は 1 章。2 章は参考）。1 回だけの計算は済んだ（印 {B.MARKER}。消さない・動かし直さない）", flush=True)
+    return out
+
+
 REREAD_SAMPLE = 300                       # reread --check で読んでみる数（全体に散らばるように選ぶ）
 
 
@@ -2903,13 +3022,14 @@ def cmd_schedule(args) -> None:
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("command", choices=["collect", "ir", "select", "decide", "evaluate", "run", "status", "schedule", "earnings", "extra",
-                                        "check", "orders", "manual", "premium", "shap", "rank", "residual", "series", "inventory", "reread", "digest", "textml", "preearn"])
-    p.add_argument("--fetch", action="store_true", help="extra: 先に出来高・終値・株式分割を Yahoo から取る（1 秒に 1 社。取得済みは飛ばす）")
+                                        "check", "orders", "manual", "premium", "shap", "rank", "residual", "series", "inventory", "reread", "digest", "textml", "preearn", "buyback"])
+    p.add_argument("--fetch", action="store_true",
+                   help="extra: 先に出来高・終値・株式分割を Yahoo から取る（1 秒に 1 社。取得済みは飛ばす）。buyback: 出来高の表を取り直す（別の置き場所へ。古い分だけ取り直す）")
     p.add_argument("--reuse", action="store_true", help="extra: 入力を足した銘柄選定の点数が書いてあれば、学び直さずに使う")
     p.add_argument("--off", action="store_true", help="schedule: 自動実行を外す")
     p.add_argument("--check", action="store_true",
-                   help="reread: 見るだけ（一部を原本から読んでみて数える。何も書かない・消さない）。textml・preearn: 計算の前の点検だけ（年ごとの数と期間。成績は出さない）")
-    p.add_argument("--warnings-seen", action="store_true", help="textml・preearn: 点検の ⚠ を指令役が見て「進めてよい」と文書（docs/ir_text.md 6 章・docs/pre_earnings.md 8 章）に書いた後だけ付ける")
+                   help="reread: 見るだけ（一部を原本から読んでみて数える。何も書かない・消さない）。textml・preearn・buyback: 計算の前の点検だけ（年ごとの数と期間。成績は出さない）")
+    p.add_argument("--warnings-seen", action="store_true", help="textml・preearn・buyback: 点検の ⚠ を指令役が見て「進めてよい」と文書（docs/ir_text.md 6 章・docs/pre_earnings.md 8 章・docs/buyback.md 7 章）に書いた後だけ付ける")
     p.add_argument("--date", help="digest: どの日の開示の一覧か（YYYY-MM-DD。言わなければ、開示がそろっている、いちばん新しい日）")
     p.add_argument("--auto", action="store_true",
                    help="自動実行から呼ぶとき。digest: 一覧のまだ無い日（直近 7 日のそろった日）の分を作る。collect --text-history: 数えがあと 1 日なら、その朝の収集を 2 時間まで待つ")
@@ -2968,7 +3088,8 @@ def main() -> None:
     {"collect": cmd_collect, "ir": cmd_ir, "select": cmd_select, "decide": cmd_decide, "evaluate": cmd_evaluate,
      "run": cmd_run, "status": cmd_status, "schedule": cmd_schedule, "earnings": cmd_earnings, "extra": cmd_extra,
      "check": cmd_check, "orders": cmd_orders, "manual": cmd_manual, "premium": cmd_premium, "shap": cmd_shap, "rank": cmd_rank, "residual": cmd_residual,
-     "series": cmd_series, "inventory": cmd_inventory, "reread": cmd_reread, "digest": cmd_digest, "textml": cmd_textml, "preearn": cmd_preearn}[args.command](args)
+     "series": cmd_series, "inventory": cmd_inventory, "reread": cmd_reread, "digest": cmd_digest, "textml": cmd_textml, "preearn": cmd_preearn,
+     "buyback": cmd_buyback}[args.command](args)
 
 
 if __name__ == "__main__":
