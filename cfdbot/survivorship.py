@@ -25,6 +25,8 @@ BARS = {"open": ("AdjO", "AdjustmentOpen"), "close": ("AdjC", "AdjustmentClose")
 NEEDED = ("open", "close", "raw_open", "raw", "factor")
 EXACT = ("open", "close", "raw_open", "raw")           # 値段は倍精度で持つ（ほかは単精度）
 CLOSED_SHARE = 0.2                                     # その日の行のうち、終値のある行がこれより少ない日は「取引の無かった日」として外す
+GAP = 60                                               # これより長く（営業日）値段の無い期間をはさんだら、別の会社として扱う（コードの使い回し）
+PANEL_VERSION = 1                                      # 表の作り方を変えたら上げる（古い置き場を使わないため）
 TOPIX500 = J.TOPIX500
 SIZE_RANGE = (450, 505)                                # 一覧ごとの TOPIX500 の数。この外の一覧があれば ⚠（データを見る前に決めた見当）
 ADJ_OK, ADJ_NEAR, ADJ_DRIFT, ADJ_SAME = 0.99, 0.02, 0.005, 1e-6     # 調整後の値の点検の線（8.2 の 5）
@@ -76,7 +78,7 @@ def plan_days(state: dict, kind: str, plan: str) -> list[str]:
 def _signature(plan: str, state: dict) -> str:
     bars = state["items"]["bars"]
     days = [(d, int(bars[d].get("rows", 0)), str(bars[d].get("at", ""))) for d in plan_days(state, "bars", plan)]
-    return hashlib.sha1(json.dumps([plan, days]).encode()).hexdigest()
+    return hashlib.sha1(json.dumps([PANEL_VERSION, CLOSED_SHARE, sorted(BARS.items()), plan, days]).encode()).hexdigest()
 
 
 def _from_cache(f: Path, sig: str) -> Panel | None:
@@ -142,7 +144,7 @@ def load_panel(root: Path = J.DATA_DIR, plan: str | None = None, cache: bool = T
     kept = [d for d, k in zip(days, keep) if k]
     mats = {k: np.ascontiguousarray(m[:, :len(codes)][:, order][keep]) for k, m in mats.items()}
     tmp = root / f"panel_{plan}.tmp.npz"
-    np.savez(tmp, sig=np.array(sig), plan=np.array(plan), days=np.array(kept, dtype="U10"), codes=codes[order].astype("U16"),
+    np.savez_compressed(tmp, sig=np.array(sig), plan=np.array(plan), days=np.array(kept, dtype="U10"), codes=codes[order].astype("U16"),
              closed=np.array(closed, dtype="U10"), odd=np.array(odd, dtype="U10"), doubles=np.array(doubles), **mats)
     tmp.replace(f)
     idx, columns = pd.DatetimeIndex(kept), pd.Index(codes[order].astype(str))
@@ -218,6 +220,20 @@ def list_sizes(lists: dict[str, pd.DataFrame]) -> pd.DataFrame:
 
 
 # --------------------------------------------------------------------------- リターン（8.7 の 4。4.1・8.2 の 4・8.3）
+def spell_starts(close: pd.DataFrame, gap: int = GAP) -> np.ndarray:
+    """会社（列）ごとに、その日の「続きの始まり」の行の番号。値段がまだ 1 つも無い日は −1。
+
+    gap 営業日より長く値段の無い期間をはさんで戻ってきたら、そこからは別の会社として数える（同じコードが、後で別の会社に使われることがあるため。
+    4.1「別の会社とみなし、つなげない」）。窓を使う入力は、この始まりより前の値段を見てはいけない。
+    """
+    has = close.notna().to_numpy()
+    rows = np.arange(len(close))[:, None]
+    seen = np.maximum.accumulate(np.where(has, rows, -1), axis=0)                 # その日までで、最後に値段のあった行
+    before = np.vstack([np.full((1, has.shape[1]), -1), seen[:-1]])               # 前の日までで…
+    fresh = has & ((before < 0) | (rows - before > gap + 1))
+    return np.maximum.accumulate(np.where(fresh, rows, -1), axis=0)
+
+
 def dividend_yield(dividends: pd.DataFrame, raw: pd.DataFrame) -> tuple[pd.DataFrame, int]:
     """権利落ちの日に足す分 = 1 株配当（調整前）÷ その前の取引日の調整前の終値。同じ日の配当（期末と記念など）は足す。
 
@@ -226,7 +242,7 @@ def dividend_yield(dividends: pd.DataFrame, raw: pd.DataFrame) -> tuple[pd.DataF
     y = np.zeros(raw.shape)
     if dividends is None or not len(dividends):
         return pd.DataFrame(y, index=raw.index, columns=raw.columns), 0
-    base = raw.ffill().shift(1).to_numpy(dtype=float)
+    base = raw.ffill(limit=GAP).shift(1).to_numpy(dtype=float)
     d = dividends.assign(ex_date=pd.to_datetime(dividends["ex_date"]), code=dividends["code"].astype(str),
                          amount=pd.to_numeric(dividends["amount"], errors="coerce"))
     i, j = raw.index.get_indexer(d["ex_date"]), raw.columns.get_indexer(d["code"])
@@ -243,11 +259,12 @@ def returns(open_: pd.DataFrame, close: pd.DataFrame, raw: pd.DataFrame | None =
 
     - 取引の無い日は 0（前の終値のまま）。次に取引のあった日は、前の終値からの値動きを受ける
     - 上場をやめた株は、最後の終値で手仕舞い、その後は現金（0）。最初の値段の日とその前は「無い」
+    - 前の終値を持ち越すのは GAP 営業日まで。それより長い空きの後に戻ってきたコードは、別の会社として「最初の値段の日」から数え直す
     - night・day・cc は配当を足さない列（入力に使う）。night_div・cc_div は配当込みの列（答え・損益・比べる相手）
     - ±clip にそろえるのは、配当を足した後。そろえない列（cc_raw・cc_div_raw）は参考（8.3）
     - priced は「その日に本物の値段があり、前の終値もある」（その日に売買できる）
     """
-    held = close.ffill()
+    held = close.ffill(limit=GAP)
     prev = held.shift(1)
     cc = held / prev - 1
     night = (open_ / prev - 1).where(open_.notna(), 0.0).where(prev.notna())
@@ -400,6 +417,12 @@ def check(root: Path = J.DATA_DIR, universe: Path = UNIVERSE, trading_days: set[
     if len(odd):
         W.append(f"⚠ TOPIX500 の数が {SIZE_RANGE[0]}〜{SIZE_RANGE[1]} の外の一覧 {len(odd)}: "
                  + some([f"{d[:7]}（{int(v)}）" for d, v in odd.items()]))
+    ghosts = sorted({c for df in lists.values() for c in df.loc[df["scale"].isin(TOPIX500), "code"]} - set(p.close.columns))
+    if ghosts:
+        W.append(f"⚠ 一覧では TOPIX500 なのに、日足に 1 行も無いコード {len(ghosts)}: {some(ghosts)}（データの抜けのおそれ）")
+    start = spell_starts(p.close)
+    back = int(((np.diff(start, axis=0) > 0) & (start[:-1] >= 0)).any(axis=0).sum())
+    L.append(f"- {GAP} 営業日より長く値段の無い期間をはさんで戻ってきたコード: {back:,}（戻った後は、別の会社として扱う）")
     member = topix500(lists, idx, p.close.columns)
     on = member.to_numpy() & p.close.notna().to_numpy()
     days_on = on.sum(axis=1)

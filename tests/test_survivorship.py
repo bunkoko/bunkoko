@@ -126,6 +126,15 @@ def test_the_panel_is_kept_and_read_again_when_the_record_changes(tmp_path, monk
     assert S.load_panel(w.root, log=None).close.at[pd.Timestamp("2024-04-01"), A] == 1234.0
 
 
+def test_the_kept_panel_is_built_again_when_the_way_of_building_changes(tmp_path, monkeypatch):
+    w = world(tmp_path)
+    S.load_panel(w.root, log=None)
+    monkeypatch.setattr(S, "PANEL_VERSION", S.PANEL_VERSION + 1)                   # 作り方を変えたら、古い置き場は使わない
+    monkeypatch.setattr(J, "read_day", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("読み直した")))
+    with pytest.raises(RuntimeError, match="読み直した"):
+        S.load_panel(w.root, log=None)
+
+
 def test_a_day_when_almost_nothing_traded_is_left_out_and_double_rows_are_counted(tmp_path):
     w = world(tmp_path)
     day = "2024-03-05"
@@ -204,6 +213,26 @@ def test_a_day_without_trade_counts_as_no_move_and_a_share_that_left_as_cash():
     assert np.isnan(r["cc"]["x"].iloc[0]) and r["cc"]["new"].isna().tolist() == [True, True, True, False, False]
     assert r["priced"]["x"].tolist() == [False, True, False, True, True]          # その日に本物の値段があり、前の終値もある日
     assert not r["priced"]["gone"].iloc[2:].any() and r["priced"]["new"].tolist() == [False, False, False, True, True]
+
+
+def test_a_code_that_comes_back_after_a_long_silence_is_a_different_company():
+    """同じコードが、長い空きの後に別の会社に使われることがある。前の会社の値段とは、つなげない。"""
+    n = np.nan
+    gap = S.GAP
+    reused = [100.0, 101.0] + [n] * (gap + 1) + [500.0, 505.0]                   # 空きが GAP より 1 日長い → 別の会社
+    halted = [100.0, 101.0] + [n] * gap + [111.1, 111.1, 111.1]                  # 空きがちょうど GAP → 同じ会社（前の終値からの値動き）
+    close = _frame({"reused": reused, "halted": halted})
+    r = S.returns(close, close)
+    back = gap + 3                                                                 # reused に値段が戻った行
+    assert np.isnan(r["cc"]["reused"].iloc[back]) and not r["priced"]["reused"].iloc[back]      # 戻った日は「初めての日」と同じ
+    assert r["cc"]["reused"].iloc[back + 1] == pytest.approx(0.01) and r["priced"]["reused"].iloc[back + 1]
+    assert r["cc"]["reused"].iloc[2:gap + 2].eq(0).all() and r["cc"]["reused"].iloc[gap + 2:back].isna().all()   # GAP 日は現金、その先は無い
+    assert r["cc"]["halted"].iloc[gap + 2] == pytest.approx(0.10) and r["priced"]["halted"].iloc[gap + 2]
+    start = S.spell_starts(close)
+    assert start[:, 0].tolist() == [0] * back + [back, back] and set(start[:, 1]) == {0}
+    assert S.spell_starts(_frame({"late": [n, n, 5.0, n, 6.0]}))[:, 0].tolist() == [-1, -1, 2, 2, 2]
+    div = pd.DataFrame({"code": ["reused"], "ex_date": [close.index[back]], "amount": [5.0]})
+    assert S.returns(close, close, close, div)["unplaced"] == 1                    # 配当を割る相手に、前の会社の値段を使わない
 
 
 def test_a_dividend_goes_into_the_night_and_the_close_to_close_of_the_ex_day_only():
@@ -302,6 +331,16 @@ def test_the_check_prints_counts_and_names_only(tmp_path):
     assert not any(w in text for w in ("年率", "t 値", "シャープ", "リターン"))               # 成績は出さない
     assert any("TOPIX500 の数" in x for x in warns)                                # 作り物は 3〜4 社なので、500 から大きく外れる
     assert any("取得の記録" in x for x in warns)                                   # 行なしの平日を、別の出所とまだ突き合わせていない
+
+
+def test_the_check_warns_when_a_member_of_the_500_has_no_price_at_all(tmp_path):
+    w = world(tmp_path)
+    day = "2024-03-29"
+    w.put("master", day, [{"Date": day, "Code": c, "ScaleCat": s} for c, s in {**SCALE[day], "88880": "TOPIX Mid400"}.items()])
+    w.save()
+    lines, warns = S.check(w.root, universe=tmp_path / "none.csv", log=None)
+    assert any("日足に 1 行も無い" in x and "88880" in x for x in warns)
+    assert any("戻ってきたコード: 0" in x for x in lines)
 
 
 def test_the_check_warns_about_double_rows_and_missing_companies_file(tmp_path):
