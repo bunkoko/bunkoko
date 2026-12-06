@@ -752,7 +752,7 @@ def choose_target(
 ) -> Target | None:
     """悩みのテーマと重なる型を 1 つ選ぶ（R2-30）。合う型が無ければ None。仕事面の型も候補。
 
-    並びは (テーマの順位, 最近の回で使った, -悩みの文との近さ, 研究の段, 鍵)。近さは
+    並びは (テーマの順位, 最近の回で使った（組の片方でも）, -悩みの文との近さ, 研究の段, 鍵)。近さは
     storyline.choose と同じ（悩みの文と型の文の埋め込みの内積。encoder が None なら 0）。
     研究の段は台帳を見る（研究で支えられる回を先に）：coping_basis に試した研究があれば 0、
     なぜの研究か「今の働く人では」の研究
@@ -774,9 +774,10 @@ def choose_target(
         used = {x for x in (b.why, b.tested) if x}
         study = study_findings(conn, t.target_id, blocked=blocked, exclude=used, recent=set())
         tier = 0 if b.tested else 1 if (b.why or study) else 2
+        pair = pair_for(targets, t)
         key = (
             min(order[x] for x in t.themes if x in order),
-            t.target_id in recent,
+            any(m is not None and m.target_id in recent for m in (pair.mind, pair.work)),
             -c,
             tier,
             t.target_id,

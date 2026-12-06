@@ -659,3 +659,15 @@ def test_pair_when_only_one_side_matches_theme(tconf, conn):
     t = choose_target(conn, ts, ["孤独"], recent=set(), blocked={})
     assert t.target_id == "mind_a"
     assert pair_for(ts, t) == Pick(ts.get("mind_a"), ts.get("work_a"))
+
+
+def test_choose_target_recent_counts_either_side_of_the_pair(tconf, conn):
+    """気持ちの面だけで最近使った型に仕事面の相手が足されても、同じ組を続けて選ばない。"""
+    base = _pair_targets(read_targets(tconf))
+    mind_a, work_a, mind_b = (base.get(k) for k in ("mind_a", "work_a", "mind_b"))
+    mind_b = replace(mind_b, themes=mind_a.themes)  # どちらも同じテーマ
+    ts = Targets(base.howto_forms, (mind_a, work_a, mind_b))
+    t = choose_target(conn, ts, list(mind_a.themes), recent={"mind_a"}, blocked={})
+    assert t.target_id == "mind_b"
+    t = choose_target(conn, ts, list(mind_a.themes), recent={"work_a"}, blocked={})
+    assert t.target_id == "mind_b"

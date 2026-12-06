@@ -1161,7 +1161,7 @@ def test_work_notes_are_not_doubled(s_env):  # 研究の表が古いときの注
 def owned(**kw) -> dict:
     """先人の台帳の 1 行（tests/test_senjin.py の GOOD に kw を当てる）に、今の sha でオーナーの
     印を付ける。"""
-    row = {**SJ_GOOD, **kw}
+    row = {**SJ_GOOD, "status": "verified", **kw}
     s = Senjin(**{**row, "targets": tuple(row["targets"].split(";"))})
     return {
         **row,

@@ -6,6 +6,7 @@ config/senjin.csv（Claude が下書きし、オーナーが確かめる）。�
   除外カテゴリの言葉は書かない。数字や年は止めない（行いの中の年は台帳の事実）
 - 権利が copyrighted の出典は、文を引用しない（「」を使わない。自分の言葉で書く）
 - ウィキペディアは出典にも、確かめた本文の場所（evidence）にも使わない（SPEC R2）
+- evidence は 200字まで。権利が copyrighted の行は、evidence にも「」を使わない
 - オーナーの印（checked_by・checked_sha）は、文・出典などが変わると外れる
 - 企画は型ごとに 1 行まで選ぶ（choose_senjin。2本立ての設計 §6.4）
 """
@@ -60,9 +61,10 @@ STATUSES = ("verified", "draft")
 TEXT_MAX = 120
 PERSON_MAX = 20
 SOURCE_MAX = 30
+EVIDENCE_MAX = 200  # findings の NOTE_MAX と同じ
 WIKIPEDIA = "wikipedia.org"
 # sha に入れない欄（オーナーの印と状態・メモ）
-_SHA_SKIP = ("checked_by", "checked_at", "checked_sha", "status", "note")
+SENJIN_SHA_SKIP = ("checked_by", "checked_at", "checked_sha", "status", "note")
 
 
 class SenjinError(ValueError):
@@ -93,8 +95,12 @@ class Senjin:
     note: str
 
     def owner_ok(self) -> bool:
-        """オーナーが確かめた印があり、確かめたあとで文・出典が変わっていない。"""
-        return self.checked_by == HUMAN_CHECKER and self.checked_sha == senjin_sha(self)
+        """status が verified で、オーナーの印があり、確かめたあとで文・出典が変わっていない。"""
+        return (
+            self.status == "verified"
+            and self.checked_by == HUMAN_CHECKER
+            and self.checked_sha == senjin_sha(self)
+        )
 
 
 def row_of(s: Senjin) -> dict[str, str]:
@@ -107,7 +113,7 @@ def senjin_sha(s: Senjin) -> str:
     body = {
         f.name: list(getattr(s, f.name)) if f.name == "targets" else getattr(s, f.name)
         for f in fields(s)
-        if f.name not in _SHA_SKIP
+        if f.name not in SENJIN_SHA_SKIP
     }
     return text_sha(json.dumps(body, ensure_ascii=False, sort_keys=True))
 
@@ -134,7 +140,7 @@ def wikipedia_problems(source_url: str, evidence: str) -> list[str]:
         out.append("source_url にウィキペディアは使えない（別の資料で確かめる）")
     if not evidence:
         out.append("evidence が空（確かめた本文の場所を書く）")
-    elif WIKIPEDIA in evidence.lower():
+    elif "wikipedia" in evidence.lower() or "ウィキペディア" in evidence:
         out.append("evidence にウィキペディアは書けない（確かめた本文の場所を書く）")
     return out
 
@@ -211,6 +217,14 @@ def read_senjin(config_dir: Path, *, target_ids: Collection[str]) -> list[Senjin
         if v["passage_id"] and (msg := passage_problem(v["passage_id"], canon)):
             problems.append(f"{where}：passage_id：{msg}")
         problems += [f"{where}：{p}" for p in wikipedia_problems(v["source_url"], v["evidence"])]
+        if len(v["evidence"]) > EVIDENCE_MAX:
+            problems.append(
+                f"{where}：evidence が長い（{len(v['evidence'])}字。{EVIDENCE_MAX}字まで）"
+            )
+        elif v["rights"] == "copyrighted" and re.search(r"[「」『』]", v["evidence"]):
+            problems.append(
+                f"{where}：evidence に引用（「」）を書かない（自分の言葉で書く）"
+            )
         if v["checked_at"] and not _day_ok(v["checked_at"]):
             problems.append(f"{where}：checked_at は YYYY-MM-DD の形（{v['checked_at']}）")
         out.append(Senjin(**{**v, "targets": targets}))

@@ -3043,3 +3043,45 @@ def test_interp_texts_falls_back_to_empty(tmp_path):
     from koten.sources.check import interp_texts
 
     assert interp_texts(tmp_path / "nowhere") == {}
+
+
+def test_senjin_key_covers_every_stamped_field(sjconf):
+    from koten.sources.check import senjin_key
+
+    drafts = _sj_drafts(SENJIN)
+    res = merge_checks(drafts, {senjin_key(SENJIN): _sj_tap()}, sjconf)
+    assert res.senjin_added == ["SJ-a"]
+    (sjconf / "senjin.csv").unlink()
+    for col, new in (("rights", "copyrighted"), ("evidence", "別の本文の場所"), ("era", "classic")):
+        edited = {**SENJIN, col: new}
+        res = merge_checks(_sj_drafts(edited), {senjin_key(SENJIN): _sj_tap()}, sjconf)
+        assert res.senjin_added == [] and res.unknown == [senjin_key(SENJIN)], col
+        assert not (sjconf / "senjin.csv").exists()
+    assert senjin_key({**SENJIN, "check_note": "別"}) == senjin_key(SENJIN)
+
+
+def test_interp_texts_reads_renderings(tmp_path):
+    import shutil as sh
+
+    from koten.sources.check import interp_texts
+    from tests.ref_fixture import person, rendering, work, write, write_texts
+
+    d = tmp_path / "config"
+    d.mkdir()
+    sh.copy(DEFAULT_CONFIG_DIR / "canon.yaml", d / "canon.yaml")
+    write(
+        d,
+        [
+            work(
+                "R-kun",
+                kind="kundoku",
+                title="架空漢文大系",
+                pub_year="1909",
+                credit="『架空漢文大系』（1909）",
+            )
+        ],
+        [person("R-kun", 1, "服部架空", "kundoku", 1939)],
+    )
+    write_texts(d, [rendering("I-kun-1.1", "lunyu:1.1", "R-kun", "学ビテ時ニ之ヲ習フ")])
+    assert interp_texts(d) == {"I-kun-1.1": "学ビテ時ニ之ヲ習フ"}
+    assert interp_texts(tmp_path / "none") == {}

@@ -70,6 +70,7 @@ from koten.script.placeholders import format_stat, is_ratio_unit
 from koten.senjin import (
     SENJIN_COLUMNS,
     SENJIN_FILE,
+    SENJIN_SHA_SKIP,
     Senjin,
     SenjinError,
     read_senjin,
@@ -173,23 +174,8 @@ def lead_key(d: dict[str, Any]) -> str:
 
 
 def senjin_key(d: dict[str, Any]) -> str:
-    """先人の行の鍵。文・出典のどれかを直したら、確かめ直してもらう。"""
-    return _key(
-        "j",
-        *(
-            str(d.get(c, ""))
-            for c in (
-                "senjin_id",
-                "targets",
-                "person_ja",
-                "text_ja",
-                "interp_id",
-                "passage_id",
-                "source_ja",
-                "source_url",
-            )
-        ),
-    )
+    """先人の行の鍵。オーナーの印（senjin_sha）が覆う欄のどれかを直したら、確かめ直してもらう。"""
+    return _key("j", *(str(d.get(c, "")) for c in SENJIN_COLUMNS if c not in SENJIN_SHA_SKIP))
 
 
 def interp_texts(config_dir: Path) -> dict[str, str]:

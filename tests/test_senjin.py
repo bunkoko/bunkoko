@@ -88,6 +88,10 @@ def test_reads_a_good_row(conf):
         ({"passage_id": "nowork:1"}, "作品記号"),
         ({"source_url": "https://ja.wikipedia.org/wiki/x"}, "ウィキペディア"),
         ({"evidence": ""}, "evidence が空"),
+        ({"evidence": "ウィキペディアの記事で確かめた"}, "evidence にウィキペディア"),
+        ({"evidence": "Wikipedia (English) の記事"}, "evidence にウィキペディア"),
+        ({"evidence": "x" * 201}, "evidence が長い（201字。200字まで）"),
+        ({"rights": "copyrighted", "evidence": "第3章の「点と点」"}, "evidence に引用"),
         ({"person_id": "someone"}, "person_id"),
     ],
 )
@@ -114,10 +118,19 @@ def test_owner_ok_breaks_when_text_changes(conf):
     write_senjin(conf, {})
     s = read_senjin(conf, target_ids={"work_a"})[0]
     assert not s.owner_ok()
-    ok = replace(s, checked_by=HUMAN_CHECKER, checked_sha=senjin_sha(s))
+    ok = replace(s, checked_by=HUMAN_CHECKER, checked_sha=senjin_sha(s), status="verified")
     assert ok.owner_ok()
     assert not replace(ok, text_ja=ok.text_ja + "た").owner_ok()
     assert replace(ok, note="メモ", status="verified").owner_ok()
+
+
+def test_owner_stamped_draft_is_not_ok_and_not_chosen(conf):
+    write_senjin(conf, {})
+    s = read_senjin(conf, target_ids={"work_a"})[0]
+    stamped = replace(s, checked_by=HUMAN_CHECKER, checked_sha=senjin_sha(s), status="draft")
+    assert not stamped.owner_ok()
+    assert choose_senjin([stamped], "work_a", recent=set(), taken=set()) is None
+    assert choose_senjin([replace(stamped, status="verified")], "work_a", recent=set(), taken=set())
 
 
 def test_empty_file_is_empty(conf):
@@ -146,7 +159,12 @@ def test_cli_list(tmp_path, settings_file):
     sj = read_senjin(cfg, target_ids={"work_a"})[0]
     write_senjin(
         cfg,
-        {"checked_by": HUMAN_CHECKER, "checked_at": "2026-12-05", "checked_sha": senjin_sha(sj)},
+        {
+            "status": "verified",
+            "checked_by": HUMAN_CHECKER,
+            "checked_at": "2026-12-05",
+            "checked_sha": senjin_sha(sj),
+        },
     )
     r = CliRunner().invoke(app, ["senjin", "list", *st])
     assert "○ SJ-a［work_a］" in r.output
@@ -158,7 +176,7 @@ def test_cli_list(tmp_path, settings_file):
 def sj(*, owner: bool = True, **kw) -> Senjin:
     """GOOD の行（targets は work_a）に kw を当てた Senjin。owner なら、今の sha でオーナーの
     印を付ける。"""
-    s = Senjin(**{**GOOD, "targets": ("work_a",), **kw})
+    s = Senjin(**{**GOOD, "targets": ("work_a",), "status": "verified", **kw})
     return replace(s, checked_by=HUMAN_CHECKER, checked_sha=senjin_sha(s)) if owner else s
 
 

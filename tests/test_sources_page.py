@@ -609,3 +609,20 @@ def test_senjin_card_needs_the_read_tick(browser, conf, tmp_path):
     assert doc["v"] == "ok" and doc["read"] is True and doc["kind"] == "senjin"
     assert doc["fix"] == {"text_ja": "毎晩、一日を振り返って書き留めた"}
     assert not page.errors
+
+
+def test_senjin_card_says_unreadable_when_interp_text_missing(browser, conf, tmp_path):
+    from tests.test_sources import SENJIN
+
+    drafts = {**_sdrafts(), "senjin": [{**SENJIN, "interp_id": "I-typo"}]}
+    items = page_items(drafts, renderings={})
+    assert items[0]["interp_text"] == ""
+    html = tmp_path / "sj2.html"
+    html.write_text(build_page(drafts, items=items), "utf-8")
+    page = _open(browser, html)
+    page.wait_for_function("() => !document.getElementById('no').disabled")
+    assert (
+        "原文や訳（I-typo）：読めない（renderings.csv に無いか、読み込めない）"
+        in page.inner_text("#main .card")
+    )
+    assert not page.errors

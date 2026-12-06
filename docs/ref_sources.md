@@ -99,15 +99,12 @@ uv run koten ref show --passage lunyu:1.1
 
 ### 6. 先人の古典の本文を照らす（docs/senjin.md）
 
-先人の台帳の古典の行（era が classic）の原文は、Mac で一節ごとに照らします。
+先人の台帳の古典の行（era が classic）の、行いの文が出典に書いてあるかは、カードの「出典を開く」（source_url）から青空文庫のページ（徒然草など）を開いて、スマホでも Mac でも確かめます。
 
-```sh
-uv run koten ref show --passage tsurezure:52
-```
-
+- `ref show --passage tsurezure:52` は、この確かめには使えません。出るのは、上の 4・5 で renderings.csv に書き起こし、verified にして `ref build` した時代の解釈だけです。徒然草の解釈はまだ無いので、何も出ません。青空文庫の本文を HDD から出すコマンドはありません。
+- 回の中で原文や訳を読ませられるのは、先人の行の interp_id（確かめ済みの renderings.csv の行）を通したものだけです。原文を回で読ませたいときは、先にその一節を 4・5 で書き起こして `ref build` をします。
 - 一節の番号（`tsurezure:52` など）は、下書きの passage_id と同じ config/canon.yaml の付け方です。
-- 出た本文と、下書きの行いの文・原文を見比べます。合えばスマホのカードで確かめた印を付けます。
-- 何も出ないときは、その一節が renderings.csv に無いか、verified でないか、`ref build` がまだです。上の 4・5 で書き起こして入れるか、`--all` で状態を見ます。
+- 確かめたら、スマホのカードで確かめた印を付けます。
 
 ## 国会図書館（NDL）の資料
 

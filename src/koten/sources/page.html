@@ -495,6 +495,7 @@ function cardSenjin(it) {
     el("div", { class: "lines" }, el("span", { class: "label" }, "台本に入る形（行いの文）"), el("p", {}, it.text)),
   ];
   if (it.interp_text) kids.push(el("div", {}, el("span", { class: "label" }, `原文や訳（${it.interp_id}）`), el("p", { class: "passage" }, it.interp_text)));
+  else if (it.interp_id) kids.push(el("p", { class: "note" }, `原文や訳（${it.interp_id}）：読めない（renderings.csv に無いか、読み込めない）`));
   kids.push(
     opener(it.url, "出典を開く"),
     el("div", {}, el("span", { class: "label" }, "出典・書誌"),
