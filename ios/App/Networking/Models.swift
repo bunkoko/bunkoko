@@ -228,7 +228,6 @@ struct DayActivity: Decodable {
     let activeKcal: Double?
     let daylightMin: Double?
     let morningDaylightMin: Double?
-    let workoutMin: Double?
     let lastWorkoutToBedMin: Double?
     let napMin: Double?
     /// その日（この夜の前の日中）のふり返り

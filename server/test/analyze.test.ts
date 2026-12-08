@@ -8,7 +8,10 @@ const TZ = "Asia/Tokyo";
 const at = (date: string, hhmm: string) => localTimeOn(date, hhmm, TZ);
 
 /** 1日 = 1行の表の1行（ここで使う項目だけ）。onset は起きた日の時刻（"01:00"）か、前の日の時刻（"-23:30"） */
-function day(date: string, values: { onset?: string; asleepMin?: number; steps?: number | null; usable?: boolean; unusual?: boolean; noSleep?: boolean; away?: boolean } = {}): AnalysisDay {
+function day(
+  date: string,
+  values: { onset?: string; asleepMin?: number; steps?: number | null; exerciseMin?: number; usable?: boolean; unusual?: boolean; noSleep?: boolean; away?: boolean } = {},
+): AnalysisDay {
   const onsetText = values.onset ?? "01:00";
   const onset = onsetText.startsWith("-") ? at(addDays(date, -1), onsetText.slice(1)) : at(date, onsetText);
   const asleepMin = values.asleepMin ?? 420;
@@ -18,7 +21,7 @@ function day(date: string, values: { onset?: string; asleepMin?: number; steps?:
     metrics: {
       sleep: values.noSleep ? null : { onset, wake: onset + (asleepMin + 20) * 60_000, asleepMin, efficiency: 0.95, awakenings: 1 },
       body: { hrvAvg: 50, restingHeartRate: 55 },
-      day: { steps: values.steps ?? 8000, daylightMin: 20, morningDaylightMin: 10, workoutMin: 0 },
+      day: { steps: values.steps ?? 8000, daylightMin: 20, morningDaylightMin: 10, exerciseMin: values.exerciseMin ?? 30 },
       morning: { feeling: null },
       nextDay: { condition: null },
       quality: { usable: values.noSleep || values.away ? false : (values.usable ?? true), ...(values.away ? { away: true } : {}) },
@@ -121,6 +124,16 @@ describe("仮説ごとの比較", () => {
     // いつもの時刻ができるのは15夜目から: 3/15〜3/20 の6夜と 3/22
     expect(h8.nA).toBe(1);
     expect(h8.nB).toBe(7);
+  });
+
+  it("H5: 前の日のエクササイズの時間（緑のリング）の真ん中の値で分ける", () => {
+    // ワークアウトは止め忘れで何時間にもなることがあるため、Watch が自動で数えるエクササイズの時間を使う
+    const rows = dates("2026-05-01", 20).map((date, i) => day(date, { exerciseMin: i % 2 === 0 ? 50 : 10 }));
+    const h5 = analyze(rows, TZ).comparisons.find((comparison) => comparison.id === "H5")!;
+    expect(h5.title).toBe("前の日のエクササイズ（緑のリング）");
+    expect([h5.labelA, h5.labelB]).toEqual(["エクササイズが30分以上の日", "30分未満の日"]);
+    expect(h5.nA).toBe(10);
+    expect(h5.nB).toBe(10);
   });
 
   it("H9: その夜の睡眠と、そのあとの日中（次の行の歩数）を比べる", () => {

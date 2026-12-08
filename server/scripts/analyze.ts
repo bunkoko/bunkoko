@@ -22,7 +22,7 @@ export interface AnalysisDay {
   metrics: {
     sleep: { onset: number; wake: number; asleepMin: number; efficiency: number; awakenings: number } | null;
     body?: { hrvAvg?: number | null; restingHeartRate?: number | null };
-    day?: { steps?: number | null; daylightMin?: number | null; morningDaylightMin?: number | null; workoutMin?: number | null };
+    day?: { steps?: number | null; daylightMin?: number | null; morningDaylightMin?: number | null; exerciseMin?: number | null };
     morning?: { feeling?: number | null };
     nextDay?: { condition?: number | null };
     quality?: { usable?: boolean; away?: boolean };
@@ -44,7 +44,8 @@ export interface Night {
   /** この夜の前の日中 */
   daylightMin: number | null;
   morningDaylightMin: number | null;
-  workoutMin: number | null;
+  /** Watch が自動で数えるエクササイズの時間（緑のリング）。ワークアウトは止め忘れで何時間にもなることがあるため、こちらを使う */
+  exerciseMin: number | null;
   feeling: number | null;
   /** この夜のあとの日中 */
   condition: number | null;
@@ -94,7 +95,7 @@ export function toNights(rows: AnalysisDay[], timeZone: string): { nights: Night
       restingHeartRate: row.metrics.body?.restingHeartRate ?? null,
       daylightMin: row.metrics.day?.daylightMin ?? null,
       morningDaylightMin: row.metrics.day?.morningDaylightMin ?? null,
-      workoutMin: row.metrics.day?.workoutMin ?? null,
+      exerciseMin: row.metrics.day?.exerciseMin ?? null,
       feeling: row.metrics.morning?.feeling ?? null,
       condition: row.metrics.nextDay?.condition ?? null,
       // 次の行の「日中」が、この夜のあとの日中
@@ -246,9 +247,10 @@ const COMPARISONS: ComparisonDef[] = [
   },
   {
     id: "H5",
-    title: "前の日のワークアウト",
-    labels: () => ["ワークアウトをした日", "しなかった日"],
-    group: (n) => (n.workoutMin === null ? null : n.workoutMin > 0 ? "A" : "B"),
+    title: "前の日のエクササイズ（緑のリング）",
+    labels: (t) => [`エクササイズが${t}分以上の日`, `${t}分未満の日`],
+    threshold: medianOf((n) => n.exerciseMin),
+    group: (n, t) => (t === null || n.exerciseMin === null ? null : n.exerciseMin >= t ? "A" : "B"),
     outcomes: [OUTCOMES.hrv, OUTCOMES.efficiency, OUTCOMES.awakenings, OUTCOMES.feeling],
   },
   {

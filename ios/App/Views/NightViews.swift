@@ -335,7 +335,7 @@ struct DaySummarySections: View {
         Section("日中（この夜の前）") {
             MetricRow(label: "歩数", value: Fmt.number(m.day?.steps, unit: "歩"))
             MetricRow(label: "日光（合計 / 午前）", value: "\(Fmt.duration(m.day?.daylightMin)) / \(Fmt.duration(m.day?.morningDaylightMin))")
-            MetricRow(label: "ワークアウト", value: Fmt.duration(m.day?.workoutMin))
+            MetricRow(label: "エクササイズ", value: Fmt.duration(m.day?.exerciseMin))
             MetricRow(label: "昼寝", value: Fmt.duration(m.day?.napMin))
             MetricRow(label: "調子 / ストレス", value: "\(score(m.day?.condition)) / \(score(m.day?.stress))")
         }
