@@ -1,16 +1,22 @@
 """見本の回のページを作る。数字・研究・昔の人の行い・提案の文は、集めたデータから入れる。"""
-import csv, json, sys, tempfile, html
-from datetime import datetime, UTC
+
+import csv
+import json
+import sys
+import tempfile
+from datetime import UTC, datetime
 from pathlib import Path
+
 import yaml
+
 from koten.config import DEFAULT_CONFIG_DIR as C
-from koten.db import connect, load_stats, load_series
-from koten.stats.series import meta_dir_for
-from koten.findings import build_findings, read_findings
+from koten.db import connect, load_series, load_stats
 from koten.embed.encoder import HashEncoder
+from koten.findings import build_findings, read_findings
 from koten.plan.storyline import choose
-from koten.worries.master import load_blocked_keywords
 from koten.script.placeholders import format_stat
+from koten.stats.series import meta_dir_for
+from koten.worries.master import load_blocked_keywords
 
 HERE = Path(__file__).parent  # 出力もここ（index.html と作業用の一時フォルダ）
 sys.path.insert(0, str(HERE))
@@ -54,11 +60,14 @@ def val(sid, y):
 def resolve(tok):
     k = tok[0]
     if k == "y":
-        need_ok(tok[1], tok[2]); return f"{tok[2]}年", "data"
+        need_ok(tok[1], tok[2])
+        return f"{tok[2]}年", "data"
     if k == "v":
-        need_ok(tok[1], tok[2]); return val(tok[1], tok[2]), "data"
+        need_ok(tok[1], tok[2])
+        return val(tok[1], tok[2]), "data"
     if k == "s":
-        r = stats[tok[1]]; return f"{r['value']}{r['unit']}", "data"
+        r = stats[tok[1]]
+        return f"{r['value']}{r['unit']}", "data"
     if k == "sy":
         return f"{stats[tok[1]]['year']}年", "data"
     if k in ("lo", "hi"):
@@ -70,9 +79,12 @@ def resolve(tok):
     if k == "f":
         return finds[tok[1]][tok[2]], "data"
     if k == "fsrc":
-        f = finds[tok[1]]; return f"{f['affiliation_ja']}の{f['authors_ja']}（{f['year']}年）", "data"
+        f = finds[tok[1]]
+        return f"{f['affiliation_ja']}の{f['authors_ja']}（{f['year']}年）", "data"
     if k == "j":
-        r = senjin[tok[1]]; assert r["checked_by"] == "オーナー", tok; return r["text_ja"], "data"
+        r = senjin[tok[1]]
+        assert r["checked_by"] == "オーナー", tok
+        return r["text_ja"], "data"
     if k == "t":
         t = targets[tok[1]]
         return (t["proposal"]["untested"] if tok[2] == "proposal" else t[tok[2]]), "data"
@@ -86,12 +98,23 @@ def resolve(tok):
 
 
 # 今の決まりで読む文（プログラムが書く比べる文）
-tmp = Path(tempfile.mkdtemp(dir=HERE)); (tmp / "ssd").mkdir()
+tmp = Path(tempfile.mkdtemp(dir=HERE))
+(tmp / "ssd").mkdir()
 conn = connect(tmp / "ssd")
-load_stats(conn, C / "stats.csv"); load_series(conn, C, meta_dir_for(C)); build_findings(conn, read_findings(C))
-line = choose(conn, "仕事の量が多すぎて業務が終わらない", ["仕事の量", "時間・忙しさ"], encoder=HashEncoder(),
-              query_prefix="query: ", recent=set(), blocked=load_blocked_keywords(C), skip_series=set(),
-              now=datetime(2026, 12, 8, tzinfo=UTC))
+load_stats(conn, C / "stats.csv")
+load_series(conn, C, meta_dir_for(C))
+build_findings(conn, read_findings(C))
+line = choose(
+    conn,
+    "仕事の量が多すぎて業務が終わらない",
+    ["仕事の量", "時間・忙しさ"],
+    encoder=HashEncoder(),
+    query_prefix="query: ",
+    recent=set(),
+    blocked=load_blocked_keywords(C),
+    skip_series=set(),
+    now=datetime(2026, 12, 8, tzinfo=UTC),
+)
 exact = {k: format_stat(d) for k, d in line.stats.items()}
 brk = {k: b["text"] for b in line.as_json()["breaks"] for k in b["keys"]}
 for sid, r in stats.items():
@@ -104,25 +127,52 @@ for s in SECTIONS:
         if isinstance(tok, str):
             parts = tok.split("\n")
             for i, p in enumerate(parts):
-                if p: cur.append({"t": p, "k": "say"}); chars += len(p)
-                if i < len(parts) - 1: paras.append(cur); cur = []
+                if p:
+                    cur.append({"t": p, "k": "say"})
+                    chars += len(p)
+                if i < len(parts) - 1:
+                    paras.append(cur)
+                    cur = []
         else:
-            t, kind = resolve(tok); cur.append({"t": t, "k": kind}); chars += len(t)
-    if cur: paras.append(cur)
+            t, kind = resolve(tok)
+            cur.append({"t": t, "k": kind})
+            chars += len(t)
+    if cur:
+        paras.append(cur)
     sec = s.get("fixed_sec") or round(chars / CPM * 60 / 5) * 5
     ex = [{"t": exact[k], "b": brk.get(k, "")} for k in s.get("exact", [])]
-    out.append({"id": s["id"], "title": s["title"], "aim": s["aim"], "paras": paras, "start": t0, "sec": sec,
-                "screen": s["screen"], "memo": s["memo"], "exact": ex})
+    out.append(
+        {
+            "id": s["id"],
+            "title": s["title"],
+            "aim": s["aim"],
+            "paras": paras,
+            "start": t0,
+            "sec": sec,
+            "screen": s["screen"],
+            "memo": s["memo"],
+            "exact": ex,
+        }
+    )
     t0 += sec
 
 charts = []
-for sid, a, b, name in (("lfs_long_hours_share", 2018, 2025, "週60時間以上働いた人の割合"),
-                        ("shuro_paid_leave", 2015, 2025, "有給休暇の取得率")):
+for sid, a, b, name in (
+    ("lfs_long_hours_share", 2018, 2025, "週60時間以上働いた人の割合"),
+    ("shuro_paid_leave", 2015, 2025, "有給休暇の取得率"),
+):
     ys = [str(y) for y in range(a, b + 1) if (sid, str(y)) in pts]
     need_ok(sid, *ys)
-    charts.append({"name": name, "unit": "%", "pts": [[int(y), float(pts[(sid, y)]["value"])] for y in ys]})
+    charts.append(
+        {"name": name, "unit": "%", "pts": [[int(y), float(pts[(sid, y)]["value"])] for y in ys]}
+    )
 
-data = {"sections": out, "total": t0, "charts": charts, "picked": [i["key"] for i in line.as_json()["items"]]}
+data = {
+    "sections": out,
+    "total": t0,
+    "charts": charts,
+    "picked": [i["key"] for i in line.as_json()["items"]],
+}
 page = (HERE / "template.html").read_text("utf-8")
 blob = json.dumps(data, ensure_ascii=False).replace("<", "\\u003c")
 (HERE / "index.html").write_text(page.replace("/*DATA*/null", blob), "utf-8")
