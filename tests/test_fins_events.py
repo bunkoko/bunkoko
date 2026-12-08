@@ -253,6 +253,57 @@ def test_the_decision_day_is_that_day_until_1300_and_the_next_trading_day_after(
     assert d["pos"].tolist() == [0, 1, 3, 3, 2] and d["cross"].tolist() == [False, True, True, True, False]   # 判断の日が、開示の日とは別の月
 
 
+def test_the_first_day_a_statement_can_move_the_price_follows_the_close_of_that_day():
+    index = pd.DatetimeIndex(["2024-10-31", "2024-11-01", "2024-11-05", "2024-11-06", "2024-11-07", "2024-11-08"])   # 2・3 日は週末、4 日は祝日
+    cases = [("2024-11-01", "14:59:59", 1, False), ("2024-11-01", "15:00:00", 2, True), ("2024-11-01", "15:29:00", 2, True),   # 引けが 15:00 の日
+             ("2024-11-05", "15:00:00", 2, False), ("2024-11-05", "15:29:59", 2, False), ("2024-11-05", "15:30:00", 3, True),  # 引けが 15:30 になった日から
+             ("2024-11-02", "10:00:00", 2, False), ("2024-11-04", "16:00:00", 2, True), ("2024-11-07", "10:00", 4, False),      # 休みの日の開示は、次の取引の日
+             ("2024-11-06", "09:00:00", 3, False)]
+    codes = [f"{i}0" for i in range(len(cases))]
+    e = ev([row(day, Q2, fy="2025-03-31", fnp=1, time=time, code=c) for (day, time, _, _), c in zip(cases, codes)])
+    s = F.statements(e, index, codes)
+    assert s["code"].tolist() == codes and s["j"].tolist() == list(range(len(cases))) and (s["drop"] == "").all()
+    assert s["t0"].tolist() == [c[2] for c in cases] and s["after"].tolist() == [c[3] for c in cases]
+    assert {"date", "sec", "kind"} <= set(s.columns) and s["kind"].eq(2).all()
+
+
+def test_statements_that_cannot_be_used_say_why():
+    index = pd.DatetimeIndex(["2024-10-31", "2024-11-01", "2024-11-05", "2024-11-06", "2024-11-07", "2024-11-08"])
+    fy = "2025-03-31"
+    e = ev([
+        row("2024-11-05", Q2, fy=fy, fnp=1, time="10:00:00", code="10"),                      # 使う
+        row("2024-11-06", Q2, fy=fy, fnp=2, time="10:00:00", code="10"),                      # 同じ決算期・同じ四半期の 2 つ目: 訂正とみなす
+        row("2024-11-05", REV, fy=fy, fnp=3, time="10:00:00", code="20"),                     # 業績予想の修正は、決算短信ではない（表に入れない）
+        row("2024-11-05", "DividendForecastRevision", fy=fy, fnp=3, time="10:00:00", code="20"),
+        row("2024-11-05", Q2, fy="", fnp=4, time="10:00:00", code="30"),                      # 決算期が読めない
+        row("2024-11-05", Q2, fy=fy, fnp=5, time="", code="40"),                              # 時刻が無い
+        row("2024-11-05", Q2, fy=fy, fnp=5, time="x", code="41"),                             # 時刻が読めない
+        row("2024-11-05", Q2, fy=fy, fnp=6, time="10:00:00", code="99"),                      # 表に無い会社
+        row("2024-10-31", Q2, fy=fy, fnp=7, time="09:00:00", code="50"),                      # 買う日（前の取引の日）が表に無い
+        row("2024-11-07", Q2, fy=fy, fnp=8, time="16:00:00", code="60"),                      # t0 は最後の日: 売る日が表に無い
+        row("2024-11-08", Q2, fy=fy, fnp=8, time="16:00:00", code="61"),                      # t0 が表の後
+        row("2024-11-07", Q2, fy=fy, fnp=9, time="14:00:00", code="70"),                      # 使う（t0 は最後の 1 つ前）
+        row("2024-11-01", Q2, fy=fy, fnp=1, time="15:10:00", code="80"),                      # 15:00 の後 → 11/05
+        row("2024-11-05", FY, fy="2024-09-30", nx=1, np_=1, time="09:00:00", code="80"),      # 同じ会社・同じ t0 の 2 つ目（別の決算期の本決算）
+        row("2024-11-01", Q1, fy="2026-03-31", fnp=1, time="15:05:00", code="80"),            # 同じ会社・同じ t0 の 3 つ目: 使うのは、先に出たもの
+    ])
+    codes = ["10", "20", "30", "40", "41", "50", "60", "61", "70", "80"]
+    s = F.statements(e, index, codes)
+    got = {(c, k, d): (why, t0) for c, k, d, why, t0 in zip(s["code"], s["kind"], s["date"].dt.strftime("%m-%d"), s["drop"], s["t0"])}
+    assert got == {("10", 2, "11-05"): ("", 2), ("10", 2, "11-06"): (F.SKIPPED, -1), ("30", 2, "11-05"): (F.NO_FY, -1),
+                   ("40", 2, "11-05"): (F.NO_TIME, -1), ("41", 2, "11-05"): (F.NO_TIME, -1), ("99", 2, "11-05"): (F.NO_NAME, -1),
+                   ("50", 2, "10-31"): (F.NO_DAYS, -1), ("60", 2, "11-07"): (F.NO_DAYS, -1), ("61", 2, "11-08"): (F.NO_DAYS, -1),
+                   ("70", 2, "11-07"): ("", 4), ("80", 1, "11-01"): ("", 2), ("80", 2, "11-01"): (F.TWICE, 2), ("80", 4, "11-05"): (F.TWICE, 2)}
+    assert len(s) == 13 and s["j"].tolist().count(-1) == 1                 # 業績予想の修正と、使わない種類の行は入らない
+    assert (F.NO_FY, F.NO_TIME, F.NO_NAME, F.NO_DAYS, F.TWICE) == ("決算期が読めない", "時刻が無い", "表に無い会社", "前後の取引の日が表に無い", "同じ会社・同じ日の 2 つ目")
+    both = ev([row("2024-11-05", Q2, fy="", fnp=4, time="", code="30"), row("2024-11-05", Q2, fy=fy, fnp=4, time="", code="99")])
+    assert F.statements(both, index, codes)["drop"].tolist() == [F.NO_FY, F.NO_TIME]   # 理由が 2 つあるときは、先に見る方（決算期 → 時刻 → 会社 → 日）
+    with_corr = F.events(F.table(pd.DataFrame([row("2024-11-05", Q2, fy=fy, fnp=1, time="10:00:00", code="10"),
+                                               row("2024-11-06", Q2, fy=fy, fnp=2, time="10:00:00", code="10")]).astype(str)), corrections=True)
+    assert F.statements(with_corr, index, codes)["drop"].tolist() == ["", ""]           # 訂正を飛ばさずに読んだ表を渡せば、訂正も使う（S-J7 では渡さない）
+    assert len(F.statements(e.iloc[:0], index, codes)) == 0
+
+
 def test_the_day_tables_mark_what_happened_for_each_company_and_decision_day():
     index = pd.bdate_range("2020-08-03", "2021-06-30")
     e = ev([

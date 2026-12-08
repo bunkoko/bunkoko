@@ -314,7 +314,7 @@ def test_the_rehearsal_warns_about_fields_it_cannot_find_and_about_odd_shares(tm
     root, uni = _fins_files(tmp_path / "e")
     monkeypatch.setattr(R, "event_counts", lambda *a: (_ for _ in ()).throw(KeyError("形")))
     lines, warns = R.rehearse(root, universe=uni)
-    assert lines[-1] == R.EVENT_HEAD and "延べ 45・会社 3" in "\n".join(lines)   # 思わぬ所で止まっても、2 つ目の予行の行は残る
+    assert lines[lines.index(R.EVENT_HEAD) + 1] == R.SMALL_HEAD and "延べ 45・会社 3" in "\n".join(lines)   # 思わぬ所で止まっても、2 つ目の予行の行は残る
     assert any("⚠ 予想の引き上げの事象の予行が途中で止まった: KeyError: '形'（test_recheck_events.py:" in x for x in warns)
 
 

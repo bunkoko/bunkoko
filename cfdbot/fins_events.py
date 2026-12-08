@@ -42,6 +42,10 @@ MUST = ("code", "date", "doc", "fy", "fnp")  # 無ければ、事象は作れな
 WANTED = frozenset(n.lower() for names in FIELDS.values() for n in names)
 COLUMNS = ["code", "date", "sec", "doc", "kind", "fy", "fnp", "nx", "np", "no"]
 SKIPPED = "訂正とみなした"
+NO_FY = "決算期が読めない"
+# 決算をまたぐ形（S-J7。8.8 の 63）: 決算短信を使わない理由と、引けの時刻（2024-11-05 から 15:30）
+NO_TIME, NO_NAME, NO_DAYS, TWICE = "時刻が無い", "表に無い会社", "前後の取引の日が表に無い", "同じ会社・同じ日の 2 つ目"
+CLOSE_OLD, CLOSE_NEW, CLOSE_CHANGE = 15 * 3600, 15 * 3600 + 1800, pd.Timestamp("2024-11-05")
 
 
 def resolve(names) -> dict[str, str | None]:
@@ -162,7 +166,7 @@ def events(t: pd.DataFrame, corrections: bool = False) -> pd.DataFrame:
             cur, fc, seen = codes[i], {}, set()
         k = int(kinds[i])
         if not np.isfinite(fys[i]):
-            why[i] = "決算期が読めない"
+            why[i] = NO_FY
             continue
         fy = int(fys[i])
         if k != REVISION:
@@ -204,6 +208,28 @@ def decide(ev: pd.DataFrame, index: pd.DatetimeIndex, codes) -> pd.DataFrame:
     out["next"] = day.to_numpy() > date.to_numpy()
     out["cross"] = (day.year * 12 + day.month).to_numpy() != (date.year * 12 + date.month).to_numpy()
     return out.reset_index(drop=True)
+
+
+def statements(ev: pd.DataFrame, index: pd.DatetimeIndex, codes) -> pd.DataFrame:
+    """決算短信（本決算・四半期）ごとに、発表が値段に初めて効く取引の日 t0 の位置を付ける（8.8 の 63）。ev は events の返り値（その並びのまま）。
+
+    その日の引け（2024-11-04 までは 15:00、2024-11-05 からは 15:30）より前の開示はその日、引けの時刻ちょうど・それより後は次の日。
+    その日以降で最初の取引の日が t0。買う日（t0 の前の取引の日）と売る日（t0 の次の取引の日）が表に無い開示は使わない。
+    同じ会社・同じ t0 の決算短信は 1 つだけ（先に開示されたもの）。
+    足す列: j ＝ 会社の位置（表に無ければ −1）、t0（使わない開示は −1。「2 つ目」だけは、その t0 のまま）、
+    after ＝ 引けの時刻かそれより後の開示、drop ＝ 使わない理由（空なら使う。理由が重なるときは、訂正 → 決算期 → 時刻 → 会社 → 日の順）。
+    """
+    s = ev[ev["kind"] != REVISION].reset_index(drop=True)
+    sec, why = s["sec"].to_numpy(dtype=float), s["why"].to_numpy()
+    with np.errstate(invalid="ignore"):
+        after = sec >= np.where((s["date"] >= CLOSE_CHANGE).to_numpy(), CLOSE_NEW, CLOSE_OLD)
+    t0 = index.searchsorted(s["date"].to_numpy() + after.astype("timedelta64[D]"))
+    j = pd.Index(codes).get_indexer(s["code"])
+    drop = np.select([why == SKIPPED, why == NO_FY, ~np.isfinite(sec), j < 0, (t0 < 1) | (t0 > len(index) - 2)],
+                     [SKIPPED, NO_FY, NO_TIME, NO_NAME, NO_DAYS], default="").astype(object)
+    use = np.flatnonzero(drop == "")
+    drop[use[pd.DataFrame({"j": j[use], "t0": t0[use]}).duplicated().to_numpy()]] = TWICE
+    return s.assign(j=j, t0=np.where((drop == "") | (drop == TWICE), t0, -1), after=after, drop=drop)
 
 
 def day_tables(d: pd.DataFrame, shape: tuple[int, int], up: float = UP) -> dict[str, np.ndarray]:

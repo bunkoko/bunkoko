@@ -29,6 +29,9 @@ GAP = 60                                               # これより長く（�
 PANEL_VERSION = 1                                      # 表の作り方を変えたら上げる（古い置き場を使わないため）
 TOPIX500 = J.TOPIX500
 SIZE_RANGE = (450, 505)                                # 一覧ごとの TOPIX500 の数。この外の一覧があれば ⚠（データを見る前に決めた見当）
+SMALL_PREFIX, NO_SCALE = "TOPIX Small", "-"            # 小さい会社（S-E1s）の規模の区分: この名前で始まるか、区分なし（8.8 の 59）
+STOCK_MARKETS = ("0101", "0102", "0104", "0106", "0107", "0111", "0112", "0113")   # 株の市場（一部・二部・マザーズ・JASDAQ・プライム・スタンダード・グロース）
+OTHER_MARKETS = ("0105", "0109")                       # 入れない市場（TOKYO PRO Market・その他〈ETF・REIT など〉）
 ADJ_OK, ADJ_NEAR, ADJ_DRIFT, ADJ_SAME = 0.99, 0.02, 0.005, 1e-6     # 調整後の値の点検の線（8.2 の 5）
 EX_MONTHS, EX_LAST, EX_FIRST = (3, 9), 5, 2            # 配当を使えないときに除く日（4.1）: 3・9 月の最後の 5 営業日と翌月の最初の 2 営業日
 UNIVERSE = Path("data/stocks/universe_jp.csv")         # 今の 490 社（対照の版と、使っていない会社での確認に使う）
@@ -197,6 +200,39 @@ def membership(lists: dict[str, pd.DataFrame], index: pd.DatetimeIndex, codes, k
 def topix500(lists: dict[str, pd.DataFrame], index: pd.DatetimeIndex, codes) -> pd.DataFrame:
     """その時点の TOPIX500（規模の区分が Core30・Large70・Mid400）。"""
     return membership(lists, index, codes, lambda r: r["scale"].isin(TOPIX500))
+
+
+def market_code(s: pd.Series) -> pd.Series:
+    """市場区分のコードを、4 桁の文字にそろえる（頭の 0 が落ちた書き方も合わせる）。値の無い行は、空の文字。"""
+    x = s.astype(str).str.strip()
+    x = x.where(~x.isin(["", "nan", "None"]), "")
+    return x.str.zfill(4).where(x != "", "")
+
+
+def small_scale(s: pd.Series) -> pd.Series:
+    """規模の区分が、TOPIX500 の外（区分なしか、TOPIX Small で始まる名前）。"""
+    s = s.astype(str)
+    return (s == NO_SCALE) | s.str.startswith(SMALL_PREFIX)
+
+
+def small_listed(lists: dict[str, pd.DataFrame], index: pd.DatetimeIndex, codes) -> pd.DataFrame:
+    """その時点で、TOPIX500 に入っていない、株の市場の会社（S-E1s の対象の (a)・(b)。8.8 の 59）。"""
+    return membership(lists, index, codes, lambda r: small_scale(r["scale"]) & market_code(r["market"]).isin(STOCK_MARKETS))
+
+
+def list_oddities(lists: dict[str, pd.DataFrame]) -> dict:
+    """一覧の、知らない規模の区分（名前 → 行の数）・知らない市場区分のコード（コード → 行の数）・市場区分の項目が無い一覧の日。"""
+    scales, markets, bare = {}, {}, []
+    for day, df in sorted(lists.items()):
+        scale, market = df["scale"].astype(str), market_code(df["market"])
+        for k, n in scale[~scale.isin(TOPIX500) & ~small_scale(scale)].value_counts().items():
+            scales[k] = scales.get(k, 0) + int(n)
+        if not (market != "").any():
+            bare.append(day)                                              # 項目が無い一覧: コードの数は数えない（全部が空）
+            continue
+        for k, n in market[~market.isin(STOCK_MARKETS + OTHER_MARKETS)].value_counts().items():
+            markets[k or "（空）"] = markets.get(k or "（空）", 0) + int(n)
+    return {"scales": scales, "markets": markets, "no_market": bare}
 
 
 def code5(ticker: str) -> str:
