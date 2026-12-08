@@ -20,3 +20,5 @@ data/
 # 書きかけの一時ファイル（net.py の .part、JSON を置き換える前の .tmp）
 *.tmp
 *.part
+docs/research/2026-12-08-episode-sample/index.html
+docs/research/2026-12-08-episode-sample/tmp*/
