@@ -9,6 +9,7 @@ cfdbot/survivorship.py が作る表（調整後の値段・その時点の TOPIX
 
 from __future__ import annotations
 
+import traceback
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from itertools import pairwise
@@ -17,6 +18,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from . import fins_events as F
 from . import jquants as J
 from . import stocks as ST
 from . import stocks_short as H
@@ -32,6 +34,8 @@ HOLD, COST = H.HOLD, H.COST                 # 5 日持つ・往復 0.10%（元�
 DRAWS, SEED, PASS = 300, 11, 0.95           # でたらめな選び直しの回数・乱数の種・「偶然より良い割合」の線
 MIN_DAYS, MIN_NAMES = 500, 30               # 使っていない会社での確認の最低件数（4.1。延べと会社の数）
 LAST_DAYS, NEAR_END = 5, 20                 # 参考: 上場をやめる前の最後の 5 取引日を除く（4.1）・±30% を超えた日のうち最後の 20 取引日の内（8.3）
+E1_START, E1_SPLIT, E1_MIN = "2008-07-01", "2016-10-01", 300   # S-E1: 判定の始まり・前半（使っていない期間）と後半の境・その期間の事象の最低件数（4.4）
+CLOSE_1530 = "2024-11-05"                   # 引けが 15:30 になった日（8.4 の R4）
 
 
 @dataclass
@@ -490,6 +494,60 @@ def weekly_arm(w: World, score: pd.DataFrame, elig: pd.DataFrame, draws: int = D
             "placebo": float(np.mean(null < real)) if draws else None}
 
 
+# --------------------------------------------------------------------------- S-E1: 予想を 5% 以上引き上げた後に 5 日（4.4・8.2 の 6・8.4）
+def event_tables(w: World, ev: pd.DataFrame) -> dict[str, np.ndarray]:
+    """事象の表（F.events）→ 株 × 判断の日の真偽の表（w の日と会社の並びで）。"""
+    return F.day_tables(F.decide(ev, w.index, w.close.columns), w.close.shape)
+
+
+def event_book(u: World, x: dict) -> np.ndarray:
+    """事象のあった株を 5 日持つ帳の重み（u の決まりで。除く日に始まる組み入れは作らない）。"""
+    return H.cohort_weights(entries(u, x["picked"]), HOLD)
+
+
+def event_arm(w: World, up: np.ndarray, pool: np.ndarray, elig: pd.DataFrame | np.ndarray, draws: int = DRAWS, seed: int = SEED,
+              start: str = E1_START) -> dict:
+    """引き上げのあった株（up）を、判断の日の引けで買って 5 日持つ帳（毎日 1/5 ずつ入れ替え・往復 0.10%。元の E1 と同じ形）。
+
+    事象にするのは、判断の日に、その日の対象で売買できる会社だけ。偶然との比べは、同じ判断の日に、決算短信か業績予想の修正のあった
+    対象の会社（pool）から、同じ数をでたらめに選ぶ（8.2 の 6）。月ごとの d は、元の E1 と同じ（start からの日ごとの d を月ごとに足す。事象の無い月は 0）。
+    null_daily は、でたらめの回ごとの、日ごとの「帳 − 比べる相手」（期間を分けた確認に使う）。
+    """
+    e = np.asarray(elig, dtype=bool)
+    picked, pool = up & e, pool & e
+    sel = entries(w, picked)
+    m = np.asarray(w.index >= start)
+    r0, b, skip = np.nan_to_num(w.r), bench(w.r, e), w.skip
+    p = pnl(w.r, H.cohort_weights(sel, HOLD), b, COST, skip, w.index)
+    rng = np.random.default_rng(seed)
+    k = sel.sum(axis=1)
+    null = np.array([_gross(r0, H.cohort_weights(E.random_among(pool, k, rng), HOLD), b, skip)[0] for _ in range(draws)]).reshape(draws, len(m))
+    daily = p["d"][m]
+    real = float(p["gross"].to_numpy()[m].mean()) if m.any() else float("nan")
+    means = null[:, m].mean(axis=1) if m.any() else np.array([])
+    return {"elig": e, "picked": picked, "pool": pool, "sel": sel, "pnl": p, "daily": daily, "d": daily.resample("ME").sum(), "real": real,
+            "null": means, "null_daily": null, "placebo": float(np.mean(means < real)) if len(means) else None, "start": start}
+
+
+def period_check(a: dict, index: pd.DatetimeIndex, start: str = E1_START, end: str = E1_SPLIT, minimum: int = E1_MIN) -> dict:
+    """使っていない期間での確認（4.4）: start〜end（end は入れない）の d の月の平均がプラス、かつ、その期間だけで数えた「偶然より良い割合」が 95% 以上。
+
+    その期間の事象（株 × 判断の日）が minimum 回に届かなければ「判定できない」。
+    """
+    m = np.asarray((index >= start) & (index < end))
+    d = a["d"][(a["d"].index >= start) & (a["d"].index < end)]
+    n = int(a["sel"][m].sum())
+    mean = float(d.mean()) if len(d) else float("nan")
+    real = float(a["pnl"]["gross"].to_numpy()[m].mean()) if m.any() else float("nan")
+    null = a["null_daily"][:, m].mean(axis=1) if m.any() else np.array([])
+    share = float(np.mean(null < real)) if len(null) else None
+    if n < minimum or share is None:
+        status = CHECKS[2]
+    else:
+        status = CHECKS[0] if mean > 0 and share >= PASS else CHECKS[1]
+    return {"status": status, "events": n, "months": len(d), "mean": mean, "real": real, "share": share, "minimum": minimum}
+
+
 # --------------------------------------------------------------------------- 予行（数だけ。./cfd jquants recheck --check に出す）
 def learnable(index: pd.DatetimeIndex, elig: np.ndarray, y: pd.DataFrame, year: int, embargo: int = H.EMBARGO) -> int:
     """year 年の予測のために学べる行の数（H.walk_forward と同じ数え方: その年より前・直前の embargo 営業日を除く・対象で答えのある行）。"""
@@ -512,7 +570,86 @@ def rehearse(root: Path = J.DATA_DIR, universe: Path = S.UNIVERSE, plan: str | N
     w = build(panel, lists, tickers)
     cols = w.close.columns
     L, W = counts(w, *(f[cols].to_numpy(dtype=float) for f in (panel.raw, panel.volume, panel.value)))
-    return head + L, W
+    L3, W3 = _safely("予想の引き上げの事象", lambda: event_counts(w, *F.load(root, panel.plan, log=log)))
+    return head + L + [EVENT_HEAD] + L3, W + W3
+
+
+EVENT_HEAD = "道具の 3 つ目の予行: 予想の引き上げの事象（docs/survivorship.md 8.2 の 6・8.4。数だけで、値動きの成績は出さない）"
+CORR_MAX, FY_MISSING_MAX = 0.10, 0.01       # 予行の ⚠ の線（データを見る前に決めた見当）: 訂正とみなした決算短信の割合・決算期の読めない行の割合
+E1_UNUSED = f"{E1_START[:7]}〜{pd.Timestamp(E1_SPLIT) - pd.Timedelta(days=1):%Y-%m}"     # 使っていない期間の書き方（2008-07〜2016-09）
+
+
+def _safely(label: str, fn: Callable[[], tuple[list[str], list[str]]]) -> tuple[list[str], list[str]]:
+    """予行の 1 つの部分。止まっても、ほかの部分の行は残す（止まった所を ⚠ で出す）。"""
+    try:
+        return fn()
+    except J.Stop as e:
+        return [], [f"⚠ {label}は作れない: {e}"]
+    except Exception as e:  # noqa: BLE001  予行は診断のためのもの。止まった所を出して、ほかの行は残す
+        at = traceback.extract_tb(e.__traceback__)[-1]
+        return [], [f"⚠ {label}の予行が途中で止まった: {type(e).__name__}: {e}（{Path(at.filename).name}:{at.lineno}）"]
+
+
+def event_counts(w: World, t: pd.DataFrame, info: dict) -> tuple[list[str], list[str]]:
+    """予想の引き上げの事象の予行（数だけ。値動きは 1 つも見ない）。t・info は F.load の返り値。"""
+    L: list[str] = []
+    W: list[str] = []
+    names = info["names"]
+    some = lambda v: "、".join(f"{k} {int(n):,}" for k, n in v.items())
+    L.append(f"- 財務の行: {len(t):,}（{info['days']:,} 日分）。使う項目: " + "・".join(f"{F.LABELS[k]} {names[k] or '無い'}" for k in F.FIELDS))
+    if names["nx"] is None or names["np"] is None:
+        W.append("⚠ 来期の予想か今期の実績の項目が見つからない（本決算の事象を作れず、期中の事象だけになる。8.2 の 6。"
+                 "項目の名前が違うだけなら、道具に名前を足す）")
+    if names["time"] is None:
+        W.append("⚠ 開示の時刻の項目が見つからない（全部が、次の営業日の判断になる）")
+    used = t[t["kind"] > 0]
+    kinds = used["kind"].value_counts()
+    L.append("- 書類の種類: " + "・".join(f"{F.KIND_NAMES[k]} {int(kinds.get(k, 0)):,}" for k in F.KIND_NAMES)
+             + f"・使わない種類 {int((t['kind'] == 0).sum()):,}")
+    odd = t.loc[(t["kind"] == 0) & t["doc"].str.lower().str.contains("financialstatements"), "doc"].value_counts()
+    L.append("- 使わない種類のうち、決算短信なのに FY・1Q・2Q・3Q で始まらないもの: " + (f"{int(odd.sum()):,}（{some(odd)}）" if len(odd) else "無い"))
+    share = lambda a: "–" if not len(used) else f"{a / len(used):.0%}"
+    early, late, none = int((used["sec"] <= F.CUTOFF).sum()), int((used["sec"] > F.CUTOFF).sum()), int(used["sec"].isna().sum())
+    L.append(f"- 開示の時刻（使う種類の行 {len(used):,} のうち）: 13:00:00 まで {early:,}（{share(early)}）・それより後 {late:,}（{share(late)}）・"
+             f"時刻なし {none:,}（{share(none)}）")
+    no_day, no_fy = int((used["date"].isna() | (used["code"] == "")).sum()), int(used["fy"].isna().sum())
+    L.append(f"- 読めない行（使う種類の行のうち）: 開示日か会社 {no_day:,}・決算期の終わり {no_fy:,}。行の開示日がファイルの日と違う日: {len(info['odd_dates']):,}")
+    if no_fy > FY_MISSING_MAX * len(used):
+        W.append(f"⚠ 決算期の終わりの読めない行が、使う種類の行の {FY_MISSING_MAX:.0%} より多い（同じ決算期を見分けられない行は、事象にも直前の予想にも使えない）")
+    ev = F.events(t)
+    n_stm, n_corr = int((ev["kind"] != F.REVISION).sum()), int(ev["corr"].sum())
+    L.append(f"- 訂正とみなした決算短信（同じ会社・同じ決算期・同じ四半期の 2 つ目から）: {n_corr:,}"
+             + (f"（決算短信 {n_stm:,} のうち {n_corr / n_stm:.1%}）" if n_stm else ""))
+    if n_corr > CORR_MAX * n_stm:
+        W.append(f"⚠ 訂正とみなした決算短信が、決算短信の {CORR_MAX:.0%} より多い（見込みと違う。同じ決算短信が 2 行ずつ返っていないかを確かめる）")
+    why = ev.loc[ev["rev"].isna() & (ev["why"] != F.SKIPPED), "why"].value_counts()
+    L.append(f"- 変化率を出せた開示: {int(ev['rev'].notna().sum()):,}。出せなかった理由: " + (some(why) if len(why) else "無い"))
+    hit = ev[ev["rev"] >= F.UP]
+    L.append(f"- 5% 以上の引き上げ（全部の会社。開示の数）: {len(hit):,}（本決算 {int((hit['kind'] == F.ANNUAL).sum()):,}・"
+             f"期中の決算短信 {int((hit['kind'] < F.ANNUAL).sum()):,}・業績予想の修正 {int((hit['kind'] == F.REVISION).sum()):,}）。年ごと: "
+             + (some(hit["date"].dt.year.value_counts().sort_index()) if len(hit) else "–"))
+    T = event_tables(w, ev)
+    e_pit, e_now = eligible(w, w.pit).to_numpy(), eligible(w, w.now).to_numpy()
+    idx = w.index
+    m = np.asarray(idx >= E1_START)[:, None]
+    count = lambda a: int((a & e_pit & m).sum())
+    up = T["up"] & e_pit & m
+    L.append(f"- S-E1 の事象（判断の日に、その時点の対象で売買できる会社。株 × 日。{E1_START[:7]}〜）: {int(up.sum()):,}。年ごと: "
+             + (some(pd.Series(up.sum(axis=1), index=idx).groupby(idx.year).sum()) or "–"))
+    L.append(f"- そのうち、判断の日が開示の次の月になった事象: {count(T['cross']):,}（対象を、開示の日で見るか判断の日で見るかで変わりうるのは、"
+             "多くてもこの数。8.8 の 49）")
+    first = np.asarray(idx < E1_SPLIT)
+    if first.any():
+        L.append(f"- 使っていない期間（{E1_UNUSED}）の事象: {int(up[first].sum()):,}（{E1_MIN} 以上が要る）・その後の事象: {int(up[~first].sum()):,}")
+    else:
+        L.append(f"- 使っていない期間（{E1_UNUSED}）: このデータに、その期間の日は無い（無料の試しでは当たり前）")
+    L.append(f"- でたらめな選び直しの母集団（同じ判断の日に、決算短信か業績予想の修正のあった対象の会社。株 × 日）: {count(T['has']):,}。"
+             f"対照（今の 490 社）の事象: {int((T['up'] & e_now & m).sum()):,}")
+    cut = np.asarray(idx >= CLOSE_1530)[:, None]
+    L.append(f"- 参考の列の事象（8.4）: R1 判断の日が開示の日より後 {count(T['next']):,}・R2 訂正も使う {count(event_tables(w, F.events(t, corrections=True))['up']):,}・"
+             f"R3a 本決算 {count(T['annual']):,}・R3b 期中 {count(T['interim']):,}・R3c 修正の開示 {count(T['revision']):,}・"
+             f"R4 {CLOSE_1530} の前 {count(T['up'] & ~cut):,}／以後 {count(T['up'] & cut):,}")
+    return L, W
 
 
 def counts(w: World, raw: np.ndarray, vo: np.ndarray, va: np.ndarray) -> tuple[list[str], list[str]]:
