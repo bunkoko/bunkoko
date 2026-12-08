@@ -18,6 +18,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from . import earnings_premium as EP
 from . import fins_events as F
 from . import jquants as J
 from . import stocks as ST
@@ -371,12 +372,13 @@ CLOSED = ("偏りの産物", "頑健でない", "確かめられなかった", "
 
 
 def outcome(verdict: str, check: str, control: str | None, base_closed: bool = False,
-            unclipped_mean: float | None = None, tradable_mean: float | None = None) -> dict:
+            unclipped_mean: float | None = None, tradable_mean: float | None = None, blocks: tuple[str, ...] = ()) -> dict:
     """判定の後、4.5 の表と 8.2 の 8 の表のどの行に当たるか。
 
     verdict ＝ 時点ごとの版の判定、check ＝ 使っていない会社（期間）での確認、control ＝ 対照の版の判定（計算できなければ None）。
     base_closed ＝ 入力を足す形（S-F1）で、土台の S-M2 が閉じた。unclipped_mean ＝ 切り捨てない版の全期間の d の平均（8.3）。
     tradable_mean ＝ 運用で買える開示だけの版の全期間の d の平均（S-E1 の R1。8.4）。
+    blocks ＝ お金を入れる検討に進めない、ほかの理由（S-J7 の点検の印。8.8 の 66）。判定の言葉と行は変えない。
     返すのは row（行の名前）・text（どうするか）・closed（閉じたと読むか）・money（お金を入れる検討に進めるか）。
     """
     if check not in CHECKS:
@@ -404,6 +406,9 @@ def outcome(verdict: str, check: str, control: str | None, base_closed: bool = F
             money = False
         if tradable_mean is not None and not tradable_mean > 0:
             notes.append("運用で買える開示だけの版（R1）の全期間の平均がプラスでない: 「運用で買える形では利益が見えていない」。少額の本番の候補にはしない（8.4）")
+            money = False
+        if blocks:
+            notes += list(blocks)
             money = False
     return {"row": row, "text": "。".join([ROWS[row], *notes]), "closed": row in CLOSED, "money": money}
 
@@ -692,6 +697,178 @@ def small_test(u: World, t: pd.DataFrame, info: dict, trials: int, draws: int = 
             "d": d, "split": split, "columns": {"R1": col}, "notes": _annual_note(info), "first_only": True, "facts": facts}
 
 
+# --------------------------------------------------------------------------- S-J7: 決算の発表をまたいで 2 日持つ（8.5 の案 A・8.8 の 63〜67。元は docs/earnings_premium.md）
+J7_START, J7_UNUSED_END = E1_START, "2009-10-01"                 # 買う日は 2008-07-01 から・使っていない期間（2008-07〜2009-09）の終わりの次の日
+J7_MIN_EVENTS, J7_MIN_MONTHS, J7_MIN_CHECK = EP.MIN_EVENTS, EP.MIN_MONTHS, 300   # 判定に要る決算の数と月の数（元と同じ）・確認に要る決算の数（8.5）
+J7_DRAWS = EP.PLACEBO                                            # でたらめにずらす回数（元と同じ 200 回）
+
+
+def straddle_weights(buy: np.ndarray) -> np.ndarray:
+    """買う日の表（日 × 会社）→ 帳の重み。買う日の引けの後と、次の日（t0）の引けの後に持つ（t0 と、その次の日の値動きを受ける）。
+
+    同じ日に持つ株は等分（元の EP.weights と同じ）。
+    """
+    flag = buy.copy()
+    flag[1:] |= buy[:-1]
+    n = flag.sum(axis=1, keepdims=True)
+    return np.where(n > 0, flag / np.maximum(n, 1), 0.0)
+
+
+def straddle_book(u: World, x: dict) -> np.ndarray:
+    """決算をまたぐ帳の重み（u の決まりで。買う日が除く日に当たる決算は、組み入れを作らない）。"""
+    return straddle_weights(entries(u, x["buy"]))
+
+
+def _buy_table(shape: tuple[int, int], t0: np.ndarray, j: np.ndarray) -> np.ndarray:
+    """決算（t0 と会社の位置）→ 買う日（t0 の前の取引の日）× 会社の真偽の表。"""
+    out = np.zeros(shape, dtype=bool)
+    out[t0 - 1, j] = True
+    return out
+
+
+def straddle_entries(w: World, st: pd.DataFrame, elig: pd.DataFrame | np.ndarray,
+                     start: str | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """S-J7 の買う日の表（8.8 の 63）。返すのは（ok・buy・sel。どれも、日 × 会社の真偽の表）。
+
+    ok ＝ 買ってよい所（その日に elig〈その日の対象で売買できる会社〉で、その日が start〈既定は J7_START〉以後）。
+    buy ＝ 使える決算短信（st の drop が空）のうち、買う日（t0 の前の取引の日）が ok のもの。sel ＝ そのうち、帳に入るもの
+    （配当金のデータを使えないときは、買う日が除く日に当たるものを入れない）。
+    """
+    e = np.asarray(elig, dtype=bool)
+    ok = e & np.asarray(w.index >= (J7_START if start is None else start))[:, None]
+    used = st[st["drop"] == ""]
+    t0, j = used["t0"].to_numpy(dtype=int), used["j"].to_numpy(dtype=int)
+    mine = ok[t0 - 1, j]
+    buy = _buy_table(e.shape, t0[mine], j[mine])
+    return ok, buy, entries(w, buy)
+
+
+def straddle_span(index: pd.DatetimeIndex, sel: np.ndarray) -> tuple[pd.Timestamp | None, pd.Timestamp | None]:
+    """期間（8.8 の 64）: 最初の買う日〜最後の売る日（買う日の 2 つ後の取引の日）。決算が 1 つも無ければ（None, None）。"""
+    days = np.flatnonzero(sel.any(axis=1))
+    if not len(days):
+        return None, None
+    return index[int(days[0])], index[int(days[-1]) + 2]
+
+
+def straddle_arm(w: World, st: pd.DataFrame, elig: pd.DataFrame | np.ndarray, draws: int = J7_DRAWS, seed: int = SEED,
+                 bench_elig: pd.DataFrame | np.ndarray | None = None, start: str | None = None) -> dict:
+    """決算短信の発表をまたいで 2 日持つ帳（S-J7。8.8 の 63・64）。st ＝ 決算短信ごとの t0 の表（F.statements）。
+
+    決算にするのは、買う日（t0 の前の取引の日）に elig（その日の対象で売買できる会社）で、買う日が start（既定は J7_START）以後のものだけ。
+    比べる相手は bench_elig（既定は elig）の平均。期間は、最初の買う日〜最後の売る日（元と同じ）。月ごとの d は、その間の日ごとの d を月ごとに足す。
+    偶然との比べは、決算ごとに、同じ会社・同じ四半期の中のでたらめな日に t0 をずらす（元の EP.placebo_t0）。ずらした先の買う日でも、同じ条件を見る
+    （対象の外・売買できない・start より前・除く日なら、その回の帳に入れない）。null_daily は、回ごとの、日ごとの「帳 − 比べる相手」。
+    buy は除く日を見る前の表（参考の列で、配当の扱いを替えるときに使う）、sel は帳に入った決算（買う日 × 会社）。
+    """
+    e = np.asarray(elig, dtype=bool)
+    eb = e if bench_elig is None else np.asarray(bench_elig, dtype=bool)
+    ok, buy, sel = straddle_entries(w, st, e, start)
+    r0, b, skip = np.nan_to_num(w.r), bench(w.r, eb), w.skip
+    p = pnl(w.r, straddle_weights(sel), b, COST, skip, w.index)
+    js, buys = np.nonzero(sel.T)                                                  # 会社 → 買う日の順（元の J7 と同じ並び）
+    ev = pd.DataFrame({"t0": buys + 1, "j": js})
+    out = {"elig": eb, "buy": buy, "sel": sel, "pnl": p, "events": len(ev)}
+    if not len(ev):
+        return {**out, "daily": p["d"].iloc[:0], "d": pd.Series(dtype=float), "real": float("nan"), "null": np.array([]),
+                "null_daily": np.zeros((draws, len(w.index))), "placebo": None, "start": None, "end": None}
+    first, last = straddle_span(w.index, sel)
+    keep = np.asarray((w.index >= first) & (w.index <= last))
+    live = entries(w, ok)                                                         # ずらした先の買う日に見る条件（除く日も入れない）
+    rng = np.random.default_rng(seed)
+    null = np.zeros((draws, len(w.index)))
+    for k in range(draws):
+        s = EP.placebo_t0(ev, w.index, rng)
+        on = live[s - 1, js]
+        null[k] = _gross(r0, straddle_weights(_buy_table(e.shape, s[on], js[on])), b, skip)[0]
+    daily = p["d"][keep]
+    real, means = float(p["gross"].to_numpy()[keep].mean()), null[:, keep].mean(axis=1)
+    return {**out, "daily": daily, "d": ST.month_sum(daily), "real": real, "null": means, "null_daily": null,
+            "placebo": float(np.mean(means < real)) if draws else None, "start": first, "end": last}
+
+
+def straddle_names_check(w: World, st: pd.DataFrame, elig: pd.DataFrame | np.ndarray, draws: int = J7_DRAWS, seed: int = SEED + 1) -> dict:
+    """使っていない会社での確認（8.8 の 65）。S-J7 の決算のうち、買う日に、今の 490 社に入っていない会社の決算だけで作った帳
+    （等分は、この帳の中で。比べる相手は、その時点の対象の平均）。
+
+    その帳の期間の月ごとの d の平均がプラス、かつ、その帳の決算を同じやり方でずらした場合より良い割合が 95% 以上なら「通る」。
+    決算が J7_MIN_CHECK 回に届かなければ「判定できない」。
+    """
+    e = np.asarray(elig, dtype=bool)
+    a = straddle_arm(w, st, e & ~w.now.to_numpy(), draws, seed, bench_elig=e)
+    n, d, share = a["events"], a["d"], a["placebo"]
+    mean = float(d.mean()) if len(d) else float("nan")
+    if n < J7_MIN_CHECK or share is None:
+        status = CHECKS[2]
+    else:
+        status = CHECKS[0] if mean > 0 and share >= PASS else CHECKS[1]
+    return {"status": status, "events": n, "months": len(d), "mean": mean, "real": a["real"], "share": share, "minimum": J7_MIN_CHECK}
+
+
+def both_checks(*status: str) -> str:
+    """いくつかの確認を、1 つの言葉にする（8.8 の 65）: 全部「通る」→ 通る。どれかが「通らない」→ 通らない。それ以外 → 判定できない。"""
+    if all(s == CHECKS[0] for s in status):
+        return CHECKS[0]
+    return CHECKS[1] if CHECKS[1] in status else CHECKS[2]
+
+
+J7_BLOCK = ("点検で「少数の大当たり頼み」の印が出た（決算 1 回ごとの 2 日の「株 − 比べる相手」で、上位 1% を除いた平均が、全部の平均の半分未満）。"
+            "少額の本番は勧めない（docs/earnings_premium.md 7.3。8.8 の 66）")
+
+
+def hit_sign(x: np.ndarray) -> dict:
+    """「少数の大当たり頼み」の印（8.8 の 66。docs/earnings_premium.md 7.2）。x ＝ 決算 1 回ごとの、2 日の「株 − 比べる相手」（コストの前）。
+
+    上位 1%（回数 × 0.01 を四捨五入。最低 1 回）を除いた平均が、全部の平均の半分未満なら、印あり。全部の平均が 0 以下なら、印は付けない（頼る利益が無い）。
+    """
+    x = np.asarray(x, dtype=float)
+    n = len(x)
+    if n == 0:
+        return {"n": 0, "k": 0, "mean": float("nan"), "trim": float("nan"), "sign": False}
+    k = max(1, (n + 50) // 100)
+    rest = np.sort(x)[:n - k]
+    mean, trim = float(x.mean()), float(rest.mean()) if len(rest) else float("nan")
+    return {"n": n, "k": k, "mean": mean, "trim": trim, "sign": bool(mean > 0 and trim < 0.5 * mean)}
+
+
+def straddle_excess(w: World, a: dict) -> np.ndarray:
+    """帳に入った決算 1 回ごとの、2 日（t0 と、その次の日）の「株 − 比べる相手」（コストの前。会社 → 買う日の順）。除く日の値動きは数えない。"""
+    ex = np.nan_to_num(w.r) - bench(w.r, a["elig"])[:, None]
+    if w.skip is not None:
+        ex[w.skip] = 0.0
+    js, buys = np.nonzero(a["sel"].T)
+    return ex[buys + 1, js] + ex[buys + 2, js]
+
+
+def big_hits(w: World, a: dict) -> dict:
+    """S-J7 の点検（8.8 の 66）: 帳に入った決算の、「少数の大当たり頼み」の印。"""
+    return hit_sign(straddle_excess(w, a))
+
+
+def straddle_test(w: World, t: pd.DataFrame, trials: int, draws: int = J7_DRAWS) -> dict:
+    """S-J7 を、時点ごとの版と対照の版で数える（8.5 の案 A・8.8 の 63〜66）。t ＝ 財務の表（F.load）。
+
+    決算が J7_MIN_EVENTS 回・月が J7_MIN_MONTHS か月に届かなければ、成績を出さずに閉じる。前半・後半は、月の数で半分（奇数なら、後半が 1 つ多い）。
+    確認は 2 つ（使っていない会社・使っていない期間）を、1 つの言葉にする。点検（少数の大当たり頼み）の印が出たら、判定は変えずに、お金を入れる検討に進めない。
+    """
+    st = F.statements(F.events(t), w.index, w.close.columns)
+    e_pit, e_now = eligible(w, w.pit).to_numpy(), eligible(w, w.now).to_numpy()
+    pit = straddle_arm(w, st, e_pit, draws)
+    d = pit["d"]
+    if pit["events"] < J7_MIN_EVENTS or len(d) < J7_MIN_MONTHS:
+        return {"skipped": f"数が足りない（判定しない。8.8 の 64）: 決算 {pit['events']:,} 回・{len(d)} か月（最低 {J7_MIN_EVENTS:,} 回・{J7_MIN_MONTHS} か月）。"
+                           "成績は出さない・試した数に入れない"}
+    split = f"{d.index[len(d) // 2]:%Y-%m}-01"
+    con = straddle_arm(w, st, e_now, draws)
+    names, period = straddle_names_check(w, st, e_pit, draws), period_check(pit, w.index, J7_START, J7_UNUSED_END, J7_MIN_CHECK)
+    check = {"status": both_checks(names["status"], period["status"]), "parts": {"names": names, "period": period}}
+    hits, end = big_hits(w, pit), pit["end"]
+    refs = references(w, pit, weights=straddle_book, start=pit["start"], monthly=lambda s: ST.month_sum(s[s.index <= end]))
+    out = _one(pit, con, check, refs, trials, split=split, blocks=(J7_BLOCK,) if hits["sign"] else ())
+    return {**out, "hits": hits,
+            "facts": {"start": pit["start"], "end": end, "events": pit["events"], "control_events": con["events"], "draws": draws}}
+
+
 # --------------------------------------------------------------------------- 予行（数だけ。./cfd jquants recheck --check に出す）
 def learnable(index: pd.DatetimeIndex, elig: np.ndarray, y: pd.DataFrame, year: int, embargo: int = H.EMBARGO) -> int:
     """year 年の予測のために学べる行の数（H.walk_forward と同じ数え方: その年より前・直前の embargo 営業日を除く・対象で答えのある行）。"""
@@ -724,13 +901,18 @@ def rehearse(root: Path = J.DATA_DIR, universe: Path = S.UNIVERSE, plan: str | N
 
     L3, W3 = _safely("予想の引き上げの事象", events)
     L4, W4 = _safely("小さい会社の版（S-E1s）", lambda: small_counts(panel, lists, fins[0] if fins else None, prices))
-    return head + L + [EVENT_HEAD] + L3 + [SMALL_HEAD] + L4, W + W3 + W4
+    L5, W5 = _safely("決算をまたぐ形（S-J7）", lambda: straddle_counts(w, fins[0]) if fins else (
+        ["- S-J7 の決算は数えない（財務の表を作れなかった。上の ⚠）"], []))
+    return head + L + [EVENT_HEAD] + L3 + [SMALL_HEAD] + L4 + [STRADDLE_HEAD] + L5, W + W3 + W4 + W5
 
 
 EVENT_HEAD = "道具の 3 つ目の予行: 予想の引き上げの事象（docs/survivorship.md 8.2 の 6・8.4。数だけで、値動きの成績は出さない）"
 SMALL_HEAD = "道具の 3 つ目の予行（小さい会社の版）: S-E1s の対象と事象（docs/survivorship.md 9.2・8.8 の 59〜62。数だけで、値動きの成績は出さない）"
+STRADDLE_HEAD = "道具の 3 つ目の予行（決算をまたぐ形）: S-J7 の決算（docs/survivorship.md 8.5 の案 A・8.8 の 63〜67。数だけで、値動きの成績は出さない）"
 CORR_MAX, FY_MISSING_MAX = 0.10, 0.01       # 予行の ⚠ の線（データを見る前に決めた見当）: 訂正とみなした決算短信の割合・決算期の読めない行の割合
+NO_TIME_MAX = 0.05                          # 予行の ⚠ の線（8.8 の 63）: 時刻の無い決算短信が、残りの決算短信のこの割合より多い
 E1_UNUSED = f"{E1_START[:7]}〜{pd.Timestamp(E1_SPLIT) - pd.Timedelta(days=1):%Y-%m}"     # 使っていない期間の書き方（2008-07〜2016-09）
+J7_UNUSED = f"{J7_START[:7]}〜{pd.Timestamp(J7_UNUSED_END) - pd.Timedelta(days=1):%Y-%m}"  # S-J7 の使っていない期間の書き方（2008-07〜2009-09）
 
 
 def _safely(label: str, fn: Callable[[], tuple[list[str], list[str]]]) -> tuple[list[str], list[str]]:
@@ -849,6 +1031,45 @@ def small_counts(panel: S.Panel, lists: dict[str, pd.DataFrame], t: pd.DataFrame
     return L, W
 
 
+def straddle_counts(w: World, t: pd.DataFrame) -> tuple[list[str], list[str]]:
+    """決算をまたぐ形（S-J7）の予行（8.8 の 67。数だけ。値動きは 1 つも見ない）。t は財務の表（F.load）。"""
+    L: list[str] = []
+    W: list[str] = []
+    st = F.statements(F.events(t), w.index, w.close.columns)
+    why = st["drop"].value_counts()
+    n = lambda k: int(why.get(k, 0))
+    L.append(f"- 決算短信（本決算・第 1〜第 3 四半期）: {len(st):,}。使わないもの: "
+             + "・".join(f"{k} {n(k):,}" for k in (F.SKIPPED, F.NO_FY, F.NO_TIME, F.NO_NAME, F.NO_DAYS, F.TWICE)) + f"。使えるもの: {n(''):,}")
+    rest = len(st) - n(F.SKIPPED) - n(F.NO_FY)
+    if n(F.NO_TIME) > NO_TIME_MAX * rest:
+        W.append(f"⚠ 時刻の無い決算短信が、残りの決算短信（訂正とみなしたもの・決算期の読めないものを除く {rest:,}）の {NO_TIME_MAX:.0%} より多い: {n(F.NO_TIME):,}"
+                 "（引けの前か後かが分からず、S-J7 に使えない。8.8 の 63。計算の前に、指令役が見る）")
+    after = int(st.loc[st["drop"] == "", "after"].sum())
+    L.append(f"- 使える決算短信の開示の時刻: 引けより前 {n('') - after:,}（その日が、値段に入る最初の日）・引けちょうどから後 {after:,}（次の取引の日）。"
+             f"引けは、{F.CLOSE_CHANGE:%Y-%m-%d} の前は 15:00、その日から 15:30")
+    idx = w.index
+    _, buy, sel = straddle_entries(w, st, eligible(w, w.pit))
+    control = straddle_entries(w, st, eligible(w, w.now))[2]
+    years = pd.Series(sel.sum(axis=1), index=idx).groupby(idx.year).sum()
+    L.append(f"- S-J7 の決算（買う日に、その時点の対象で売買できる会社。買う日が {J7_START[:7]}〜）: {int(sel.sum()):,}（{J7_MIN_EVENTS:,} 以上が要る）。年ごと: "
+             + ("、".join(f"{y} {int(x):,}" for y, x in years[years > 0].items()) or "–")
+             + f"。ほかに、買う日が除く日に当たって入れない決算 {int(buy.sum() - sel.sum()):,}（配当金のデータを使えるときは、入る）")
+    L.append(f"- そのうち、買う日に、今の 490 社に入っていない会社の決算: {int((sel & ~w.now.to_numpy()).sum()):,}（{J7_MIN_CHECK:,} 以上が要る）")
+    m = np.asarray((idx >= J7_START) & (idx < J7_UNUSED_END))
+    if m.any():
+        L.append(f"- 使っていない期間（{J7_UNUSED}）の決算: {int(sel[m].sum()):,}（{J7_MIN_CHECK:,} 以上が要る）")
+    else:
+        L.append(f"- 使っていない期間（{J7_UNUSED}）: このデータに、その期間の日は無い（無料の試しでは当たり前）")
+    first, last = straddle_span(idx, sel)
+    span, months = "–", 0
+    if first is not None:
+        span = f"{first:%Y-%m-%d}〜{last:%Y-%m-%d}"
+        months = len(month_plain(pd.Series(0.0, index=idx[(idx > first) & (idx <= last)])))      # 月は、最初の t0（買う日の次の日）の月から数える
+    L.append(f"- 対照（今の 490 社）の決算: {int(control.sum()):,}。期間（最初の買う日〜最後の売る日）: {span}・月の数 {months}"
+             f"（{J7_MIN_MONTHS} 以上が要る。無料の試しでは、届かないのが当たり前）")
+    return L, W
+
+
 def counts(w: World, raw: np.ndarray, vo: np.ndarray, va: np.ndarray) -> tuple[list[str], list[str]]:
     """予行の中身（表から数えるだけ）。raw・vo・va は、取ったままの終値・出来高・売買代金（日 × 会社。w と同じ並び）。"""
     L: list[str] = []
@@ -926,7 +1147,8 @@ FLIPS = 10_000                              # 「偶然でもいくつ通るか�
 READINGS = {"first": "verdict_first", "registered": "verdict"}                   # 判定の読み方（8.8 の 25）→ verdicts の返り値の名前
 READING_NAMES = {"first": "1 回目として（全期間の t 値の線も 1.65）", "registered": "登録どおり（全期間の t 値の線は、試した数の基準）"}
 LABELS = {"S-M2": "機械学習で選んで 5 日持つ", "S-F1": "出来高の入力 5 個を足す（足した版 − 今の版）", "S-M2b": "週 1 回・上位 10 銘柄・次の日の引けで買う",
-          "S-E1": "予想を 5% 以上引き上げた開示の後に 5 日", "S-E1s": "予想を 5% 以上引き上げた開示の後に 5 日。小さい会社"}
+          "S-E1": "予想を 5% 以上引き上げた開示の後に 5 日", "S-J7": "決算の発表をまたいで 2 日持つ",
+          "S-E1s": "予想を 5% 以上引き上げた開示の後に 5 日。小さい会社"}
 
 
 def flip_counts(series: dict[str, pd.Series], split: str | dict[str, str] = SPLIT, n: int = FLIPS, seed: int = SEED) -> np.ndarray:
@@ -961,14 +1183,15 @@ def flip_counts(series: dict[str, pd.Series], split: str | dict[str, str] = SPLI
 
 
 def _one(pit: dict, control: dict, check: dict, refs: dict, trials: int, base: dict | None = None, split: str = SPLIT,
-         tradable_mean: float | None = None) -> dict:
+         tradable_mean: float | None = None, blocks: tuple[str, ...] = ()) -> dict:
     """1 つの検証の、判定・確認・対照・偏りの大きさ・参考・表の行（2 つの読み方とも）。base ＝ 土台の検証（S-M2）の結果。
 
     split ＝ その検証の、前半・後半の境。tradable_mean ＝ 運用で買える開示だけの版の、全期間の d の平均（S-E1 の R1。8.4）。
+    blocks ＝ お金を入れる検討に進めない、ほかの理由（S-J7 の点検の印。8.8 の 66）。
     """
     v, k = verdicts(pit["d"], pit["placebo"], trials, split), verdicts(control["d"], control["placebo"], trials, split)
     rows = {key: outcome(v[key], check["status"], k[key], base_closed=bool(base and base["rows"][key]["closed"]),
-                         unclipped_mean=refs["unclipped"]["mean"], tradable_mean=tradable_mean) for key in READINGS.values()}
+                         unclipped_mean=refs["unclipped"]["mean"], tradable_mean=tradable_mean, blocks=blocks) for key in READINGS.values()}
     return {"pit": v, "control": k, "check": {x: y for x, y in check.items() if x != "null"},
             "bias": bias(control["d"], pit["d"]), "refs": refs, "rows": rows, "gross": pit["real"], "d": pit["d"], "split": split}
 
@@ -991,8 +1214,10 @@ def event_test(w: World, t: pd.DataFrame, info: dict, trials: int, draws: int = 
 def study(w: World, before: int, planned: int, reading: str, weekly: bool, scorer: Callable | None = None, draws: int = DRAWS,
           flips: int = FLIPS, original: pd.Series | None = None, log: Callable[[str], None] = print,
           fins: tuple[pd.DataFrame, dict] | str | None = None, small: World | str | None = None) -> dict:
-    """S-M2・S-F1・（weekly なら）S-M2b・（fins があれば）S-E1 を、時点ごとの版と対照の版で計算して、判定・確認・偏りの大きさ・参考の数字を返す。
-    small（小さい会社の表。build_small）を渡すと、S-E1s も数える（9.2）。
+    """S-M2・S-F1・（weekly なら）S-M2b・（fins があれば）S-E1・（weekly で fins があれば）S-J7 を、時点ごとの版と対照の版で計算して、
+    判定・確認・偏りの大きさ・参考の数字を返す。small（小さい会社の表。build_small）を渡すと、S-E1s も数える（9.2）。
+
+    weekly ＝ 8.5 の案 A（S-M2b と S-J7 を足す）。案 B なら、どちらも計算しない。S-J7 のでたらめにずらす回数は、draws と J7_DRAWS の小さい方（元と同じ 200 回まで）。
 
     before ＝ 計算の前の試した数、planned ＝ この文書で計画した検証の数（8.2 の 7: 線は、計画した最後の数 before + planned で 1 つ）。
     reading ＝ 判定の読み方（"first" か "registered"。8.8 の 25）。S-M2 がその読み方で閉じたら、S-M2b は計算しない（8.5）。
@@ -1037,6 +1262,13 @@ def study(w: World, before: int, planned: int, reading: str, weekly: bool, score
     elif fins is not None:
         log("S-E1（予想を 5% 以上引き上げた開示の後に 5 日）を、同じ表で数える…")
         tests["S-E1"] = event_test(w, fins[0], fins[1], trials, draws)
+    if fins is not None and not weekly:
+        tests["S-J7"] = {"skipped": "8.5 の案 B（足さない）なので、計算しない"}
+    elif isinstance(fins, str):
+        tests["S-J7"] = {"skipped": f"作れない（財務を使えない。8.2 の 6。試した数に入れない）: {fins}"}
+    elif fins is not None:
+        log("S-J7（決算の発表をまたいで 2 日持つ）を、同じ表で数える…")
+        tests["S-J7"] = straddle_test(w, fins[0], trials, min(draws, J7_DRAWS))
     if isinstance(small, str):
         tests["S-E1s"] = {"skipped": f"作れない（8.8 の 59。試した数に入れない）: {small}"}
     elif small is not None and isinstance(fins, str):
@@ -1070,9 +1302,29 @@ def _share(x) -> str:
     return "–" if x is None or not np.isfinite(x) else f"{x * 100:.1f}%"
 
 
+def _straddle_lines(t: dict) -> str:
+    """S-J7 の、2 つの確認の行と、点検（少数の大当たり頼み）の行（8.8 の 65・66）。"""
+    c, h = t["check"], t["hits"]
+
+    def part(name: str, what: str, p: dict) -> str:
+        return (f"    - {name}: **{p['status']}** — {what}決算 {p['events']:,} 回（最低 {p['minimum']:,}）・{p['months']} か月。"
+                f"月の平均 {_pct(p['mean'], 2)}（プラスが要る）、コストの前の「帳 − 比べる相手」（1 日あたり）{_pct(p['real'], 3)}、"
+                f"でたらめより良い割合 {_share(p['share'])}（線 95%）")
+
+    sign = (f"  - 点検（少数の大当たり頼み。8.8 の 66）: **{'印あり' if h['sign'] else '印なし'}** — 決算 {h['n']:,} 回の、"
+            f"2 日の「株 − 比べる相手」（コストの前）の平均 {_pct(h['mean'], 3)}・上位 1%（{h['k']:,} 回）を除いた平均 "
+            f"{_pct(h['trim'], 3)}（除いた平均が、全部の平均の半分未満なら、印あり）")
+    return "\n".join([f"  - 確認（2 つを 1 つの言葉にしたもの。8.8 の 65）: **{c['status']}**",
+                      part("使っていない会社（買う日に、今の 490 社に入っていない会社の決算だけの帳）", "", c["parts"]["names"]),
+                      part(f"使っていない期間（{J7_UNUSED}）", "その期間の", c["parts"]["period"]), sign])
+
+
 def _check_line(t: dict) -> str:
-    """確認の行（1 章）。使っていない会社での確認（S-M2 など）か、使っていない期間での確認（S-E1）。確認の無い検証（S-E1s）は、その旨と対象の数。"""
+    """確認の行（1 章）。使っていない会社での確認（S-M2 など）か、使っていない期間での確認（S-E1）。確認の無い検証（S-E1s）は、その旨と対象の数。
+    確認が 2 つある検証（S-J7）は、2 つの行と、点検（少数の大当たり頼み）の行。"""
     c = t["check"]
+    if c is not None and "parts" in c:
+        return _straddle_lines(t)
     if c is None:
         f = t["facts"]
         return (f"  - 確認は無い（期間の全部が、使っていないデータ。対照の版も無い。8.8 の 61）。事象の数 {f['events']:,}。"
@@ -1096,6 +1348,10 @@ def report(r: dict, checks: list[str] | None = None, made: str = "") -> str:
     out.append(f"- データ: {r['first']:%Y-%m-%d}〜{r['last']:%Y-%m-%d}（計算に使う表の会社 {r['names']:,}）。判定の期間は {START[:7]}〜、前半・後半の境は {SPLIT[:7]}")
     if "S-E1" in done:
         out.append(f"- S-E1 の判定の期間は {E1_START[:7]}〜、前半・後半の境は {E1_SPLIT[:7]}（前半 ＝ 使っていない期間 {E1_UNUSED}）")
+    if "S-J7" in done:
+        f = tests["S-J7"]["facts"]
+        out.append(f"- S-J7 の判定の期間は {f['start']:%Y-%m-%d}〜{f['end']:%Y-%m-%d}（最初の買う日〜最後の売る日）、前半・後半の境は {tests['S-J7']['split'][:7]}"
+                   f"（月の数で半分）。決算 {f['events']:,} 回（対照の版 {f['control_events']:,} 回）。偶然との比べは、同じ会社・同じ四半期の中で日をずらす {f['draws']:,} 回")
     if "S-E1s" in done:
         out.append(f"- S-E1s（小さい会社）の判定の期間は {tests['S-E1s']['facts']['start']}〜（対象の会社ができた最初の日）、前半・後半の境は {tests['S-E1s']['split'][:7]}"
                    "（月の数で半分）。判定は「1 回目として」だけ（ほかの検証の読み方に関係なく。8.8 の 61）。対照の版・確認は無い")

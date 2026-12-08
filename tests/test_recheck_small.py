@@ -318,7 +318,7 @@ def test_the_study_adds_the_small_test_and_counts_it_among_the_chances(monkeypat
     monkeypatch.setattr(R, "small_test", lambda *a, **k: seen.append((a[3:], k)) or real(*a, **k))
     r, w, u, t = _study(monkeypatch)
     assert seen == [((109, 20), {})]                                      # 線は、計画した最後の数（103 + 6）。でたらめの回数も、渡したまま
-    assert list(r["tests"]) == ["S-M2", "S-F1", "S-M2b", "S-E1", "S-E1s"] and r["done"] == ["S-M2", "S-F1", "S-E1", "S-E1s"]
+    assert list(r["tests"]) == ["S-M2", "S-F1", "S-M2b", "S-E1", "S-J7", "S-E1s"] and r["done"] == ["S-M2", "S-F1", "S-E1", "S-E1s"]
     one = R.small_test(u, t, TE.INFO, 109, draws=20)
     assert got_threshold(r) == one["pit"]["threshold"] == R.expected_max_z(109)
     got = r["tests"]["S-E1s"]
@@ -396,7 +396,7 @@ def _loose(monkeypatch, median: float = 400_000, traded: int = 9) -> None:
 
 
 def _small_part(lines: list[str]) -> list[str]:
-    return lines[lines.index(R.SMALL_HEAD) + 1:]
+    return lines[lines.index(R.SMALL_HEAD) + 1:lines.index(R.STRADDLE_HEAD)]
 
 
 def _rewrite(root, kind: str, day: str, change) -> None:
@@ -554,7 +554,7 @@ def test_the_rehearsal_says_when_the_small_form_cannot_be_built(tmp_path, monkey
     root, uni = TE._fins_files(tmp_path / "d")
     monkeypatch.setattr(R, "small_counts", lambda *a, **k: (_ for _ in ()).throw(KeyError("形")))
     lines, warns = R.rehearse(root, universe=uni)
-    assert lines[-1] == R.SMALL_HEAD and "S-E1 の事象（" in "\n".join(lines)   # 思わぬ所で止まっても、前の行は残る
+    assert _small_part(lines) == [] and "S-E1 の事象（" in "\n".join(lines) and "- 対照（今の 490 社）の決算: 3。" in lines[-1]   # 思わぬ所で止まっても、前後の行は残る
     assert any("⚠ 小さい会社の版（S-E1s）の予行が途中で止まった: KeyError: '形'（test_recheck_small.py:" in x for x in warns)
 
 

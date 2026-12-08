@@ -296,8 +296,10 @@ def test_statements_that_cannot_be_used_say_why():
                    ("70", 2, "11-07"): ("", 4), ("80", 1, "11-01"): ("", 2), ("80", 2, "11-01"): (F.TWICE, 2), ("80", 4, "11-05"): (F.TWICE, 2)}
     assert len(s) == 13 and s["j"].tolist().count(-1) == 1                 # 業績予想の修正と、使わない種類の行は入らない
     assert (F.NO_FY, F.NO_TIME, F.NO_NAME, F.NO_DAYS, F.TWICE) == ("決算期が読めない", "時刻が無い", "表に無い会社", "前後の取引の日が表に無い", "同じ会社・同じ日の 2 つ目")
-    both = ev([row("2024-11-05", Q2, fy="", fnp=4, time="", code="30"), row("2024-11-05", Q2, fy=fy, fnp=4, time="", code="99")])
-    assert F.statements(both, index, codes)["drop"].tolist() == [F.NO_FY, F.NO_TIME]   # 理由が 2 つあるときは、先に見る方（決算期 → 時刻 → 会社 → 日）
+    both = ev([row("2024-11-05", Q2, fy="", fnp=4, time="", code="30"), row("2024-11-05", Q2, fy=fy, fnp=4, time="", code="99"),
+               row("2024-10-31", Q2, fy=fy, fnp=4, time="09:00:00", code="98")])
+    b = F.statements(both, index, codes)
+    assert dict(zip(b["code"], b["drop"])) == {"30": F.NO_FY, "99": F.NO_TIME, "98": F.NO_NAME}   # 理由が 2 つあるときは、先に見る方（決算期 → 時刻 → 会社 → 日）
     with_corr = F.events(F.table(pd.DataFrame([row("2024-11-05", Q2, fy=fy, fnp=1, time="10:00:00", code="10"),
                                                row("2024-11-06", Q2, fy=fy, fnp=2, time="10:00:00", code="10")]).astype(str)), corrections=True)
     assert F.statements(with_corr, index, codes)["drop"].tolist() == ["", ""]           # 訂正を飛ばさずに読んだ表を渡せば、訂正も使う（S-J7 では渡さない）

@@ -287,11 +287,12 @@ def test_the_rehearsal_warns_about_fields_it_cannot_find_and_about_odd_shares(tm
     text = "\n".join(lines)
     assert "来期の予想 無い" in text and "開示の時刻 無い" in text and "時刻なし 16（100%）" in text
     assert any("来期の予想か今期の実績の項目が見つからない" in x for x in warns) and any("開示の時刻の項目が見つからない" in x for x in warns)
-    assert not any("訂正とみなした" in x or "決算期の終わりの読めない" in x for x in warns)             # 訂正は 13 のうち 1（7.7%）・読めない決算期は 0
+    assert not any("訂正とみなした決算短信が" in x or "決算期の終わりの読めない" in x for x in warns)   # 訂正は 13 のうち 1（7.7%）・読めない決算期は 0
+    assert sum("時刻の無い決算短信が、残りの決算短信" in x for x in warns) == 1                          # 時刻の項目が無ければ、S-J7 の ⚠ も出る
     root, uni = _fins_files(tmp_path / "b", drop=("NP",))
     assert any("来期の予想か今期の実績の項目が見つからない" in x for x in R.rehearse(root, universe=uni)[1])
     monkeypatch.setattr(R, "CORR_MAX", 1 / 13)                            # ちょうどの割合では出さない（線は「より多い」）
-    assert not any("訂正とみなした" in x for x in R.rehearse(root, universe=uni)[1])
+    assert not any("訂正とみなした決算短信が" in x for x in R.rehearse(root, universe=uni)[1])
     monkeypatch.setattr(R, "CORR_MAX", 0.07)
     assert any("訂正とみなした決算短信が、決算短信の 7% より多い" in x for x in R.rehearse(root, universe=uni)[1])
     root, uni = _fins_files(tmp_path / "d", extra=[row("2024-03-18", REV, fy="", fnp=5, code=T_B)])       # 決算期の読めない行が 1 つ（17 行の 5.9%）
@@ -525,7 +526,7 @@ def test_the_study_adds_the_event_test_with_its_own_period_and_its_own_check(mon
     w, t, T = _event_study(monkeypatch)
     said: list = []
     res = R.study(w, 103, 6, "first", False, scorer=TR._scorer(0.03), draws=20, flips=200, log=said.append, fins=(t, INFO))
-    assert res["done"] == ["S-M2", "S-F1", "S-E1"] and list(res["tests"]) == ["S-M2", "S-F1", "S-M2b", "S-E1"] and any("S-E1" in x for x in said)
+    assert res["done"] == ["S-M2", "S-F1", "S-E1"] and list(res["tests"]) == ["S-M2", "S-F1", "S-M2b", "S-E1", "S-J7"] and any("S-E1" in x for x in said)
     e = res["tests"]["S-E1"]
     e_pit, e_now = R.eligible(w, w.pit), R.eligible(w, w.now)
     a, c = (R.event_arm(w, T["up"], T["has"], x, 20, start="2017-08-01") for x in (e_pit, e_now))
