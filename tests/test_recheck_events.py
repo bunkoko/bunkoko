@@ -316,3 +316,287 @@ def test_the_rehearsal_warns_about_fields_it_cannot_find_and_about_odd_shares(tm
     lines, warns = R.rehearse(root, universe=uni)
     assert lines[-1] == R.EVENT_HEAD and "延べ 45・会社 3" in "\n".join(lines)   # 思わぬ所で止まっても、2 つ目の予行の行は残る
     assert any("⚠ 予想の引き上げの事象の予行が途中で止まった: KeyError: '形'（test_recheck_events.py:" in x for x in warns)
+
+
+# --------------------------------------------------------------------------- 参考の列（8.3・8.4）と、判定の表・報告に入れる所
+def _disclosures(w: R.World, seed: int = 0, share: float = 0.6, first: str = "2008-08-08") -> pd.DataFrame:
+    """作った開示の表: 会社の 6 割が、四半期ごとの決算短信（1Q・2Q・3Q・本決算・次の期の 1Q・2Q）と、その間の業績予想の修正を出す。
+
+    予想は、出すたびに −10%・±0%・+3%・+6%・+20% のどれかだけ動く。時刻は 11:30・13:00・15:00・なし。3Q の出し直し（訂正とみなす）も少し混ぜる。
+    """
+    rng = np.random.default_rng(seed)
+    start = pd.Timestamp(first)
+    fy1, fy2 = f"{start.year + 1}-03-31", f"{start.year + 2}-03-31"
+    days = [start + pd.Timedelta(days=k) for k in (0, 91, 182, 277, 364, 455)]
+    plan = [(Q1, fy1), (Q2, fy1), (Q3, fy1), (FY, fy1), (Q1, fy2), (Q2, fy2)]
+    moves, times = (-0.10, 0.0, 0.03, 0.06, 0.20), ("11:30:00", "13:00:00", "15:00:00", "")
+    rows = []
+    for code in w.close.columns:
+        if rng.random() > share:
+            continue
+        level = 100.0
+        for k, (day, (doc, fy)) in enumerate(zip(days, plan)):
+            if day > w.index[-1]:
+                break
+            level *= 1 + rng.choice(moves)
+            when = rng.choice(times)
+            if doc == FY:
+                rows.append(row(f"{day:%Y-%m-%d}", doc, fy=fy, nx=round(level, 4), np_=round(level / (1 + rng.choice(moves)), 4), code=code, time=when))
+            else:
+                rows.append(row(f"{day:%Y-%m-%d}", doc, fy=fy, fnp=round(level, 4), code=code, time=when))
+            if doc == Q3 and rng.random() < 0.15:                         # 出し直し（訂正とみなす）: 予想が大きく違う
+                rows.append(row(f"{day + pd.Timedelta(days=10):%Y-%m-%d}", "3QFinancialStatements_Consolidated_IFRS", fy=fy, fnp=round(level * 1.5, 4), code=code))
+            if rng.random() < 0.5 and k + 1 < len(days):                  # 次の決算短信までの間に、業績予想の修正
+                level *= 1 + rng.choice(moves)
+                gap = int(rng.integers(20, 70))
+                fy_rev = fy if doc != FY else plan[k + 1][1]
+                rows.append(row(f"{day + pd.Timedelta(days=gap):%Y-%m-%d}", REV, fy=fy_rev, fnp=round(level, 4), code=code, time=rng.choice(times)))
+    return F.table(pd.DataFrame(rows).astype(str))
+
+
+def test_the_made_up_disclosures_give_events_of_every_kind():
+    w, _, _ = _world(days=400, names=60)
+    t = _disclosures(w)
+    T, T2 = R.event_tables(w, F.events(t)), R.event_tables(w, F.events(t, corrections=True))
+    assert all(T[k].sum() > 5 for k in ("up", "annual", "interim", "revision", "next")) and T["has"].sum() > 150
+    assert (T["up"] & ~T["next"]).sum() > 5 and T2["has"].sum() > T["has"].sum() and (T2["up"] != T["up"]).any()
+
+
+def test_the_reference_columns_of_an_event_book_count_like_the_main_series():
+    w, _, _ = _world(days=200)
+    up = np.zeros(w.close.shape, dtype=bool)
+    up[5, 0] = up[120, 3] = True                                          # 2008-06（判定の期間の前）と 2008-11 に 1 回ずつ
+    raw = {k: v.copy() if isinstance(v, pd.DataFrame) else v for k, v in w.ret.items()}
+    raw["cc_div_raw"].iloc[122, 3] = 0.5                                  # 持っている間に +50%（そろえた列では +30%）
+    raw["cc_div"].iloc[122, 3] = 0.3
+    w = replace(w, ret=raw)
+    a = R.event_arm(w, up, up, R.eligible(w, w.pit), draws=2)
+    same = R.reference_d(w, a, weights=R.event_book, start=R.E1_START, monthly=R.month_plain)
+    pd.testing.assert_series_equal(same, a["d"], check_exact=False, atol=1e-12, check_names=False)
+    assert len(same) == len(a["d"]) > len(R.reference_d(w, a, weights=R.event_book, start=R.E1_START)) > 0   # 既定の月の数え方は、事象の前の月を落とす
+    assert len(R.reference_d(w, a, weights=R.event_book, monthly=R.month_plain)) == 0                         # 既定の始まり（2010-01）では、この世界に月が無い
+    refs = R.references(w, a, weights=R.event_book, start=R.E1_START, monthly=R.month_plain)
+    more = (0.5 - 0.3) / R.HOLD * (1 - 1 / 40)                           # 帳は 1/5 だけ持つ。比べる相手（40 社の平均）も、そろえない列で数える（8.8 の 24）
+    assert refs["unclipped"]["n"] == len(a["d"]) and refs["unclipped"]["mean"] == pytest.approx(float(a["d"].mean()) + more / len(a["d"]))
+    assert refs["big"] == {"held": 5, "over": 1, "down": 0, "near_end": 0}                                    # 2008-06 に持っていた 5 日は数えない
+    assert refs["last_days"]["mean"] == pytest.approx(float(a["d"].mean())) and refs["other_dividends"]["n"] == len(a["d"])
+    assert R.references(w, a, weights=R.event_book, start="2008-06-01", monthly=R.month_plain)["big"]["held"] == 10
+
+
+def test_the_numbers_of_a_monthly_series_leave_out_missing_months():
+    months = pd.date_range("2016-07-31", periods=6, freq="ME")
+    d = pd.Series([0.01, np.nan, 0.03, 0.02, np.nan, 0.06], months)
+    s = R._stat(d, "2016-10-01")
+    assert s["n"] == 4 and s["mean"] == pytest.approx(0.03) and s["mean1"] == pytest.approx(0.02) and s["mean2"] == pytest.approx(0.04)
+    assert s["t"] == pytest.approx(R.ST.t_value(d.dropna())) and set(R._stat(d)) == {"n", "mean", "t"}
+    empty = R._stat(d[:0], "2016-10-01")
+    assert empty["n"] == 0 and np.isnan(empty["mean"]) and np.isnan(empty["mean1"]) and np.isnan(empty["mean2"])
+
+
+def _columns_world(monkeypatch, seed: int = 0):
+    monkeypatch.setattr(R, "E1_SPLIT", "2009-02-01")
+    monkeypatch.setattr(R, "CLOSE_1530", "2009-06-10")
+    w, _, _ = _world(days=400, names=60, seed=seed)
+    pit = TR.mask(w.close, True)
+    pit.iloc[:, :6] = False                                               # 6 社は対象の外
+    w = replace(w, pit=pit)
+    t = _disclosures(w, seed)
+    return w, t, R.event_tables(w, F.events(t)), R.eligible(w, w.pit)
+
+
+def test_each_reference_column_of_the_events_is_a_book_of_its_own_events(monkeypatch):
+    w, t, T, elig = _columns_world(monkeypatch)
+    cols = R.event_columns(w, t, T, elig, draws=8)
+    assert list(cols) == list(R.E1_COLUMNS) == ["R1", "R2", "R3a", "R3b", "R3c", "R4 前", "R4 以後"]
+    T2 = R.event_tables(w, F.events(t, corrections=True))
+    cut = np.asarray(w.index >= R.CLOSE_1530)[:, None]
+    want = {"R1": (T["next"], T["has"], R.E1_START), "R2": (T2["up"], T2["has"], R.E1_START), "R3a": (T["annual"], T["has"], R.E1_START),
+            "R3b": (T["interim"], T["has"], R.E1_START), "R3c": (T["revision"], T["has"], R.E1_START),
+            "R4 前": (T["up"] & ~cut, T["has"], R.E1_START), "R4 以後": (T["up"] & cut, T["has"], R.CLOSE_1530)}
+    seen = set()
+    for name, (up, pool, start) in want.items():
+        a = R.event_arm(w, up, pool, elig, 8, start=start)
+        d = a["d"] if name != "R4 前" else a["d"][a["d"].index <= "2009-06-30"]
+        c = cols[name]
+        assert c["events"] == int(a["sel"][np.asarray(w.index >= start)].sum()) > 3 and c["placebo"] == a["placebo"]
+        assert c["n"] == len(d) and c["mean"] == pytest.approx(float(d.mean())) and c["t"] == pytest.approx(R.ST.t_value(d), nan_ok=True)
+        first, second = d[d.index < R.E1_SPLIT], d[d.index >= R.E1_SPLIT]
+        assert c["mean1"] == pytest.approx(float(first.mean()), nan_ok=True) and c["mean2"] == pytest.approx(float(second.mean()))
+        seen.add((c["events"], round(c["mean"], 12)))
+    assert len(seen) == 7                                                 # 7 つの列は、どれも別の帳
+    assert cols["R4 前"]["events"] + cols["R4 以後"]["events"] == int((T["up"] & elig.to_numpy())[np.asarray(w.index >= R.E1_START)].sum())
+    assert cols["R4 前"]["n"] == 12 and cols["R4 以後"]["n"] == 7 and np.isnan(cols["R4 以後"]["mean1"])   # 境の月（2009-06）は、両方に入る
+    assert cols["R3a"]["events"] + cols["R3b"]["events"] >= cols["R4 前"]["events"] + cols["R4 以後"]["events"]   # 同じ日に 2 つの種類があれば、両方に入る
+    assert cols["R1"]["events"] < cols["R4 前"]["events"] + cols["R4 以後"]["events"]
+    calls, arm = [], R.event_arm
+    monkeypatch.setattr(R, "event_arm", lambda u, up, pool, *a, **k: calls.append((up, pool, k["start"])) or arm(u, up, pool, *a, **k))
+    R.event_columns(w, t, T, elig, draws=2)
+    monkeypatch.setattr(R, "event_arm", arm)
+    assert len(calls) == 7 and (T2["has"] != T["has"]).any()              # 母集団は主と同じ。R2 だけは、訂正とみなした開示も読んだ表の母集団
+    for (up, pool, start), (up0, pool0, start0) in zip(calls, want.values()):
+        assert (up == up0).all() and (pool == pool0).all() and start == start0
+    both = T["up"] & elig.to_numpy()
+    first, hit = int(w.index.searchsorted(pd.Timestamp(R.E1_START))), int(np.flatnonzero(both.any(axis=1) & np.asarray(w.index >= "2009-03-01"))[0])
+    monkeypatch.setattr(R, "CLOSE_1530", f"{w.index[hit]:%Y-%m-%d}")       # 境の日ちょうどに判断した事象は、「以後」に入る
+    edge = R.event_columns(w, t, T, elig, draws=2)
+    assert edge["R4 以後"]["events"] == int(both[hit:].sum()) and edge["R4 前"]["events"] == int(both[first:hit].sum()) and both[hit].sum() > 0
+    monkeypatch.setattr(R, "E1_START", "2009-01-01")                      # 判定の期間より前の事象は、数に入れない
+    later = R.event_columns(w, t, T, elig, draws=2)
+    m = np.asarray(w.index >= "2009-01-01")
+    assert later["R3b"]["events"] == int((T["interim"] & elig.to_numpy())[m].sum()) < cols["R3b"]["events"] and later["R3b"]["n"] == 12
+
+
+def test_the_columns_survive_a_world_that_ends_before_the_closing_time_changed(monkeypatch):
+    w, t, T, elig = _columns_world(monkeypatch)
+    monkeypatch.setattr(R, "CLOSE_1530", "2024-11-05")
+    late = R.event_columns(w, t, T, elig, draws=3)["R4 以後"]
+    assert late["events"] == 0 and late["n"] == 0 and late["placebo"] is None and np.isnan(late["mean"]) and np.isnan(late["t"])
+
+
+def test_one_test_can_be_judged_with_its_own_split_and_with_the_tradable_column():
+    months = pd.date_range("2015-01-31", periods=48, freq="ME")
+    d = pd.Series(np.where(np.arange(48) < 24, 0.02, -0.01) + 0.002 * np.random.default_rng(1).standard_normal(48), months)
+    arm, con = {"d": d, "placebo": 1.0, "real": 0.001}, {"d": d * 0.5, "placebo": 1.0, "real": 0.0005}
+    check = {"status": "通る", "events": 400, "months": 24, "mean": 0.02, "real": 0.001, "share": 1.0, "minimum": 300}
+    refs = {"unclipped": {"n": 48, "mean": 0.004, "t": 2.0}}
+    late = R._one(arm, con, check, refs, 109, split="2017-01-01")        # 境を 2017-01 に: 後半がマイナス
+    assert late["split"] == "2017-01-01" and late["pit"] == R.verdicts(d, 1.0, 109, split="2017-01-01") and late["pit"]["mean2"] < 0
+    assert late["control"] == R.verdicts(d * 0.5, 1.0, 109, split="2017-01-01") and late["check"] == check
+    assert R._one(arm, con, {**check, "null": np.arange(3.0)}, refs, 109)["check"] == check     # でたらめの回ごとの数は、結果に残さない
+    early = R._one(arm, con, check, refs, 109, split="2015-07-01")       # 境を 2015-07 に: 前半も後半もプラス
+    assert early["pit"]["mean1"] > 0 and early["pit"]["mean2"] > 0 and early["pit"]["verdict_first"] != late["pit"]["verdict_first"]
+    assert R._one(arm, con, check, refs, 109)["split"] == R.SPLIT
+    good = pd.Series(0.01 + 0.002 * np.random.default_rng(2).standard_normal(48), months)
+    arm = {"d": good, "placebo": 1.0, "real": 0.001}
+    fine = R._one(arm, con, check, refs, 109, split="2017-01-01", tradable_mean=0.001)
+    assert fine["rows"]["verdict_first"]["row"] == "候補" and fine["rows"]["verdict_first"]["money"]
+    for mean in (0.0, -0.001, float("nan")):                              # R1 の平均がプラスでない（数えられない）: 候補にしない
+        weak = R._one(arm, con, check, refs, 109, split="2017-01-01", tradable_mean=mean)["rows"]["verdict_first"]
+        assert weak["row"] == "候補" and not weak["money"] and "運用で買える形では利益が見えていない" in weak["text"]
+
+
+def test_counting_how_many_pass_by_chance_can_split_each_series_at_its_own_date():
+    rng = np.random.default_rng(5)
+    months = pd.date_range("2014-01-31", periods=60, freq="ME")
+    base = 0.004 * rng.standard_normal(60)
+    series = {"a": pd.Series(0.004 + base, months), "b": pd.Series(0.004 + base + 0.001 * rng.standard_normal(60), months)[:30]}
+    splits = {"a": R.SPLIT, "b": "2015-04-01"}                            # b は 2016-06 で終わる: 2018-01 で分けると後半が無い
+    got = R.flip_counts(series, splits, n=300, seed=3)
+    signs = np.random.default_rng(3).choice((-1.0, 1.0), size=(300, 60))
+    want = np.zeros(300, dtype=int)
+    for i in range(300):
+        for name, d in series.items():
+            x = d * pd.Series(signs[i], months).reindex(d.index)
+            first, second = x[x.index < splits[name]], x[x.index >= splits[name]]
+            want[i] += bool(first.mean() > 0 and second.mean() > 0 and R.ST.t_value(second) >= 1.65 and R.ST.t_value(x) >= 1.65)
+    assert (got == want).all() and got.max() == 2
+    assert (R.flip_counts(series, n=300, seed=3) != got).any() and R.flip_counts(series, n=300, seed=3).max() == 1   # 1 つの境で分けると、b は 1 回も通らない
+    assert (R.flip_counts(series, {"a": R.SPLIT, "b": R.SPLIT}, n=300, seed=3) == R.flip_counts(series, n=300, seed=3)).all()
+
+
+def _lift(w: R.World, up: np.ndarray, amount: float) -> R.World:
+    """引き上げのあった株の、その後 5 日の値動きを amount ずつ足した世界。"""
+    ret = {k: v.copy() if isinstance(v, pd.DataFrame) else v for k, v in w.ret.items()}
+    for name in ("cc", "cc_div", "cc_raw", "cc_div_raw"):
+        v = ret[name].to_numpy(copy=True)
+        for t, j in zip(*np.nonzero(up)):
+            v[t + 1:t + 6, j] += amount
+        ret[name] = pd.DataFrame(v, index=w.index, columns=w.close.columns)
+    return replace(w, ret=ret)
+
+
+INFO = {"plan": "premium", "days": 10, "names": dict.fromkeys(F.FIELDS, "x"), "odd_dates": []}
+
+
+def _event_study(monkeypatch, amount: float = 0.004):
+    """通しの計算の世界（2017-07〜2018-10。対象 90 社・今の一覧は別の 90 社）に、作った開示を足す。決まりの日付は、この世界に合わせて動かす。"""
+    monkeypatch.setattr(R, "E1_START", "2017-08-01")
+    monkeypatch.setattr(R, "E1_SPLIT", "2018-03-01")
+    monkeypatch.setattr(R, "E1_UNUSED", "作った期間")
+    monkeypatch.setattr(R, "E1_MIN", 40)
+    monkeypatch.setattr(R, "CLOSE_1530", "2018-06-01")
+    w = TR._study_world()
+    t = _disclosures(w, seed=3, first="2017-08-10")
+    T = R.event_tables(w, F.events(t))
+    return _lift(w, T["up"], amount), t, T
+
+
+def test_the_study_adds_the_event_test_with_its_own_period_and_its_own_check(monkeypatch):
+    w, t, T = _event_study(monkeypatch)
+    said: list = []
+    res = R.study(w, 103, 6, "first", False, scorer=TR._scorer(0.03), draws=20, flips=200, log=said.append, fins=(t, INFO))
+    assert res["done"] == ["S-M2", "S-F1", "S-E1"] and list(res["tests"]) == ["S-M2", "S-F1", "S-M2b", "S-E1"] and any("S-E1" in x for x in said)
+    e = res["tests"]["S-E1"]
+    e_pit, e_now = R.eligible(w, w.pit), R.eligible(w, w.now)
+    a, c = (R.event_arm(w, T["up"], T["has"], x, 20, start="2017-08-01") for x in (e_pit, e_now))
+    assert e["pit"] == R.verdicts(a["d"], a["placebo"], 109, split="2018-03-01") and e["control"] == R.verdicts(c["d"], c["placebo"], 109, split="2018-03-01")
+    assert e["pit"]["n"] == 15 and e["pit"]["mean1"] == pytest.approx(float(a["d"].iloc[:7].mean())) and e["pit"]["mean"] != e["control"]["mean"]
+    assert e["split"] == "2018-03-01" and e["gross"] == a["real"] and e["d"].equals(a["d"]) and e["bias"] == R.bias(c["d"], a["d"])
+    check = R.period_check(a, w.index, "2017-08-01", "2018-03-01", 40)
+    assert e["check"] == check and check["status"] == "通る" and check["events"] >= 40 and check["months"] == 7 and check["minimum"] == 40
+    np.testing.assert_equal(e["refs"], R.references(w, a, weights=R.event_book, start="2017-08-01", monthly=R.month_plain))
+    assert e["refs"]["unclipped"]["n"] == 15 and e["refs"]["big"]["held"] > 100
+    cols = R.event_columns(w, t, T, e_pit, 20)
+    np.testing.assert_equal(e["columns"], cols)
+    assert e["pit"]["verdict_first"] == "使えそう" and e["notes"] == [] and cols["R1"]["mean"] > 0
+    for key in ("verdict", "verdict_first"):
+        assert e["rows"][key] == R.outcome(e["pit"][key], "通る", e["control"][key], unclipped_mean=e["refs"]["unclipped"]["mean"], tradable_mean=cols["R1"]["mean"])
+    assert e["rows"]["verdict_first"]["row"] == "候補" and e["rows"]["verdict_first"]["money"]
+    series = {n: res["tests"][n]["d"] for n in res["done"]}
+    real = sum(res["tests"][n]["pit"]["pass3"] for n in res["done"])
+    by_test = R.flip_counts(series, {"S-M2": R.SPLIT, "S-F1": R.SPLIT, "S-E1": "2018-03-01"}, n=200)
+    assert res["chance"] == R.W.chance(real, by_test) and (by_test != R.flip_counts(series, n=200)).any()   # 境は、検証ごとの決まりのまま
+    assert [res["tests"][n]["split"] for n in res["done"]] == [R.SPLIT, R.SPLIT, "2018-03-01"]
+
+
+def test_an_event_test_that_cannot_be_traded_the_next_day_is_no_candidate(monkeypatch):
+    w, t, T = _event_study(monkeypatch)
+    w = _lift(_lift(w, T["next"], -0.006), T["up"] & ~T["next"], 0.02)    # 次の営業日にしか買えない開示では、その後が悪い世界（その日に買える開示は、とても良い）
+    e = R.event_test(w, t, INFO, 109, draws=20)
+    row = e["rows"]["verdict_first"]
+    assert e["columns"]["R1"]["mean"] < 0 < e["pit"]["mean"] and e["pit"]["verdict_first"] != "使えない"
+    assert row["row"] in ("候補", "続ける") and not row["money"] and "運用で買える形では利益が見えていない" in row["text"]
+
+
+def test_the_event_test_is_left_out_or_skipped_with_its_reason(monkeypatch):
+    w, t, _ = _event_study(monkeypatch)
+    args = {"scorer": TR._scorer(1.0), "draws": 2, "flips": 0, "log": TR.quiet}
+    assert "S-E1" not in R.study(w, 103, 6, "first", False, **args)["tests"]
+    no = R.study(w, 103, 6, "first", False, fins="2024-01-10 の財務に、要る項目が無い: 決算期の終わり（CurFYEn）", **args)
+    assert no["done"] == ["S-M2", "S-F1"] and no["trials"] == 109         # 作れなくても、線は下げない
+    assert no["tests"]["S-E1"] == {"skipped": "作れない（8.2 の 6。試した数に入れない）: 2024-01-10 の財務に、要る項目が無い: 決算期の終わり（CurFYEn）"}
+    assert "- **S-E1（予想を 5% 以上引き上げた開示の後に 5 日）: 計算していない** — 作れない（8.2 の 6" in R.report(no)
+    for gone in ("nx", "np"):
+        info = {**INFO, "names": {**INFO["names"], gone: None}}
+        e = R.event_test(w, t, info, 109, draws=2)
+        assert len(e["notes"]) == 1 and "本決算の事象は作っていない" in e["notes"][0]
+    assert R.event_test(w, t, INFO, 109, draws=2)["notes"] == []
+
+
+def test_the_report_shows_the_event_test_with_its_check_and_its_columns(monkeypatch):
+    w, t, _ = _event_study(monkeypatch)
+    res = R.study(w, 103, 6, "first", False, scorer=TR._scorer(0.03), draws=20, flips=100, log=TR.quiet, fins=(t, INFO))
+    e = res["tests"]["S-E1"]
+    e["notes"] = ["作った注"]
+    text = R.report(res)
+    head, one, two, three, _ = text.split("\n## ")
+    assert "nan" not in text and "None" not in text and "NaT" not in text
+    assert "- S-E1 の判定の期間は 2017-08〜、前半・後半の境は 2018-03（前半 ＝ 使っていない期間 作った期間）" in head and "計算したのは 3 つ（S-M2・S-F1・S-E1）" in head
+    cells = [x.strip() for x in next(x for x in one.splitlines() if x.startswith("| S-E1（予想を 5% 以上引き上げた開示の後に 5 日）")).strip("|").split("|")]
+    v = e["pit"]
+    assert cells[1] == "**使えそう**" and cells[3] == "15" and cells[5] == f"{v['mean1'] * 100:+.2f}%" and cells[10] == "通る" and len(cells) == 12
+    c = e["check"]
+    assert (f"  - 使っていない期間（作った期間）での確認: **通る** — その期間の事象 {c['events']:,}（最低 40）・{c['months']} か月。月の平均 {c['mean'] * 100:+.2f}%（プラスが要る）、"
+            f"コストの前の「帳 − 比べる相手」（1 日あたり）{c['real'] * 100:+.3f}%、でたらめより良い割合 {c['share'] * 100:.1f}%（線 95%）") in one
+    assert "  - 注: 作った注" in one and "今の 490 社に入っていない会社の株だけ" in one     # S-M2 の確認の書き方は、今までのまま
+    assert f"S-E1 {e['gross'] * 100:+.3f}%" in one and "| S-E1 |" in two
+    assert "### S-E1 の 8.4 の列" in three and "R1 の全期間の平均がプラスでなければ、少額の本番の候補にしない" in three
+    for k, col in e["columns"].items():
+        got = [x.strip() for x in next(x for x in three.splitlines() if x.startswith(f"| {k}（")).strip("|").split("|")]
+        assert got[0] == f"{k}（{R.E1_COLUMNS[k]}）" and got[1] == f"{col['events']:,}" and got[2] == str(col["n"]) and len(got) == 8
+        assert got[3] == f"{col['mean'] * 100:+.2f}%（{col['mean'] * 1200:+.1f}%）" and got[4] == f"{col['t']:.2f}"
+        assert got[5] == ("–" if np.isnan(col["mean1"]) else f"{col['mean1'] * 100:+.2f}%") and got[6] == f"{col['mean2'] * 100:+.2f}%"
+        assert got[7] == f"{col['placebo'] * 100:.1f}%"
+    assert next(x for x in three.splitlines() if x.startswith("| R4 以後（")).split("|")[6].strip() == "–"   # 境より後の列に、前半は無い
+    f = e["refs"]
+    assert f"- S-E1\n  - ±30% にそろえない版（8.3）: 月の平均 {f['unclipped']['mean'] * 100:+.2f}%" in three

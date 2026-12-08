@@ -601,6 +601,10 @@ def test_the_reference_columns_of_the_added_inputs_are_differences_of_two_books(
     assert diff[march] == pytest.approx(-(1 / 6) * (-0.6 + 0.3))           # 5 番を持っていたのは今の版だけ（比べる相手の分は、差で消える）
     ref = R.references(w, f, base)
     assert ref["unclipped"]["n"] == len(f["d"]) and ref["big"]["over"] == 2 and ref["big"]["down"] == 1   # 足した版の帳が持っていたのは 6 番と 7 番の日だけ
+    later = R.reference_d(w, f, base, start="2010-04-01")                  # 始まりを替えても、差で数える（その日より前の月は入れない）
+    whole = R.reference_d(w, f, base)
+    assert later.index[0] == pd.Timestamp("2010-04-30") and len(later) == len(whole) - 3 and later.equals(whole[3:])
+    assert R.references(w, f, base, start="2010-04-01")["unclipped"]["n"] == len(later)
 
 
 # --------------------------------------------------------------------------- 作った世界（8.7 の 9）

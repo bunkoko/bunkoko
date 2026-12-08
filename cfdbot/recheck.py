@@ -397,12 +397,28 @@ def cohort_book(u: World, x: dict) -> np.ndarray:
     return H.cohort_weights(entries(u, E.top_k(x["score"], H.TOP_SHARE, H.MIN_VALID)), HOLD)
 
 
+def month_plain(daily: pd.Series) -> pd.Series:
+    """日ごとの系列を月ごとに足す。持っていない月も、0 の月として残す（元の E1 と同じ。8.8 の 52）。"""
+    return daily.resample("ME").sum()
+
+
+def _stat(d: pd.Series, split: str | None = None) -> dict:
+    """月ごとの系列の、月の数・平均・t 値（split を渡すと、その日より前・その日からの平均も）。"""
+    d = d.dropna()
+    mean = lambda x: float(x.mean()) if len(x) else float("nan")
+    out = {"n": len(d), "mean": mean(d), "t": ST.t_value(d)}
+    if split is not None:
+        out.update(mean1=mean(d[d.index < pd.Timestamp(split)]), mean2=mean(d[d.index >= pd.Timestamp(split)]))
+    return out
+
+
 def reference_d(w: World, a: dict, base: dict | None = None, r: np.ndarray | None = None, rule: World | None = None,
-                weights: Callable[[World, dict], np.ndarray] = cohort_book) -> pd.Series:
+                weights: Callable[[World, dict], np.ndarray] = cohort_book, start: str = START,
+                monthly: Callable[[pd.Series], pd.Series] = ST.month_sum) -> pd.Series:
     """同じ点数のまま、損益の数え方だけを替えた d（月ごと）。base を渡すと、差（入力を足した版 − 今の版）で数える。
 
     r: 値動きの列を替える（切り捨てない列など。比べる相手も同じ列から作る）。rule: 配当の扱いを替えた World（除く日が変わる）。
-    weights: 帳の重みの作り方（既定は 5 日持つ形。週 1 回の形は weekly_book）。
+    weights: 帳の重みの作り方（既定は 5 日持つ形。週 1 回の形は weekly_book）。start・monthly: 判定の期間の始まりと、月の数え方（検証ごとの決まり）。
     """
     u = rule or w
     r = u.r if r is None else r
@@ -411,34 +427,34 @@ def reference_d(w: World, a: dict, base: dict | None = None, r: np.ndarray | Non
         return pnl(r, weights(u, x), bench(r, x["elig"]), COST, u.skip, u.index)["d"]
 
     if base is None:
-        return ST.month_sum(daily(a)[w.index >= START])
+        return monthly(daily(a)[w.index >= start])
     diff = daily(a) - daily(base)
-    return diff[diff.index >= START].resample("ME").sum()
+    return diff[diff.index >= start].resample("ME").sum()
 
 
-def references(w: World, a: dict, base: dict | None = None, weights: Callable[[World, dict], np.ndarray] = cohort_book) -> dict:
+def references(w: World, a: dict, base: dict | None = None, weights: Callable[[World, dict], np.ndarray] = cohort_book,
+               start: str = START, monthly: Callable[[pd.Series], pd.Series] = ST.month_sum) -> dict:
     """参考の数字（判定しない・試した数に入れない）。
 
     - unclipped: ±30% にそろえない版（8.3）。big は、持っていた株の延べのうち ±30% を超えた日の数（うち下側・うち上場をやめる前の 20 営業日の内）
     - last_days: 上場をやめた会社の最後の 5 営業日の値動きを数えない版（4.1）
     - other_dividends: 配当のもう一方の作り方（4.1）。配当金のデータが無いときは None
     """
-    def stat(d: pd.Series) -> dict:
-        d = d.dropna()
-        return {"n": len(d), "mean": float(d.mean()) if len(d) else float("nan"), "t": ST.t_value(d)}
+    def ref(**how) -> dict:
+        return _stat(reference_d(w, a, base, weights=weights, start=start, monthly=monthly, **how))
 
     raw = w.r_raw
-    held = np.vstack([np.zeros((1, raw.shape[1]), dtype=bool), weights(w, a)[:-1] > 0]) & np.asarray(w.index >= START)[:, None]
+    held = np.vstack([np.zeros((1, raw.shape[1]), dtype=bool), weights(w, a)[:-1] > 0]) & np.asarray(w.index >= start)[:, None]
     with np.errstate(invalid="ignore"):
         over = held & (np.abs(raw) > ST.CLIP)
         down = over & (raw < 0)
-    out = {"unclipped": stat(reference_d(w, a, base, r=raw, weights=weights)),
+    out = {"unclipped": ref(r=raw),
            "big": {"held": int(held.sum()), "over": int(over.sum()), "down": int(down.sum()),
                    "near_end": int((over & last_days(w.close, NEAR_END)).sum())},
-           "last_days": stat(reference_d(w, a, base, r=np.where(last_days(w.close, LAST_DAYS), 0.0, w.r), weights=weights)), "other_dividends": None}
+           "last_days": ref(r=np.where(last_days(w.close, LAST_DAYS), 0.0, w.r)), "other_dividends": None}
     if not w.dividends and not np.asarray(w.ret["yield"]).any():
         return out                                                               # 配当金のデータが無い: 配当込みの版は作れない
-    out["other_dividends"] = stat(reference_d(w, a, base, rule=replace(w, dividends=not w.dividends), weights=weights))
+    out["other_dividends"] = ref(rule=replace(w, dividends=not w.dividends))
     return out
 
 
@@ -525,7 +541,7 @@ def event_arm(w: World, up: np.ndarray, pool: np.ndarray, elig: pd.DataFrame | n
     daily = p["d"][m]
     real = float(p["gross"].to_numpy()[m].mean()) if m.any() else float("nan")
     means = null[:, m].mean(axis=1) if m.any() else np.array([])
-    return {"elig": e, "picked": picked, "pool": pool, "sel": sel, "pnl": p, "daily": daily, "d": daily.resample("ME").sum(), "real": real,
+    return {"elig": e, "picked": picked, "pool": pool, "sel": sel, "pnl": p, "daily": daily, "d": month_plain(daily), "real": real,
             "null": means, "null_daily": null, "placebo": float(np.mean(means < real)) if len(means) else None, "start": start}
 
 
@@ -546,6 +562,34 @@ def period_check(a: dict, index: pd.DatetimeIndex, start: str = E1_START, end: s
     else:
         status = CHECKS[0] if mean > 0 and share >= PASS else CHECKS[1]
     return {"status": status, "events": n, "months": len(d), "mean": mean, "real": real, "share": share, "minimum": minimum}
+
+
+E1_COLUMNS = {"R1": "運用で買える開示だけ（判断の日が、開示の日より後）", "R2": "訂正とみなした開示も使う", "R3a": "本決算の事象だけ",
+              "R3b": "期中の事象だけ（四半期の決算短信と、業績予想の修正）", "R3c": "業績予想の修正の開示の事象だけ",
+              "R4 前": "引けが 15:30 になる前の判断の日だけ", "R4 以後": "引けが 15:30 になってからの判断の日だけ"}
+
+
+def event_columns(w: World, t: pd.DataFrame, T: dict[str, np.ndarray], elig: pd.DataFrame | np.ndarray, draws: int = DRAWS,
+                  seed: int = SEED) -> dict:
+    """S-E1 の参考の列（8.4。判定しない・試した数に入れない・通っても使わない）。t ＝ 財務の表（F.load）、T ＝ 主の事象の表。
+
+    どの列も、その列の事象だけを 5 日持つ帳を作り直して、事象の数・月の数・月の平均・t 値・前半と後半・偶然より良い割合を出す。
+    でたらめな選び直しの母集団は、主と同じ（R2 だけは、訂正とみなした開示も読んだ表の母集団）。
+    R4 は、判断の日で事象を 2 つに分ける: 「前」の月は境の月まで、「以後」は境の日から数える。
+    """
+    cut = np.asarray(w.index >= CLOSE_1530)[:, None]
+    T2 = event_tables(w, F.events(t, corrections=True))
+    spec = {"R1": (T["next"], T["has"], E1_START), "R2": (T2["up"], T2["has"], E1_START), "R3a": (T["annual"], T["has"], E1_START),
+            "R3b": (T["interim"], T["has"], E1_START), "R3c": (T["revision"], T["has"], E1_START),
+            "R4 前": (T["up"] & ~cut, T["has"], E1_START), "R4 以後": (T["up"] & cut, T["has"], CLOSE_1530)}
+    out = {}
+    for name, (up, pool, start) in spec.items():
+        a = event_arm(w, up, pool, elig, draws, seed, start=start)
+        d = a["d"]
+        if name == "R4 前":
+            d = d[d.index < pd.Timestamp(CLOSE_1530) + pd.offsets.MonthBegin(1)]          # 境の月まで（その後は、持つものが無い月）
+        out[name] = {**_stat(d, E1_SPLIT), "events": int(a["sel"][np.asarray(w.index >= start)].sum()), "placebo": a["placebo"]}
+    return out
 
 
 # --------------------------------------------------------------------------- 予行（数だけ。./cfd jquants recheck --check に出す）
@@ -728,20 +772,23 @@ def counts(w: World, raw: np.ndarray, vo: np.ndarray, va: np.ndarray) -> tuple[l
 FLIPS = 10_000                              # 「偶然でもいくつ通るか」の、符号の入れ替えの回数
 READINGS = {"first": "verdict_first", "registered": "verdict"}                   # 判定の読み方（8.8 の 25）→ verdicts の返り値の名前
 READING_NAMES = {"first": "1 回目として（全期間の t 値の線も 1.65）", "registered": "登録どおり（全期間の t 値の線は、試した数の基準）"}
-LABELS = {"S-M2": "機械学習で選んで 5 日持つ", "S-F1": "出来高の入力 5 個を足す（足した版 − 今の版）", "S-M2b": "週 1 回・上位 10 銘柄・次の日の引けで買う"}
+LABELS = {"S-M2": "機械学習で選んで 5 日持つ", "S-F1": "出来高の入力 5 個を足す（足した版 − 今の版）", "S-M2b": "週 1 回・上位 10 銘柄・次の日の引けで買う",
+          "S-E1": "予想を 5% 以上引き上げた開示の後に 5 日"}
 
 
-def flip_counts(series: dict[str, pd.Series], split: str = SPLIT, n: int = FLIPS, seed: int = SEED) -> np.ndarray:
+def flip_counts(series: dict[str, pd.Series], split: str | dict[str, str] = SPLIT, n: int = FLIPS, seed: int = SEED) -> np.ndarray:
     """偶然でもいくつ通るか: 月ごとに、全部の系列の符号を同じ向きにそろえてでたらめに入れ替え、1 回ごとに、
     条件 ①〜③（前半・後半とも平均がプラス、後半だけ・全期間の t 値が 1.65 以上）を満たす系列の数を返す。
 
     cfdbot/wide/core.py の flip_counts と同じ考え方で、前半・後半だけを、決めた日付（split）で分ける。
+    split に系列ごとの日付を渡すと、検証ごとの境で分ける（8.8 の 39）。
     """
     m = pd.concat(series, axis=1, sort=True)
     x = m.to_numpy(dtype=float)
     mask = np.isfinite(x)
     x0 = np.where(mask, x, 0.0)
-    second = mask & np.asarray(m.index >= pd.Timestamp(split))[:, None]
+    cuts = np.array([pd.Timestamp(split[c] if isinstance(split, dict) else split).to_datetime64() for c in m.columns])
+    second = mask & (m.index.to_numpy()[:, None] >= cuts[None, :])
     first = mask & ~second
     xa, xb = np.where(first, x0, 0.0), np.where(second, x0, 0.0)
     cnt, na, nb = mask.sum(0).astype(float), first.sum(0).astype(float), second.sum(0).astype(float)
@@ -760,22 +807,46 @@ def flip_counts(series: dict[str, pd.Series], split: str = SPLIT, n: int = FLIPS
     return np.concatenate(out)
 
 
-def _one(pit: dict, control: dict, check: dict, refs: dict, trials: int, base: dict | None = None) -> dict:
-    """1 つの検証の、判定・確認・対照・偏りの大きさ・参考・表の行（2 つの読み方とも）。base ＝ 土台の検証（S-M2）の結果。"""
-    v, k = verdicts(pit["d"], pit["placebo"], trials), verdicts(control["d"], control["placebo"], trials)
+def _one(pit: dict, control: dict, check: dict, refs: dict, trials: int, base: dict | None = None, split: str = SPLIT,
+         tradable_mean: float | None = None) -> dict:
+    """1 つの検証の、判定・確認・対照・偏りの大きさ・参考・表の行（2 つの読み方とも）。base ＝ 土台の検証（S-M2）の結果。
+
+    split ＝ その検証の、前半・後半の境。tradable_mean ＝ 運用で買える開示だけの版の、全期間の d の平均（S-E1 の R1。8.4）。
+    """
+    v, k = verdicts(pit["d"], pit["placebo"], trials, split), verdicts(control["d"], control["placebo"], trials, split)
     rows = {key: outcome(v[key], check["status"], k[key], base_closed=bool(base and base["rows"][key]["closed"]),
-                         unclipped_mean=refs["unclipped"]["mean"]) for key in READINGS.values()}
-    return {"pit": v, "control": k, "check": {x: check[x] for x in ("status", "days", "names", "pool", "real", "share")},
-            "bias": bias(control["d"], pit["d"]), "refs": refs, "rows": rows, "gross": pit["real"], "d": pit["d"]}
+                         unclipped_mean=refs["unclipped"]["mean"], tradable_mean=tradable_mean) for key in READINGS.values()}
+    return {"pit": v, "control": k, "check": {x: y for x, y in check.items() if x != "null"},
+            "bias": bias(control["d"], pit["d"]), "refs": refs, "rows": rows, "gross": pit["real"], "d": pit["d"], "split": split}
+
+
+def event_test(w: World, t: pd.DataFrame, info: dict, trials: int, draws: int = DRAWS) -> dict:
+    """S-E1 を、時点ごとの版と対照の版で数える（4.4・8.2 の 6・8.4）。t・info ＝ 財務の表と、その読み込みの記録（F.load の返り値）。
+
+    前半（使っていない期間）と後半の境は E1_SPLIT。確認は、使っていない期間での確認（period_check）。columns ＝ 8.4 の参考の列。
+    R1 の全期間の平均がプラスでなければ、候補にしない（outcome の tradable_mean）。
+    """
+    T = event_tables(w, F.events(t))
+    e_pit, e_now = eligible(w, w.pit), eligible(w, w.now)
+    pit, con = (event_arm(w, T["up"], T["has"], e, draws, start=E1_START) for e in (e_pit, e_now))
+    cols = event_columns(w, t, T, e_pit, draws)
+    refs = references(w, pit, weights=event_book, start=E1_START, monthly=month_plain)
+    out = _one(pit, con, period_check(pit, w.index, E1_START, E1_SPLIT, E1_MIN), refs, trials, split=E1_SPLIT, tradable_mean=cols["R1"]["mean"])
+    notes = []
+    if info["names"].get("nx") is None or info["names"].get("np") is None:
+        notes.append("来期の予想か今期の実績の項目が無いので、本決算の事象は作っていない。期中の事象だけで判定した（8.2 の 6）")
+    return {**out, "columns": cols, "notes": notes}
 
 
 def study(w: World, before: int, planned: int, reading: str, weekly: bool, scorer: Callable | None = None, draws: int = DRAWS,
-          flips: int = FLIPS, original: pd.Series | None = None, log: Callable[[str], None] = print) -> dict:
-    """S-M2・S-F1・（weekly なら）S-M2b を、時点ごとの版と対照の版で計算して、判定・確認・偏りの大きさ・参考の数字を返す。
+          flips: int = FLIPS, original: pd.Series | None = None, log: Callable[[str], None] = print,
+          fins: tuple[pd.DataFrame, dict] | str | None = None) -> dict:
+    """S-M2・S-F1・（weekly なら）S-M2b・（fins があれば）S-E1 を、時点ごとの版と対照の版で計算して、判定・確認・偏りの大きさ・参考の数字を返す。
 
     before ＝ 計算の前の試した数、planned ＝ この文書で計画した検証の数（8.2 の 7: 線は、計画した最後の数 before + planned で 1 つ）。
     reading ＝ 判定の読み方（"first" か "registered"。8.8 の 25）。S-M2 がその読み方で閉じたら、S-M2b は計算しない（8.5）。
     scorer(w, 対象, 足す入力) ＝ 点数の作り方（既定は scores。試験では、速いものに替える）。original ＝ 元の M2（Yahoo）の月ごとの d（4.2 の参考）。
+    fins ＝ 財務の表と読み込みの記録（F.load の返り値）。文字なら、S-E1 を作れなかった理由（計算しない・試した数に入れない。8.2 の 6）。
     """
     if reading not in READINGS:
         raise ValueError(f"判定の読み方が違う: {reading!r}")
@@ -807,9 +878,15 @@ def study(w: World, before: int, planned: int, reading: str, weekly: bool, score
         fx = weekly_forward(w.r, bench(w.r, b_pit["elig"]), b_pit["starts"], skip=w.skip)
         tests["S-M2b"] = _one(b_pit, b_con, confirm(w, b_pit["sel"], pit["elig"], draws, fx=fx), references(w, b_pit, weights=weekly_book),
                               trials, base=tests["S-M2"])
+    if isinstance(fins, str):
+        tests["S-E1"] = {"skipped": f"作れない（8.2 の 6。試した数に入れない）: {fins}"}
+    elif fins is not None:
+        log("S-E1（予想を 5% 以上引き上げた開示の後に 5 日）を、同じ表で数える…")
+        tests["S-E1"] = event_test(w, fins[0], fins[1], trials, draws)
     done = [n for n, t in tests.items() if "skipped" not in t]
     series = {n: tests[n]["d"] for n in done if tests[n]["pit"]["n"] >= 3}
-    chance = W.chance(sum(tests[n]["pit"]["pass3"] for n in series), flip_counts(series, n=flips)) if series and flips else None
+    cuts = {n: tests[n]["split"] for n in series}                                 # 前半・後半の境は、検証ごとの決まりのまま（8.8 の 39）
+    chance = W.chance(sum(tests[n]["pit"]["pass3"] for n in series), flip_counts(series, cuts, n=flips)) if series and flips else None
     gap = None
     if original is not None:
         x = (con["S-M2"]["d"] - original).dropna()
@@ -832,6 +909,16 @@ def _share(x) -> str:
     return "–" if x is None or not np.isfinite(x) else f"{x * 100:.1f}%"
 
 
+def _check_line(c: dict) -> str:
+    """確認の行（1 章）。使っていない会社での確認（S-M2 など）か、使っていない期間での確認（S-E1）。"""
+    if "events" in c:
+        return (f"  - 使っていない期間（{E1_UNUSED}）での確認: **{c['status']}** — その期間の事象 {c['events']:,}（最低 {c['minimum']}）・{c['months']} か月。"
+                f"月の平均 {_pct(c['mean'], 2)}（プラスが要る）、コストの前の「帳 − 比べる相手」（1 日あたり）{_pct(c['real'], 3)}、"
+                f"でたらめより良い割合 {_share(c['share'])}（線 95%）")
+    return (f"  - 使っていない会社での確認（今の 490 社に入っていない会社の株だけ。選び直さない）: **{c['status']}** — 延べ {c['days']:,}（最低 {MIN_DAYS}）・"
+            f"会社 {c['names']:,}（最低 {MIN_NAMES}）。持つあいだの「株 − 対象の平均」の平均 {_pct(c['real'], 3)}、でたらめより良い割合 {_share(c['share'])}（線 95%）")
+
+
 def report(r: dict, checks: list[str] | None = None, made: str = "") -> str:
     """報告の文。1 章が判定（4.5 と 8.2 の 8 の表のどの行か）、2 章が対照と偏りの大きさ、3 章が参考、4 章が点検。"""
     key, other = READINGS[r["reading"]], READINGS["registered" if r["reading"] == "first" else "first"]
@@ -840,8 +927,10 @@ def report(r: dict, checks: list[str] | None = None, made: str = "") -> str:
     out = ["# 生存者バイアスを取り除いた確かめ直し（J-Quants。docs/survivorship.md）", ""]
     if made:
         out.append(f"- 計算した日時: {made}")
-    out += [f"- データ: {r['first']:%Y-%m-%d}〜{r['last']:%Y-%m-%d}（計算に使う表の会社 {r['names']:,}）。判定の期間は {START[:7]}〜、前半・後半の境は {SPLIT[:7]}",
-            "- 配当の扱い: " + ("**配当込み**（権利落ちの日に 1 株配当を足し戻す。4.1 の主）" if r["dividends"] else
+    out.append(f"- データ: {r['first']:%Y-%m-%d}〜{r['last']:%Y-%m-%d}（計算に使う表の会社 {r['names']:,}）。判定の期間は {START[:7]}〜、前半・後半の境は {SPLIT[:7]}")
+    if "S-E1" in done:
+        out.append(f"- S-E1 の判定の期間は {E1_START[:7]}〜、前半・後半の境は {E1_SPLIT[:7]}（前半 ＝ 使っていない期間 {E1_UNUSED}）")
+    out += ["- 配当の扱い: " + ("**配当込み**（権利落ちの日に 1 株配当を足し戻す。4.1 の主）" if r["dividends"] else
                                "**代わりの主**（配当金のデータを使えないので、3 月・9 月の最後の 5 営業日と翌月の最初の 2 営業日を、帳と比べる相手の両方から除く。4.1）"),
             (f"- 試した数: 計算の前 {r['before']} ＋ この文書で計画した {r['planned']} ＝ {r['trials']}（登録どおりの読みの、全期間の t 値の線は {r['threshold']:.3f}。8.2 の 7）。"
              f"ここで計算したのは {len(done)} つ（{'・'.join(done)}）"),
@@ -849,7 +938,7 @@ def report(r: dict, checks: list[str] | None = None, made: str = "") -> str:
             ("- 条件: ①前半・後半とも平均がプラス ②後半だけで t 値 1.65 以上 ③全期間の t 値が線以上 ④でたらめな選び直しより良い割合 95% 以上。"
              "「使えそう」＝ 4 つとも。「まだ判断できない」＝ ①④ を満たし、全期間の t 値が 1.65 以上。それ以外は「使えない」"),
             "", "## 1. 判定", "",
-            "| 検証 | 判定 | 参考: もう一方の読み | 月の数 | 月の平均（年率） | 前半 | 後半 | 全期間の t 値 | 後半だけの t 値 | 偶然より良い割合 | 使っていない会社での確認 | 対照の版の判定 |",
+            "| 検証 | 判定 | 参考: もう一方の読み | 月の数 | 月の平均（年率） | 前半 | 後半 | 全期間の t 値 | 後半だけの t 値 | 偶然より良い割合 | 使っていない会社（期間）での確認 | 対照の版の判定 |",
             "|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for n in done:
         t = tests[n]
@@ -865,9 +954,8 @@ def report(r: dict, checks: list[str] | None = None, made: str = "") -> str:
             continue
         row, alt = t["rows"][key], t["rows"][other]
         out.append(f"- **{n} → {row['row']}**: {row['text']}" + ("" if alt["row"] == row["row"] else f"（参考の読みでは「{alt['row']}」）"))
-        c = t["check"]
-        out.append(f"  - 使っていない会社での確認（今の 490 社に入っていない会社の株だけ。選び直さない）: **{c['status']}** — 延べ {c['days']:,}（最低 {MIN_DAYS}）・"
-                   f"会社 {c['names']:,}（最低 {MIN_NAMES}）。持つあいだの「株 − 対象の平均」の平均 {_pct(c['real'], 3)}、でたらめより良い割合 {_share(c['share'])}（線 95%）")
+        out.append(_check_line(t["check"]))
+        out += [f"  - 注: {x}" for x in t.get("notes", [])]
     out.append(f"- お金を入れる検討に進めるもの: {'・'.join(n for n in done if tests[n]['rows'][key]['money']) or '無い'}"
                "（「候補」でも、コスト・約定の決まりを確かめてから、利用者が決める）")
     c = r["chance"]
@@ -895,5 +983,11 @@ def report(r: dict, checks: list[str] | None = None, made: str = "") -> str:
                  f"持っていた株の延べ {big['held']:,} のうち、1 日に ±30% を超えた日 {big['over']:,}（うち下げ {big['down']:,}・うち上場をやめる前の {NEAR_END} 取引日の内 {big['near_end']:,}）"),
                 f"  - 上場をやめる前の最後の {LAST_DAYS} 取引日を除いた版（4.1）: 月の平均 {_pct(f['last_days']['mean'], 2)}・t 値 {_num(f['last_days']['t'])}",
                 "  - 配当のもう一方の作り方（4.1）: " + (f"月の平均 {_pct(od['mean'], 2)}・t 値 {_num(od['t'])}" if od else "作れない（配当金のデータが無い）")]
+    cols = tests["S-E1"].get("columns") if "S-E1" in done else None
+    if cols:
+        out += ["", "### S-E1 の 8.4 の列（先に登録した参考。判定しない・通っても使わない。R1 の全期間の平均がプラスでなければ、少額の本番の候補にしない）", "",
+                "| 列 | 事象の数 | 月の数 | 月の平均（年率） | t 値 | 前半 | 後半 | 偶然より良い割合 |", "|---|---|---|---|---|---|---|---|"]
+        out += [f"| {k}（{E1_COLUMNS[k]}） | {c['events']:,} | {c['n']} | {_pct(c['mean'], 2)}（{_pct(12 * c['mean'])}） | {_num(c['t'])} | {_pct(c['mean1'], 2)} | "
+                f"{_pct(c['mean2'], 2)} | {_share(c['placebo'])} |" for k, c in cols.items()]
     out += ["", "## 4. 点検", ""] + (checks or ["- （点検の行は、計算の前に画面に出したもの）"])
     return "\n".join(out) + "\n"
