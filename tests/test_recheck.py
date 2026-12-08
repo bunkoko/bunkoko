@@ -1182,6 +1182,7 @@ def test_the_report_gives_the_verdicts_with_both_readings_and_the_row_of_the_tab
     assert "nan" not in text and "None" not in text and "NaT" not in text
     assert "計算した日時: 2027-01-10 09:30" in head and "2017-07-03〜2018-10-05" in head and "会社 130" in head
     assert "計算の前 103 ＋ この文書で計画した 6 ＝ 109" in head and "2.561" in head and "計算したのは 3 つ（S-M2・S-F1・S-M2b）" in head
+    assert "**`docs/review.md` に書く試した数は 106**（計算の前 103 ＋ 計算した 3。計算しなかった検証は数えない。8.2 の 7）" in head     # 109 ではない
     assert "**配当込み**" in head and "代わりの主" not in head
     assert "判定の読み方**（計算の前に利用者が決めた）: 1 回目として" in head and "もう一方の読み（登録どおり" in head
     row = next(x for x in one.splitlines() if x.startswith("| S-M2（"))
@@ -1223,6 +1224,7 @@ def test_the_report_swaps_the_columns_for_the_registered_reading_and_names_what_
     assert "判定の読み方**（計算の前に利用者が決めた）: 登録どおり" in text and "もう一方の読み（1 回目として" in text
     assert "- **S-M2b（週 1 回・上位 10 銘柄・次の日の引けで買う）: 計算していない** — 8.5 の案 B" in text and "| S-M2b" not in text
     assert "計算したのは 2 つ（S-M2・S-F1）" in text and "偶然でもいくつ通るか" in text
+    assert f"**`docs/review.md` に書く試した数は {res['before'] + 2}**（計算の前 {res['before']} ＋ 計算した 2。" in text
     g = res["original"]
     assert f"対照の S-M2 − 元の M2（Yahoo）の月ごとの差: 平均 {g['mean'] * 100:+.2f}%（年率 {g['mean'] * 1200:+.1f}%）・t 値 {g['t']:.2f}・3 か月" in text
     assert "配当のもう一方の作り方（4.1）: 作れない（配当金のデータが無い）" in text and "計算した日時" not in text

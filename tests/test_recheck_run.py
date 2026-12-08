@@ -159,25 +159,35 @@ def test_the_statements_are_read_once_and_a_reason_is_kept_when_they_cannot_be_m
 
 
 # --------------------------------------------------------------------------- 計算の前の止め（8.8 の 70）
-def _decided(monkeypatch, plan_a: bool | None = True, reading: str | None = "first") -> None:
+GO_MISSING = "指令役の「計算してよい」が、まだ道具に書かれていない"
+GO_TEXT = (GO_MISSING + "（docs/survivorship.md 8.8 の 71）。有料のデータの点検と予行の行を、指令役が見てから、日付（YYYY-MM-DD）を書く"
+           "（Mac では書かない）。今できるのは点検だけ: ./cfd jquants recheck --check")
+TWO_MISSING = "利用者の 2 つの決め（8.5 の案 A か B か・判定の読み方）が、まだ道具に書かれていない"
+
+
+def _decided(monkeypatch, plan_a: bool | None = True, reading: str | None = "first", go: str | None = "2027-01-09") -> None:
     monkeypatch.setattr(R, "PLAN_A", plan_a)
     monkeypatch.setattr(R, "READING", reading)
+    monkeypatch.setattr(R, "GO", go)
 
 
-def test_nothing_is_decided_or_calculated_in_the_tool_as_it_is_committed():
-    assert R.RESULT == {} and R.PLAN_A is None and R.READING is None            # 利用者の 2 つの決めは、まだ（docs/survivorship.md 9.3）
+def test_the_decisions_are_written_and_nothing_is_calculated_in_the_tool_as_it_is_committed():
+    assert R.PLAN_A is True and R.READING == "first"                            # 利用者の 2 つの決め（2026-12-08「①入れる ②そろえる」。docs/survivorship.md 9.3）
+    assert R.RESULT == {} and R.GO is None                                      # まだ計算していない。指令役の合図も、まだ（8.8 の 71）
     assert R.BEFORE == (103, 107) and R.PLANNED == {True: 6, False: 4} and R.MARKER == "RECHECK_DONE.json"
     assert str(R.M2_SERIES) == "data/bundle/series/M2.csv"
 
 
 def test_the_calculation_is_refused_until_everything_is_in_place(tmp_path, monkeypatch):
-    assert "まだ道具に書かれていない" in R.refuse(tmp_path, 104)                 # 利用者の決めが、まだ
-    _decided(monkeypatch, True, None)
-    assert "まだ道具に書かれていない" in R.refuse(tmp_path, 104)
-    _decided(monkeypatch, None, "first")
-    assert "まだ道具に書かれていない" in R.refuse(tmp_path, 104)
-    _decided(monkeypatch, False, "二回目")
-    assert "まだ道具に書かれていない" in R.refuse(tmp_path, 104)
+    for before in (104, None):                                                  # コミットした形: 指令役の合図が、まだ（--before より先に言う）
+        assert R.refuse(tmp_path, before) == GO_TEXT
+    for go in ("", " ", "まだ", "None", "2027-1-9", "20270109", "2027-01-09 ", "２０２７-01-09", True, 20270109):   # 合図は、日付の形の文字だけ
+        _decided(monkeypatch, go=go)
+        assert R.refuse(tmp_path, 104) == GO_TEXT
+    for plan_a, reading in ((True, None), (None, "first"), (False, "二回目")):
+        for go in ("2027-01-09", None):                                         # 利用者の決めが読めないときは、そちらを先に言う
+            _decided(monkeypatch, plan_a, reading, go)
+            assert TWO_MISSING in R.refuse(tmp_path, 104) and GO_MISSING not in R.refuse(tmp_path, 104)
     for plan_a, reading in ((True, "first"), (False, "registered")):
         _decided(monkeypatch, plan_a, reading)
         assert R.refuse(tmp_path, 103) is None and R.refuse(tmp_path, 107) is None
@@ -197,7 +207,7 @@ def test_the_gate_needs_the_trading_days_and_a_premium_set(tmp_path, monkeypatch
     T.world(tmp_path / "p")
     T.world(tmp_path / "f", plan="free")
     days = {"2024-01-04"}
-    with pytest.raises(J.Stop, match="まだ道具に書かれていない"):
+    with pytest.raises(J.Stop, match=GO_MISSING):
         R.gate(tmp_path / "p", 104, days)
     _decided(monkeypatch)
     with pytest.raises(J.Stop, match="--before"):
@@ -243,7 +253,7 @@ def test_the_run_calculates_once_with_the_decisions_written_in_the_tool(tmp_path
     series = tmp_path / "M2.csv"
     series.write_text("month,d\n2024-01-31,0.01\n2024-02-29,-0.02\n")
     log = [].append
-    with pytest.raises(J.Stop, match="まだ道具に書かれていない"):               # 利用者の決めが道具に無ければ、計算しない
+    with pytest.raises(J.Stop, match=GO_MISSING):                               # 指令役の合図が道具に無ければ、計算しない
         R.run(p, 104, out=tmp_path / "out", series=series, log=log)
     assert seen == {} and not R.marker(root).exists() and not (tmp_path / "out").exists()
     _decided(monkeypatch)
@@ -259,7 +269,7 @@ def test_the_run_calculates_once_with_the_decisions_written_in_the_tool(tmp_path
     assert isinstance(seen["small"], R.World) and seen["small"].dividends is False and seen["small"].index.equals(p.w.index)
     assert json.loads(R.marker(root).read_text(encoding="utf-8")) == {
         "date": "20270110-0930", "report": str(f), "before": 104, "planned": result["planned"], "trials": result["trials"], "plan": "A",
-        "reading": "first", "dividends": bool(result["dividends"]), "done": result["done"]}
+        "reading": "first", "go": "2027-01-09", "dividends": bool(result["dividends"]), "done": result["done"]}
     seen.clear()
     with pytest.raises(J.Stop, match="もう 1 回計算した"):                       # 2 回目は、動かしても止まる
         R.run(p, 104, out=tmp_path / "out2", series=series, log=log)
@@ -281,7 +291,7 @@ def test_the_run_follows_the_other_decision_and_passes_reasons_instead_of_tables
     assert len(args) == 1 and all(x is y for x, y in zip(args[0], (p.panel, p.lists, p.div, p.w.dividends, p.prices), strict=True))
     assert re.fullmatch(r"\d{8}-\d{4}", f.parent.name) and f.parent.parent == tmp_path / "out"       # 日時を渡さなければ、今の日時
     mark = json.loads(R.marker(root).read_text(encoding="utf-8"))
-    assert (mark["plan"], mark["reading"], mark["before"], mark["date"]) == ("B", "registered", 107, f.parent.name)
+    assert (mark["plan"], mark["reading"], mark["before"], mark["date"], mark["go"]) == ("B", "registered", 107, f.parent.name, "2027-01-09")
     assert f"- 計算した日時: {f.parent.name}" in f.read_text(encoding="utf-8")
 
 
@@ -351,6 +361,9 @@ def test_the_command_only_checks_with_the_check_flag(tmp_path, monkeypatch, resu
 def test_the_command_stops_before_checking_when_the_calculation_is_not_allowed(tmp_path, monkeypatch, result, capsys):
     m, args, seen = _command(tmp_path, monkeypatch, result)
     _soft(monkeypatch, [])
+    with pytest.raises(SystemExit, match="止めた: " + GO_MISSING):               # コミットした形のままでは、何を付けても計算しない
+        m.main([*args, "--before", "104", "--warnings-seen"])
+    _decided(monkeypatch, None, None)
     with pytest.raises(SystemExit, match="止めた: 利用者の 2 つの決め.*まだ道具に書かれていない"):
         m.main([*args, "--before", "104"])
     _decided(monkeypatch)
@@ -360,6 +373,18 @@ def test_the_command_stops_before_checking_when_the_calculation_is_not_allowed(t
         m.main([*args, "--before", "108"])
     with pytest.raises(SystemExit, match="止めた: --trading-days"):
         m.main([*[a for a in args if a != "--trading-days" and not a.endswith("days.csv")], "--before", "104"])
+    nofile = [str(tmp_path / "nofile.csv") if a.endswith("days.csv") else a for a in args]
+    with pytest.raises(SystemExit, match="止めた: .*nofile.csv が読めない"):      # 営業日の表が読めないのは、ほかの止めを通った後に言う
+        m.main([*nofile, "--before", "104"])
+    with pytest.raises(SystemExit, match="止めた: --before"):
+        m.main(nofile)
+    _decided(monkeypatch, go=None)
+    with pytest.raises(SystemExit, match="止めた: " + GO_MISSING):               # 止めを言う順（8.8 の 71）: 合図が無いことを、先に言う
+        m.main([*nofile, "--before", "104"])
+    _decided(monkeypatch)
+    R.marker(tmp_path / "jq").write_text("{}")
+    with pytest.raises(SystemExit, match="止めた: 確かめ直しは、もう 1 回計算した"):
+        m.main([*nofile, "--before", "104"])
     assert seen["checked"] == [] and "w" not in seen and capsys.readouterr().out == ""       # 点検より前に止まる（何も出さない）
 
 

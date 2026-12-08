@@ -132,9 +132,9 @@ def _recheck(args) -> Path:
 
     root = Path(args.dir)
     try:
+        if not args.check:                                  # もう計算した・利用者の決め・指令役の合図・試した数・営業日の表が付いているか・プラン
+            R.gate(root, args.before, args.trading_days)    # （止めを言う順は 8.8 の 71。営業日の表を読むのは、この後）
         td = J.read_trading_days(Path(args.trading_days)) if args.trading_days else None
-        if not args.check:
-            R.gate(root, args.before, td)                   # もう計算した・利用者の決めがまだ・試した数・営業日の表・プラン
         lines, warns = S.check(root, universe=Path(args.universe), trading_days=td)
     except J.Stop as e:
         raise SystemExit(f"止めた: {e}")

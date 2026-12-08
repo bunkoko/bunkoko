@@ -10,6 +10,7 @@ cfdbot/survivorship.py が作る表（調整後の値段・その時点の TOPIX
 from __future__ import annotations
 
 import json
+import re
 import traceback
 from collections.abc import Callable
 from dataclasses import dataclass, replace
@@ -1444,7 +1445,8 @@ def report(r: dict, checks: list[str] | None = None, made: str = "") -> str:
     out += ["- 配当の扱い: " + ("**配当込み**（権利落ちの日に 1 株配当を足し戻す。4.1 の主）" if r["dividends"] else
                                "**代わりの主**（配当金のデータを使えないので、3 月・9 月の最後の 5 営業日と翌月の最初の 2 営業日を、帳と比べる相手の両方から除く。4.1）"),
             (f"- 試した数: 計算の前 {r['before']} ＋ この文書で計画した {r['planned']} ＝ {r['trials']}（登録どおりの読みの、全期間の t 値の線は {r['threshold']:.3f}。8.2 の 7）。"
-             f"ここで計算したのは {len(done)} つ（{'・'.join(done)}）"),
+             f"ここで計算したのは {len(done)} つ（{'・'.join(done)}）。**`docs/review.md` に書く試した数は {r['before'] + len(done)}**"
+             f"（計算の前 {r['before']} ＋ 計算した {len(done)}。計算しなかった検証は数えない。8.2 の 7）"),
             f"- **判定の読み方**（計算の前に利用者が決めた）: {READING_NAMES[r['reading']]}。もう一方の読み（{other_name}）は、参考の列",
             ("- 条件: ①前半・後半とも平均がプラス ②後半だけで t 値 1.65 以上 ③全期間の t 値が線以上 ④でたらめな選び直しより良い割合 95% 以上。"
              "「使えそう」＝ 4 つとも。「まだ判断できない」＝ ①④ を満たし、全期間の t 値が 1.65 以上。それ以外は「使えない」"),
@@ -1514,8 +1516,9 @@ def report(r: dict, checks: list[str] | None = None, made: str = "") -> str:
 # --------------------------------------------------------------------------- 1 回だけの計算（./cfd jquants recheck。8.7 の 10・8.8 の 70）
 MARKER = "RECHECK_DONE.json"                # 1 回だけの印（取ったデータの置き場所の中。消さない）
 RESULT: dict = {}                           # 計算した後に、指令役が日付と判定を書く（空でなければ、動かしても止まる）
-PLAN_A: bool | None = None                  # 利用者の決め ①（8.5・9.3）: True ＝ 案 A（S-J7 と S-M2b を足す）、False ＝ 案 B。None ＝ まだ決まっていない
-READING: str | None = None                  # 利用者の決め ②（8.8 の 25・9.3）: "first" ＝ 1 回目として、"registered" ＝ 登録どおり。None ＝ まだ決まっていない
+PLAN_A: bool | None = True                  # 利用者の決め ①（2026-12-08「入れる」。8.5・9.3）: True ＝ 案 A（S-J7 と S-M2b を足す）、False ＝ 案 B
+READING: str | None = "first"               # 利用者の決め ②（2026-12-08「そろえる」。8.8 の 25・9.3）: "first" ＝ 1 回目として、"registered" ＝ 登録どおり
+GO: str | None = None                       # 指令役の合図（8.8 の 71）: 有料のデータの点検と予行の行を見て「計算してよい」と書いた日付（"YYYY-MM-DD"）。None ＝ まだ（動かしても止まる）
 BEFORE = (103, 107)                         # 計算の前の試した数の幅（8.8 の 38）
 PLANNED = {True: 6, False: 4}               # この文書で計画した検証の数（案 A ＋ S-E1s ＝ 6、案 B ＋ S-E1s ＝ 4。8.8 の 38）
 M2_SERIES = Path("data") / "bundle" / "series" / "M2.csv"   # 元の M2 の月ごとの系列（束ねる検証で書き出したもの。8.8 の 40）
@@ -1526,13 +1529,16 @@ def marker(root: Path) -> Path:
 
 
 def refuse(root: Path, before: int | None) -> str | None:
-    """計算してはいけない理由（無ければ None）: もう計算した・利用者の決めがまだ道具に無い・試した数が違う（8.8 の 70）。"""
+    """計算してはいけない理由（無ければ None）: もう計算した・利用者の決めが道具に無い・指令役の合図がまだ・試した数が違う（8.8 の 70・71）。"""
     if RESULT or marker(root).exists():
         return (f"確かめ直しは、もう 1 回計算した（印 {marker(root)}・道具の RESULT）。動かし直さない（docs/survivorship.md 8.7 の 10）。"
                 "結果は、docs/survivorship.md と、印に書いてある報告を見る")
     if PLAN_A is None or READING not in READINGS:
         return ("利用者の 2 つの決め（8.5 の案 A か B か・判定の読み方）が、まだ道具に書かれていない（docs/survivorship.md 9.3）。"
                 "決まったら、指令役が道具に書く（Mac では選べない）。今できるのは点検だけ: ./cfd jquants recheck --check")
+    if not (isinstance(GO, str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", GO)):
+        return ("指令役の「計算してよい」が、まだ道具に書かれていない（docs/survivorship.md 8.8 の 71）。"
+                "有料のデータの点検と予行の行を、指令役が見てから、日付（YYYY-MM-DD）を書く（Mac では書かない）。今できるのは点検だけ: ./cfd jquants recheck --check")
     if before is None or not BEFORE[0] <= before <= BEFORE[1]:
         return (f"--before <計算の前の試した数> が要る（その時点の docs/review.md の数。{BEFORE[0]}〜{BEFORE[1]} の内。"
                 f"docs/survivorship.md 8.8 の 38）。受け取った数: {before}")
@@ -1569,7 +1575,8 @@ def run(p: Prep, before: int, out: Path = Path("output") / "jquants", series: Pa
         made: str | None = None, log: Callable[[str], None] = print, **study_args) -> Path:
     """1 回だけの計算（8.8 の 70）。p ＝ 予行でそろえた表（rehearsal の 3 つ目の返り値）。報告を書いてから、印を置く。返り値は報告のファイル。
 
-    案（A か B か）と判定の読み方は、道具に書いてある利用者の決め（PLAN_A・READING）。主（配当込みか、代わりの主か）は、p を作ったときに決まっている。
+    案（A か B か）と判定の読み方は、道具に書いてある利用者の決め（PLAN_A・READING）。指令役の合図（GO）が無ければ、計算しない。
+    主（配当込みか、代わりの主か）は、p を作ったときに決まっている。
     財務の表・小さい会社の表を作れないときは、その理由を渡して、その検証だけ「作れない」にする。点検と予行の ⚠ を見るのは、呼ぶ側（コマンド）。
     """
     why = refuse(p.root, before)
@@ -1587,6 +1594,6 @@ def run(p: Prep, before: int, out: Path = Path("output") / "jquants", series: Pa
     f = folder / "recheck.md"
     f.write_text(report(r, checks, made=made), encoding="utf-8")
     marker(p.root).write_text(json.dumps({"date": made, "report": str(f), "before": before, "planned": r["planned"], "trials": r["trials"],
-                                          "plan": "A" if PLAN_A else "B", "reading": READING, "dividends": bool(r["dividends"]),
+                                          "plan": "A" if PLAN_A else "B", "reading": READING, "go": GO, "dividends": bool(r["dividends"]),
                                           "done": r["done"]}, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     return f
