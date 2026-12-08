@@ -132,7 +132,7 @@ case "$cmd" in
   wide     広げた候補 7 つ（W1〜W7）と組み合わせ（WX）の検証（docs/wide.md）。--fetch・--fetch-edinet → --check → 引数なしで判定（1 回だけ）
   bundle   束ねる検証 B1（docs/bundle.md）。残っている方法 11 家族を一緒に持つ。--export → --check → 引数なしで判定（1 回だけ）
   riskcheck  リスクとお金の置き方の点検（docs/risk_plan.md 8 章）。持つ年数ごとの元本割れ・戻し方 3 通りの比べ。判定しない（数秒）
-  jquants  J-Quants の無料プランで、過去の上場銘柄一覧に後で消えた会社が入るかなどを確かめる（key でキーを保存 → check。docs/survivorship.md）。fetch --from 日 --to 日 で日足・財務・月末の一覧を data/jquants/ に取る（続きから。Free は 13 秒に 1 件）→ status。recheck --check は、確かめ直しの計算の前の点検（数と名前だけ。つながない）
+  jquants  J-Quants の無料プランで、過去の上場銘柄一覧に後で消えた会社が入るかなどを確かめる（key でキーを保存 → check。docs/survivorship.md）。fetch --from 日 --to 日 で日足・財務・月末の一覧を data/jquants/ に取る（続きから。Free は 13 秒に 1 件）→ status。recheck --check は、確かめ直しの計算の前の点検（数と名前だけ。つながない）。days は、営業日の突き合わせに使う表（Yahoo の 1306 の日付だけ）を data/jquants_days.csv に書く。--check を付けない recheck は 1 回だけの計算（有料のデータと、指令役の合図の後だけ）
   edinet   EDINET の有報の本文で文章の信号を確かめる（key → check → fetch → momentum・lazy。docs/text_signals.md）
   edgar    米国の 10-K のリスク要因（案 2-US）。まず universe（点検 1: 時点ごとの S&P500 と値段。docs/us_text.md）
   overnight 夜だけ持つ（1306 を引けで買い翌朝の寄りで売る）の記録だけの売買の途中経過（docs/overnight.md。お金は動かさない）

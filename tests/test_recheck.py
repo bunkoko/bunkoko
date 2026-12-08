@@ -696,10 +696,16 @@ def test_the_tables_are_built_from_the_fetched_files(tmp_path):
 
 
 # --------------------------------------------------------------------------- 予行（数だけ。./cfd jquants recheck --check に出る）
+DIVIDEND = {"PubDate": "2024-02-01", "PubTime": "15:00", "Code": "10010", "RefNo": "D1", "StatCode": "1", "FRCode": "1", "DivRate": "10",
+            "ExDate": "2024-03-28", "CARefNo": "D1"}
+
+
 def _files(tmp_path):
     from tests import test_survivorship as T
 
-    T.world(tmp_path / "jq")
+    w = T.world(tmp_path / "jq")
+    w.put("dividend", "2024-02-01", [DIVIDEND])                           # 配当金のデータ（1 行。3 つの線には届かないので、代わりの主のまま）
+    w.save()
     uni = tmp_path / "universe.csv"
     uni.write_text("ticker\n1001.T\n1002.T\n9999.T\n")                    # 今の一覧: A・B と、J-Quants に無い会社
     return tmp_path / "jq", uni
@@ -715,7 +721,7 @@ def test_the_rehearsal_counts_what_the_second_part_would_use(tmp_path):
     assert "まん中 1.000" in text and "そろえ直した 29" in text             # B の、2 つに分ける前の 29 日
     assert "2024: 117" in text                                            # 学習に使える行: A・B 36 日ずつ、C 13 日、D・F 16 日ずつ
     assert "延べ 45・会社 3" in text                                       # 今の一覧に無い C・D・F
-    assert "配当金のデータは渡していない" in text and "除く日 5 日" in text  # 3 月の最後の 5 営業日（4 月の分は、表に無い）
+    assert "- 主は、代わりの主（" in text and "除く日 5 日" in text          # 3 月の最後の 5 営業日（4 月の分は、表に無い）
     never = next(x for x in warns if "1 つも値の無い入力" in x)             # 61 日しか無いので、250 日の窓は作れない
     assert "ret_250" in never and "vol_trend" in never and "night_5、" not in never and "gap" not in never
     assert any("50 社に届かない日" in x and "時点ごと 41 日・対照 41 日" in x for x in warns)
@@ -801,7 +807,7 @@ def test_the_check_command_also_prints_the_rehearsal_and_survives_when_it_breaks
     assert out.index("確かめ直しの点検") < out.index("道具の 2 つ目の予行") and "延べ 45・会社 3" in out
     marks = lambda text: sum(x.startswith("⚠") for x in text.splitlines())
     assert f"⚠ が {marks(out)} 行ある" in str(e.value) and marks(out) >= 3              # 点検の ⚠ と、予行の ⚠ を合わせて数える
-    monkeypatch.setattr(R, "rehearse", lambda *a, **k: (_ for _ in ()).throw(ValueError("形が違う")))
+    monkeypatch.setattr(R, "rehearsal", lambda *a, **k: (_ for _ in ()).throw(ValueError("形が違う")))
     with pytest.raises(SystemExit) as e:
         m.main(["recheck", "--check", "--dir", str(root), "--universe", str(uni)])
     out = capsys.readouterr().out

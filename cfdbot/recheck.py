@@ -9,6 +9,7 @@ cfdbot/survivorship.py が作る表（調整後の値段・その時点の TOPIX
 
 from __future__ import annotations
 
+import json
 import traceback
 from collections.abc import Callable
 from dataclasses import dataclass, replace
@@ -18,6 +19,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from . import dividends as D
 from . import earnings_premium as EP
 from . import fins_events as F
 from . import jquants as J
@@ -876,36 +878,119 @@ def learnable(index: pd.DatetimeIndex, elig: np.ndarray, y: pd.DataFrame, year: 
     return int((np.asarray(elig, dtype=bool)[:end] & np.isfinite(y.to_numpy(dtype=float)[:end])).sum())
 
 
-def rehearse(root: Path = J.DATA_DIR, universe: Path = S.UNIVERSE, plan: str | None = None,
-             log: Callable[[str], None] | None = None) -> tuple[list[str], list[str]]:
-    """道具の 2 つ目の予行: 取ったデータから、表・入力・答えを作れるかを、数で見る（値動きの成績は出さない。何度でもよい）。
+@dataclass
+class Prep:
+    """計算の前にそろえるもの。予行と、1 回だけの計算が、同じものを使う（同じ主・同じ表。8.8 の 70）。"""
 
-    返り値は（出す行、⚠ の行）。配当金のデータは使わない（代わりの主の形で作る）。学習・選ぶ・損益は動かさない。
+    root: Path
+    panel: S.Panel
+    lists: dict[str, pd.DataFrame]
+    prices: tuple[pd.DataFrame, pd.DataFrame]   # 調整後の始値・終値（S.adjusted）
+    w: World
+    div: pd.DataFrame | None                    # 足す配当の表（code・ex_date・amount）。使えなければ None
+    lines: list[str]                            # 配当金のデータの予行の行（数だけ）
+    warns: list[str]
+    fins: tuple[pd.DataFrame, dict] | str | None = None   # 財務の表（F.load）。文字なら、作れなかった理由。None ＝ まだ読んでいない
+
+
+PREMIUM = "premium"                         # 判定の計算に使えるプラン（8.2 の 5）。配当金の入口も、このプランだけ
+ALT_MAIN = "主は「代わりの主」（3 月・9 月の最後の 5 営業日と翌月の最初の 2 営業日を、帳と比べる相手の両方から除く版。4.1）"
+
+
+def dividend_choice(root: Path, plan: str, pit: pd.DataFrame, current,
+                    log: Callable[[str], None] | None = None) -> tuple[pd.DataFrame | None, bool, list[str], list[str]]:
+    """配当金のデータを読んで、主（配当込みか、代わりの主か）を決める（8.2 の 4・8.8 の 68・69）。引数では選べない。
+
+    返り値: 足す配当の表（code・ex_date・amount。使えなければ None）・配当込みが主か・出す行・⚠ の行。値動きは 1 つも見ない。
     """
-    head = ["道具の 2 つ目の予行（docs/survivorship.md 8.7 の 5〜7。数だけで、値動きの成績は出さない）"]
+    try:
+        t, info = D.load(root, plan, log=log)
+        if not info["days"]:
+            missing = ("⚠ 配当金のデータが無い（Premium なら取れるはず: 取得に `--also dividend=/fins/dividend` を足す。8.8 の 68）。このまま計算すると、"
+                       f"{ALT_MAIN}で、参考の列（配当のもう一方の作り方）は作れない")
+            return None, False, [f"- 配当金のデータ: 取っていない。{ALT_MAIN}"], [missing] if plan == PREMIUM else []
+        if info["missing"]:
+            lost = "・".join(D.LABELS[k] for k in info["missing"])
+            return None, False, [D.names_line(info), f"- 配当金のデータは使わない。{ALT_MAIN}"], [
+                f"⚠ 配当金のデータに、要る項目が見つからない（{lost}）。名前が見込みと違うおそれ（8.8 の 68。名前の候補を直すのは、値動きを見る前だけ）"]
+        div, c = D.table(t)
+        got = D.reach(t, div, pit, current)
+        L, W = D.describe(info, c, got)
+        L.append("- 主は、配当込み（3 つの線に、どれも届いた。8.2 の 4）" if got["ok"] else
+                 f"- 3 つの線のどれかに届かないので、{ALT_MAIN}。配当金のデータは、参考の列（配当のもう一方の作り方）にだけ使う")
+        return (div[["code", "ex_date", "amount"]] if len(div) else None), got["ok"], L, W
+    except J.Stop as e:
+        return None, False, [f"- 配当金のデータは使わない。{ALT_MAIN}"], [f"⚠ 配当金のデータは使えない: {e}"]
+    except Exception as e:  # noqa: BLE001  読めないときは、決まりどおり代わりの主にして、止まった所を ⚠ で出す（8.2 の 4「迷ったら代わりの主」）
+        at = traceback.extract_tb(e.__traceback__)[-1]
+        return None, False, [f"- 配当金のデータは使わない。{ALT_MAIN}"], [
+            f"⚠ 配当金のデータを読む所が途中で止まった: {type(e).__name__}: {e}（{Path(at.filename).name}:{at.lineno}）"]
+
+
+def prepare(root: Path = J.DATA_DIR, universe: Path = S.UNIVERSE, plan: str | None = None,
+            log: Callable[[str], None] | None = None) -> Prep:
+    """取ったファイルから、計算に使う表を作る。配当の扱い（主）は、ここで決まる（dividend_choice）。月末の一覧が無ければ J.Stop。"""
     panel = S.load_panel(root, plan, log=log)
     lists, _ = S.month_lists(root, panel.plan)
     if not lists:
-        return head, ["⚠ 予行はできない: 月末の一覧が無い（その時点の TOPIX500 を作れない）"]
+        raise J.Stop("月末の一覧が無い（その時点の TOPIX500 を作れない）")
     tickers = pd.read_csv(universe, dtype=str)["ticker"].dropna().tolist() if Path(universe).exists() else []
     prices = S.adjusted(panel)[:2]
-    w = build(panel, lists, tickers, prices=prices)
+    pit = S.topix500(lists, prices[1].index, prices[1].columns)
+    div, use, L, W = dividend_choice(Path(root), panel.plan, pit, S.current_members(pit.columns, tickers), log)
+    w = build(panel, lists, tickers, dividends=div, use_dividends=use, prices=prices)
+    if div is not None:
+        L.append(f"- 置けなかった配当（計算に使う表の会社の組のうち、権利落ちの日が営業日でない・前の終値が無い）: {int(w.ret['unplaced']):,}")
+    return Prep(root=Path(root), panel=panel, lists=lists, prices=prices, w=w, div=div, lines=L, warns=W)
+
+
+def fins_of(p: Prep, log: Callable[[str], None] | None = None) -> tuple[pd.DataFrame, dict] | str:
+    """財務の表と読み込みの記録（F.load）。作れなければ、その理由（文字）。読むのは 1 回だけ（p に覚える）。"""
+    if p.fins is None:
+        try:
+            p.fins = F.load(p.root, p.panel.plan, log=log)
+        except J.Stop as e:
+            p.fins = str(e)
+    return p.fins
+
+
+def rehearsal(root: Path = J.DATA_DIR, universe: Path = S.UNIVERSE, plan: str | None = None,
+              log: Callable[[str], None] | None = None) -> tuple[list[str], list[str], Prep | None]:
+    """道具の 2 つ目・3 つ目の予行: 取ったデータから、表・入力・答え・事象を作れるかを、数で見る（値動きの成績は出さない。何度でもよい）。
+
+    返り値は（出す行、⚠ の行、そろえた表）。表は、1 回だけの計算（run）が、そのまま使う（同じ主）。学習・選ぶ・損益は動かさない。
+    """
+    head = ["道具の 2 つ目の予行（docs/survivorship.md 8.7 の 5〜7。数だけで、値動きの成績は出さない）"]
+    try:
+        p = prepare(root, universe, plan, log)
+    except J.Stop as e:
+        return head, [f"⚠ 予行はできない: {e}"], None
+    w, panel = p.w, p.panel
     cols = w.close.columns
     L, W = counts(w, *(f[cols].to_numpy(dtype=float) for f in (panel.raw, panel.volume, panel.value)))
-    fins: list[pd.DataFrame] = []
 
     def events() -> tuple[list[str], list[str]]:
-        t, info = F.load(root, panel.plan, log=log)
-        fins.append(t)
-        return event_counts(w, t, info)
+        got = fins_of(p, log)
+        if isinstance(got, str):
+            raise J.Stop(got)
+        return event_counts(w, *got)
 
     L3, W3 = _safely("予想の引き上げの事象", events)
-    L4, W4 = _safely("小さい会社の版（S-E1s）", lambda: small_counts(panel, lists, fins[0] if fins else None, prices))
-    L5, W5 = _safely("決算をまたぐ形（S-J7）", lambda: straddle_counts(w, fins[0]) if fins else (
+    t = p.fins[0] if isinstance(p.fins, tuple) else None
+    L4, W4 = _safely("小さい会社の版（S-E1s）", lambda: small_counts(panel, p.lists, t, p.prices))
+    L5, W5 = _safely("決算をまたぐ形（S-J7）", lambda: straddle_counts(w, t) if t is not None else (
         ["- S-J7 の決算は数えない（財務の表を作れなかった。上の ⚠）"], []))
-    return head + L + [EVENT_HEAD] + L3 + [SMALL_HEAD] + L4 + [STRADDLE_HEAD] + L5, W + W3 + W4 + W5
+    return (head + L + [DIVIDEND_HEAD] + p.lines + [EVENT_HEAD] + L3 + [SMALL_HEAD] + L4 + [STRADDLE_HEAD] + L5,
+            W + p.warns + W3 + W4 + W5, p)
 
 
+def rehearse(root: Path = J.DATA_DIR, universe: Path = S.UNIVERSE, plan: str | None = None,
+             log: Callable[[str], None] | None = None) -> tuple[list[str], list[str]]:
+    """予行の（出す行、⚠ の行）だけ（rehearsal と同じもの）。"""
+    return rehearsal(root, universe, plan, log)[:2]
+
+
+DIVIDEND_HEAD = "道具の 3 つ目の予行（配当金のデータ）: 読み方と「取れた」の線（docs/survivorship.md 8.2 の 4・8.8 の 68・69。数だけで、値動きの成績は出さない）"
 EVENT_HEAD = "道具の 3 つ目の予行: 予想の引き上げの事象（docs/survivorship.md 8.2 の 6・8.4。数だけで、値動きの成績は出さない）"
 SMALL_HEAD = "道具の 3 つ目の予行（小さい会社の版）: S-E1s の対象と事象（docs/survivorship.md 9.2・8.8 の 59〜62。数だけで、値動きの成績は出さない）"
 STRADDLE_HEAD = "道具の 3 つ目の予行（決算をまたぐ形）: S-J7 の決算（docs/survivorship.md 8.5 の案 A・8.8 の 63〜67。数だけで、値動きの成績は出さない）"
@@ -1138,7 +1223,8 @@ def counts(w: World, raw: np.ndarray, vo: np.ndarray, va: np.ndarray) -> tuple[l
     pool = e_pit & ~now & (np.asarray(idx >= START) & ahead)[:, None]
     L.append(f"- 使っていない会社での確認の母集団（その時点の対象で、今の 490 社に入っていない会社。{START[:7]}〜）: "
              f"延べ {int(pool.sum()):,}・会社 {int(pool.any(axis=0).sum()):,}")
-    L.append(f"- 配当金のデータは渡していない（この予行は、代わりの主の形。除く日 {int(S.ex_window(idx).sum()):,} 日）")
+    L.append("- 主は、配当込み（除く日は無い）" if w.dividends else
+             f"- 主は、代わりの主（権利落ちの多い日を、帳と比べる相手の両方から除く形。除く日 {int(S.ex_window(idx).sum()):,} 日）")
     return L, W
 
 
@@ -1423,3 +1509,84 @@ def report(r: dict, checks: list[str] | None = None, made: str = "") -> str:
                 f"{_pct(c['mean2'], 2)} | {_share(c['placebo'])} |" for k, c in cols.items()]
     out += ["", "## 4. 点検", ""] + (checks or ["- （点検の行は、計算の前に画面に出したもの）"])
     return "\n".join(out) + "\n"
+
+
+# --------------------------------------------------------------------------- 1 回だけの計算（./cfd jquants recheck。8.7 の 10・8.8 の 70）
+MARKER = "RECHECK_DONE.json"                # 1 回だけの印（取ったデータの置き場所の中。消さない）
+RESULT: dict = {}                           # 計算した後に、指令役が日付と判定を書く（空でなければ、動かしても止まる）
+PLAN_A: bool | None = None                  # 利用者の決め ①（8.5・9.3）: True ＝ 案 A（S-J7 と S-M2b を足す）、False ＝ 案 B。None ＝ まだ決まっていない
+READING: str | None = None                  # 利用者の決め ②（8.8 の 25・9.3）: "first" ＝ 1 回目として、"registered" ＝ 登録どおり。None ＝ まだ決まっていない
+BEFORE = (103, 107)                         # 計算の前の試した数の幅（8.8 の 38）
+PLANNED = {True: 6, False: 4}               # この文書で計画した検証の数（案 A ＋ S-E1s ＝ 6、案 B ＋ S-E1s ＝ 4。8.8 の 38）
+M2_SERIES = Path("data") / "bundle" / "series" / "M2.csv"   # 元の M2 の月ごとの系列（束ねる検証で書き出したもの。8.8 の 40）
+
+
+def marker(root: Path) -> Path:
+    return Path(root) / MARKER
+
+
+def refuse(root: Path, before: int | None) -> str | None:
+    """計算してはいけない理由（無ければ None）: もう計算した・利用者の決めがまだ道具に無い・試した数が違う（8.8 の 70）。"""
+    if RESULT or marker(root).exists():
+        return (f"確かめ直しは、もう 1 回計算した（印 {marker(root)}・道具の RESULT）。動かし直さない（docs/survivorship.md 8.7 の 10）。"
+                "結果は、docs/survivorship.md と、印に書いてある報告を見る")
+    if PLAN_A is None or READING not in READINGS:
+        return ("利用者の 2 つの決め（8.5 の案 A か B か・判定の読み方）が、まだ道具に書かれていない（docs/survivorship.md 9.3）。"
+                "決まったら、指令役が道具に書く（Mac では選べない）。今できるのは点検だけ: ./cfd jquants recheck --check")
+    if before is None or not BEFORE[0] <= before <= BEFORE[1]:
+        return (f"--before <計算の前の試した数> が要る（その時点の docs/review.md の数。{BEFORE[0]}〜{BEFORE[1]} の内。"
+                f"docs/survivorship.md 8.8 の 38）。受け取った数: {before}")
+    return None
+
+
+def gate(root: Path, before: int | None, trading_days) -> None:
+    """計算の前の、すぐ確かめられる止め（8.8 の 70）。通らなければ J.Stop。点検と予行の ⚠ は、この後で見る。"""
+    why = refuse(root, before)
+    if why:
+        raise J.Stop(why)
+    if trading_days is None:
+        raise J.Stop("--trading-days <別の出所の営業日の表> が要る（行なしの平日を突き合わせた点検に ⚠ が無いこと。docs/survivorship.md 8.2 の 8）")
+    plan = S.only_plan(J.load_state(Path(root)))
+    if plan != PREMIUM:
+        raise J.Stop(f"取ったデータが Premium のひとそろいではない（プラン {plan}）。判定の計算は、Premium で続けて取ったひとそろいだけ"
+                     "（docs/survivorship.md 8.2 の 5）")
+
+
+def original_m2(path: Path = M2_SERIES) -> pd.Series | None:
+    """元の M2（Yahoo）の月ごとの d（束ねる検証で書き出したファイル。列 month・d）。ファイルが無ければ None（「出していない」）。"""
+    path = Path(path)
+    if not path.exists():
+        return None
+    df = pd.read_csv(path)
+    if not {"month", "d"} <= set(df.columns):
+        raise J.Stop(f"{path} に列 month・d が無い（元の M2 の系列として読めない。8.8 の 40）")
+    d = pd.Series(pd.to_numeric(df["d"], errors="coerce").to_numpy(), index=pd.DatetimeIndex(pd.to_datetime(df["month"]))).dropna()
+    d.index = d.index + pd.offsets.MonthEnd(0)
+    return d.sort_index()
+
+
+def run(p: Prep, before: int, out: Path = Path("output") / "jquants", series: Path = M2_SERIES, checks: list[str] | None = None,
+        made: str | None = None, log: Callable[[str], None] = print, **study_args) -> Path:
+    """1 回だけの計算（8.8 の 70）。p ＝ 予行でそろえた表（rehearsal の 3 つ目の返り値）。報告を書いてから、印を置く。返り値は報告のファイル。
+
+    案（A か B か）と判定の読み方は、道具に書いてある利用者の決め（PLAN_A・READING）。主（配当込みか、代わりの主か）は、p を作ったときに決まっている。
+    財務の表・小さい会社の表を作れないときは、その理由を渡して、その検証だけ「作れない」にする。点検と予行の ⚠ を見るのは、呼ぶ側（コマンド）。
+    """
+    why = refuse(p.root, before)
+    if why:
+        raise J.Stop(why)
+    fins = fins_of(p, log)
+    try:
+        small: World | str = build_small(p.panel, p.lists, p.div, p.w.dividends, p.prices)
+    except J.Stop as e:
+        small = str(e)
+    r = study(p.w, before, PLANNED[PLAN_A], READING, weekly=PLAN_A, original=original_m2(series), log=log, fins=fins, small=small, **study_args)
+    made = made or f"{pd.Timestamp.now(tz='Asia/Tokyo'):%Y%m%d-%H%M}"
+    folder = Path(out) / made
+    folder.mkdir(parents=True, exist_ok=True)
+    f = folder / "recheck.md"
+    f.write_text(report(r, checks, made=made), encoding="utf-8")
+    marker(p.root).write_text(json.dumps({"date": made, "report": str(f), "before": before, "planned": r["planned"], "trials": r["trials"],
+                                          "plan": "A" if PLAN_A else "B", "reading": READING, "dividends": bool(r["dividends"]),
+                                          "done": r["done"]}, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    return f

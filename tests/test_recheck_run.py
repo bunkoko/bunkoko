@@ -1,0 +1,462 @@
+"""配当金のデータの予行・主の決め方・1 回だけの計算の止め・動かすコマンド（docs/survivorship.md 8.8 の 68〜70）。作ったデータだけ。"""
+from __future__ import annotations
+
+import json
+import re
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from cfdbot import dividends as D
+from cfdbot import jquants as J
+from cfdbot import recheck as R
+from cfdbot import survivorship as S
+from tests import test_recheck as TR
+from tests import test_survivorship as T
+
+
+def _block(lines: list[str]) -> list[str]:
+    return lines[lines.index(R.DIVIDEND_HEAD) + 1:lines.index(R.EVENT_HEAD)]
+
+
+def _universe(tmp_path):
+    uni = tmp_path / "universe.csv"
+    uni.write_text("ticker\n1001.T\n1002.T\n9999.T\n")
+    return uni
+
+
+# --------------------------------------------------------------------------- 予行: 配当金のデータと、主
+def test_the_rehearsal_shows_the_dividend_data_and_keeps_the_alternate_main(tmp_path):
+    root, uni = TR._files(tmp_path)
+    lines, warns, p = R.rehearsal(root, universe=uni)
+    assert lines.index(R.DIVIDEND_HEAD) > 5 and "値動きの成績は出さない" in R.DIVIDEND_HEAD
+    part = _block(lines)
+    assert len(part) == 7 and part[0].startswith("- 配当金のデータ: 1 日分・1 行。項目の実際の名前: 会社 Code・権利落ちの日 ExDate・1 株の金額 DivRate・")
+    assert "会社と権利落ちの日の組 1（決定のある組 1・予想だけの組 0・" in part[1] and part[1].endswith("権利落ちの日: 2024-03-28〜2024-03-28")
+    assert part[2].endswith("届かない。いちばん低い年 2024: 100.0%。行の無い年 16（2008〜2023）")
+    assert part[3].endswith("届かない。12 か月そろった年（2009 年から）が無い") and part[4].endswith("届かない。2024-03-28〜2024-03-28")
+    assert part[5] == f"- 3 つの線のどれかに届かないので、{R.ALT_MAIN}。配当金のデータは、参考の列（配当のもう一方の作り方）にだけ使う"
+    assert part[6] == "- 置けなかった配当（計算に使う表の会社の組のうち、権利落ちの日が営業日でない・前の終値が無い）: 0"
+    assert not any("配当" in x for x in warns) and "- 主は、代わりの主（" in "\n".join(lines)
+    assert p.root == root and p.w.dividends is False and p.w.skip is not None
+    assert p.div.values.tolist() == [[T.A, pd.Timestamp("2024-03-28"), 10.0]] and list(p.div.columns) == ["code", "ex_date", "amount"]
+    y = p.w.ret["yield"]                                                         # 配当込みの列は、参考のために残る（権利落ちの日に、金額 ÷ 前の終値）
+    assert y.loc["2024-03-28", T.A] == pytest.approx(10 / p.panel.raw.loc["2024-03-27", T.A]) and float(y.to_numpy().sum()) == y.loc["2024-03-28", T.A]
+    assert R.rehearse(root, universe=uni) == (lines, warns)
+
+
+def test_a_premium_set_without_dividend_data_is_warned_and_a_free_one_is_not(tmp_path):
+    uni = _universe(tmp_path)
+    T.world(tmp_path / "a")
+    lines, warns, p = R.rehearsal(tmp_path / "a", universe=uni)
+    assert _block(lines) == [f"- 配当金のデータ: 取っていない。{R.ALT_MAIN}"] and p.div is None and p.w.dividends is False
+    hit = [x for x in warns if "配当金" in x]
+    assert len(hit) == 1 and hit[0].startswith("⚠ 配当金のデータが無い（Premium なら取れるはず: 取得に `--also dividend=/fins/dividend` を足す。")
+    T.world(tmp_path / "b", plan="free")
+    lines, warns = R.rehearse(tmp_path / "b", universe=uni)
+    assert _block(lines) == [f"- 配当金のデータ: 取っていない。{R.ALT_MAIN}"] and not any("配当金" in x for x in warns)
+
+
+def test_dividend_data_without_a_needed_field_is_not_used(tmp_path):
+    w = T.world(tmp_path / "jq")
+    w.put("dividend", "2024-02-01", [{"Code": T.A, "ExDate": "2024-03-28", "Amount": "10"}])
+    w.save()
+    lines, warns, p = R.rehearsal(tmp_path / "jq", universe=_universe(tmp_path))
+    part = _block(lines)
+    assert len(part) == 2 and "見つからない項目: 1 株の金額・" in part[0] and part[1] == f"- 配当金のデータは使わない。{R.ALT_MAIN}"
+    hit = [x for x in warns if "配当金" in x]
+    assert len(hit) == 1 and hit[0].startswith("⚠ 配当金のデータに、要る項目が見つからない（1 株の金額）。名前が見込みと違うおそれ")
+    assert p.div is None and p.w.dividends is False
+
+
+def test_reading_that_stops_falls_back_to_the_alternate_main(tmp_path, monkeypatch):
+    root, uni = TR._files(tmp_path)
+    monkeypatch.setattr(D, "table", lambda t: {}["形"])
+    lines, warns, p = R.rehearsal(root, universe=uni)
+    assert _block(lines) == [f"- 配当金のデータは使わない。{R.ALT_MAIN}"] and p.div is None and p.w.dividends is False
+    assert any(x.startswith("⚠ 配当金のデータを読む所が途中で止まった: KeyError: '形'（test_recheck_run.py:") for x in warns)
+    assert R.STRADDLE_HEAD in lines and "延べ 45・会社 3" in "\n".join(lines)      # ほかの予行の行は残る
+    monkeypatch.setattr(D, "load", lambda *a, **k: (_ for _ in ()).throw(J.Stop("ファイルがこわれている")))
+    lines, warns, p = R.rehearsal(root, universe=uni)
+    assert _block(lines) == [f"- 配当金のデータは使わない。{R.ALT_MAIN}"] and "⚠ 配当金のデータは使えない: ファイルがこわれている" in warns
+    assert p.div is None and p.w.dividends is False
+
+
+def test_dividends_become_the_main_only_when_the_three_lines_are_met(tmp_path, monkeypatch):
+    root, uni = TR._files(tmp_path)
+    seen = {}
+
+    def reach(t, div, pit, current):
+        seen.update(t=t, div=div, pit=pit, current=np.asarray(current))
+        return {"ok": True, "one": True, "two": True, "three": True, "rows": {2024: (1, 1)}, "names": {2024: (2, 2, 3, 3)},
+                "first": pd.Timestamp("2008-06-25"), "last": pd.Timestamp("2024-03-28")}
+
+    monkeypatch.setattr(D, "reach", reach)
+    lines, _, p = R.rehearsal(root, universe=uni)
+    part = _block(lines)
+    assert part[5] == "- 主は、配当込み（3 つの線に、どれも届いた。8.2 の 4）" and "- 主は、配当込み（除く日は無い）" in lines
+    assert p.w.dividends is True and p.w.skip is None and len(p.div) == 1
+    assert len(seen["t"]) == 1 and seen["div"]["amount"].tolist() == [10.0]
+    assert list(seen["pit"].columns) == list(p.panel.close.columns) and seen["pit"].index.equals(p.panel.close.index)   # 線は、取った全部の会社の表で数える
+    assert seen["pit"].to_numpy().sum() == S.topix500(p.lists, p.panel.close.index, p.panel.close.columns).to_numpy().sum() > 0
+    assert list(np.asarray(seen["pit"].columns)[seen["current"]]) == [T.A, T.B]   # 今の 490 社に入る会社（今の一覧の 1001・1002）
+    one = dict(reach(None, None, pit=None, current=[]), ok=False, two=False)      # 3 つのうち 1 つでも届かなければ、代わりの主
+    monkeypatch.setattr(D, "reach", lambda *a: one)
+    lines, _, p = R.rehearsal(root, universe=uni)
+    assert p.w.dividends is False and len(p.div) == 1
+    assert _block(lines)[5].startswith("- 3 つの線のどれかに届かないので、") and "- 主は、代わりの主（" in "\n".join(lines)
+
+
+def test_the_warnings_of_the_dividend_reading_reach_the_rehearsal(tmp_path):
+    w = T.world(tmp_path / "jq")
+    w.put("dividend", "2024-02-02", [TR.DIVIDEND])                              # 行の開示の日（2024-02-01）が、取った日と違う
+    w.save()
+    lines, warns, p = R.rehearsal(tmp_path / "jq", universe=_universe(tmp_path))
+    hit = [x for x in warns if "配当金" in x]
+    assert len(hit) == 1 and hit[0].startswith("⚠ 行の開示の日が、取った日と違う配当金のファイル 1 日（2024-02-02）") and len(p.div) == 1
+    assert len(_block(lines)) == 7
+
+
+def test_dividends_that_cannot_be_placed_are_counted(tmp_path):
+    root, uni = TR._files(tmp_path)
+    w = T.Files(root, "premium")
+    w.state = J.load_state(root)
+    extra = [{**TR.DIVIDEND, "RefNo": "D2", "CARefNo": "D2", "ExDate": T.HOLIDAY},                    # 営業日でない日
+             {**TR.DIVIDEND, "RefNo": "D3", "CARefNo": "D3", "Code": "99990", "ExDate": T.HOLIDAY},   # 計算に使う表に無い会社は、数えない
+             {**TR.DIVIDEND, "RefNo": "D4", "CARefNo": "D4", "Code": T.E, "ExDate": T.HOLIDAY}]       # 対象に 1 日も入らない会社も、数えない
+    w.put("dividend", "2024-02-01", [TR.DIVIDEND, *extra])
+    w.save()
+    lines, _, p = R.rehearsal(root, universe=uni)
+    assert _block(lines)[6].endswith("前の終値が無い）: 1") and "会社と権利落ちの日の組 4（" in _block(lines)[1] and len(p.div) == 4
+
+
+def test_without_month_end_lists_nothing_is_prepared(tmp_path):
+    w = T.world(tmp_path / "jq")
+    for day in list(w.state["items"]["master"]):
+        w.empty("master", day)
+    w.save()
+    with pytest.raises(J.Stop, match="月末の一覧が無い"):
+        R.prepare(tmp_path / "jq", _universe(tmp_path))
+    lines, warns, p = R.rehearsal(tmp_path / "jq", universe=_universe(tmp_path))
+    assert p is None and len(lines) == 1 and warns == ["⚠ 予行はできない: 月末の一覧が無い（その時点の TOPIX500 を作れない）"]
+
+
+def test_the_statements_are_read_once_and_a_reason_is_kept_when_they_cannot_be_made(tmp_path, monkeypatch):
+    root, uni = TR._files(tmp_path)
+    p = R.prepare(root, uni)
+    assert p.fins is None
+    t, info = R.fins_of(p)
+    assert len(t) > 0 and info["plan"] == "premium" and R.fins_of(p) is p.fins
+    calls = []
+    monkeypatch.setattr(R.F, "load", lambda *a, **k: calls.append(a) or (_ for _ in ()).throw(J.Stop("財務に、要る項目が無い: 会社")))
+    assert R.fins_of(p) is p.fins and calls == []                               # 2 回目は読まない
+    q = R.prepare(root, uni)
+    assert R.fins_of(q) == "財務に、要る項目が無い: 会社" and R.fins_of(q) == q.fins and len(calls) == 1 and calls[0][:2] == (root, "premium")
+    lines, warns, r = R.rehearsal(root, universe=uni)                           # 予行は ⚠ にして、理由を覚える（計算には、その理由を渡す）
+    assert "⚠ 予想の引き上げの事象は作れない: 財務に、要る項目が無い: 会社" in warns and r.fins == "財務に、要る項目が無い: 会社"
+    assert any("S-J7 の決算は数えない" in x for x in lines) and R.SMALL_HEAD in lines
+
+
+# --------------------------------------------------------------------------- 計算の前の止め（8.8 の 70）
+def _decided(monkeypatch, plan_a: bool | None = True, reading: str | None = "first") -> None:
+    monkeypatch.setattr(R, "PLAN_A", plan_a)
+    monkeypatch.setattr(R, "READING", reading)
+
+
+def test_nothing_is_decided_or_calculated_in_the_tool_as_it_is_committed():
+    assert R.RESULT == {} and R.PLAN_A is None and R.READING is None            # 利用者の 2 つの決めは、まだ（docs/survivorship.md 9.3）
+    assert R.BEFORE == (103, 107) and R.PLANNED == {True: 6, False: 4} and R.MARKER == "RECHECK_DONE.json"
+    assert str(R.M2_SERIES) == "data/bundle/series/M2.csv"
+
+
+def test_the_calculation_is_refused_until_everything_is_in_place(tmp_path, monkeypatch):
+    assert "まだ道具に書かれていない" in R.refuse(tmp_path, 104)                 # 利用者の決めが、まだ
+    _decided(monkeypatch, True, None)
+    assert "まだ道具に書かれていない" in R.refuse(tmp_path, 104)
+    _decided(monkeypatch, None, "first")
+    assert "まだ道具に書かれていない" in R.refuse(tmp_path, 104)
+    _decided(monkeypatch, False, "二回目")
+    assert "まだ道具に書かれていない" in R.refuse(tmp_path, 104)
+    for plan_a, reading in ((True, "first"), (False, "registered")):
+        _decided(monkeypatch, plan_a, reading)
+        assert R.refuse(tmp_path, 103) is None and R.refuse(tmp_path, 107) is None
+        for bad in (None, 102, 108, True):
+            assert "--before <計算の前の試した数> が要る" in R.refuse(tmp_path, bad) and f"受け取った数: {bad}" in R.refuse(tmp_path, bad)
+    R.marker(tmp_path).write_text("{}")
+    assert R.marker(tmp_path) == tmp_path / "RECHECK_DONE.json" and "もう 1 回計算した" in R.refuse(tmp_path, 104)
+    _decided(monkeypatch, None, None)
+    assert "もう 1 回計算した" in R.refuse(tmp_path, None)                       # 済んだ後は、何を付けても同じ答え
+    R.marker(tmp_path).unlink()
+    _decided(monkeypatch)
+    monkeypatch.setattr(R, "RESULT", {"date": "2027-01-10"})
+    assert "もう 1 回計算した" in R.refuse(tmp_path, 104)
+
+
+def test_the_gate_needs_the_trading_days_and_a_premium_set(tmp_path, monkeypatch):
+    T.world(tmp_path / "p")
+    T.world(tmp_path / "f", plan="free")
+    days = {"2024-01-04"}
+    with pytest.raises(J.Stop, match="まだ道具に書かれていない"):
+        R.gate(tmp_path / "p", 104, days)
+    _decided(monkeypatch)
+    with pytest.raises(J.Stop, match="--before"):
+        R.gate(tmp_path / "p", None, days)
+    with pytest.raises(J.Stop, match="--trading-days <別の出所の営業日の表> が要る"):
+        R.gate(tmp_path / "p", 104, None)
+    with pytest.raises(J.Stop, match="Premium のひとそろいではない（プラン free）"):
+        R.gate(tmp_path / "f", 104, days)
+    assert R.gate(tmp_path / "p", 104, days) is None
+    assert R.gate(tmp_path / "p", 104, set()) is None                           # 空でも「渡した」（中身は、点検が見る）
+
+
+def test_the_original_series_is_read_by_month_end(tmp_path):
+    assert R.original_m2(tmp_path / "none.csv") is None
+    f = tmp_path / "M2.csv"
+    f.write_text("month,d\n2024-02-29,-0.02\n2024-01-31,0.01\n2024-03-01,0.03\n2024-04-30,\n")
+    d = R.original_m2(f)
+    assert d.to_dict() == {pd.Timestamp("2024-01-31"): 0.01, pd.Timestamp("2024-02-29"): -0.02, pd.Timestamp("2024-03-31"): 0.03}
+    assert list(d.index) == [pd.Timestamp("2024-01-31"), pd.Timestamp("2024-02-29"), pd.Timestamp("2024-03-31")]      # 月の順に並べる
+    f.write_text("date,d\n2024-01-31,0.01\n")
+    with pytest.raises(J.Stop, match="列 month・d が無い"):
+        R.original_m2(f)
+
+
+# --------------------------------------------------------------------------- 1 回だけの計算
+@pytest.fixture(scope="module")
+def result():
+    return TR._report_result()
+
+
+def _fake_study(monkeypatch, result, seen: dict):
+    def study(w, before, planned, reading, **kw):
+        seen.update(w=w, before=before, planned=planned, reading=reading, **kw)
+        return result
+    monkeypatch.setattr(R, "study", study)
+
+
+def test_the_run_calculates_once_with_the_decisions_written_in_the_tool(tmp_path, monkeypatch, result):
+    root, uni = TR._files(tmp_path)
+    p = R.rehearsal(root, universe=uni)[2]
+    seen: dict = {}
+    _fake_study(monkeypatch, result, seen)
+    series = tmp_path / "M2.csv"
+    series.write_text("month,d\n2024-01-31,0.01\n2024-02-29,-0.02\n")
+    log = [].append
+    with pytest.raises(J.Stop, match="まだ道具に書かれていない"):               # 利用者の決めが道具に無ければ、計算しない
+        R.run(p, 104, out=tmp_path / "out", series=series, log=log)
+    assert seen == {} and not R.marker(root).exists() and not (tmp_path / "out").exists()
+    _decided(monkeypatch)
+    with pytest.raises(J.Stop, match="--before"):
+        R.run(p, 108, out=tmp_path / "out", series=series, log=log)
+    assert seen == {}
+    f = R.run(p, 104, out=tmp_path / "out", series=series, checks=["- 点検の行"], made="20270110-0930", log=log, draws=7)
+    assert f == tmp_path / "out" / "20270110-0930" / "recheck.md"
+    assert f.read_text(encoding="utf-8") == R.report(result, ["- 点検の行"], made="20270110-0930")
+    assert seen["w"] is p.w and (seen["before"], seen["planned"], seen["reading"], seen["weekly"]) == (104, 6, "first", True)
+    assert seen["draws"] == 7 and seen["log"] is log and seen["fins"] is p.fins and isinstance(p.fins, tuple)
+    assert seen["original"].to_dict() == {pd.Timestamp("2024-01-31"): 0.01, pd.Timestamp("2024-02-29"): -0.02}
+    assert isinstance(seen["small"], R.World) and seen["small"].dividends is False and seen["small"].index.equals(p.w.index)
+    assert json.loads(R.marker(root).read_text(encoding="utf-8")) == {
+        "date": "20270110-0930", "report": str(f), "before": 104, "planned": result["planned"], "trials": result["trials"], "plan": "A",
+        "reading": "first", "dividends": bool(result["dividends"]), "done": result["done"]}
+    seen.clear()
+    with pytest.raises(J.Stop, match="もう 1 回計算した"):                       # 2 回目は、動かしても止まる
+        R.run(p, 104, out=tmp_path / "out2", series=series, log=log)
+    assert seen == {} and not (tmp_path / "out2").exists()
+
+
+def test_the_run_follows_the_other_decision_and_passes_reasons_instead_of_tables(tmp_path, monkeypatch, result):
+    root, uni = TR._files(tmp_path)
+    p = R.prepare(root, uni)
+    seen: dict = {}
+    _fake_study(monkeypatch, result, seen)
+    _decided(monkeypatch, False, "registered")
+    args = []
+    monkeypatch.setattr(R, "build_small", lambda *a: args.append(a) or (_ for _ in ()).throw(J.Stop("市場区分の項目が無い一覧 3")))
+    monkeypatch.setattr(R.F, "load", lambda *a, **k: (_ for _ in ()).throw(J.Stop("財務に、要る項目が無い: 会社")))
+    f = R.run(p, 107, out=tmp_path / "out", series=tmp_path / "none.csv", log=TR.quiet)
+    assert (seen["before"], seen["planned"], seen["reading"], seen["weekly"]) == (107, 4, "registered", False)
+    assert seen["fins"] == "財務に、要る項目が無い: 会社" and seen["small"] == "市場区分の項目が無い一覧 3" and seen["original"] is None
+    assert len(args) == 1 and all(x is y for x, y in zip(args[0], (p.panel, p.lists, p.div, p.w.dividends, p.prices), strict=True))
+    assert re.fullmatch(r"\d{8}-\d{4}", f.parent.name) and f.parent.parent == tmp_path / "out"       # 日時を渡さなければ、今の日時
+    mark = json.loads(R.marker(root).read_text(encoding="utf-8"))
+    assert (mark["plan"], mark["reading"], mark["before"], mark["date"]) == ("B", "registered", 107, f.parent.name)
+    assert f"- 計算した日時: {f.parent.name}" in f.read_text(encoding="utf-8")
+
+
+def test_the_marker_is_put_only_after_the_report_is_written(tmp_path, monkeypatch, result):
+    root, uni = TR._files(tmp_path)
+    p = R.prepare(root, uni)
+    _fake_study(monkeypatch, result, {})
+    _decided(monkeypatch)
+    real = R.report
+    monkeypatch.setattr(R, "report", lambda *a, **k: {}["報告"])
+    with pytest.raises(KeyError):
+        R.run(p, 104, out=tmp_path / "out", series=tmp_path / "none.csv", made="a", log=TR.quiet)
+    assert not R.marker(root).exists() and not (tmp_path / "out" / "a" / "recheck.md").exists()
+    monkeypatch.setattr(R, "report", real)                                      # 途中で止まったとき（印が無い）は、同じコマンドでやり直せる
+    f = R.run(p, 104, out=tmp_path / "out", series=tmp_path / "none.csv", made="a", log=TR.quiet)
+    assert f.exists() and R.marker(root).exists() and "- （点検の行は、計算の前に画面に出したもの）" in f.read_text(encoding="utf-8")
+
+
+# --------------------------------------------------------------------------- コマンド（./cfd jquants recheck）
+def _command(tmp_path, monkeypatch, result, check_warns: list[str] | None = None, plan: str = "premium", dividends: bool = True):
+    """コマンドの試験の用意: 作ったファイル・点検（S.check）の替え玉・計算（R.study）の替え玉。返り値は（スクリプト、引数、計算に渡ったもの）。"""
+    if dividends and plan == "premium":
+        root, uni = TR._files(tmp_path)
+    else:
+        T.world(tmp_path / "jq", plan=plan)
+        root, uni = tmp_path / "jq", _universe(tmp_path)
+    td = tmp_path / "days.csv"
+    td.write_text("Date\n" + "\n".join(f"{t:%Y-%m-%d}" for t in pd.bdate_range("2024-01-04", "2024-03-29")) + "\n")
+    seen: dict = {}
+    _fake_study(monkeypatch, result, seen)
+    checked = []
+    monkeypatch.setattr(S, "check", lambda root, universe, trading_days: checked.append(trading_days) or (["点検の行"], list(check_warns or [])))
+    seen["checked"] = checked
+    m = T._script("jq_recheck_run")
+    monkeypatch.setattr(m, "_getter", lambda: (_ for _ in ()).throw(AssertionError("ネットにつなごうとした")))
+    return m, ["recheck", "--dir", str(root), "--universe", str(uni), "--trading-days", str(td), "--out", str(tmp_path / "out")], seen
+
+
+def _soft(monkeypatch, warns: list[str]) -> None:
+    """予行の ⚠ を、決まった行にする（作り物は 61 日しか無いので、そのままでは ⚠ が何行も出る）。"""
+    real = R.rehearsal
+
+    def rehearsal(*a, **k):
+        lines, _, p = real(*a, **k)
+        return lines, list(warns), p
+    monkeypatch.setattr(R, "rehearsal", rehearsal)
+
+
+def test_the_command_only_checks_with_the_check_flag(tmp_path, monkeypatch, result, capsys):
+    m, args, seen = _command(tmp_path, monkeypatch, result)
+    _decided(monkeypatch)
+    _soft(monkeypatch, [])
+    assert m.main([*args, "--check"]) == tmp_path / "jq"
+    out = capsys.readouterr().out
+    assert "点検の行" in out and R.DIVIDEND_HEAD in out and out.rstrip().endswith("⚠ は無い") and "w" not in seen
+    assert not R.marker(tmp_path / "jq").exists() and not (tmp_path / "out").exists() and len(seen["checked"][0]) > 20
+    _soft(monkeypatch, ["⚠ 予行の ⚠"])
+    with pytest.raises(SystemExit, match="⚠ が 1 行ある。この行をそのまま利用者に伝えて"):
+        m.main([*args, "--check", "--before", "104", "--warnings-seen"])       # 点検だけのときは、何を付けても計算しない
+    assert "w" not in seen and not R.marker(tmp_path / "jq").exists()
+    _soft(monkeypatch, [])                                                     # 点検の側の ⚠ だけでも、同じ
+    monkeypatch.setattr(S, "check", lambda root, universe, trading_days: (["点検の行"], ["⚠ 点検の ⚠"]))
+    with pytest.raises(SystemExit, match="⚠ が 1 行ある。この行をそのまま利用者に伝えて"):
+        m.main([*args, "--check"])
+
+
+def test_the_command_stops_before_checking_when_the_calculation_is_not_allowed(tmp_path, monkeypatch, result, capsys):
+    m, args, seen = _command(tmp_path, monkeypatch, result)
+    _soft(monkeypatch, [])
+    with pytest.raises(SystemExit, match="止めた: 利用者の 2 つの決め.*まだ道具に書かれていない"):
+        m.main([*args, "--before", "104"])
+    _decided(monkeypatch)
+    with pytest.raises(SystemExit, match="止めた: --before <計算の前の試した数> が要る"):
+        m.main(args)
+    with pytest.raises(SystemExit, match="止めた: --before"):
+        m.main([*args, "--before", "108"])
+    with pytest.raises(SystemExit, match="止めた: --trading-days"):
+        m.main([*[a for a in args if a != "--trading-days" and not a.endswith("days.csv")], "--before", "104"])
+    assert seen["checked"] == [] and "w" not in seen and capsys.readouterr().out == ""       # 点検より前に止まる（何も出さない）
+
+
+def test_the_command_does_not_calculate_on_a_set_that_is_not_premium(tmp_path, monkeypatch, result):
+    m, args, seen = _command(tmp_path, monkeypatch, result, plan="free")
+    _decided(monkeypatch)
+    _soft(monkeypatch, [])
+    with pytest.raises(SystemExit, match="止めた: 取ったデータが Premium のひとそろいではない（プラン free）"):
+        m.main([*args, "--before", "104"])
+    assert seen["checked"] == [] and "w" not in seen
+
+
+def test_a_warning_of_the_check_cannot_be_passed_and_one_of_the_rehearsal_needs_the_flag(tmp_path, monkeypatch, result, capsys):
+    m, args, seen = _command(tmp_path, monkeypatch, result, check_warns=["⚠ 取得の記録に ⚠ が 1 行ある"])
+    _decided(monkeypatch)
+    _soft(monkeypatch, [])
+    with pytest.raises(SystemExit, match="止めた: 点検に ⚠ が 1 行ある。計算しない（この ⚠ は、--warnings-seen でも越えられない"):
+        m.main([*args, "--before", "104", "--warnings-seen"])
+    assert "w" not in seen and not R.marker(tmp_path / "jq").exists()
+    monkeypatch.setattr(S, "check", lambda root, universe, trading_days: (["点検の行"], []))
+    _soft(monkeypatch, ["⚠ 予行の ⚠ 1", "⚠ 予行の ⚠ 2"])
+    with pytest.raises(SystemExit, match="止めた: 予行に ⚠ が 2 行ある。計算しない"):
+        m.main([*args, "--before", "104"])
+    assert "w" not in seen and not R.marker(tmp_path / "jq").exists()
+    capsys.readouterr()
+    f = m.main([*args, "--before", "104", "--warnings-seen"])                  # 指令役が見た後だけ
+    out = capsys.readouterr().out
+    assert f.parent.parent == tmp_path / "out" and f.name == "recheck.md" and f"報告: {f}" in out and "1 回だけの計算は済んだ" in out
+    assert (seen["before"], seen["planned"], seen["weekly"]) == (104, 6, True)
+    text = f.read_text(encoding="utf-8")
+    four = text.split("\n## 4. 点検\n")[1]
+    assert "点検の行" in four and R.DIVIDEND_HEAD in four and "⚠ 予行の ⚠ 2" in four          # 報告の 4 章に、点検と予行の行を残す
+    assert json.loads(R.marker(tmp_path / "jq").read_text(encoding="utf-8"))["report"] == str(f)
+    seen.pop("w")
+    with pytest.raises(SystemExit, match="止めた: 確かめ直しは、もう 1 回計算した"):
+        m.main([*args, "--before", "104", "--warnings-seen"])
+    assert "w" not in seen
+
+
+def test_the_command_calculates_when_nothing_warns_and_stops_when_the_tables_cannot_be_made(tmp_path, monkeypatch, result, capsys):
+    m, args, seen = _command(tmp_path, monkeypatch, result)
+    _decided(monkeypatch, False, "registered")
+    _soft(monkeypatch, [])
+    real = R.rehearsal
+    monkeypatch.setattr(R, "rehearsal", lambda *a, **k: (["予行の行"], [], None))
+    with pytest.raises(SystemExit, match="止めた: 計算に使う表を作れなかった"):
+        m.main([*args, "--before", "105"])
+    monkeypatch.setattr(R, "rehearsal", lambda *a, **k: {}["予行"])
+    for more in ([], ["--warnings-seen"]):                                      # 予行が思わぬ所で止まったら、⚠ を出して、計算しない（何を付けても）
+        with pytest.raises(SystemExit, match="止めた: 計算に使う表を作れなかった"):
+            m.main([*args, "--before", "105", *more])
+        assert "⚠ 道具の 2 つ目の予行が途中で止まった: KeyError: '予行'" in capsys.readouterr().out
+    assert "w" not in seen and not R.marker(tmp_path / "jq").exists()
+    monkeypatch.setattr(R, "rehearsal", real)
+    monkeypatch.setattr(R, "study", lambda *a, **k: (_ for _ in ()).throw(J.Stop("学習に使える日が無い")))
+    with pytest.raises(SystemExit, match="^止めた: 学習に使える日が無い"):       # 計算が途中で止まったら、理由を 1 行で出す（印は置かない）
+        m.main([*args, "--before", "105"])
+    assert not R.marker(tmp_path / "jq").exists() and not list((tmp_path / "out").glob("*/recheck.md"))
+    _fake_study(monkeypatch, result, seen)
+    f = m.main([*args, "--before", "105"])
+    assert f.exists() and (seen["before"], seen["planned"], seen["reading"], seen["weekly"]) == (105, 4, "registered", False)
+    assert "1 回だけの計算を始める" in capsys.readouterr().out and len(seen["checked"][-1]) > 20
+
+
+# --------------------------------------------------------------------------- 別の出所の営業日の表（./cfd jquants days。8.2 の 8）
+def test_the_days_command_writes_only_the_dates_of_the_other_source(tmp_path, monkeypatch, capsys):
+    from cfdbot import overnight as O
+
+    m = T._script("jq_days")
+    monkeypatch.setattr(m, "_getter", lambda: (_ for _ in ()).throw(AssertionError("J-Quants につなごうとした")))
+    later = [f"{t:%Y-%m-%d}" for t in pd.bdate_range("2008-05-09", "2008-06-30")]
+    seen = []
+
+    def fetch(ticker, since):
+        seen.append((ticker, since))
+        return pd.DataFrame({"date": ["2008-05-08", "2008-05-07", "2008-05-08", *later], "open": 1.5, "close": 2.5})
+
+    monkeypatch.setattr(O, "fetch_adjusted", fetch)
+    f = tmp_path / "days" / "1306.csv"
+    assert m.main(["days", "--days-file", str(f)]) == f and seen == [("1306.T", "2008-01-01")]
+    assert f.read_text().splitlines() == ["Date", "2008-05-07", "2008-05-08", *later]          # 日付だけ（値段は書かない）。重なりは 1 つに・日の順
+    assert J.read_trading_days(f) == {"2008-05-07", "2008-05-08", *later}
+    out = capsys.readouterr().out
+    assert f"営業日の表: {f}（Yahoo の 1306 の日足の日付。2008-05-07〜2008-06-30・{len(later) + 2:,} 日）" in out and "⚠" not in out
+    assert str(m.DAYS_FILE) == "data/jquants_days.csv" and m.PERIOD_START == "2008-05-07"
+    monkeypatch.setattr(O, "fetch_adjusted", lambda ticker, since: seen.append(since) or pd.DataFrame({"date": ["2008-05-08", *later]}))
+    m.main(["days", "--days-file", str(f), "--from", "2007-06-01"])
+    assert seen[-1] == "2007-06-01"
+    assert "⚠ 表の始まり（2008-05-08）が、確かめ直しの始まり（2008-05-07）より後" in capsys.readouterr().out   # 1 日でも遅ければ知らせる
+    before = f.read_text()
+    monkeypatch.setattr(O, "fetch_adjusted", lambda ticker, since: pd.DataFrame({"date": later[:19]}))
+    with pytest.raises(SystemExit, match="止めた: 営業日の表に 20 日分も無い（19 日）"):
+        m.main(["days", "--days-file", str(f)])
+    monkeypatch.setattr(O, "fetch_adjusted", lambda ticker, since: (_ for _ in ()).throw(RuntimeError("Yahoo: 1306.T のデータが空")))
+    with pytest.raises(SystemExit, match="止めた: 営業日の表を取れなかった（RuntimeError: Yahoo: 1306.T のデータが空）"):
+        m.main(["days", "--days-file", str(f)])
+    assert f.read_text() == before                                             # 取れなかったときは、前の表を残す
+    monkeypatch.setattr(O, "fetch_adjusted", fetch)
+    monkeypatch.chdir(tmp_path)
+    assert m.main(["days"]) == m.DAYS_FILE and (tmp_path / "data" / "jquants_days.csv").read_text() == before.replace("2008-05-08\n", "2008-05-07\n2008-05-08\n", 1)

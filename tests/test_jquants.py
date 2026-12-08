@@ -549,3 +549,22 @@ def test_state_file_with_wrong_shape_stops(tmp_path):
             J.run_fetch(_client(_fake_sep()[0]), S0, S0, ["bars"], "free", root=tmp_path, now=NOW, log=lambda s: None)
     (tmp_path / J.STATE_FILE).unlink()
     assert J.load_state(tmp_path) == {"version": 1, "items": {}}
+
+
+def test_only_the_added_entrance_can_be_tried_in_another_folder(tmp_path, capsys):
+    """配当金の入口だけを、別の置き場所で試す（docs/survivorship.md 8.9 の 2）: 日足・財務・一覧は呼ばない。断られた日は、その置き場所にだけ残る。"""
+    mod = _script("jq_probe")
+    refused = {("/fins/dividend", d): (400, b'{"message": "out of range"}') for d in ("2026-09-01", "2026-09-02", "2026-09-03")}
+    get, calls = _fake_sep(bad=refused)
+    probe = ["fetch", "--dir", str(tmp_path / "probe"), "--today", "2026-11-11", "--plan", "premium", "--what", "", "--also", "dividend=/fins/dividend"]
+    mod.main([*probe, "--from", "2026-09-07", "--to", "2026-09-09"], getter=get, sleep=lambda s: None)
+    assert {p for p, _ in calls} == {"/fins/dividend"} and [q["date"] for _, q in calls] == ["2026-09-07", "2026-09-08", "2026-09-09"]
+    out = capsys.readouterr().out
+    assert "dividend: 取った 3 日（3 行）、行なし 0 日、取れなかった 0 日" in out and "頼まれた分は終わった" in out
+    assert list(J.load_state(tmp_path / "probe")["items"]) == ["dividend"] and not (tmp_path / "probe" / "bars").exists()
+    assert J.read_day(tmp_path / "probe", "dividend", "2026-09-07").columns.tolist() == ["DiscDate", "Code", "FNP"]     # 1 行目 ＝ 項目の名前
+    mod.main([*probe, "--from", "2026-09-01", "--to", "2026-09-04"], getter=get, sleep=lambda s: None)                  # 古い日が断られる作りのとき
+    out = capsys.readouterr().out
+    assert "dividend: 取った 0 日（0 行）、行なし 0 日、取れなかった 3 日" in out and "止めた: 続けて 3 回断られたので止めた（最後は 400" in out
+    assert "⚠ 取れなかった日 3" in out and len(calls) == 6                                                              # 4 日目は呼ばない
+    assert [x.name for x in tmp_path.iterdir() if x.name != "home"] == ["probe"]                                                      # ほかの置き場所には、何も書かない

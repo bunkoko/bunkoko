@@ -6,6 +6,7 @@
     python scripts/jquants.py fetch --from 2008-05-07 --to 2026-10-30 --plan premium   # 有料の 1 か月の間に（契約は利用者がはっきり頼んだときだけ）
     python scripts/jquants.py status         # 何を何日分・何行取ったか（ネットにはつながない）
     python scripts/jquants.py recheck --check   # 確かめ直しの計算の前の点検と、道具の 2 つ目の予行（数と名前だけ。ネットにはつながない。docs/survivorship.md 8.7）
+    python scripts/jquants.py days           # 別の出所の営業日の表（Yahoo の 1306 の日足の日付だけ）を data/jquants_days.csv に書く（status・recheck の --trading-days に渡す）
 
 キーは J-Quants のダッシュボードの設定（Settings → API Key）で発行する（登録は利用者が行う）。
 取ったものは data/jquants/ に置く（コミットしない。規約: 個人の私的利用のみ・再配布は不可）。
@@ -126,30 +127,71 @@ def _fetch(args, getter, sleep, today: pd.Timestamp) -> Path:
 
 
 def _recheck(args) -> Path:
-    """確かめ直し（段階 3。docs/survivorship.md 8.7）。今あるのは点検（--check）だけ。判定の計算は、まだ作っている途中。"""
+    """確かめ直し（段階 3。docs/survivorship.md 8.7・8.8 の 70）。--check は点検と予行だけ（何度でもよい）。付けなければ、そのあと 1 回だけ計算する。"""
+    from cfdbot import recheck as R
+
     root = Path(args.dir)
-    if not args.check:
-        raise SystemExit("確かめ直しの計算は、まだできない（道具を作っている途中。docs/survivorship.md 8.7）。"
-                         "今できるのは点検だけ: ./cfd jquants recheck --check")
     try:
         td = J.read_trading_days(Path(args.trading_days)) if args.trading_days else None
+        if not args.check:
+            R.gate(root, args.before, td)                   # もう計算した・利用者の決めがまだ・試した数・営業日の表・プラン
         lines, warns = S.check(root, universe=Path(args.universe), trading_days=td)
     except J.Stop as e:
         raise SystemExit(f"止めた: {e}")
-    print("\n".join(lines + warns))
-    try:                                                    # 道具の 2 つ目の予行（数だけ）。何が通らないかを知るためのものなので、止まった所もそのまま出す
-        from cfdbot import recheck as R
-        more, more_warns = R.rehearse(root, universe=Path(args.universe))
+    print("\n".join(lines + warns), flush=True)
+    prep = None
+    try:                                                    # 道具の 2 つ目・3 つ目の予行（数だけ）。何が通らないかを知るためのものなので、止まった所もそのまま出す
+        more, more_warns, prep = R.rehearsal(root, universe=Path(args.universe))
     except Exception as e:  # noqa: BLE001  予行は診断のためのもの。止まった所を出して、点検の行は残す
         import traceback
         at = traceback.extract_tb(e.__traceback__)[-1]
         more, more_warns = [], [f"⚠ 道具の 2 つ目の予行が途中で止まった: {type(e).__name__}: {e}（{Path(at.filename).name}:{at.lineno}）"]
-    print("\n".join(more + more_warns))
-    warns = warns + more_warns
-    if warns:
-        raise SystemExit(f"⚠ が {len(warns)} 行ある。この行をそのまま利用者に伝えて、指令役に見せてもらう（判定の計算は、⚠ が無くなってから）")
-    print("⚠ は無い")
-    return root
+    print("\n".join(more + more_warns), flush=True)
+    if args.check:
+        if warns + more_warns:
+            raise SystemExit(f"⚠ が {len(warns + more_warns)} 行ある。この行をそのまま利用者に伝えて、指令役に見せてもらう（判定の計算は、⚠ が無くなってから）")
+        print("⚠ は無い")
+        return root
+    if warns:                                               # 点検の ⚠ は、付け足しの引数で越えられない（8.2 の 8・8.8 の 11）
+        raise SystemExit(f"止めた: 点検に ⚠ が {len(warns)} 行ある。計算しない（この ⚠ は、--warnings-seen でも越えられない。"
+                         "行をそのまま利用者に伝えて、指令役に見せてもらう）")
+    if prep is None:
+        raise SystemExit("止めた: 計算に使う表を作れなかった（上の ⚠）。計算しない")
+    if more_warns and not args.warnings_seen:
+        raise SystemExit(f"止めた: 予行に ⚠ が {len(more_warns)} 行ある。計算しない。行をそのまま利用者に伝えて、指令役に見せてもらう"
+                         "（指令役が見て「進めてよい」と docs/survivorship.md 7 章に書いた後だけ --warnings-seen）")
+    print("\n1 回だけの計算を始める（学び直しがあるので、時間がかかる。途中で止まっても、印が無ければ、同じコマンドでやり直せる）…", flush=True)
+    try:
+        f = R.run(prep, args.before, out=Path(args.out), checks=lines + more + more_warns, log=lambda x: print(x, flush=True))
+    except J.Stop as e:
+        raise SystemExit(f"止めた: {e}")
+    print(f"\n報告: {f}（判定は 1 章。2 章は対照と偏りの大きさ、3 章は参考）。1 回だけの計算は済んだ（印 {R.marker(root)}。消さない・動かし直さない）", flush=True)
+    return f
+
+
+DAYS_FILE = Path("data") / "jquants_days.csv"       # 別の出所の営業日の表（Yahoo の 1306 の日足の日付だけ。J-Quants のデータではない。コミットしない）
+DAYS_FROM, PERIOD_START = "2008-01-01", "2008-05-07"   # 表を取り始める日・確かめ直しの始まり（docs/survivorship.md 2 章）
+
+
+def _days(args) -> Path:
+    """別の出所の営業日の表を書く（docs/survivorship.md 8.2 の 8 の突き合わせ用）。Yahoo の 1306 の日足の日付だけで、値段は書かない。J-Quants にはつながない。"""
+    from cfdbot import overnight as O
+
+    try:
+        got = O.fetch_adjusted(O.TICKER, since=args.start or DAYS_FROM)
+    except Exception as e:  # noqa: BLE001  Yahoo の誤りは種類が多い。止めた理由を 1 行で出す（前の表は残す）
+        raise SystemExit(f"止めた: 営業日の表を取れなかった（{type(e).__name__}: {str(e)[:120]}）。時間をおいて、同じコマンドで")
+    days = sorted({str(d)[:10] for d in got["date"]})
+    if len(days) < 20:
+        raise SystemExit(f"止めた: 営業日の表に 20 日分も無い（{len(days)} 日）。時間をおいて、同じコマンドで")
+    out = Path(args.days_file)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text("Date\n" + "\n".join(days) + "\n", encoding="utf-8")
+    print(f"営業日の表: {out}（Yahoo の 1306 の日足の日付。{days[0]}〜{days[-1]}・{len(days):,} 日）")
+    if days[0] > PERIOD_START:
+        print(f"⚠ 表の始まり（{days[0]}）が、確かめ直しの始まり（{PERIOD_START}）より後。それより前の「行なしの平日」は突き合わせられない"
+              "（この行をそのまま利用者に伝えて、指令役へ）")
+    return out
 
 
 def _getter():
@@ -162,16 +204,21 @@ def _getter():
 
 def main(argv: list[str] | None = None, getter=None, sleep=None) -> Path | None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("command", choices=["check", "key", "fetch", "status", "recheck"])
+    p.add_argument("command", choices=["check", "key", "fetch", "status", "recheck", "days"])
     p.add_argument("--check", action="store_true", help="recheck: 計算の前の点検だけ（数と名前だけ。成績は出さない。何度でもよい）")
     p.add_argument("--universe", default=str(S.UNIVERSE), help="recheck: 今の 490 社の一覧（既定 data/stocks/universe_jp.csv）")
+    p.add_argument("--before", type=int, default=None, metavar="数",
+                   help="recheck: 計算の前の試した数（その時点の docs/review.md の数。--check を付けないときに要る）")
+    p.add_argument("--warnings-seen", action="store_true",
+                   help="recheck: 予行の ⚠ を、指令役が見て「進めてよい」と docs/survivorship.md 7 章に書いた後だけ付ける（点検の ⚠ は越えられない）")
     p.add_argument("--today", help="今日として扱う日（試験用）")
     p.add_argument("--interval", type=float, default=None,
                    help="呼び出しの間隔（秒）。遅くする方にだけ効く（プランごとの値より速い数は使わない。Free は 13）")
     p.add_argument("--trading-days", default=None, metavar="CSV",
                    help="status: 別の出所の営業日（1 列目か Date の列が日付の CSV。Yahoo の 1306 の日足など）。行なしの平日と突き合わせる")
+    p.add_argument("--days-file", default=str(DAYS_FILE), help="days: 営業日の表を書く場所（既定 data/jquants_days.csv。コミットしない）")
     p.add_argument("--out", default="output/jquants")
-    p.add_argument("--from", dest="start", help="fetch: 始まりの日（YYYY-MM-DD）")
+    p.add_argument("--from", dest="start", help="fetch: 始まりの日（YYYY-MM-DD）。days: 表を取り始める日（既定 2008-01-01）")
     p.add_argument("--to", dest="end", help="fetch: 終わりの日（YYYY-MM-DD）")
     p.add_argument("--plan", choices=sorted(J.PLAN_INTERVAL), default="free", help="fetch: 契約しているプラン（間隔が決まる。既定は free）")
     p.add_argument("--what", default="bars,fins,master", help="fetch: 取る種類（bars 日足・fins 財務・master 月末の一覧。カンマ区切り）")
@@ -202,6 +249,8 @@ def main(argv: list[str] | None = None, getter=None, sleep=None) -> Path | None:
         return _fetch(args, getter, sleep, today)
     if args.command == "recheck":
         return _recheck(args)
+    if args.command == "days":
+        return _days(args)
 
     if getter is None:
         getter = _getter()
