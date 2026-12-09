@@ -239,26 +239,28 @@ def test_story_kinds_of_ndc():  # R2-37
 def test_format_s_puts_the_story_last():  # R2-43。config/formats.yaml の S
     spec = yaml.safe_load((DEFAULT_CONFIG_DIR / "formats.yaml").read_text("utf-8"))["formats"]["S"]
     ch = {c["role"]: c for c in spec["chapters"]}
-    # coping_work は 2本立ての回だけの仕事面の章（2本立ての設計 §6.1）
+    # coping_work は 2本立ての回だけの仕事面の章（2本立ての設計 §6.1）、coping_extra は 3 つ目の
+    # 的があるときだけの章、recap は答えをまとめる章（版 1.6。見本の並び）
     roles = [
         "opening",
-        "stats_now",
         "stats_past",
+        "stats_now",
         "study",
         "coping_work",
         "coping",
+        "coping_extra",
+        "recap",
         "story",
         "ending",
     ]
     assert [c["role"] for c in spec["chapters"]] == roles
     assert spec["passages"] == {"min": 1, "max": 1} and ch["study"]["optional"]
-    assert ch["coping_work"]["optional"] and not ch["coping"].get("optional")
+    assert ch["coping_work"]["optional"] and ch["coping_extra"]["optional"]
+    assert not ch["coping"].get("optional") and not ch["recap"].get("optional")
     assert "summary" not in ch
     story = [a + b for a, b in zip(ch["story"]["target_sec"], ch["story"]["fact_sec"], strict=True)]
-    assert story == [150, 200]  # 事実が付けば 150〜200 秒
-    # 統計の 2 章の下の端の和（270）≥ 物語の章の上の端（事実の秒を足して 200）
-    stats_low = ch["stats_now"]["target_sec"][0] + ch["stats_past"]["target_sec"][0]
-    assert stats_low >= ch["story"]["target_sec"][1] + ch["story"]["fact_sec"][1]
+    assert story == [160, 210]  # 事実が付けば 160〜210 秒
+    assert ch["recap"]["target_sec"] == [25, 35]
 
 
 def test_plan_refuses_unknown_letters(s_env):  # R2-2（S は _plan_s に届く。tests/test_plan_s.py）

@@ -19,7 +19,7 @@ import json
 import os
 import re
 import sqlite3
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -749,8 +749,10 @@ def choose_target(
     worry_text: str = "",
     encoder: Encoder | None = None,
     query_prefix: str = "",
+    exclude: Collection[str] = (),
 ) -> Target | None:
-    """悩みのテーマと重なる型を 1 つ選ぶ（R2-30）。合う型が無ければ None。仕事面の型も候補。
+    """悩みのテーマと重なる型を 1 つ選ぶ（R2-30）。合う型が無ければ None。仕事面の型も候補
+    （exclude の鍵の型は候補にしない）。
 
     並びは (テーマの順位, 最近の回で使った（組の片方でも）, -悩みの文との近さ, 研究の段, 鍵)。近さは
     storyline.choose と同じ（悩みの文と型の文の埋め込みの内積。encoder が None なら 0）。
@@ -761,7 +763,11 @@ def choose_target(
     order: dict[str, int] = {}
     for i, theme in enumerate(themes):
         order.setdefault(theme, i)
-    cands = [t for t in targets.targets if any(x in order for x in t.themes)]
+    cands = [
+        t
+        for t in targets.targets
+        if t.target_id not in exclude and any(x in order for x in t.themes)
+    ]
     close = [0.0] * len(cands)
     if encoder is not None and cands:
         vecs = encoder.encode(

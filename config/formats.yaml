@@ -61,11 +61,13 @@ formats:
     description: 統計で今と昔を知って問いを立て、研究と提案で答え、最後に物語の一つの場面で振り返る
     passages: {min: 1, max: 1}
     chapters:
-      - {role: opening,    target_sec: [30, 45]}
-      - {role: stats_now,  target_sec: [150, 180]}
-      - {role: stats_past, target_sec: [120, 150]}
-      - {role: study,      optional: true, target_sec: [45, 75], finding_sec: [30, 60]}
-      - {role: coping_work, optional: true, target_sec: [75, 105], tested_sec: [30, 30], finding_sec: [30, 60], senjin_sec: [20, 30]}
-      - {role: coping,     target_sec: [90, 120], tested_sec: [30, 30], bare_sec: [45, 75], finding_sec: [30, 60], senjin_sec: [20, 30]}
-      - {role: story,      target_sec: [130, 170], facts: 2, fact_sec: [20, 30]}
-      - {role: ending,     target_sec: [20, 30]}
+      - {role: opening,    target_sec: [30, 40]}
+      - {role: stats_past, target_sec: [40, 60]}
+      - {role: stats_now,  target_sec: [45, 60]}
+      - {role: study,      optional: true, target_sec: [30, 60], finding_sec: [20, 40]}
+      - {role: coping_work, optional: true, target_sec: [90, 120], tested_sec: [15, 20], finding_sec: [20, 40], senjin_sec: [20, 30]}
+      - {role: coping,     target_sec: [90, 120], tested_sec: [15, 20], bare_sec: [60, 90], finding_sec: [20, 40], senjin_sec: [20, 30]}
+      - {role: coping_extra, optional: true, target_sec: [90, 120], tested_sec: [15, 20], finding_sec: [20, 40], senjin_sec: [20, 30]}
+      - {role: recap,      target_sec: [25, 35]}
+      - {role: story,      target_sec: [150, 190], facts: 2, fact_sec: [10, 20]}
+      - {role: ending,     target_sec: [25, 35]}

@@ -343,7 +343,12 @@ def test_choose_target_order(
 
 
 def test_finding_roles_by_format():
-    assert finding_roles("S") == {"study", "coping_work", "coping"}  # 2本立ての設計 §6.3
+    assert finding_roles("S") == {
+        "study",
+        "coping_work",
+        "coping",
+        "coping_extra",
+    }  # 2本立ての設計 §6.3
     assert finding_roles("A") == FINDING_ROLES == finding_roles("D")
 
 

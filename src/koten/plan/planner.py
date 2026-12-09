@@ -86,8 +86,11 @@ PLAN_SCHEMA_VERSION = "1.3"
 # 1.5：2本立ての回の thesis.work（仕事面の型の回の筋）と章 coping_work、対処法の章（coping_work・
 # coping）の senjin_id と回の senjin（先人の行の sha。2本立ての設計 §6.5）。1.4 の企画（thesis.work
 # も coping_work の章も senjin_id も無い）は 1 つの型の回として読み、版も 1.4 のまま
-PLAN_SCHEMA_VERSION_S = "1.5"
-S_PLAN_VERSIONS = ("1.4", PLAN_SCHEMA_VERSION_S)  # refresh_facts が版を変えない形式 S の企画
+# 1.6：見本 5 版の章の並び（opening → stats_past → stats_now → study → coping_work → coping →
+# coping_extra → recap → story → ending）。3 つ目の対処法の章 coping_extra（thesis.extra）と、答えを
+# まとめる章 recap（target_ids）。対処法の章に target_id。1.5 の企画（extra・recap が無い）も読める
+PLAN_SCHEMA_VERSION_S = "1.6"
+S_PLAN_VERSIONS = ("1.4", "1.5", PLAN_SCHEMA_VERSION_S)  # refresh_facts が版を変えない形式 S の企画
 STATS_ROLES = ("stats_now", "stats_past")  # 形式 S の統計の 2 章（秒の余りと足りない分を回す）
 # 1章に渡す研究の一文の数（渡す章は koten.findings.FINDING_ROLES。研究は脇役。D-034）
 FINDINGS_PER_CHAPTER = 2
@@ -112,7 +115,8 @@ WEAK_STORY_NOTE = (
     "物語の当たりが弱い（選び役が選べず、検索の 1 位を使った。作り直すか、悩みを替えるかを決める）"
 )
 OLD_INDEX_NOTE = "索引に作品の終わり・種類の印が無い（uv run koten index build で作り直す）"
-SENJIN_ROLES = ("coping_work", "coping")  # 先人の行を読む章（senjin_id を持つ。2本立ての設計 §6.3）
+COPING_ROLES = ("coping_work", "coping", "coping_extra")  # 対処法の章（章の順。target_id を持つ）
+SENJIN_ROLES = COPING_ROLES  # 先人の行を読む章（senjin_id を持つ。2本立ての設計 §6.3）
 
 
 class PlanError(RuntimeError):
@@ -754,12 +758,21 @@ class Planner:
             blocked=blocked,
         )
         target, work = pick_t.mind, pick_t.work
+        extra = self._pick_extra(
+            targets,
+            q.themes,
+            pick_t,
+            recent={t for p in recent for t in used_target_ids(p)},
+            blocked=blocked,
+            worry_text=worry["text_general"],
+        )
         basis = coping_basis(self.conn, target, blocked=blocked)
         work_basis = coping_basis(self.conn, work, blocked=blocked) if work else None
+        extra_basis = coping_basis(self.conn, extra, blocked=blocked) if extra else None
         study, heading = self._study_s(
             target,
             work,
-            used={x for b in (basis, work_basis) if b for x in (b.why, b.tested) if x},
+            used={x for b in (basis, work_basis, extra_basis) if b for x in (b.why, b.tested) if x},
             blocked=blocked,
             recent={
                 f
@@ -778,8 +791,17 @@ class Planner:
                 note = n if n == OLD_TABLE_NOTE else f"仕事面の型 {work.target_id}：{n}"
                 if note not in notes:
                     notes.append(note)
-        # 先人は物語より前に、仕事面の章 → 気持ちの面の章の順に選ぶ（同じ行は 1 回に 1 度。§6.4）
-        senjin = self._pick_senjin(targets, {"coping_work": work, "coping": target}, recent)
+        if extra is not None and extra_basis is not None:
+            thesis["extra"] = self._thesis_extra(extra, extra_basis, targets.howto_forms)
+            for n in extra_basis.notes:
+                note = n if n == OLD_TABLE_NOTE else f"もう一つの的 {extra.target_id}：{n}"
+                if note not in notes:
+                    notes.append(note)
+        # 先人は物語より前に、対処法の章の順（仕事面 → 気持ちの面 → もう一つ）に選ぶ（同じ行・同じ人
+        # は 1 回に 1 度。§6.4）
+        senjin = self._pick_senjin(
+            targets, {"coping_work": work, "coping": target, "coping_extra": extra}, recent
+        )
         chosen = [x for x in senjin.values() if x is not None]
         notes += senjin_notes(self.conn, chosen)
         ex_works, ex_people = self._senjin_story_excludes(chosen)
@@ -803,12 +825,14 @@ class Planner:
             study=study,
             work=work,
             work_basis=work_basis,
+            extra=extra,
+            extra_basis=extra_basis,
             study_heading=heading,
             senjin_ids={role: x.senjin_id if x else None for role, x in senjin.items()},
         )
         if not by_llm:
             notes.append(WEAK_STORY_NOTE)
-        for t in (target, work):
+        for t in (target, work, extra):
             if t is not None and not owner_ok(t, targets.howto_forms):
                 notes.append(
                     f"的 {t.target_id} の文は、オーナーがまだ確かめていない"
@@ -874,18 +898,48 @@ class Planner:
             )
         return pair_for(targets, t)
 
+    def _pick_extra(
+        self,
+        targets: Targets,
+        themes: list[str],
+        pick: Pick,
+        *,
+        recent: set[str],
+        blocked: dict[str, list[str]],
+        worry_text: str,
+    ) -> Target | None:
+        """3 つ目の対処法の的（版 1.6）：回の的（気持ちの面と、あれば仕事面）と、仕事面の的すべてを
+        除いた、気持ちの面の的だけから choose_target で 1 つ。無ければ None（coping_extra の章も
+        無い）。"""
+        exclude = {pick.mind.target_id} | {t.target_id for t in targets.targets if t.side == "work"}
+        if pick.work is not None:
+            exclude.add(pick.work.target_id)
+        return choose_target(
+            self.conn,
+            targets,
+            themes,
+            recent=recent,
+            blocked=blocked,
+            worry_text=worry_text,
+            encoder=self.encoder,
+            query_prefix=self.cfg.query_prefix,
+            exclude=exclude,
+        )
+
     def _pick_senjin(
         self,
         targets: Targets,
         sides: Mapping[str, Target | None],
         recent: Iterable[Mapping[str, Any]],
     ) -> dict[str, Senjin | None]:
-        """対処法の章（sides：章の役 → 型。coping_work → coping の順）ごとの先人の行（2本立ての設計
-        §6.4）。型の無い章（1 つの型の回の coping_work）は入れない。
+        """対処法の章（sides：章の役 → 型。coping_work → coping → coping_extra の順）ごとの先人の行
+        （2本立ての設計 §6.4）。型の無い章（1 つの型の回の coping_work・3 つ目の無い回の
+        coping_extra）は入れない。
 
         最近の行は、recent の企画（直近 stat_episodes 回）の章の senjin_id（版 1.4 の企画には無い
         ので数えない）。同じ行は 1 回の中で 1 度だけ（前の章が選んだ行は taken）。台帳が無い・列の
-        行だけなら、どの章も None。台帳に問題があれば PlanError。"""
+        行だけなら、どの章も None。同じ人（person_id。空なら person_ja）も 1 回に 1 度：前の章が
+        選んだ人の行は、あとの章の候補から外す。台帳に問題があれば PlanError。"""
         try:
             rows = read_senjin(self.config_dir, target_ids=[t.target_id for t in targets.targets])
         except SenjinError as e:
@@ -897,13 +951,16 @@ class Planner:
             if c.get("senjin_id")
         }
         taken: set[str] = set()
+        people: set[str] = set()
         out: dict[str, Senjin | None] = {}
         for role, t in sides.items():
             if t is None:
                 continue
-            got = choose_senjin(rows, t.target_id, recent=used, taken=taken)
+            left = [r for r in rows if (r.person_id or r.person_ja) not in people]
+            got = choose_senjin(left, t.target_id, recent=used, taken=taken)
             if got is not None:
                 taken.add(got.senjin_id)
+                people.add(got.person_id or got.person_ja)
             out[role] = got
         return out
 
@@ -961,6 +1018,17 @@ class Planner:
         ]
         q_no = sum(t == work.target_id for t in used) % len(work.questions) + 1
         return {**thesis_body(work, basis, q_no), "sha": target_sha(work, forms)}
+
+    def _thesis_extra(self, extra: Target, basis: Basis, forms: tuple[str, ...]) -> dict[str, Any]:
+        """3 つ目の対処法の回の筋（thesis.extra。版 1.6）：_thesis_work と同じ形（鍵・文・問いの言い
+        回しの番号と文・答え・提案・型の sha。確かめ方は持たない）。言い回しは、取り消していない
+        回のうち thesis.extra.target_id が同じ回の数 % 3 + 1 番目。extra の無い企画は数えない。"""
+        used = [
+            ((p.get("thesis") or {}).get("extra") or {}).get("target_id")
+            for p in self._recent_plans()
+        ]
+        q_no = sum(t == extra.target_id for t in used) % len(extra.questions) + 1
+        return {**thesis_body(extra, basis, q_no), "sha": target_sha(extra, forms)}
 
     def _study_s(
         self,
@@ -1240,35 +1308,43 @@ class Planner:
         study: list[str],
         work: Target | None = None,
         work_basis: Basis | None = None,
+        extra: Target | None = None,
+        extra_basis: Basis | None = None,
         study_heading: str | None = None,
         senjin_ids: Mapping[str, str | None] | None = None,
     ) -> list[dict[str, Any]]:
-        """形式 S の章（formats.yaml の並び：opening・stats_now・stats_past・study・coping_work・
-        coping・story・ending。R2-43）。どの章にも stat_ids・candidate_ids・worry_ids・finding_ids・
-        ref_ids を持たせる。
+        """形式 S の章（formats.yaml の並び：opening・stats_past・stats_now・study・coping_work・
+        coping・coping_extra・recap・story・ending。R2-43。版 1.6）。どの章にも stat_ids・
+        candidate_ids・worry_ids・finding_ids・ref_ids を持たせる。
 
         統計の記号は stats_now（今の値）と stats_past（昔と比べる組）だけ。研究の一文は study（今の
         働く人では。研究があるときだけ作る。見出しは study_heading、無ければ target の見出し）と
         coping_work・coping（なぜ・試した研究）だけ（R2-11）。coping_work（仕事面の対処法）は
         2本立て（work と work_basis がある）の回だけ作る。1 つの研究は 1 回に 1 度：仕事面の章で
-        読む研究は、気持ちの面の章（coping）の finding_ids と basis から外す（2本立ての設計 §6.3）。
-        対処法の章（coping_work・coping）には senjin_id（senjin_ids の章の役の先人の行。無ければ
-        None。§6.5）を持たせる。物語の章は回のまとめを兼ね、人の一言の枠を持つ（summary の章は
-        無い）。秒は s_range の範囲で 720 秒にそろえ、届かない分と丸めの差は統計の 2 章に回す
+        読む研究は、気持ちの面の章（coping）の finding_ids と basis から外す（2本立ての設計
+        §6.3）。3 つ目の章（coping_extra。extra と extra_basis があるときだけ）も、前の対処法の章で
+        読む研究を外す。recap（答えをまとめる章）は target_ids に対処法の章の型の鍵を章の順に持つ。
+        対処法の章（coping_work・coping・coping_extra）には target_id と senjin_id（senjin_ids の
+        章の役の先人の行。無ければ None。§6.5）を持たせる。物語の章は人の一言の枠を持つ（summary の
+        章は無い）。秒は s_range の範囲で 720 秒にそろえ、届かない分と丸めの差は統計の 2 章に回す
         （R2-38）。範囲の下の端の和が 720 秒を超える回は、統計の 2 章を下の端より短くせず、合計が
         720 秒を超えてよい（2本立ての設計 §6.1）。"""
         worry_ids = [worries[0]["worry_id"]]
         used_facts = recently_used(self.conn, self.cfg.fact_episodes)
         taken: set[str] = set()
         two = work is not None and work_basis is not None
-        in_work: set[str] = set()  # 仕事面の章で読む研究（その章を作るときだけ。coping より前の章）
+        three = extra is not None and extra_basis is not None
+        read: set[str] = set()  # 前の対処法の章で読む研究（1 つの研究は 1 回に 1 度）
         chapters: list[dict[str, Any]] = []
         for spec in self.formats["S"]["chapters"]:
             role = spec["role"]
             if spec.get("optional") and not (
-                (role == "study" and study) or (role == "coping_work" and two)
+                (role == "study" and study)
+                or (role == "coping_work" and two)
+                or (role == "coping_extra" and three)
             ):
-                continue  # 「今の働く人では」は関係の研究があるとき、仕事面の章は 2本立てのときだけ
+                continue  # 「今の働く人では」は関係の研究があるとき、仕事面の章は 2本立てのとき、
+                # 3 つ目の章は 3 つ目の的があるときだけ
             ch: dict[str, Any] = {
                 "role": role,
                 "candidate_ids": [],
@@ -1284,13 +1360,16 @@ class Planner:
             elif role == "study":
                 ch.update(finding_ids=list(study), heading=study_heading or target.study_heading)
             elif role == "coping_work" and work_basis is not None:
-                in_work = {x for x in (work_basis.why, work_basis.tested) if x}
-                ch.update(basis_chapter(work_basis))
+                ch.update(target_id=work.target_id if work else None, **basis_chapter(work_basis))
             elif role == "coping":
                 # 仕事面の章で読んだ研究は、ここでは飛ばす。thesis.proposal は元の根拠（why・
                 # tested・kind）のままなので、段3 は章で読む研究を thesis.proposal.kind でなく、
                 # 章の finding_ids・basis から読む
-                ch.update(basis_chapter(basis, skip=in_work))
+                ch.update(target_id=target.target_id, **basis_chapter(basis, skip=read))
+            elif role == "coping_extra" and extra is not None and extra_basis is not None:
+                ch.update(target_id=extra.target_id, **basis_chapter(extra_basis, skip=read))
+            elif role == "recap":
+                ch["target_ids"] = [c["target_id"] for c in chapters if c["role"] in COPING_ROLES]
             elif role == "story":
                 ch.update(
                     candidate_ids=[pick["candidate_id"]],
@@ -1299,6 +1378,8 @@ class Planner:
                     shows=pick.get("shows", ""),
                     kind=story_kind(self._row(pick)),
                 )
+            if role in COPING_ROLES:
+                read |= set(ch["finding_ids"])
             if role in SENJIN_ROLES:
                 ch["senjin_id"] = (senjin_ids or {}).get(role)  # 先人の行（無ければ None。§6.5）
             ch["target_sec"] = list(s_range(spec, ch, study=bool(study)))
@@ -1434,10 +1515,15 @@ class Planner:
 
 
 def used_target_ids(plan: dict[str, Any]) -> list[str]:
-    """回の企画で使った型の鍵：thesis.target_id と、2本立てなら thesis.work.target_id（版 1.4 には
-    work が無い）。最近の型の数え方に使う（2本立ての回は 2 つとも最近に数える）。"""
+    """回の企画で使った型の鍵：thesis.target_id と、2本立てなら thesis.work.target_id、3 つ目の
+    対処法があれば thesis.extra.target_id（版 1.4 には work が、1.5 までは extra が無い）。最近の
+    型の数え方に使う（使った型はどれも最近に数える）。"""
     thesis = plan.get("thesis") or {}
-    ids = [thesis.get("target_id"), (thesis.get("work") or {}).get("target_id")]
+    ids = [
+        thesis.get("target_id"),
+        (thesis.get("work") or {}).get("target_id"),
+        (thesis.get("extra") or {}).get("target_id"),
+    ]
     return [x for x in ids if x]
 
 
@@ -1608,7 +1694,7 @@ def s_range(spec: dict[str, Any], ch: dict[str, Any], *, study: bool) -> tuple[i
     する（formats.yaml に bare_sec の無い章は target_sec のまま。coping_work には無い）。背景の
     事実が付いた章（物語）は fact_sec を足す。_chapters_s と refresh_facts が使う。"""
     lo, hi = spec.get("target_sec") or (ch["target_sec"], ch["target_sec"])
-    if ch["role"] in ("coping", "coping_work"):
+    if ch["role"] in COPING_ROLES:
         b = ch.get("basis") or {}
         if b.get("tested"):
             t_lo, t_hi = spec.get("tested_sec") or (0, 0)
@@ -1730,7 +1816,7 @@ def refresh_facts(
         )
     plan["target_total_sec"] = sum(c["target_sec"] for c in plan["chapters"])
     plan["facts"] = fact_shas(conn, [f for c in plan["chapters"] for f in c["fact_ids"]])
-    # 版（R2-1）：形式 S は 1.4 か 1.5 のまま（1.4 の企画を 1.5 に上げない。2本立ての設計 §6.5）。
+    # 版（R2-1）：形式 S は 1.4・1.5・1.6 のまま（古い企画を 1.6 に上げない。2本立ての設計 §6.5）。
     # ほかは 1.3（1.0〜1.2 の古い企画も、事実を付け直すと 1.3 に上がる）
     if s_plan:
         if plan.get("schema_version") not in S_PLAN_VERSIONS:

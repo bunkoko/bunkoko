@@ -52,6 +52,7 @@ from tests.s_fixture import (
     T_LONELY,
     T_OTHER,
     TRY_TEXT,
+    target_of,
     write_findings,
     write_targets,
 )
@@ -77,7 +78,17 @@ def _targets_by_tier(monkeypatch):
     )
 
 
-ROLES = ["opening", "stats_now", "stats_past", "study", "coping", "story", "ending"]
+ROLES = [
+    "opening",
+    "stats_past",
+    "stats_now",
+    "study",
+    "coping",
+    "coping_extra",
+    "recap",
+    "story",
+    "ending",
+]  # 既定の W0007（的は t_after、3 つ目は t_other。版 1.6）
 # schema.json の必須の鍵だけの台本（章 3 つ・段落 1 つずつ）
 MINIMAL_SCRIPT = {
     "schema_version": "1.4",
@@ -182,19 +193,18 @@ class CallsOnlyLLM(FakePlanLLM):
 def test_plan_s_shape(s_env):  # R2-43：物語は最後のまとめの章（2026-12-01 オーナー：a）
     plan = make_planner(s_env, cfg=S_CFG).plan("S", worry_id="W0007", now=NOW)
     assert [c["role"] for c in plan["chapters"]] == ROLES
-    assert [c["chapter_id"] for c in plan["chapters"]] == [f"ch{i}" for i in range(7)]
+    assert [c["chapter_id"] for c in plan["chapters"]] == [f"ch{i}" for i in range(9)]
     assert (plan["schema_version"], plan["format"], plan["format_name"]) == (
-        "1.5",
+        "1.6",
         "S",
         "統計から考える",
     )
     sec = secs(plan)
     assert plan["target_total_sec"] == sum(sec.values()) == 720
-    assert sec["stats_now"] + sec["stats_past"] >= sec["story"]
     assert set(plan["stats"]) == {k for c in plan["chapters"] for k in c["stat_ids"]}
     assert plan["storyline"]["brief"]
     story = next(c for c in plan["chapters"] if c["role"] == "story")
-    lo, hi = (150, 200) if story["fact_ids"] else (130, 170)  # 事実が付けば 150〜200 秒
+    lo, hi = (160, 210) if story["fact_ids"] else (150, 190)  # 事実が付けば 10〜20 秒足す
     assert lo <= sec["story"] <= hi
     assert len(story["candidate_ids"]) == 1 and story["shows"] and story["kind"]
     assert (
@@ -213,7 +223,12 @@ def test_plan_s_shape(s_env):  # R2-43：物語は最後のまとめの章（202
     assert [c["role"] for c in plan["chapters"] if c["candidate_ids"]] == ["story"]
     # summary の章は無く、人の一言の枠は物語の章
     assert [c["role"] for c in plan["chapters"] if c.get("human_take")] == ["story"]
-    assert plan["notes"] == []  # 研究も的の確かめも物語も索引の印もそろっている
+    # 研究・物語・索引の印はそろっている。注は t_other（3 つ目）の、研究が無いことと
+    # オーナーの確かめが無いことだけ
+    assert plan["notes"] == [
+        "もう一つの的 t_other：試した研究なし",
+        "的 t_other の文は、オーナーがまだ確かめていない（uv run koten targets list）",
+    ]
 
 
 def test_thesis_and_research_come_from_the_list(s_env):  # R2-29〜R2-32・R2-41
@@ -264,12 +279,13 @@ def test_coping_without_research_is_short_and_the_rest_goes_to_stats(s_env):
     # R2-31・R2-38・R2-43。的は t_other だけ（仕事の量・why 空・tested なし。台帳に行が無い）
     write_targets(s_env.config_dir, [T_OTHER])
     plan = make_planner(s_env, cfg=S_CFG).plan("S", worry_id="W0007", now=NOW)
-    assert [c["role"] for c in plan["chapters"]] == [r for r in ROLES if r != "study"]
+    assert [c["role"] for c in plan["chapters"]] == [
+        r for r in ROLES if r not in ("study", "coping_extra")
+    ]
     sec = secs(plan)
-    assert "study" not in sec and 45 <= sec["coping"] <= 75 and plan["target_total_sec"] == 720
-    # 統計の 2 章は上の端（180＋150）を超えて回る（上の端の和は、事実が付いても 680 秒）
-    assert sec["stats_now"] + sec["stats_past"] > 180 + 150
-    assert sec["stats_now"] + sec["stats_past"] >= sec["story"]
+    assert "study" not in sec and 60 <= sec["coping"] <= 90 and plan["target_total_sec"] == 720
+    # 統計の 2 章は上の端（60＋60）を超えて回る（上の端の和は、事実が付いても 600 秒に届かない）
+    assert sec["stats_now"] + sec["stats_past"] > 60 + 60
     assert plan["thesis"]["proposal"]["kind"] == "untested" and "試した研究なし" in plan["notes"]
     assert plan["thesis"]["proposal"]["text"] == T_OTHER["proposal"]["untested"]
     # 的 t_other はオーナーがまだ確かめていない（注を出し、企画には使う）
@@ -308,15 +324,19 @@ def test_s_range_and_spill_to_stats():  # R2-38・裁き R7-2
     def coping(why=None, tested=None):
         return {"role": "coping", "basis": {"why": why, "tested": tested, "differs": None}}
 
-    assert s_range(spec["coping"], coping("W", "T"), study=False) == (120, 150)  # 試した研究
-    assert s_range(spec["coping"], coping("W", "T"), study=True) == (120, 150)
+    assert s_range(spec["coping"], coping("W", "T"), study=False) == (105, 140)  # 試した研究
+    assert s_range(spec["coping"], coping("W", "T"), study=True) == (105, 140)
     assert s_range(spec["coping"], coping("W"), study=False) == (90, 120)  # なぜの研究
     assert s_range(spec["coping"], coping(), study=True) == (90, 120)  # 今の働く人では の章
-    assert s_range(spec["coping"], coping(), study=False) == (45, 75)  # 研究なし（bare_sec）
+    assert s_range(spec["coping"], coping(), study=False) == (60, 90)  # 研究なし（bare_sec）
+    extra = {"role": "coping_extra", "basis": {"why": None, "tested": "T", "differs": None}}
+    assert s_range(spec["coping_extra"], extra, study=False) == (105, 140)
+    assert s_range(spec["coping_extra"], {**extra, "basis": {}}, study=False) == (90, 120)
+    assert s_range(spec["recap"], {"role": "recap"}, study=False) == (25, 35)
     story = {"role": "story", "fact_ids": ["F-1"]}
-    assert s_range(spec["story"], story, study=False) == (150, 200)
-    assert s_range(spec["story"], {**story, "fact_ids": []}, study=False) == (130, 170)
-    assert s_range(spec["stats_now"], {"role": "stats_now"}, study=True) == (150, 180)
+    assert s_range(spec["story"], story, study=False) == (160, 210)
+    assert s_range(spec["story"], {**story, "fact_ids": []}, study=False) == (150, 190)
+    assert s_range(spec["stats_now"], {"role": "stats_now"}, study=True) == (45, 60)
     chapters = [
         {"role": r, "target_sec": n}
         for r, n in (("opening", 45), ("stats_now", 180), ("stats_past", 150), ("ending", 30))
@@ -330,15 +350,21 @@ def test_s_range_and_spill_to_stats():  # R2-38・裁き R7-2
 
 
 def test_question_rotates_and_can_be_chosen(s_env):  # R2-30
+    # 気持ちの面の的が 3 つ（3 つ目の章の的を除いても、最近の的の入れ替えが見える）
+    write_targets(
+        s_env.config_dir,
+        [T_AFTER, T_OTHER, {**T_OTHER, "id": "t_third"}, T_LONELY],
+        owner=["t_after"],
+    )
     p = make_planner(s_env, cfg=S_CFG)
     p.save(p.plan("S", worry_id="W0007", now=NOW), now=NOW)  # t_after・言い回し 1・確かめ方 1
-    # 最近の 5 回の的は後ろ
-    assert p.plan("S", worry_id="W0007", now=NOW, force=True)["thesis"]["target_id"] == "t_other"
+    # 最近の 5 回の的（t_after と 3 つ目の t_other）は後ろ
+    assert p.plan("S", worry_id="W0007", now=NOW, force=True)["thesis"]["target_id"] == "t_third"
     th = p.plan("S", worry_id="W0007", now=NOW, force=True, question="t_after")["thesis"]
     assert (th["target_id"], th["question_no"], th["howto_no"]) == ("t_after", 2, 2)
     assert th["question_first"] == QUESTIONS[1]["first"]
     th = p.plan("S", worry_id="W0007", now=NOW, force=True, question="3")["thesis"]
-    assert (th["target_id"], th["question_no"]) == ("t_other", 3)
+    assert (th["target_id"], th["question_no"]) == ("t_third", 3)
     for bad, why in (
         ("4", "1〜3"),
         ("0", "1〜3"),
@@ -401,7 +427,7 @@ def test_refusals_and_versions(s_env):
     for fmt, wid, why in (("S", "W0001", "統計が足りない"), ("E", "W0007", "形式 E はありません")):
         with pytest.raises(PlanError, match=why):
             p.plan(fmt, worry_id=wid, now=NOW)
-    assert refresh_facts(p.conn, planned_s(s_env), p.formats)["schema_version"] == "1.5"
+    assert refresh_facts(p.conn, planned_s(s_env), p.formats)["schema_version"] == "1.6"
     a_plan = p.plan("A", worry_id="W0001", now=NOW)
     assert refresh_facts(p.conn, a_plan, p.formats)["schema_version"] == "1.3"
 
@@ -430,13 +456,12 @@ def test_refresh_facts_keeps_the_s_plan(s_env):  # R2-38・R2-43
     )
     assert ch["story"]["fact_ids"] == ["A-s-story"] and after["facts"] == {"A-s-story": "x"}
     sec = secs(after)
-    assert 150 <= sec["story"] <= 200 and sec["story"] > secs(plan)["story"]
+    assert 160 <= sec["story"] <= 210 and sec["story"] > secs(plan)["story"]
     assert after["target_total_sec"] == sum(sec.values()) == 720
-    assert sec["stats_now"] + sec["stats_past"] >= sec["story"]
-    # 事実があれば、企画のときにも物語の章に付き、150〜200 秒になる
+    # 事実があれば、企画のときにも物語の章に付き、160〜210 秒になる
     again = p.plan("S", worry_id="W0007", now=NOW)
     story = next(c for c in again["chapters"] if c["role"] == "story")
-    assert story["fact_ids"] == ["A-s-story"] and 150 <= story["target_sec"] <= 200
+    assert story["fact_ids"] == ["A-s-story"] and 160 <= story["target_sec"] <= 210
     assert again["target_total_sec"] == 720 and again["facts"] == {"A-s-story": "x"}
 
 
@@ -572,14 +597,18 @@ def test_cli_default_format_s_and_the_dry_run(s_env, monkeypatch):
         "・FN-s-study2（テスト大学の、同じ人を長く追いかけて関係を調べた調査（2019年））\n"
     ) in out
     assert f"提案とその根拠：{TRY_TEXT}（試した研究 FN-s-try の手）" in out
-    # 章の行と 4 行は、回の章の順（R2-43・R2-46）。物語の章（ch5）に人の一言の枠
+    # 章の行と 4 行は、回の章の順（R2-43・R2-46。版 1.6）。物語の章（ch7）に人の一言の枠
     assert (
         out.index("  ch3 study（")
         < out.index("  ch4 coping（")
-        < out.index("  ch5 story（")
-        < out.index("  ch6 ending（")
+        < out.index("  ch5 coping_extra（")
+        < out.index("  ch6 recap（")
+        < out.index("  ch7 story（")
+        < out.index("  ch8 ending（")
     )
-    assert re.search(r"  ch5 story（\d+秒）.*※人の一言", out) and "summary（" not in out
+    assert re.search(r"  ch7 story（\d+秒）.*※人の一言", out) and "summary（" not in out
+    assert re.search(r"  ch5 coping_extra（\d+秒）　もう一つの対処法：的 t_other\n", out)
+    assert re.search(r"  ch6 recap（\d+秒）　答えをまとめる：t_after・t_other\n", out)
     assert re.search(r"  ch3 study（\d+秒）　研究 FN-s-study1, FN-s-study2\n", out)
     assert re.search(r"  ch4 coping（\d+秒）　研究 FN-s-why, FN-s-try\n", out)
     assert (
@@ -588,9 +617,12 @@ def test_cli_default_format_s_and_the_dry_run(s_env, monkeypatch):
         < out.index("  提案とその根拠：")
         < out.index("  この場面が見せること：")
     )
-    assert out.index("  ch6 ending（") < out.index("  問い：")
+    assert out.index("  ch8 ending（") < out.index("  問い：")
+    assert out.index("  提案とその根拠：") < out.index("  研究とその強さ（もう一つの対処法）：")
+    assert "（もう一つの対処法）：" in out and "的 t_other）" in out
     assert "  選び役の入力 100 トークン（num_ctx 4096 − 出力 1024 = 3072 まで）" in out
-    assert "※" not in out.split("  この場面が見せること：")[1]  # 注は無い
+    notes = out.split("  この場面が見せること：")[1]  # 注は 3 つ目の的 t_other のものだけ
+    assert notes.count("※") == 2 and "※的 t_other の文は" in notes and "※物語" not in notes
 
 
 class HeavySelectLLM(CountingLLM):
@@ -633,9 +665,8 @@ def test_cli_question_and_the_notes_of_a_weak_story(s_env, monkeypatch):  # R2-3
     r = CliRunner().invoke(app, [*args, "--question", "2"])
     assert r.exit_code == 0, r.output
     assert f"問い：{QUESTIONS[1]['first']}。" in r.output and "的 t_after・言い回し 2）" in r.output
-    assert (
-        "  この場面が見せること：（無い。物語の当たりが弱い）\n  ※物語の当たりが弱い（" in r.output
-    )
+    assert "  この場面が見せること：（無い。物語の当たりが弱い）\n  ※" in r.output
+    assert "  ※物語の当たりが弱い（" in r.output
     assert (
         "  ※索引に作品の終わり・種類の印が無い（uv run koten index build で作り直す）" in r.output
     )
@@ -780,11 +811,12 @@ def test_pick_target_passes_the_worry_text_and_encoder(s_env, monkeypatch):  # �
 
 PAIR_ROLES = [
     "opening",
-    "stats_now",
     "stats_past",
+    "stats_now",
     "study",
     "coping_work",
     "coping",
+    "recap",
     "story",
     "ending",
 ]
@@ -851,8 +883,8 @@ def test_two_part_chapters_in_order(s_env):  # 2本立ての設計 §6.1・§6.5
     plan = p.plan("S", worry_id="W0007", now=NOW)
     roles = [c["role"] for c in plan["chapters"]]
     assert roles == PAIR_ROLES
-    assert [c["chapter_id"] for c in plan["chapters"]] == [f"ch{i}" for i in range(8)]
-    assert plan["schema_version"] == "1.5"
+    assert [c["chapter_id"] for c in plan["chapters"]] == [f"ch{i}" for i in range(9)]
+    assert plan["schema_version"] == "1.6"
     th = plan["thesis"]
     assert th["target_id"] == "mind_a" and th["work"]["target_id"] == "work_a"
     assert "howto" in th and "howto" not in th["work"] and "howto_no" not in th["work"]
@@ -893,21 +925,24 @@ def test_two_part_chapters_in_order(s_env):  # 2本立ての設計 §6.1・§6.5
     }
     assert [c["role"] for c in plan["chapters"] if c.get("human_take")] == ["story"]
     assert plan["notes"] == [] and used_target_ids(plan) == ["mind_a", "work_a"]
-    # 版 1.5 の企画は、事実を付け直しても 1.5 のまま（2本立ての章と回の筋もそのまま）
+    assert (ch["coping_work"]["target_id"], ch["coping"]["target_id"]) == ("work_a", "mind_a")
+    assert ch["recap"]["target_ids"] == ["work_a", "mind_a"] and "extra" not in th
+    # 版 1.6 の企画は、事実を付け直しても 1.6 のまま（2本立ての章と回の筋もそのまま）
     after = refresh_facts(p.conn, copy.deepcopy(plan), p.formats)
-    assert after["schema_version"] == "1.5" and after["thesis"] == plan["thesis"]
+    assert after["schema_version"] == "1.6" and after["thesis"] == plan["thesis"]
     assert [c["role"] for c in after["chapters"]] == PAIR_ROLES
 
 
 def test_single_mind_plan_has_no_work(s_env):  # 組の無い気持ちの面の型は、今の 1 つの型の回
     plan = planned_s(s_env)  # t_after（仕事面の型の無い一覧）
     assert [c["role"] for c in plan["chapters"]] == ROLES and "work" not in plan["thesis"]
-    assert plan["schema_version"] == "1.5"
+    assert plan["schema_version"] == "1.6"
     use_pair(
         s_env, targets=(MIND_A,), owner=("mind_a",)
     )  # 研究の台帳に work_a の行はあるが型は無い
     plan = make_planner(s_env, cfg=S_CFG).plan("S", worry_id="W0007", now=NOW)
-    assert [c["role"] for c in plan["chapters"]] == ROLES and "work" not in plan["thesis"]
+    no_extra = [r for r in ROLES if r != "coping_extra"]  # 気持ちの面の的が 1 つだけ
+    assert [c["role"] for c in plan["chapters"]] == no_extra and "work" not in plan["thesis"]
     study = next(c for c in plan["chapters"] if c["role"] == "study")
     assert study["finding_ids"] == ["FN-m-study1"]  # 型の無い work_a の研究は使わない
     assert plan["target_total_sec"] == 720
@@ -985,7 +1020,7 @@ def test_same_why_read_once_in_work_chapter(s_env):  # 2本立ての設計 §6.3
     ch = chapters(Basis("FN-x", "FN-w-try", None, "tested", TRY_TEXT, ()), work_b)
     assert ch["coping"]["finding_ids"] == []
     assert ch["coping"]["basis"] == {"why": None, "tested": None, "differs": None}
-    assert 45 <= ch["coping"]["target_sec"] <= 75
+    assert 60 <= ch["coping"]["target_sec"] <= 90
 
 
 def test_seconds_floor_keeps_stats(s_env):  # Review Focus 4・2本立ての設計 §6.1
@@ -999,9 +1034,9 @@ def test_seconds_floor_keeps_stats(s_env):  # Review Focus 4・2本立ての設�
     def coping_work(**basis):
         return {"role": "coping_work", "basis": basis}
 
-    assert s_range(spec["coping_work"], coping_work(why="W", tested="T"), study=False) == (105, 135)
-    assert s_range(spec["coping_work"], coping_work(why="W"), study=False) == (75, 105)
-    assert s_range(spec["coping_work"], coping_work(), study=False) == (75, 105)  # bare_sec は無い
+    assert s_range(spec["coping_work"], coping_work(why="W", tested="T"), study=False) == (105, 140)
+    assert s_range(spec["coping_work"], coping_work(why="W"), study=False) == (90, 120)
+    assert s_range(spec["coping_work"], coping_work(), study=False) == (90, 120)  # bare_sec は無い
     floors = {"stats_now": 150, "stats_past": 120}
     chapters = [
         {"role": r, "target_sec": n}
@@ -1021,7 +1056,8 @@ def test_seconds_floor_keeps_stats(s_env):  # Review Focus 4・2本立ての設�
     add_story_fact(p, p.plan("S", worry_id="W0007", now=NOW))
     single = p.plan("S", worry_id="W0007", now=NOW)
     assert single["target_total_sec"] == sum(secs(single).values()) == 720
-    # 2本立てで両方に試した研究：下の端の和は 720、物語に事実が付くと 740（合計が 720 を超える）
+    # 2本立てで両方に試した研究、物語に事実が付く：下の端の和（565 秒）は 720 秒に届かないので、
+    # 届かない分は統計の 2 章に回り、合計は 720（版 1.6 は下の端の和が 720 を超えない）
     use_pair(s_env)
     p = make_planner(s_env, cfg=S_CFG)
     plan = p.plan("S", worry_id="W0007", now=NOW)
@@ -1029,10 +1065,9 @@ def test_seconds_floor_keeps_stats(s_env):  # Review Focus 4・2本立ての設�
     assert story["fact_ids"] == ["A-s-story"]  # mind_a は t_after と同じ文なので同じ物語
     for got in (plan, refresh_facts(p.conn, copy.deepcopy(plan), p.formats)):
         sec = secs(got)
-        assert got["target_total_sec"] == sum(sec.values()) == 740
-        assert sec["stats_now"] >= 150 and sec["stats_past"] >= 120
-        assert sec["stats_now"] + sec["stats_past"] >= sec["story"]
-    with p.conn:  # 事実が無ければ下の端の和の 720 のまま
+        assert got["target_total_sec"] == sum(sec.values()) == 720
+        assert sec["stats_now"] >= 45 and sec["stats_past"] >= 40
+    with p.conn:  # 事実が無くても合計は 720
         p.conn.execute("DELETE FROM facts WHERE fact_id = 'A-s-story'")
     assert refresh_facts(p.conn, copy.deepcopy(plan), p.formats)["target_total_sec"] == 720
 
@@ -1041,6 +1076,10 @@ def test_old_14_plan_still_reads(s_env, capsys):  # Review Focus 1
     p = make_planner(s_env, cfg=S_CFG)
     plan14 = p.plan("S", worry_id="W0007", now=NOW)  # 1 つの型の回は、版 1.4 の企画と同じ形
     plan14["schema_version"] = "1.4"
+    plan14["chapters"] = [  # 版 1.4 の企画には、3 つ目の対処法も答えをまとめる章も無い
+        c for c in plan14["chapters"] if c["role"] not in ("coping_extra", "recap")
+    ]
+    del plan14["thesis"]["extra"]
     for c in plan14["chapters"]:  # 版 1.4 の企画には、章の senjin_id も回の senjin も無い
         c.pop("senjin_id", None)
     del plan14["senjin"]
@@ -1161,7 +1200,8 @@ def test_work_notes_are_not_doubled(s_env):  # 研究の表が古いときの注
 def owned(**kw) -> dict:
     """先人の台帳の 1 行（tests/test_senjin.py の GOOD に kw を当てる）に、今の sha でオーナーの
     印を付ける。"""
-    row = {**SJ_GOOD, "status": "verified", **kw}
+    # 人は行ごとに別にする（同じ人は 1 回に 1 度なので、既定の人のままだと 2 つ目の行が外れる）
+    row = {**SJ_GOOD, "status": "verified", "person_ja": f"先人{kw.get('senjin_id')}", **kw}
     s = Senjin(**{**row, "targets": tuple(row["targets"].split(";"))})
     return {
         **row,
@@ -1215,7 +1255,8 @@ def test_senjin_ids_on_chapters(s_env):  # 2本立ての設計 §6.4・§6.5
 
 def test_no_senjin_is_none(s_env):  # 2本立ての設計 §6.4：オーナーの行が無ければ飛ばす
     single = planned_s(s_env)  # config の senjin.csv は列の行だけ
-    assert coping_senjin(single) == {"coping": None} and single["senjin"] == {}
+    assert coping_senjin(single) == {"coping": None, "coping_extra": None}
+    assert single["senjin"] == {}
     use_pair(s_env)
     none = {"coping_work": None, "coping": None}
     plan = planned_s(s_env)
@@ -1356,3 +1397,159 @@ def test_dry_run_senjin_lines(s_env, monkeypatch):  # 2本立ての設計 §6.6
     out = dry_run()
     assert f"  先人：先人乙（フランクリンの自伝）{SJ_GOOD['text_ja']}\n" in out
     assert out.index("  研究とその強さ：") < out.index("  先人：") < out.index("  提案とその根拠：")
+
+
+# --- 版 1.6：見本の並び・3 つ目の対処法（coping_extra）・答えをまとめる章（recap） ---------------
+
+
+def chapter_of(plan, role):
+    return next(c for c in plan["chapters"] if c["role"] == role)
+
+
+def test_s_plan_order_and_version(s_env):  # 見本 5 版の並び
+    plan = planned_s(s_env)
+    assert [c["role"] for c in plan["chapters"]] == ROLES
+    assert plan["schema_version"] == "1.6"
+    assert plan["target_total_sec"] == sum(secs(plan).values()) == 720
+
+
+def test_extra_target_and_recap(s_env):
+    plan = planned_s(s_env)
+    ex = chapter_of(plan, "coping_extra")
+    assert ex["target_id"] == "t_other" and chapter_of(plan, "coping")["target_id"] == "t_after"
+    ts = read_targets(s_env.config_dir)
+    th = plan["thesis"]["extra"]
+    assert th["target_id"] == "t_other" and th["answer"] == T_OTHER["answer"]
+    assert th["sha"] == target_sha(ts.get("t_other"), ts.howto_forms)
+    assert "howto" not in th and th["question_no"] == 1
+    assert used_target_ids(plan) == ["t_after", "t_other"]
+    recap = chapter_of(plan, "recap")
+    assert recap["target_ids"] == ["t_after", "t_other"]
+    for key in ("stat_ids", "finding_ids", "ref_ids", "candidate_ids"):
+        assert recap[key] == []
+    assert 25 <= recap["target_sec"] <= 35
+
+
+def test_extra_question_rotates_with_earlier_episodes(s_env):
+    p = make_planner(s_env, cfg=S_CFG)
+    p.save(p.plan("S", worry_id="W0007", now=NOW), now=NOW)
+    plan = make_planner(s_env, cfg=S_CFG).plan("S", worry_id="W0007", now=NOW, force=True)
+    assert plan["thesis"]["extra"]["question_no"] == 2
+
+
+def test_no_extra_without_third_target(s_env):
+    write_targets(s_env.config_dir, [T_AFTER, T_LONELY], owner=["t_after"])
+    plan = planned_s(s_env)
+    assert "coping_extra" not in [c["role"] for c in plan["chapters"]]
+    assert "extra" not in plan["thesis"]
+    assert chapter_of(plan, "recap")["target_ids"] == ["t_after"]
+
+
+WORK_B = {**T_OTHER, "id": "work_b", "side": "work", "with": "t_other"}
+
+
+def test_extra_skips_work_side_targets(s_env):
+    use_pair(s_env, targets=(MIND_A, WORK_A, T_OTHER, WORK_B), owner=("mind_a", "work_a"))
+    plan = planned_s(s_env)
+    ex = chapter_of(plan, "coping_extra")
+    assert ex["target_id"] == "t_other"
+    assert ex["target_id"] not in {"work_a", "mind_a", "work_b"}
+    assert chapter_of(plan, "coping_work")["target_id"] == "work_a"
+    assert chapter_of(plan, "recap")["target_ids"] == ["work_a", "mind_a", "t_other"]
+    # 仕事面の型と、その組の気持ちの面の型だけの一覧では、3 つ目の的が無い
+    use_pair(s_env)
+    ts = read_targets(s_env.config_dir)
+    p = make_planner(s_env, cfg=S_CFG)
+    pick = p._pick_target(ts, {"text_general": "x"}, ["仕事の量"], None, recent=set(), blocked={})
+    assert p._pick_extra(ts, ["仕事の量"], pick, recent=set(), blocked={}, worry_text="x") is None
+
+
+def test_extra_chapter_never_rereads_findings(s_env):
+    use_pair(s_env)
+    p = make_planner(s_env, cfg=S_CFG)
+    plan = p.plan("S", worry_id="W0007", now=NOW)
+    ts = read_targets(s_env.config_dir)
+    line = SimpleNamespace(now_keys=lambda: ["k_now"], past_keys=lambda: ["k_past"])
+    out = p._chapters_s(
+        [{"worry_id": "W0007"}],
+        line,
+        plan["selection"][0],
+        themes=["仕事の量"],
+        target=ts.get("mind_a"),
+        basis=Basis("FN-m-why", "FN-m-try", None, "tested", TRY_TEXT, ()),
+        study=[],
+        work=ts.get("work_a"),
+        work_basis=Basis("FN-w-why", "FN-w-try", None, "tested", W_TRY_TEXT, ()),
+        extra=target_of(T_OTHER),
+        extra_basis=Basis("FN-m-why", "FN-x", None, "tested", TRY_TEXT, ()),
+    )
+    ch = {c["role"]: c for c in out}
+    assert ch["coping_extra"]["finding_ids"] == ["FN-x"]
+    assert ch["coping_extra"]["basis"] == {"why": None, "tested": "FN-x", "differs": None}
+    read = [
+        f
+        for c in out
+        if c["role"] in ("coping_work", "coping", "coping_extra", "study")
+        for f in c["finding_ids"]
+    ]
+    assert len(read) == len(set(read))
+
+
+def senjin_person_of(config_dir, senjin_id):
+    r = next(
+        x
+        for x in read_senjin(config_dir, target_ids={"t_after", "t_other"})
+        if x.senjin_id == senjin_id
+    )
+    return r.person_id or r.person_ja
+
+
+def test_extra_senjin_picked(s_env):
+    write_senjin(
+        s_env.config_dir,
+        owned(senjin_id="SJ-after-test", targets="t_after", person_ja="先人甲"),
+        owned(senjin_id="SJ-other-test", targets="t_other", person_ja="先人乙"),
+    )
+    plan = planned_s(s_env)
+    assert chapter_of(plan, "coping")["senjin_id"] == "SJ-after-test"
+    assert chapter_of(plan, "coping_extra")["senjin_id"] == "SJ-other-test"
+    assert set(plan["senjin"]) == {"SJ-after-test", "SJ-other-test"}
+    assert [c["senjin_id"] for c in plan["chapters"] if "senjin_id" in c] == [
+        "SJ-after-test",
+        "SJ-other-test",
+    ]
+
+
+def test_same_person_not_twice(s_env):  # 同じ人（別の行）は 1 回に 1 度
+    write_senjin(
+        s_env.config_dir,
+        owned(senjin_id="SJ-after-ma", targets="t_after", person_ja="マルクス・アウレリウス"),
+        owned(senjin_id="SJ-other-ma", targets="t_other", person_ja="マルクス・アウレリウス"),
+    )
+    plan = planned_s(s_env)
+    assert chapter_of(plan, "coping")["senjin_id"] == "SJ-after-ma"
+    assert chapter_of(plan, "coping_extra")["senjin_id"] is None
+    write_senjin(
+        s_env.config_dir,
+        owned(senjin_id="SJ-after-ma", targets="t_after", person_ja="マルクス・アウレリウス"),
+        owned(senjin_id="SJ-other-ma", targets="t_other", person_ja="マルクス・アウレリウス"),
+        owned(senjin_id="SJ-other-zz", targets="t_other", person_ja="先人乙"),
+    )
+    plan = planned_s(s_env)
+    ids = [c["senjin_id"] for c in plan["chapters"] if c.get("senjin_id")]
+    assert ids == ["SJ-after-ma", "SJ-other-zz"]
+    people = [senjin_person_of(s_env.config_dir, i) for i in ids]
+    assert len(people) == len(set(people))
+
+
+def test_old_15_plan_still_reads(s_env, capsys):
+    p = make_planner(s_env, cfg=S_CFG)
+    plan = p.plan("S", worry_id="W0007", now=NOW)
+    old = copy.deepcopy(plan)
+    old["schema_version"] = "1.5"
+    old["chapters"] = [c for c in old["chapters"] if c["role"] not in ("coping_extra", "recap")]
+    del old["thesis"]["extra"]
+    out = refresh_facts(p.conn, copy.deepcopy(old), p.formats)
+    assert out["schema_version"] == "1.5" and used_target_ids(out) == ["t_after"]
+    _echo_thesis(p.conn, old)
+    assert "問い" in capsys.readouterr().out

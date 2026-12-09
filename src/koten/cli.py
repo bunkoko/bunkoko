@@ -1371,13 +1371,15 @@ def _echo_thesis(conn, result: dict, senjin: dict | None = None) -> None:
 
     th = result["thesis"]
     work = th.get("work")
+    more = th.get("extra")  # 3 つ目の対処法（版 1.6）
     ch = {c["role"]: c for c in result["chapters"]}
     basis = (ch.get("coping") or {}).get("basis") or {}
     work_basis = (ch.get("coping_work") or {}).get("basis") or {}
+    extra_basis = (ch.get("coping_extra") or {}).get("basis") or {}
     study = (ch.get("study") or {}).get("finding_ids") or []
     ids = [
         x
-        for b in (basis, work_basis)
+        for b in (basis, work_basis, extra_basis)
         for x in (b.get("why"), b.get("tested"), b.get("differs"))
         if x
     ]
@@ -1420,6 +1422,7 @@ def _echo_thesis(conn, result: dict, senjin: dict | None = None) -> None:
     sides = {
         "coping_work": ("仕事面", (work or {}).get("target_id")),
         "coping": ("気持ちの面", th.get("target_id")),
+        "coping_extra": ("もう一つの対処法", (more or {}).get("target_id")),
     }
 
     def used_by_other(role: str) -> str | None:
@@ -1467,6 +1470,14 @@ def _echo_thesis(conn, result: dict, senjin: dict | None = None) -> None:
         typer.echo("  研究とその強さ：" + research(basis, True))
         echo_senjin("", "coping")
         typer.echo(f"  提案とその根拠：{pr['text']}（{ground(pr)}）")
+    if more:
+        mp = more["proposal"]
+        typer.echo("  研究とその強さ（もう一つの対処法）：" + research(extra_basis, False))
+        echo_senjin("（もう一つの対処法）", "coping_extra")
+        typer.echo(
+            f"  提案とその根拠（もう一つの対処法）：{mp['text']}"
+            f"（{ground(mp)}。的 {more['target_id']}）"
+        )
     shows = (ch.get("story") or {}).get("shows") or "（無い。物語の当たりが弱い）"
     typer.echo(f"  この場面が見せること：{shows}")
 
@@ -1601,6 +1612,10 @@ def plan(
         stats = f"　統計 {', '.join(c['stat_ids'])}" if c["stat_ids"] else ""
         refs = f"　語釈・解釈 {', '.join(c['ref_ids'])}" if c.get("ref_ids") else ""
         research = f"　研究 {', '.join(c['finding_ids'])}" if s_plan and c["finding_ids"] else ""
+        if c["role"] == "coping_extra":  # 版 1.6：3 つ目の対処法
+            extra = f"　もう一つの対処法：的 {c.get('target_id')}{extra}"
+        elif c["role"] == "recap":  # 版 1.6：答えをまとめる章
+            extra = f"　答えをまとめる：{'・'.join(c.get('target_ids') or [])}{extra}"
         typer.echo(
             f"  {c['chapter_id']} {c['role']}（{c['target_sec']}秒）{stats}{refs}{research}{extra}"
         )
