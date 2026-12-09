@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>回の見本：仕事の量</title>
+<meta name="claude:search" content="一本の解説動画の見本を、何分目に何を話すかの順に並べた構成表のページ。各部分の語りと画面に出す文字を読み、面白い・ふつう・退屈を押して一言を書き込める。数字と研究の文は色付きで示し、折れ線のグラフも添えている。テレビの構成表や台本の下書きに近い。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@400;700&family=Zen+Old+Mincho:wght@400;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: 落ち着いた制作の現場。読む人が判断しやすいことが第一
+   IDEA: 放送の構成表（キューシート）。左に時刻、右に語りと画面
+   PICTURE: 尺に比例した棒の並ぶ構成表。押すとその部分へ
+   COLOUR and TYPE: 白い紙と墨、時刻だけ朱。データの文は蛍光ペンの黄。語りは明朝、ほかはゴシック
+   LAYOUT: 一列。時刻を左に吊るし、狭い画面では上に置く */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#15171a);--ink:light-dark(#1c1d1f,#e9e7e2);--mute:light-dark(#5c5f66,#a3a6ad);
+--line:light-dark(#e3e1dc,#2d3036);--red:light-dark(#c8371f,#ff7a63);--hl:light-dark(#fff0a0,#4a3f12);--sh:light-dark(#d6eeff,#173a52);--card:light-dark(#f6f5f2,#1d2024);--ok:light-dark(#1f6f5c,#6fd3b4)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.75 "Zen Kaku Gothic New",system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(24px,4vw,56px) max(5vw,16px);max-width:880px;margin:0 auto}
+h1{font-size:clamp(28px,5vw,40px);line-height:1.15;margin:0 0 8px;text-wrap:balance}
+h2{font-size:22px;line-height:1.3;margin:0}
+.sub{color:var(--mute);margin:0 0 18px}
+.legend{display:flex;flex-wrap:wrap;gap:8px 16px;font-size:14px;margin:14px 0 0;padding:0;list-style:none}
+.d{background:var(--hl);border-radius:3px;padding:0 2px}
+.s{background:var(--sh);border-radius:3px;padding:0 2px}
+.f{text-decoration:underline dotted var(--red) 2px;text-underline-offset:4px}
+.sheet{margin:22px 0 0;border-top:2px solid var(--ink)}
+.row{display:grid;grid-template-columns:56px minmax(0,1fr) 64px;gap:10px;align-items:center;padding:9px 0;border-bottom:1px solid var(--line);color:inherit;text-decoration:none}
+.row:focus-visible{outline:2px solid var(--red);outline-offset:2px}
+.tc{font:700 15px/1 "Zen Kaku Gothic New",sans-serif;color:var(--red);font-variant-numeric:tabular-nums;white-space:nowrap}
+.rt{font-weight:700;font-size:15px;line-height:1.35}
+.bar{height:8px;border-radius:4px;background:var(--ink);margin-top:6px;opacity:.85}
+.rs{font-size:13px;color:var(--mute);text-align:right;white-space:nowrap}
+.rv{font-size:13px;color:var(--ok)}
+article{border-top:2px solid var(--ink);padding:26px 0 30px;display:grid;grid-template-columns:72px minmax(0,1fr);gap:0 18px}
+article .tc{font-size:22px;padding-top:4px}
+.aim{color:var(--mute);font-size:15px;margin:6px 0 14px}
+.say{font-family:"Zen Old Mincho",serif;font-size:18px;line-height:1.95}
+.say p{margin:0 0 12px}
+.lab{font-size:13px;font-weight:700;color:var(--mute);margin:16px 0 4px}
+.box{background:var(--card);border-radius:10px;padding:12px 14px;font-size:15px}
+.box ul{margin:0;padding-left:1.2em}
+.cap{border-left:4px solid var(--ink);background:var(--card);border-radius:0 10px 10px 0;padding:10px 14px;font-size:15px;line-height:1.6}
+.cap p{margin:0 0 6px}.cap p:last-child{margin:0}
+details{margin-top:12px;font-size:14px}summary{cursor:pointer;color:var(--mute);min-height:44px;display:flex;align-items:center}
+.ex{border-left:3px solid var(--line);padding:4px 0 4px 10px;margin:6px 0;color:var(--mute)}
+.charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px;margin-top:8px}
+.fig{position:relative;min-height:170px;background:var(--card);border-radius:10px}
+.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+.vote{display:flex;gap:8px;flex-wrap:wrap;margin-top:18px}
+.vote button{flex:1 1 90px;min-height:46px;border:1.5px solid var(--ink);background:transparent;color:var(--ink);border-radius:999px;font:700 16px "Zen Kaku Gothic New",sans-serif;cursor:pointer}
+.vote button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.vote button:focus-visible,textarea:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+textarea{width:100%;min-height:72px;margin-top:10px;font:16px/1.6 "Zen Kaku Gothic New",sans-serif;padding:10px;border:1.5px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink)}
+.st{font-size:13px;color:var(--mute);min-height:20px;margin-top:4px}
+#dbnote{font-size:14px;color:var(--red);margin-top:10px}
+@media(max-width:600px){article{grid-template-columns:minmax(0,1fr)}article .tc{padding:0 0 6px}.row{grid-template-columns:48px minmax(0,1fr) 56px}.say{font-size:17px}}
+@media(prefers-reduced-motion:no-preference){.bar{transition:opacity .2s}.row:hover .bar{opacity:1}}
+</style>
+</head>
+<body>
+<header class="band">
+  <h1>回の見本 2版：仕事の量が多すぎて、終わらない</h1>
+  <p class="sub" id="len">何分目に何を話すかの見本</p>
+  <p>1版への意見を受けて直した版です。細かいことは語りから外し、画面には要点だけ、全文は説明欄に回しました。例え話の会社員「Aさん」の一日をたどる形にしています。上から読んで、部分ごとに「面白い」「ふつう」「退屈」を押してください。思ったことがあれば一言書いてください（自動で保存します）。終わったら、チャットに「書いた」と書いてください。時間は、読む字数から出した目安です。</p>
+  <ul class="legend">
+    <li>ふつうの文：Claude が書いた語り</li>
+    <li><span class="d">黄色の文</span>：集めたデータからプログラムがそのまま入れる文</li>
+    <li><span class="s">水色の文</span>：研究の短い言い方の案（Claude の下書き。使うなら確かめる）</li>
+    <li><span class="f">点線の文</span>：背景の事実。台本では確かめた事実の一覧から入れる</li>
+  </ul>
+  <div id="dbnote" hidden></div>
+  <nav class="sheet" id="sheet" aria-label="構成"></nav>
+</header>
+<main class="band" id="main"></main>
+<section class="band" aria-labelledby="allh">
+  <article id="all" style="grid-template-columns:minmax(0,1fr)">
+    <div>
+      <h2 id="allh">全体として</h2>
+      <p class="aim">この見本の回を、見たいと思いますか。全体を通して思ったことも書いてください。</p>
+      <div data-doc="all"></div>
+    </div>
+  </article>
+</section>
+<script>
+{
+const DATA = /*DATA*/null;
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const mmss = s => `${Math.floor(s/60)}:${String(s%60).padStart(2,"0")}`;
+const secs = s => s >= 60 ? `${Math.floor(s/60)}分${s%60 ? (s%60)+"秒" : ""}` : `${s}秒`;
+const VOTES = [["good","面白い"],["ok","ふつう"],["dull","退屈"]];
+const notes = {};
+document.getElementById("len").textContent = `何分目に何を話すかの見本・全体で約${Math.round(DATA.total/60)}分`;
+const maxs = Math.max(...DATA.sections.map(s => s.sec));
+document.getElementById("sheet").innerHTML = DATA.sections.map(s => `
+  <a class="row" href="#${esc(s.id)}"><span class="tc">${mmss(s.start)}</span>
+  <span><span class="rt">${esc(s.title)}</span> <span class="rv" data-rv="${esc(s.id)}"></span><div class="bar" style="width:${Math.max(8, s.sec/maxs*100)}%"></div></span>
+  <span class="rs">${secs(s.sec)}</span></a>`).join("");
+const seg = x => x.k === "say" ? esc(x.t) : `<span class="${({data:"d",short:"s",fact:"f"})[x.k]}">${esc(x.t)}</span>`;
+document.getElementById("main").innerHTML = DATA.sections.map(s => `
+  <article id="${esc(s.id)}"><div class="tc">${mmss(s.start)}</div><div>
+    <h2>${esc(s.title)}</h2><p class="aim">${esc(s.aim)}（約${secs(s.sec)}）</p>
+    <div class="say">${s.paras.map(p => `<p>${p.map(seg).join("")}</p>`).join("")}</div>
+    ${s.charts ? `<div class="charts">${DATA.charts.map((c,i) => `<div class="fig" data-chart="${i}" role="img" aria-label="${esc(c.name)}の折れ線"><svg></svg></div>`).join("")}</div>` : ""}
+    ${s.caps.length ? `<div class="lab">画面の文字（要点だけ）</div><div class="cap">${s.caps.map(c => `<p>${c.map(seg).join("")}</p>`).join("")}</div>` : ""}
+    ${s.desc.length ? `<details><summary>説明欄に出す全文</summary>${s.desc.map(c => `<div class="ex">${c.map(seg).join("")}</div>`).join("")}</details>` : ""}
+    <div class="lab">Claude のメモ</div><div class="box"><ul>${s.memo.map(m => `<li>${esc(m)}</li>`).join("")}</ul></div>
+    <div data-doc="${esc(s.id)}"></div>
+  </div></article>`).join("");
+for (const el of document.querySelectorAll("[data-doc]")) {
+  const id = el.dataset.doc;
+  el.innerHTML = `<div class="vote" role="group" aria-label="この部分は">${VOTES.map(([v,l]) => `<button type="button" data-v="${v}" aria-pressed="false">${l}</button>`).join("")}</div>
+    <textarea id="n-${esc(id)}" placeholder="一言（任意）" aria-label="一言"></textarea><div class="st" aria-live="polite"></div>`;
+  notes[id] = {v: "", note: ""};
+  el.querySelectorAll("button").forEach(b => b.addEventListener("click", () => {
+    notes[id].v = notes[id].v === b.dataset.v ? "" : b.dataset.v; paint(id); save(id);
+  }));
+  const ta = el.querySelector("textarea"); let t;
+  ta.addEventListener("input", () => { notes[id].note = ta.value; clearTimeout(t); t = setTimeout(() => save(id), 800); });
+}
+function paint(id) {
+  const el = document.querySelector(`[data-doc="${id}"]`);
+  el.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", String(notes[id].v === b.dataset.v)));
+  const ta = el.querySelector("textarea"); if (document.activeElement !== ta) ta.value = notes[id].note;
+  const rv = document.querySelector(`[data-rv="${id}"]`);
+  if (rv) rv.textContent = (VOTES.find(x => x[0] === notes[id].v) || ["",""])[1];
+}
+function draw(fig) {
+  const c = DATA.charts[+fig.dataset.chart], s = fig.querySelector("svg");
+  const W = fig.clientWidth, H = fig.clientHeight, L = 40, R = 16, T = 34, B = 26;
+  const xs = c.pts.map(p => p[0]), ys = c.pts.map(p => p[1]);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = 0, y1 = Math.ceil(Math.max(...ys) / 10) * 10;
+  const X = x => L + (x - x0) / (x1 - x0) * (W - L - R), Y = y => T + (1 - (y - y0) / (y1 - y0)) * (H - T - B);
+  const d = c.pts.map((p,i) => `${i ? "L" : "M"}${X(p[0]).toFixed(1)},${Y(p[1]).toFixed(1)}`).join("");
+  const a = c.pts[0], z = c.pts[c.pts.length-1];
+  s.innerHTML = `<text x="12" y="20" font-size="13" font-weight="700" fill="currentColor">${esc(c.name)}</text>
+    <line x1="${L}" x2="${W-R}" y1="${Y(0)}" y2="${Y(0)}" stroke="currentColor" opacity=".25"/>
+    <text x="${L-6}" y="${Y(y1)+4}" font-size="11" text-anchor="end" fill="currentColor" opacity=".6">${y1}%</text>
+    <text x="${L-6}" y="${Y(0)+4}" font-size="11" text-anchor="end" fill="currentColor" opacity=".6">0</text>
+    <path d="${d}" fill="none" stroke="var(--red)" stroke-width="2.5"/>
+    <circle cx="${X(a[0])}" cy="${Y(a[1])}" r="3.5" fill="var(--red)"/><circle cx="${X(z[0])}" cy="${Y(z[1])}" r="3.5" fill="var(--red)"/>
+    <text x="${X(a[0])}" y="${Y(a[1])-8}" font-size="12" fill="currentColor">${a[1]}%</text>
+    <text x="${X(z[0])}" y="${Y(z[1])-8}" font-size="12" text-anchor="end" fill="currentColor">${z[1]}%</text>
+    <text x="${L}" y="${H-8}" font-size="11" fill="currentColor" opacity=".6">${x0}年</text>
+    <text x="${W-R}" y="${H-8}" font-size="11" text-anchor="end" fill="currentColor" opacity=".6">${x1}年</text>`;
+}
+const chartObs = new ResizeObserver(es => es.forEach(e => draw(e.target)));
+document.querySelectorAll(".fig").forEach(f => chartObs.observe(f));
+let db = null, col = null; const busy = {}, again = {};
+const status = (id, t) => { const el = document.querySelector(`[data-doc="${id}"] .st`); if (el) el.textContent = t; };
+async function save(id) {
+  if (!col) { status(id, db === null ? "保存の仕組みにまだつながっていません" : ""); return; }
+  if (busy[id]) { again[id] = true; return; }
+  busy[id] = true; status(id, "保存しています…");
+  try { await col.doc(id).set({v: notes[id].v, note: notes[id].note, at: Date.now()}); status(id, "保存しました"); }
+  catch (e) { status(id, "保存できませんでした。もう一度押してください"); }
+  busy[id] = false; if (again[id]) { again[id] = false; save(id); }
+}
+const dbnote = document.getElementById("dbnote");
+const timer = setTimeout(() => { if (!col) { dbnote.hidden = false; dbnote.textContent = "保存の仕組みにつながっていません。押した結果は Claude に届きません。"; } }, 10000);
+(async () => {
+  try { db = window.claude && window.claude.use ? await window.claude.use("db") : null; } catch (e) { db = null; }
+  if (!db) { clearTimeout(timer); dbnote.hidden = false; dbnote.textContent = "保存の仕組みが使えません。押した結果は Claude に届きません。"; return; }
+  col = db.collection("notes2");
+  const apply = snap => { clearTimeout(timer); dbnote.hidden = true;
+    for (const d of snap.docs) { if (!notes[d.id] || busy[d.id]) continue; const x = d.data(); notes[d.id] = {v: x.v || "", note: x.note || ""}; paint(d.id); } };
+  try { if (typeof col.onSnapshot === "function") col.onSnapshot(apply, () => {}); else apply(await col.get()); } catch (e) {}
+})();
+}
+</script>
+</body>
+</html>
