@@ -53,13 +53,13 @@
 - uv run koten worries import --from config/worries_seed.csv && uv run koten worries normalize
 - uv run koten worries list（優先度順）／ --status blocked など
 - uv run koten retrieve --worry W0001 --explain
-- uv run koten plan --worry W0007 --dry-run（--format を省くと settings の episode.default_format（S：統計から考える回）。統計の流れ（今の値と昔と比べる組）・回の問いと答え・対処法の組・最後の物語1つを出し、--question で的の一覧の別の言い回し（1〜3）か別の的（的の鍵）を選ぶ。文は打ち込めない。--worry を省くと優先度の高い悩みから順に試し、「統計が足りない」「的が無い」悩みは飛ばす。A〜D は --format A のように指定する（--theme 孤独 は形式C、--work は形式B）。形式 S の台本は段3 から（今は koten script が断る）。物語の作品の終わりと種類の印は koten index build で付く）
+- uv run koten plan --worry W0007 --dry-run（--format を省くと settings の episode.default_format（S：統計から考える回）。統計の流れ（今の値と昔と比べる組）・回の問いと答え・対処法の組・最後の物語1つを出し、--question で的の一覧の別の言い回し（1〜3）か別の的（的の鍵）を選ぶ。文は打ち込めない。--worry を省くと優先度の高い悩みから順に試し、「統計が足りない」「的が無い」悩みは飛ばす。A〜D は --format A のように指定する（--theme 孤独 は形式C、--work は形式B）。形式 S の台本は koten script で作る。確かめた短い言い方が足りなければ止まる（short todo）。docs/script_s.md。物語の作品の終わりと種類の印は koten index build で付く）
 - uv run koten targets list（的の一覧 config/coping_targets.yaml を、回で読む文のまま見る。○ はオーナーが確かめた行、△ はまだの行）／ targets accept --id 的の鍵（オーナーが確かめた行に印。--id は何度でも。そのあと config/coping_targets.yaml を commit・push）
 - uv run koten eval export → uv run koten eval label（ターミナルで1行ずつ 1/0 を付ける。--worries 5 で上から5件の悩みだけ。表計算ソフトなら tests/eval/retrieval.csv の grade 列）
 - uv run koten eval grade（Claude Code の判定役が llm_grade 列を埋める。既定は opus、--model sonnet・haiku で替える。基準は prompts/grader_v4.md）→ uv run koten eval agreement
 - スマホで点を付けるとき：Mac で eval export → tests/eval/retrieval.csv を GitHub に入れる → Claude が uv run koten eval page（--review で見直す行を指定）でページを作り、アーティファクト「検索の評価」に載せる → 人がスマホで押す → Claude がページのデータベースの grades を読んで JSON にし、uv run koten eval merge --from その JSON で grade 列に書いて GitHub に入れる（docs/decisions.md 2026-11-08）
 - uv run koten eval retrieval（--by llm で LLM の点を使う。--rerank-model でリランカーを1つずつ足して比べる。export にも同じ指定をして、上に上がった一節にも点を付ける）
-- uv run koten plan --worry W0001 --format A（保存）→ uv run koten script --episode E20261101-01 → --show で読む。回の ID の代わりに --episode latest と書くと、いちばん新しい回（取り消した回は除く）。人に渡すコマンドは latest で書けば ID が要らない
+- uv run koten plan --worry W0001 --format A（保存）→ uv run koten script --episode E20261101-01 → --show で読む（形式 S は語り・画面の文字・説明欄の 3 つの層。docs/script_s.md）。回の ID の代わりに --episode latest と書くと、いちばん新しい回（取り消した回は除く）。人に渡すコマンドは latest で書けば ID が要らない
 - uv run koten episode list ／ uv run koten episode discard --episode <ID>（試しの回を取り消す）
 - uv run koten produce --episode E…（M6：台本のあと、音声 → 画面 → 組み立て → 公開用キット → 確認画面を続けて。--from render などで途中から、--to voice で音声だけ（確認画面で台本と音声を聞く）。段ごとに koten voice・visuals・render・kit・review も）→ HDD の exports/<回>/review.html を開く → koten episode take --episode E… --text …（人の一言。--audio・--skip）→ koten episode approve --episode E…（承認。差し戻しは reject --to script_done --note …）。作りは docs/m6_design.md
 - uv run koten forget-works --changed（正規化で本文が変わった作品。--apply で付加情報を取り除き、augment で作り直す）
