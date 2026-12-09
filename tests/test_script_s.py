@@ -502,3 +502,72 @@ def test_unused_senjin_no_base_is_not_in_the_stop_show_or_todo(s_env, eid, monke
     assert [x["short_id"] for x in json.loads(dest.read_text("utf-8"))["short"]] == [
         "finding:FN-s-why"
     ]
+
+
+# --- 最後の見直しの直し（I2・M6・M9） --------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "title,word",
+    [
+        ("週60時間でも仕事が終わらないのはなぜか", "数字"),
+        ("仕事が終わらない夜が楽になる考え方", "効き目"),
+        ("半数が持ち帰る仕事の悩み", "半数"),
+    ],
+)
+def test_title_with_digits_numbers_or_effects_falls_back(s_env, eid, title, word):
+    """AI の題も、章の見出しと同じ決まり（数字・数の言い方・効き目を入れない）で見る。"""
+    r, _ = run(s_env, eid, writer=Writer(title=title))
+    assert r.state == "script_done", r.state_msg
+    assert r.script["title"] == r.script["worries"][0]["text"]
+    note = next(n for n in r.verification["viewing"]["issues"] if n.startswith("仮のタイトル"))
+    assert word in note and "タイトル" in note
+
+
+@pytest.mark.parametrize(
+    "comment,word",
+    [
+        ("この3つのうち、明日試したいものはあるだろうか", "数字"),
+        ("どれを試せば、夜が楽になるだろうか", "効き目"),
+        ("同じ悩みの人の大半は、何を試すだろうか", "大半"),
+    ],
+)
+def test_comment_with_digits_numbers_or_effects_falls_back(s_env, eid, comment, word):
+    r, _ = run(s_env, eid, writer=Writer(comment=comment))
+    assert r.state == "script_done", r.state_msg
+    assert r.script["comment_prompt"] == S_FALLBACK_QUESTION
+    note = next(n for n in r.verification["viewing"]["issues"] if n.startswith("問いかけを"))
+    assert word in note and "問いかけ" in note
+
+
+# --- 最後の見直しの直し（I4）：sources todo と e-Stat のクレジットが S の統計を見る -------------
+
+
+def test_unchecked_parts_list_the_ai_checked_s_series_and_findings(s_env, eid):
+    """S の語りは統計を stat_name・stat_value・stat_year・stat_move の記号で読む（{{stat:}} は
+    無い）。koten sources todo（unchecked_parts）は、それでも AI が確かめた系列と研究を出す。"""
+    from koten.media.produce import load_episode, unchecked_parts
+
+    r, _ = run(s_env, eid)
+    assert r.state == "script_done", r.state_msg
+    sql(s_env, "UPDATE findings SET status = 'ai' WHERE finding_id = ?", "FN-s-why")
+    parts = unchecked_parts(load_episode(connect(s_env.ssd_root), s_env.ssd_root, eid))
+    assert set(parts["series"]) == {"s_leave", "s_stress", "s_week", "s_over"}  # s_long はオーナー
+    assert parts["keys"]["s_leave"][0] == "s_leave@2015~2025"
+    assert "s_leave@2015" in parts["keys"]["s_leave"]
+    assert parts["findings"] == ["FN-s-why"]
+
+
+def test_estat_credit_check_sees_s_stats(s_env, eid, tmp_path):
+    from koten.media.produce import estat_credit_blocker, load_episode
+    from koten.stats.estat import ESTAT_API_CREDIT
+
+    r, _ = run(s_env, eid)
+    assert r.state == "script_done", r.state_msg
+    ep = load_episode(connect(s_env.ssd_root), s_env.ssd_root, eid)
+    ep.data.stats["s_long@2025"]["uses_api"] = True  # API で取った系列とする
+    desc = tmp_path / "description.txt"
+    desc.write_text("説明欄\n", "utf-8")
+    assert estat_credit_blocker(ep, desc) and "e-Stat" in estat_credit_blocker(ep, desc)
+    desc.write_text(f"説明欄\n{ESTAT_API_CREDIT}\n", "utf-8")
+    assert estat_credit_blocker(ep, desc) is None

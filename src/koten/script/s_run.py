@@ -44,10 +44,18 @@ from koten.script.run import (
     facts_record,
     findings_record,
 )
-from koten.script.s_checks import s_chapter_issues, s_script_issues
+from koten.script.s_checks import headline_issues, s_chapter_issues, s_script_issues
 from koten.script.s_judge import SJudge
 from koten.script.s_layers import description_lines, screen_items
-from koten.script.s_writer import S_FALLBACK_QUESTION, SChapterDraft, SWriter, _previous, _resolved
+from koten.script.s_writer import (
+    S_FALLBACK_QUESTION,
+    SChapterDraft,
+    SWriter,
+    _previous,
+    _resolved,
+    drafted_comment,
+    drafted_title,
+)
 from koten.script.writer import ScriptConfig
 from koten.senjin import SenjinError
 from koten.shortlines import ShortLinesError
@@ -231,15 +239,20 @@ def run_s_script(
     for ch in script["chapters"]:
         ch["screen"] = screen_items(ch, data)
     script["description"] = description_lines(script, data)
-    title = next((d.episode_title for d in drafts if d.chapter["role"] == "opening"), "")
-    if bad := gates.title_issues(title, data):
+    # 題と問いかけは A〜D の決まりに加えて、章の見出しと同じ決まり（数字・数の言い方・研究と調査の
+    # 言葉・効き目を入れない。s_checks.headline_issues）で見る
+    title = drafted_title(drafts)
+    bad = gates.title_issues(title, data) + (headline_issues(title, "タイトル") if title else [])
+    if bad:
         # 直らないタイトル案は使わず、悩みの文を仮のタイトルにする（確認のときに人が直す）
         script["title"] = data.plan["worries"][0]["text"]
         viewing.append(f"仮のタイトルにした（{'、'.join(bad)}）")
-    question = next((d.comment_prompt for d in drafts if d.chapter["role"] == "ending"), "")
+    question = drafted_comment(drafts)
     if not question:
         viewing.append("問いかけが無かったので決まった問いにした")
-    elif bad := gates.question_issues(question, data, categories):
+    elif bad := gates.question_issues(question, data, categories) + headline_issues(
+        question, "問いかけ"
+    ):
         script["comment_prompt"] = S_FALLBACK_QUESTION
         viewing.append(f"問いかけを決まった問いにした（{'、'.join(bad)}）")
     verification["G1"] = gates._gate([])

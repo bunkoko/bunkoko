@@ -411,3 +411,50 @@ def test_chapter_title_field_is_checked_too(s_data):
     ch = chapter_with(s_data, "study", GOOD["study"])
     ch["title"] = "研究で分かったこと"
     assert heads(s_chapter_issues(ch, s_data)) == {"見出し"}
+
+
+# --- 最後の見直しの直し（I3・M1・M10） ------------------------------------------------------
+
+
+def test_work_title_typed_directly_is_an_issue(s_data):
+    """作品名・著者名は記号で入れる（A〜D の G1 と同じ _names と fact_leaks）。記号で書けば通る。"""
+    typed = GOOD["story"] + "\nこの小説は、午が書いた『夜の机』だ。"
+    issues = s_chapter_issues(chapter_with(s_data, "story", typed), s_data)
+    assert heads(issues) == {"名前"} and any("『夜の机』" in i for i in issues)
+    marked = (
+        GOOD["story"]
+        + "\nこの小説は、{{author:aozora:101#1/q1}}が書いた{{title:aozora:101#1/q1}}だ。"
+    )
+    assert s_chapter_issues(chapter_with(s_data, "story", marked), s_data) == []
+
+
+def test_senjin_name_typed_directly_is_an_issue(s_data):
+    name = s_data.senjin["SJ-m"].person_ja
+    typed = GOOD["coping"] + f"\n{name}のように、Aさんも書き留める。"
+    issues = s_chapter_issues(chapter_with(s_data, "coping", typed), s_data)
+    assert heads(issues) == {"名前"} and any(f"「{name}」" in i for i in issues)
+    marked = GOOD["coping"] + "\n{{senjin_name:SJ-m}}のように、Aさんも書き留める。"
+    assert s_chapter_issues(chapter_with(s_data, "coping", marked), s_data) == []
+    # 先人の名前は、ほかの章（先人の記号の無い章）でも直接書かない
+    ending = chapter_with(s_data, "ending", GOOD["ending"] + f"\n{name}だ。")
+    issues = s_chapter_issues(ending, s_data)
+    assert heads(issues) == {"名前"}
+
+
+def test_book_person_and_year_typed_directly_are_issues(s_data):
+    """書誌の人名（person_names）と、背景の年（漢数字の和暦も）は fact_leaks が止める。"""
+    data = replace(s_data, person_names=["夏目金之助"])
+    typed = GOOD["story"] + "\n書いたのは、夏目金之助という人だ。"
+    issues = s_chapter_issues(chapter_with(data, "story", typed), data)
+    assert heads(issues) == {"背景"} and any("夏目金之助" in i for i in issues)
+    year = GOOD["story"] + "\nこの小説は、明治三十九年に出た。"
+    issues = s_chapter_issues(chapter_with(s_data, "story", year), s_data)
+    assert heads(issues) == {"背景"} and any("明治三十九年" in i for i in issues)
+
+
+def test_names_in_the_heading_are_an_issue(s_data):
+    """見出しには記号を置けないので、作品名・昔の人の名前も入れない。"""
+    name = s_data.senjin["SJ-m"].person_ja
+    for title in ("『夜の机』を読む", f"{name}の夜"):
+        ch = chapter_with(s_data, "story", GOOD["story"], title=title)
+        assert heads(s_chapter_issues(ch, s_data)) == {"見出し"}, title

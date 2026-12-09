@@ -15,6 +15,7 @@ docs/superpowers/plans/2026-12-09-stage3-script-v6.md の Task 4 の 1〜15 と�
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from itertools import chain
 from typing import TYPE_CHECKING, Any
 
@@ -33,6 +34,9 @@ from koten.script.gates import (
     SURVEY_CLAIM,
     TOLD_BY,
     TRENDS,
+    _names,
+    _passage_text,
+    fact_leaks,
     resolver_for,
 )
 from koten.script.placeholders import (
@@ -169,28 +173,64 @@ def _copied(raw: str, sources: list[tuple[str, str, str]]) -> list[tuple[str, st
     ]
 
 
-def _title_issues(chapter: dict[str, Any]) -> list[str]:
-    """見出し（章の title と見出しの段落）。記号・数字・研究と調査と数の言葉・効き目を入れない。"""
+def headline_issues(text: str, what: str, names: Sequence[str] = ()) -> list[str]:
+    """AI が書く見出しの言い方（章の見出し・動画のタイトル・コメントへの問いかけ。what はその名前）
+    の決まり：記号・数字・研究と調査と数と移り変わりの言葉・効き目・記号で入れる名前（names。
+    見出しには記号を置けない）を入れない。問題の文の頭に CHECK は付けない。"""
+    bare = PLACEHOLDER.sub("", text)
+    out = []
+    if "{{" in text or "}}" in text:
+        out.append(f"{what}に記号を使わない{_q(text)}")
+    if DIGIT.search(bare):
+        out.append(f"{what}に数字を書かない{_q(text)}")
+    hits = (p.search(bare) for p in (HEADLINE_EVIDENCE, RESEARCH_CLAIM, SURVEY_CLAIM, NUMBER_CLAIM))
+    if m := next((h for h in hits if h), None):
+        out.append(f"{what}に研究・調査・数・移り変わりの言葉「{m.group(0)}」を入れない{_q(text)}")
+    if w := next((w for w in EFFECT_WORDS if w in bare), None):
+        out.append(f"{what}で効き目を約束しない（「{w}」）{_q(text)}")
+    out += [
+        f"{what}に作品名・書いた人・昔の人の名前「{n}」を入れない{_q(text)}"
+        for n in names
+        if n in bare
+    ]
+    return out
+
+
+def _title_issues(chapter: dict[str, Any], names: list[str]) -> list[str]:
+    """見出し（章の title と見出しの段落）の決まり（headline_issues）。"""
     titles = [chapter.get("title") or ""] + [
         s.get("text") or "" for s in chapter.get("segments") or [] if s.get("kind") == "transition"
     ]
-    out = []
-    for title in dict.fromkeys(t for t in titles if t.strip()):
-        bare = PLACEHOLDER.sub("", title)
-        if "{{" in title or "}}" in title:
-            out.append(f"{CHECK}見出し：見出しに記号を使わない{_q(title)}")
-        if DIGIT.search(bare):
-            out.append(f"{CHECK}見出し：見出しに数字を書かない{_q(title)}")
-        hits = (
-            p.search(bare) for p in (HEADLINE_EVIDENCE, RESEARCH_CLAIM, SURVEY_CLAIM, NUMBER_CLAIM)
-        )
-        if m := next((h for h in hits if h), None):
+    return [
+        f"{CHECK}見出し：{x}"
+        for title in dict.fromkeys(t for t in titles if t.strip())
+        for x in headline_issues(title, "見出し", names)
+    ]
+
+
+def _typed_names(data: EpisodeData) -> list[str]:
+    """記号で入れる名前（AI の文に直接書かない）：A〜D の G1 と同じ著者名・訳者名・『作品名』
+    （gates._names。1 字の名前は普通の語と区別できないので除く）と、台本で読む先人の名前（同じく
+    2 字から）。"""
+    senjin = {r.person_ja for r in data.senjin.values() if len(r.person_ja or "") >= 2}
+    return sorted(_names(data) | senjin)
+
+
+def _name_issues(
+    s: Sentence, data: EpisodeData, names: list[str], passage: str, facts: set[str]
+) -> list[str]:
+    """人名・作品名・年は記号で入れる（CLAUDE.md・SPEC R6）。AI の文（記号の外）に、記号で入れる
+    名前（_typed_names）と、背景の年・書誌の人名・事実の項目（gates.fact_leaks。章の一節と前後の
+    文脈にある語は除く）を直接書かない。facts は章に渡した事実（この文が指す事実を足して見る）。"""
+    q, out = _q(s.raw), []
+    for n in names:
+        if n in s.ai:
             out.append(
-                f"{CHECK}見出し：見出しに研究・調査・数・移り変わりの言葉「{m.group(0)}」を"
-                f"入れない{_q(title)}"
+                f"{CHECK}名前：「{n}」を直接書かない（作品名・書いた人・昔の人の名前は "
+                f"{{{{title:…}}}}・{{{{author:…}}}}・{{{{senjin_name:…}}}} の記号で入れる）{q}"
             )
-        if w := next((w for w in EFFECT_WORDS if w in bare), None):
-            out.append(f"{CHECK}見出し：見出しで効き目を約束しない（「{w}」）{_q(title)}")
+    here = facts | {key.partition(".")[0].strip() for kind, key in s.marks if kind == "fact"}
+    out += [f"{CHECK}{x}{q}" for x in fact_leaks(s.raw, data, passage, here)]
     return out
 
 
@@ -437,7 +477,10 @@ def s_chapter_issues(chapter: dict[str, Any], data: EpisodeData) -> list[str]:
     allowed = allowed_marks(ch, data)
     sources = _copy_sources(data, resolver)
     body = [s for s in chapter.get("segments") or [] if s.get("kind") != "transition"]
-    issues = _title_issues(chapter)
+    names = _typed_names(data)
+    passage = _passage_text({"sources": ch.get("candidate_ids") or []}, data)
+    facts = set(ch.get("fact_ids") or [])
+    issues = _title_issues(chapter, names)
     for seg in body:
         text = seg.get("text") or ""
         here = {k for k, _ in marks(text)}
@@ -453,6 +496,7 @@ def s_chapter_issues(chapter: dict[str, Any], data: EpisodeData) -> list[str]:
                 sources=sources,
                 allowed=allowed,
             )
+            issues += _name_issues(s, data, names, passage, facts)
         issues += _say_issues(text)
     issues += _need_issues(ch, data, body)
     if role in COPING_ROLES:

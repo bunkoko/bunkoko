@@ -230,6 +230,16 @@ def needs(chapter: dict[str, Any], data: EpisodeData) -> list[Need]:
     return out
 
 
+def episode_proposals(data: EpisodeData) -> list[str]:
+    """回の提案の文（対処法の章の的の提案。章の順）。おわりの章の材料と、おわりの章・物語の章の
+    判定役の一覧（提案に無い行いの足しを見る）で使う。"""
+    return [
+        data.targets[c["target_id"]]["proposal"]["text"]
+        for c in data.plan.get("chapters", [])
+        if c.get("role") in COPING_ROLES and c.get("target_id") in data.targets
+    ]
+
+
 def _finding_needs(chapter: dict[str, Any]) -> list[Need]:
     out: list[Need] = []
     for fid in chapter.get("finding_ids") or []:

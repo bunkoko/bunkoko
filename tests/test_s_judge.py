@@ -12,6 +12,7 @@ from koten.llm import load_prompt
 from koten.script.gates import resolver_for
 from koten.script.s_judge import JUDGE, PROBLEMS, S_JUDGE_SCHEMA, SJudge, s_verdict
 from koten.script.s_marks import sentences
+from koten.script.s_writer import PREVIOUS_MAX, _previous
 from tests.test_placeholders_s import _targets_by_tier, load, planned, s_data, s_env  # noqa: F401
 from tests.test_s_checks import GOOD, chapter_with
 
@@ -91,13 +92,14 @@ def test_judge_sends_original_for_story(s_data):
 
 
 def test_previous_is_capped(s_data):
+    """前の章までの語りは、書き手と同じ字数（s_writer.PREVIOUS_MAX）まで、古い方から切る。"""
     j = FakeJudge()
-    prev = "古" * 5000 + "新"
+    prev = "古" * 7000 + "新"
     SJudge(j, PROMPTS).judge(
         chapter_with(s_data, "ending", GOOD["ending"]), s_data, previous_text=prev
     )
     p = j.prompts[-1]
-    assert "新" in p and p.count("古") <= 4000
+    assert "新" in p and p.count("古") == PREVIOUS_MAX - 2  # 頭の「…」と終わりの「新」の分
 
 
 def test_all_ok_passes(s_data):
@@ -157,3 +159,41 @@ def test_system_prompt_has_stop_examples(word):
 def test_system_prompt_has_broader_group_example():
     s = load_prompt(PROMPTS, "judge_v5")[0]
     assert "見出しが" in s and "多くの日本人" in s
+
+
+# --- 最後の見直しの直し（I1・M2） -------------------------------------------------------------
+
+
+@pytest.mark.parametrize("role", ["ending", "story"])
+def test_ending_and_story_judge_sees_the_proposals(s_data, role):
+    """おわりの章と物語の章は使える記号が無くても、判定役の一覧に回の提案を載せる（例え話の人物が
+    提案どおりにする場面と「私の考え」を、提案に無い行いの足しで見られるように）。"""
+    j = FakeJudge()
+    SJudge(j, PROMPTS).judge(chapter_with(s_data, role, GOOD[role]), s_data, previous_text="")
+    listing = j.prompts[-1].split("差し込まれる文の一覧（確かめ済みの本文）：")[1]
+    listing = listing.split("物語の原文と前後の文脈：")[0]
+    proposals = [
+        s_data.targets[c["target_id"]]["proposal"]["text"]
+        for c in s_data.plan["chapters"]
+        if c["role"] in ("coping_work", "coping", "coping_extra")
+    ]
+    assert len(proposals) == 2
+    for p in proposals:
+        assert f"- 回の提案：{p}" in listing
+    assert listing.index(proposals[0]) < listing.index(proposals[1])  # 章の順
+    assert "（なし）" not in listing
+
+
+def test_judge_keeps_the_parable_introduction_the_writer_saw(s_data):
+    """書き手が読んだ前の章（例え話の人物を出した章）は、判定役にも渡す（4,000 字で切ると、
+    おわりの章で例え話の人物が「例え話と分からない形」に見えてしまう）。"""
+    r = resolver_for(s_data)
+    intro = chapter_with(s_data, "stats_now", GOOD["stats_now"])
+    later = chapter_with(s_data, "study", GOOD["study"] + "\n" + "夜の場面が続く。" * 600)
+    previous = _previous([intro, later], r)
+    assert 4000 < len(previous) <= PREVIOUS_MAX
+    j = FakeJudge()
+    SJudge(j, PROMPTS).judge(
+        chapter_with(s_data, "ending", GOOD["ending"]), s_data, previous_text=previous
+    )
+    assert "Aさんという会社員がいるとしよう" in j.prompts[-1]

@@ -15,7 +15,14 @@ from koten.llm import ChatLLM, fill, load_prompt, parse_json_object
 from koten.script.gates import resolver_for
 from koten.script.placeholders import PLACEHOLDER, UnresolvedPlaceholder
 from koten.script.s_checks import _planned
-from koten.script.s_marks import Sentence, allowed_marks, sentences, stat_keys_for
+from koten.script.s_marks import (
+    Sentence,
+    allowed_marks,
+    episode_proposals,
+    sentences,
+    stat_keys_for,
+)
+from koten.script.s_writer import NO_PREVIOUS, tail_cut
 
 if TYPE_CHECKING:
     from koten.script.data import EpisodeData
@@ -23,7 +30,6 @@ if TYPE_CHECKING:
 
 JUDGE = "判定："
 HEAD_CHARS = 40  # 問題の行に引く文の頭の字数
-PREVIOUS_MAX = 4000  # 前の章までの語りを渡す字数（古い章から切る）
 TRIES = 3
 
 PROBLEMS = {
@@ -64,6 +70,7 @@ S_JUDGE_SCHEMA = {
 }
 NO_ANSWER = f"{JUDGE}判定役の答えを読めなかった"
 EXTRA_KINDS = ("finding_pop", "finding_limits")  # 研究の全文のほかに見せる調べた人・限界
+PROPOSAL_ROLES = ("ending", "story")  # 一覧に回の提案を載せる章（提案の記号は置けない章）
 
 
 def _mark_resolved(raw: str, resolver: Resolver) -> tuple[str, str]:
@@ -116,8 +123,12 @@ class SJudge:
         self.system, self.user_tpl = load_prompt(prompts_dir, prompt)
 
     def _listing(self, chapter: dict[str, Any], data: EpisodeData, resolver: Resolver) -> str:
-        """その章の差し込まれる文の一覧。研究は全文・調べた人・限界も、統計は正確な文も。"""
+        """その章の差し込まれる文の一覧。研究は全文・調べた人・限界も、統計は正確な文も。
+        おわりの章と物語の章は、回の提案も「回の提案：」として載せる（その章には差し込まれないが、
+        例え話の人物が提案どおりにする場面と語り手の考えを、提案に無い行いの足しで見るため）。"""
         lines = [t for t in allowed_marks(chapter, data).values() if t]
+        if chapter.get("role") in PROPOSAL_ROLES:
+            lines += [f"回の提案：{p}" for p in episode_proposals(data)]
         for fid in chapter.get("finding_ids") or []:
             for kind in ("finding", *EXTRA_KINDS):
                 try:
@@ -153,16 +164,13 @@ class SJudge:
         numbered = "\n".join(
             f"{n}. {_mark_resolved(s.raw, resolver)[0]}" for n, s in enumerate(shown, start=1)
         )
-        previous = previous_text
-        if len(previous) > PREVIOUS_MAX:
-            previous = "…" + previous[-(PREVIOUS_MAX - 1) :]
         user = fill(
             self.user_tpl,
             chapter_title=chapter.get("title") or "",
             role=ch.get("role") or "",
             marks=self._listing(ch, data, resolver),
             original=self._original(ch, data),
-            previous=previous or "（まだ無い。この章が最初の章）",
+            previous=tail_cut(previous_text) or NO_PREVIOUS,
             sentences=numbered,
         )
         for _ in range(TRIES):

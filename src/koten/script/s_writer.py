@@ -26,12 +26,14 @@ from koten.plan.planner import COPING_ROLES
 from koten.script.data import EpisodeData
 from koten.script.gates import resolver_for
 from koten.script.placeholders import FINDING_KINDS, PLACEHOLDER, STAT_KINDS, Resolver, marks
-from koten.script.s_marks import allowed_marks, needs
+from koten.script.s_marks import allowed_marks, episode_proposals, needs
 from koten.script.writer import ScriptConfig, _cut, featured_books
 
 S_SCHEMA_VERSION = "1.5"  # 1.5：形式 S（章の screen・台本の description は Task 7）
 S_FALLBACK_QUESTION = "この中で、明日試してみたいものはあっただろうか"
-PREVIOUS_MAX = 6000  # 前の章までの語りを渡す字数（古い章から切る）
+PREVIOUS_MAX = 6000  # 前の章までの語りを渡す字数（古い章から切る。判定役も同じ）
+GAP = "\n\n"  # 前の章の語りの、章のあいだ
+NO_PREVIOUS = "（まだ無い。この章が最初の章）"
 TITLE_CUT = 40
 UNREADABLE = "書き手の答えを読めなかった"  # 出力が読めなかった章の問題（流れが書き直させる）
 
@@ -386,8 +388,7 @@ class SWriter:
         ending の comment_prompt（無ければ S_FALLBACK_QUESTION）。人の一言の枠は企画の物語の章。"""
         plan = data.plan
         human = next((c for c in plan["chapters"] if c.get("human_take")), plan["chapters"][-1])
-        title = next((d.episode_title for d in drafts if d.chapter["role"] == "opening"), "")
-        comment = next((d.comment_prompt for d in drafts if d.chapter["role"] == "ending"), "")
+        title, comment = drafted_title(drafts), drafted_comment(drafts)
         return {
             "schema_version": S_SCHEMA_VERSION,
             "episode_id": data.episode_id,
@@ -404,6 +405,16 @@ class SWriter:
             "verification": None,
             "timings": None,
         }
+
+
+def drafted_title(drafts: list[SChapterDraft]) -> str:
+    """書き手が書いた動画のタイトル案（はじめの章の episode_title。無ければ空）。"""
+    return next((d.episode_title for d in drafts if d.chapter["role"] == "opening"), "")
+
+
+def drafted_comment(drafts: list[SChapterDraft]) -> str:
+    """書き手が書いたコメントへの問いかけ（おわりの章の comment_prompt。無ければ空）。"""
+    return next((d.comment_prompt for d in drafts if d.chapter["role"] == "ending"), "")
 
 
 def _outline(plan: dict[str, Any], chapter: dict[str, Any], previous: list[dict[str, Any]]) -> str:
@@ -511,11 +522,7 @@ def _story_notes(chapter: dict[str, Any], data: EpisodeData) -> list[str]:
 
 
 def _ending_notes(data: EpisodeData) -> list[str]:
-    proposals = [
-        data.targets[c["target_id"]]["proposal"]["text"]
-        for c in data.plan["chapters"]
-        if c["role"] in COPING_ROLES and c.get("target_id") in data.targets
-    ]
+    proposals = episode_proposals(data)
     if not proposals:
         return []
     return [
@@ -525,9 +532,15 @@ def _ending_notes(data: EpisodeData) -> list[str]:
     ]
 
 
+def tail_cut(text: str, limit: int = PREVIOUS_MAX) -> str:
+    """limit 字を超える文は、終わりの limit 字（頭に「…」）を残す。書き手と判定役が同じ前の章を
+    読むように、どちらもこれで切る。"""
+    return text if len(text) <= limit else "…" + text[-(limit - 1) :]
+
+
 def _previous(previous: list[dict[str, Any]], resolver: Resolver) -> str:
-    """前の章までの語り（記号を差し込んだ文）。PREVIOUS_MAX 字まで、古い章から切る。1 つの章だけで
-    長すぎるときは、その章の終わりを残す。"""
+    """前の章までの語り（記号を差し込んだ文）。章のあいだの空行も数えて PREVIOUS_MAX 字まで、古い
+    章から切る。1 つの章だけで長すぎるときは、その章の終わりを残す。判定役にも同じ文を渡す。"""
     blocks = []
     for ch in previous:
         body = "\n".join(
@@ -538,10 +551,13 @@ def _previous(previous: list[dict[str, Any]], resolver: Resolver) -> str:
         head = f"■ {ch.get('chapter_id')}（{ch.get('role')}）「{ch.get('title') or ''}」"
         blocks.append(f"{head}\n{body}")
     kept: list[str] = []
+    used = 0
     for block in reversed(blocks):
-        if sum(len(b) for b in kept) + len(block) > PREVIOUS_MAX:
+        need = len(block) + (len(GAP) if kept else 0)
+        if used + need > PREVIOUS_MAX:
             if not kept:
-                kept.append("…" + block[-(PREVIOUS_MAX - 1) :])
+                kept.append(tail_cut(block))
             break
         kept.append(block)
-    return "\n\n".join(reversed(kept)) or "（まだ無い。この章が最初の章）"
+        used += need
+    return GAP.join(reversed(kept)) or NO_PREVIOUS

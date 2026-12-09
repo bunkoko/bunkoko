@@ -507,3 +507,19 @@ def test_approval_needs_the_estat_credit(tmp_path):
     assert produce.estat_credit_blocker(ep_file_only, desc_without) is None
     # 説明欄がまだ無い回は、公開用キットが無いことのほうで止める
     assert produce.estat_credit_blocker(ep, tmp_path / "none.txt") is None
+
+
+def test_used_ids_count_the_s_marks():
+    """形式 S の記号（統計の名前・数・年・動き・出典、研究の短い一文）も、使った統計・研究に数える。
+    段落の findings が無くても、語りの研究の記号から数える。"""
+    from koten.media.prepare import used_ids
+
+    text = (
+        "{{stat_name:a@2018~2025}}は、{{stat_year:a@2018}}の{{stat_value:a@2018}}から、"
+        "{{stat_year:a@2025}}には{{stat_value:a@2025}}に{{stat_move:a@2018~2025}}。"
+        "{{stat_src:b@2025}}。{{finding_src:FN-1}}の研究によると、{{finding_say:FN-1}}"
+    )
+    script = {"chapters": [{"title": "見出し", "segments": [_narr_seg("ch1-s1", text)]}]}
+    ids = used_ids(script)
+    assert ids["stats"] == ["a@2018~2025", "a@2018", "a@2025", "b@2025"]
+    assert ids["findings"] == ["FN-1"]

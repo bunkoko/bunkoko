@@ -16,7 +16,14 @@ from typing import Any
 from koten.authors import author_label, translator_label
 from koten.findings import FINDING_SEC
 from koten.media.model import CardSpec, ClassicSource, KitInput, Line, split_sentences
-from koten.script.placeholders import Resolver, format_source, short_section, stat_keys
+from koten.script.placeholders import (
+    FINDING_SAY_KINDS,
+    Resolver,
+    format_source,
+    marks,
+    short_section,
+    stat_refs,
+)
 from koten.stats.keys import parse_key
 from koten.stats.series import DERIVED
 
@@ -188,8 +195,10 @@ def uses_estat_api(stats: Iterable[dict[str, Any]]) -> bool:
 def used_ids(script: dict[str, Any]) -> dict[str, list[str]]:
     """台本で使った一節・統計・事実・語釈と解釈・研究の ID（出てきた順。重ねない）。
 
-    統計は、統計の段落の記号に加えて、語りなどの段落と章タイトルに書いた {{stat:…}} も数える
-    （どれも差し込まれて画面と読み上げに出る。設計 §6.2）。"""
+    統計は、統計の段落の記号に加えて、語りなどの段落と章タイトルに書いた統計の記号も数える
+    （{{stat:…}} と、形式 S の {{stat_name:…}}・{{stat_value:…}}・{{stat_year:…}}・
+    {{stat_move:…}}・{{stat_src:…}}。どれも差し込まれて画面と読み上げに出る。設計 §6.2）。
+    研究は段落の findings に加えて、語りの形式 S の研究の記号（{{finding_say:…}} など）も数える。"""
     out: dict[str, list[str]] = {k: [] for k in ("quotes", "stats", "facts", "refs", "findings")}
 
     def add(key: str, ids: list[str]) -> None:
@@ -198,17 +207,19 @@ def used_ids(script: dict[str, Any]) -> dict[str, list[str]]:
                 out[key].append(i)
 
     for ch in script["chapters"]:
-        add("stats", stat_keys(ch.get("title") or ""))
+        add("stats", stat_refs(ch.get("title") or ""))
         for seg in ch["segments"]:
             visual = seg.get("visual") or {}
             if seg["kind"] == "quote" and visual.get("ref"):
                 add("quotes", [visual["ref"]])
             if seg["kind"] == "stat" and visual.get("ref"):
                 add("stats", [visual["ref"]])
-            add("stats", stat_keys(seg.get("text") or ""))
+            add("stats", stat_refs(seg.get("text") or ""))
             add("facts", list(seg.get("facts") or []))
             add("refs", list(seg.get("refs") or []))
             add("findings", list(seg.get("findings") or []))
+            says = marks(seg.get("text") or "")
+            add("findings", [key for kind, key in says if kind in FINDING_SAY_KINDS])
     return out
 
 

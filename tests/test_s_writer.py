@@ -490,3 +490,18 @@ def test_assemble_is_s_15(s_data):
     sc2 = w.assemble(s_data, bare)
     assert sc2["title"] == s_data.plan["worries"][0]["text"]
     assert sc2["comment_prompt"] == S_FALLBACK_QUESTION
+
+
+def test_title_and_comment_examples_pass_the_headline_rules(s_data):
+    """題と問いかけは、章の見出しと同じ決まり（s_checks.headline_issues）でも見る（I2）。プロンプト
+    の問いかけの手本・決まった問い・見本の題は、その決まりを通る。"""
+    from koten.script.s_checks import headline_issues
+
+    line = next(x for x in SYSTEM.splitlines() if x.startswith("- comment_prompt は"))
+    comments = EXAMPLE.findall(re.search(r"（例：(.+?)）", line).group(1))
+    for q in [*comments, S_FALLBACK_QUESTION, COMMENT]:
+        assert headline_issues(q, "問いかけ") == [], q
+    assert headline_issues(EPISODE_TITLE, "タイトル") == []
+    assert headline_issues("週60時間でも仕事が終わらないのはなぜか", "タイトル") == [
+        "タイトルに数字を書かない（「週60時間でも仕事が終わらないのはなぜか」）"
+    ]
