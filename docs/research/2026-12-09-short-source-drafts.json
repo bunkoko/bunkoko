@@ -1,0 +1,151 @@
+{
+ "made": "2026-12-09",
+ "stats": [],
+ "findings": [],
+ "leads": [],
+ "series": [],
+ "senjin": [],
+ "short": [
+  {
+   "kind": "finding",
+   "ref_id": "FN-task-accomplishment-2025",
+   "say_ja": "同じ人でも、その日の仕事をうまくやり終えたと思えなかった日ほど、その晩、仕事から気持ちを切り離しにくい傾向があった。",
+   "pop_point_ja": "オランダの働く人86人（多くは大学などを出た人）",
+   "limits_point_ja": "5日間の自己申告・仕事の量は測らず・どちらが先か不明・ほかの人は不明",
+   "check_note": ""
+  },
+  {
+   "kind": "finding",
+   "ref_id": "FN-self-coldness-stress-2018",
+   "say_ja": "スウェーデンの心理士では、つらいときに自分を厳しく裁くなど自分に冷たく当たることが多い人ほど、ここ1か月のストレスや燃え尽きが強い傾向があった。",
+   "pop_point_ja": "スウェーデンの心理士101人（ほとんどが女性）",
+   "limits_point_ja": "練習の研究に申し込んだ人・どちらが先か不明・ほかの仕事は不明",
+   "check_note": ""
+  },
+  {
+   "kind": "finding",
+   "ref_id": "FN-detachment-experiment-2020",
+   "say_ja": "一日の終わりに、楽しんでいる趣味や仕事から離れた別のことを10分ほど考えた人は、その日うまくいかなかったことを思い出した人より、直後の嫌な気分が下がっていた。",
+   "pop_point_ja": "ドイツの大学生122人と、働く人159人の2つの実験",
+   "limits_point_ja": "一度だけ10〜12分・何もしない組と比べず・翌日まで続くか不明",
+   "check_note": ""
+  },
+  {
+   "kind": "finding",
+   "ref_id": "FN-detachment-demands-2017",
+   "say_ja": "仕事の量が多いと感じている人ほど、仕事が終わったあとも、仕事のことから気持ちを切り離しにくい傾向があった。",
+   "pop_point_ja": "働く人16,687人（33の調査・多くはヨーロッパ）",
+   "limits_point_ja": "多くが一度に尋ねた調査・関係の強さは小さい・どちらが先かは分からない",
+   "check_note": ""
+  },
+  {
+   "kind": "finding",
+   "ref_id": "FN-detachment-offhours-2017",
+   "say_ja": "仕事から心理的に切り離せている人ほど疲労感や消耗感が少なく、時間外に仕事関連の活動をする人ほど切り離しにくい傾向があった。",
+   "pop_point_ja": "働く人（疲労感は12,510人・消耗感は7,007人）",
+   "limits_point_ja": "本人の答えを同じ時期に集めた・どちらが先か不明",
+   "check_note": ""
+  },
+  {
+   "kind": "finding",
+   "ref_id": "FN-unfinished-tasks-2017",
+   "say_ja": "同じ人の中で比べると、その週に予定していた仕事が多く残っていると金曜に答えた週ほど、その週末に仕事のことから気持ちを切り離しにくい傾向があった。",
+   "pop_point_ja": "通信教育のドイツの大学で心理学を学ぶ働く人83人",
+   "limits_point_ja": "14週の自己申告・週末の仕事を考えに入れるとはっきりせず",
+   "check_note": ""
+  },
+  {
+   "kind": "series",
+   "ref_id": "lfs_long_hours",
+   "say_ja": "実際に週60時間以上仕事をした雇用者の人数",
+   "check_note": ""
+  },
+  {
+   "kind": "series",
+   "ref_id": "lfs_long_hours_share",
+   "say_ja": "週60時間以上仕事をした雇用者の割合",
+   "check_note": ""
+  },
+  {
+   "kind": "series",
+   "ref_id": "shuro_paid_leave",
+   "say_ja": "付与された年次有給休暇のうち取った日数の割合",
+   "check_note": ""
+  },
+  {
+   "kind": "series",
+   "ref_id": "lfs_weekly_hours",
+   "say_ja": "雇用者が1週間に実際に仕事をした平均の時間",
+   "check_note": ""
+  },
+  {
+   "kind": "series",
+   "ref_id": "anzen_strong_stress",
+   "say_ja": "仕事で強い不安・悩み・ストレスがある労働者の割合",
+   "check_note": ""
+  },
+  {
+   "kind": "series",
+   "ref_id": "anzen_stress_workload",
+   "say_ja": "強い不安・悩み・ストレスがある人のうち、仕事の量を挙げた人の割合",
+   "check_note": ""
+  },
+  {
+   "kind": "stat",
+   "ref_id": "anzen_r7_amount",
+   "say_ja": "強い不安・悩み・ストレスがある人のうち、仕事の量を挙げた人の割合",
+   "check_note": ""
+  },
+  {
+   "kind": "stat",
+   "ref_id": "anzen_r7_amount_20s",
+   "say_ja": "20代で強い不安・悩み・ストレスがある人のうち、仕事の量を挙げた人の割合",
+   "check_note": ""
+  },
+  {
+   "kind": "senjin",
+   "ref_id": "SJ-marcus-meditations-4-p26",
+   "who_ja": "ローマの皇帝だった人である。",
+   "source_url": "https://standardebooks.org/ebooks/marcus-aurelius/meditations/george-long/text/endnotes",
+   "source_where": "巻末の注（Endnotes）：マルクスの前の皇帝がアントニヌス・ピウスと書かれた注と、皇帝（the emperor）に兄弟がいないと書かれた注",
+   "evidence": "endnotes.xhtml: 'his adoptive father, his predecessor, the Emperor Antoninus Pius' and 'The emperor had no brother, except L. Verus' (notes on Marcus's Meditations)",
+   "check_note": ""
+  },
+  {
+   "kind": "senjin",
+   "ref_id": "SJ-marcus-meditations-5-p9",
+   "who_ja": "ローマの皇帝だった人である。",
+   "source_url": "https://standardebooks.org/ebooks/marcus-aurelius/meditations/george-long/text/endnotes",
+   "source_where": "巻末の注（Endnotes）：マルクスの前の皇帝がアントニヌス・ピウスと書かれた注と、皇帝（the emperor）に兄弟がいないと書かれた注",
+   "evidence": "endnotes.xhtml: 'his adoptive father, his predecessor, the Emperor Antoninus Pius' and 'The emperor had no brother, except L. Verus' (notes on Marcus's Meditations)",
+   "check_note": ""
+  },
+  {
+   "kind": "senjin",
+   "ref_id": "SJ-franklin-errata",
+   "who_ja": "若いころ印刷の仕事を身につけ、自分の人生を書き残した人である。",
+   "source_url": "https://standardebooks.org/ebooks/benjamin-franklin/the-autobiography-of-benjamin-franklin/text/chapter-2",
+   "source_where": "第2章（Chapter II）の前半：父が自分を印刷屋にすると決めた段落",
+   "evidence": "chapter-2.xhtml: 'This bookish inclination at length determined my father to make me a printer' / 'my brother James returned from England with a press'",
+   "check_note": ""
+  },
+  {
+   "kind": "senjin",
+   "ref_id": "SJ-franklin-daily-scheme",
+   "who_ja": "若いころ印刷の仕事を身につけ、自分の人生を書き残した人である。",
+   "source_url": "https://standardebooks.org/ebooks/benjamin-franklin/the-autobiography-of-benjamin-franklin/text/chapter-2",
+   "source_where": "第2章（Chapter II）の前半：父が自分を印刷屋にすると決めた段落",
+   "evidence": "chapter-2.xhtml: 'This bookish inclination at length determined my father to make me a printer' / 'my brother James returned from England with a press'",
+   "check_note": ""
+  },
+  {
+   "kind": "senjin",
+   "ref_id": "SJ-seneca-pollio-tenth-hour",
+   "who_ja": "弁論家だった人である。",
+   "source_url": "https://standardebooks.org/ebooks/seneca/dialogues/aubrey-stewart/text/on-peace-of-mind#on-peace-of-mind-chapter-17",
+   "source_where": "『心の平静について』第17節：'that great orator Asinius Pollio'",
+   "evidence": "on-peace-of-mind.xhtml: 'I remember that great orator Asinius Pollio would not attend to any business after the tenth hour'",
+   "check_note": ""
+  }
+ ]
+}
