@@ -141,6 +141,7 @@ const PARTS = [
   ["series", "統計の系列（年ごとの数）", "何の数か・分類・変わり目・読む文が元の資料のとおりなら「合っている」。数そのものは見比べません（プログラムが写した数）。違えば「違う」。"],
   ["finding", "研究（誰でも読める論文）", "論文の該当の文で、一文・限界・調べた人を確かめ、取り下げが無いのを見たら「合っている」。"],
   ["senjin", "先人のやり方", "出典を開き、行いの文が出典に書いてあることだけで、作り話や言い換えでないのを確かめたら「合っている」。"],
+  ["short", "短い言い方", "元の行と「台本に入る形」を見比べ、言っていないことを足していない・大事な断りを落としていないなら「合っている」。直すなら「言い方を直す」。"],
   ["private_survey", "民間の調査（あなたが読む）", "引用の決まりを読み、数字を1つ書いたら「入れる」。"],
   ["paid_paper", "有料の論文（あなたが読む）", "本文を読んで、あなたの言葉で一文・限界・調べた人を書いたら「入れる」。"],
 ].filter(([kind]) => ITEMS.some((it) => it.kind === kind));
@@ -514,6 +515,35 @@ function cardSenjin(it) {
   return kids;
 }
 
+// 短い言い方の欄の名前（その種類で書く欄だけ it.f にある）
+const SHORT_LABELS = {
+  say_ja: "短い言い方", pop_point_ja: "調べた人（名詞の形）", limits_point_ja: "限界（名詞の形）",
+  who_ja: "どんな人か（1文）", source_url: "出典の URL", source_where: "出典の確かめた場所", evidence: "確かめた様子",
+};
+function cardShort(it) {
+  const kids = [
+    el("div", { class: "kind" }, `${it.theme}｜${it.id}`),
+    el("div", { class: "lines" }, el("span", { class: "label" }, "元の行（今の台帳）"),
+      ...it.base.map((b) => el("p", { class: "small" }, `${b.label}：${b.text}`))),
+  ];
+  const mine = [["短い言い方", it.say], ["調べた人", it.pop_point], ["限界", it.limits_point], ["どんな人か", it.who]].filter(([, t]) => t);
+  kids.push(el("div", { class: "lines" }, el("span", { class: "label" }, "台本に入る形"),
+    ...mine.map(([label, t]) => el("p", {}, `${label}：${t}`))));
+  if (it.short_kind === "senjin") {
+    kids.push(opener(it.url, "出典を開く"));
+    if (it.source_where) kids.push(el("p", { class: "small" }, `確かめた場所：${it.source_where}`));
+    if (it.evidence) kids.push(el("details", {}, el("summary", {}, "確かめた様子"), el("div", {}, el("pre", { class: "evidence" }, it.evidence))));
+  }
+  if (it.check_note) kids.push(el("p", { class: "note" }, `見直し役のメモ：${it.check_note}`));
+  kids.push(tick(it, "cmp", "元の文と比べ、言っていないことを足していない・大事な断りを落としていないと確かめた"));
+  if (it.short_kind === "senjin") kids.push(tick(it, "read", "出典の本文で、「どんな人か」が書いてあることだけだと確かめた"));
+  kids.push(el("details", {}, el("summary", {}, "言い方を直す"), el("div", {},
+    ...Object.keys(it.f || {}).map((c) => input(it, `fix.${c}`, SHORT_LABELS[c] || c, { long: true })),
+    input(it, "note", "メモ（任意）"),
+  )));
+  return kids;
+}
+
 function cardPrivate(it) {
   const preview = el("p", { class: "preview" }, statLine(form(it).fix));
   const re = () => (preview.textContent = statLine(form(it).fix));
@@ -567,6 +597,10 @@ function blocker(it) {
   const f = form(it), x = f.fix || {};
   if (it.kind === "series" && it.selector_note) return it.selector_note;
   if (it.kind === "series" && !it.has_numbers) return "数が入るまで押せません（「あとで」）";
+  if (it.kind === "short") {
+    if (!f.cmp) return "元の文と比べたチェックを入れると押せます";
+    if (it.short_kind === "senjin" && !f.read) return "出典の本文で確かめたチェックを入れると押せます";
+  }
   if (it.kind === "senjin" && !f.read) return "出典の本文で確かめたチェックを入れると押せます";
   if (it.kind === "finding" && !(f.read && f.retr)) return "本文の結果と、取り下げ・訂正の2つにチェックを入れると押せます";
   if (it.kind === "private_survey") {
@@ -640,7 +674,7 @@ function render() {
   }
   const it = ITEMS[cur];
   const v = verdict(it);
-  const kids = it.kind === "stat" ? cardStat(it) : it.kind === "series" ? cardSeries(it) : it.kind === "finding" ? cardFinding(it) : it.kind === "senjin" ? cardSenjin(it) : it.kind === "private_survey" ? cardPrivate(it) : cardPaid(it);
+  const kids = it.kind === "stat" ? cardStat(it) : it.kind === "series" ? cardSeries(it) : it.kind === "finding" ? cardFinding(it) : it.kind === "senjin" ? cardSenjin(it) : it.kind === "short" ? cardShort(it) : it.kind === "private_survey" ? cardPrivate(it) : cardPaid(it);
   const lead = isLead(it);
   const card = el("div", { class: "card" }, ...kids.filter(Boolean));
   const hint = (PARTS.find(([k]) => k === it.kind) || [])[2] || "";
@@ -727,6 +761,7 @@ function answer(v) {
   if (it.kind === "stat" || it.kind === "series") doc.trend = !!f.trend;
   if (it.kind === "series") doc.joins = !!f.joins;
   if (it.kind === "senjin") doc.read = !!f.read;
+  if (it.kind === "short") { doc.cmp = !!f.cmp; doc.read = !!f.read; }
   if (it.kind === "finding" || it.kind === "paid_paper") { doc.read = !!f.read; doc.retr = !!f.retr; }
   if (it.kind === "private_survey") doc.terms = !!f.terms;
   local[it.k] = doc; pending[it.k] = doc;

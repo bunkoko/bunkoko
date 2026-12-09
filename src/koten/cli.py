@@ -2772,8 +2772,13 @@ def sources_page(
     s = _settings(settings)
     try:
         data = with_series_data(_source_drafts(drafts, todo, s), s.config_dir)
-        items = page_items(data, excerpt=_series_excerpt(s), renderings=interp_texts(s.config_dir))
-        html = build_page(data, items=items)
+        items = page_items(
+            data,
+            excerpt=_series_excerpt(s),
+            renderings=interp_texts(s.config_dir),
+            config_dir=s.config_dir,
+        )
+        html = build_page(data, items=items, config_dir=s.config_dir)
     except (OSError, ValueError, KeyError, SourcesError) as e:
         typer.secho(f"下書きを読めません：{e}", fg="red", err=True)
         raise typer.Exit(2) from e
@@ -2781,11 +2786,13 @@ def sources_page(
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_text(html, "utf-8")
     kinds = {
-        k: sum(1 for x in items if x["kind"] == k) for k in ("stat", "finding", "series", "senjin")
+        k: sum(1 for x in items if x["kind"] == k)
+        for k in ("stat", "finding", "series", "senjin", "short")
     }
     leads = len(items) - sum(kinds.values())
     series = f"統計の系列 {kinds['series']}・" if kinds["series"] else ""
     series += f"先人の行 {kinds['senjin']}・" if kinds["senjin"] else ""
+    series += f"短い言い方 {kinds['short']}・" if kinds["short"] else ""
     typer.echo(
         f"{dest} に、統計 {kinds['stat']}・研究 {kinds['finding']}・{series}"
         f"あなたが読む資料 {leads} 件のページを書きました"

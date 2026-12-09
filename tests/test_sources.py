@@ -3085,3 +3085,142 @@ def test_interp_texts_reads_renderings(tmp_path):
     write_texts(d, [rendering("I-kun-1.1", "lunyu:1.1", "R-kun", "学ビテ時ニ之ヲ習フ")])
     assert interp_texts(d) == {"I-kun-1.1": "学ビテ時ニ之ヲ習フ"}
     assert interp_texts(tmp_path / "none") == {}
+
+
+# --- 短い言い方のカード（段3-1。tests/short_fixture.py） ----------------------------------
+
+from koten.shortlines import short_id as _short_id  # noqa: E402
+from koten.shortlines import short_problems as _short_problems  # noqa: E402
+from tests.short_fixture import FINDING_ROW, SENJIN_ROW  # noqa: E402
+
+_SHORT_DRAFT_COLS = (
+    "kind",
+    "ref_id",
+    "say_ja",
+    "pop_point_ja",
+    "limits_point_ja",
+    "who_ja",
+    "source_url",
+    "source_where",
+    "evidence",
+)
+SHORT_FINDING = {c: FINDING_ROW[c] for c in _SHORT_DRAFT_COLS if FINDING_ROW[c]}
+SHORT_SENJIN = {c: SENJIN_ROW[c] for c in _SHORT_DRAFT_COLS if SENJIN_ROW[c]}
+
+
+@pytest.fixture
+def shconf(tmp_path):
+    from tests.short_fixture import make_sconf
+
+    return make_sconf(tmp_path)
+
+
+def _sh_drafts(*rows):
+    return {"made": "2026-12-09", "stats": [], "findings": [], "leads": [], "series": [],
+            "senjin": [], "short": list(rows)}  # fmt: skip
+
+
+def test_page_items_short_shows_base_and_texts(shconf):
+    it = page_items(_sh_drafts(SHORT_FINDING), config_dir=shconf)[0]
+    assert it["kind"] == "short" and it["short_kind"] == "finding" and it["id"] == "finding:FN-x"
+    assert it["theme"] == "研究の短い言い方"
+    assert [b["label"] for b in it["base"]] == ["元の文", "調べた人", "限界"]
+    assert it["say"] == SHORT_FINDING["say_ja"] and it["f"]["say_ja"] == SHORT_FINDING["say_ja"]
+    assert set(it["f"]) == {"say_ja", "pop_point_ja", "limits_point_ja"}
+    assert it["pop_point"] == SHORT_FINDING["pop_point_ja"]
+
+
+def test_page_items_short_senjin_shows_person_and_source(shconf):
+    it = page_items(_sh_drafts(SHORT_SENJIN), config_dir=shconf)[0]
+    assert it["id"] == "senjin:SJ-x" and it["short_kind"] == "senjin"
+    assert [b["label"] for b in it["base"]] == ["人", "行い"]
+    assert it["who"] == SHORT_SENJIN["who_ja"] and it["url"] == SHORT_SENJIN["source_url"]
+    assert it["source_where"] == "第1巻" and it["evidence"] == SHORT_SENJIN["evidence"]
+    assert set(it["f"]) == {"who_ja", "source_url", "source_where", "evidence"}
+
+
+def test_page_items_short_series_shows_label_and_unit(shconf):
+    d = {"kind": "series", "ref_id": "sx_series", "say_ja": "週60時間以上働いた人の割合"}
+    it = page_items(_sh_drafts(d), config_dir=shconf)[0]
+    assert [b["label"] for b in it["base"]] == ["名前", "単位"]
+    assert set(it["f"]) == {"say_ja"}
+
+
+def test_page_refuses_unknown_ref(shconf):
+    with pytest.raises(SourcesError, match="finding:FN-none"):
+        page_items(_sh_drafts({**SHORT_FINDING, "ref_id": "FN-none"}), config_dir=shconf)
+
+
+def test_page_refuses_draft_with_problems(shconf):
+    bad = {**SHORT_FINDING, "say_ja": "切り離しにくい傾向がありました。"}
+    with pytest.raises(SourcesError, match="です・ます"):
+        page_items(_sh_drafts(bad), config_dir=shconf)
+
+
+def test_page_refuses_short_without_config_dir():
+    with pytest.raises(SourcesError, match="元の行"):
+        page_items(_sh_drafts(SHORT_FINDING))
+
+
+def test_short_draft_row_passes_the_ledger_rules(shconf):
+    from koten.findings import read_blocked
+    from koten.shortlines import base_rows, ref_sha_of
+
+    base = base_rows(shconf)["finding:FN-x"]
+    v = {**SHORT_FINDING, "short_id": _short_id("finding", "FN-x"), "status": "draft",
+         "ref_sha": ref_sha_of("finding", base)}  # fmt: skip
+    assert _short_problems(v, base=base, blocked=read_blocked(shconf)) == []
+
+
+def test_key_changes_with_text():
+    from koten.sources.check import short_key
+
+    other = SHORT_FINDING["say_ja"].replace("晩", "夜")
+    assert short_key(SHORT_FINDING) != short_key({**SHORT_FINDING, "say_ja": other})
+    assert short_key(SHORT_FINDING) != short_key({**SHORT_FINDING, "ref_id": "FN-y"})
+    assert short_key(SHORT_FINDING) == short_key(dict(SHORT_FINDING))
+
+
+def test_short_key_covers_every_draft_field():
+    from koten.sources.check import short_key
+
+    for col in _SHORT_DRAFT_COLS:
+        assert short_key({**SHORT_SENJIN, col: "別の文"}) != short_key(SHORT_SENJIN), col
+
+
+def test_short_page_item_keys_are_unique_per_row(shconf):
+    d2 = {"kind": "series", "ref_id": "sx_series", "say_ja": "週60時間以上働いた人の割合"}
+    keys = [x["k"] for x in page_items(_sh_drafts(SHORT_FINDING, d2), config_dir=shconf)]
+    assert len(set(keys)) == 2
+    with pytest.raises(SourcesError, match="同じ中身"):
+        page_items(_sh_drafts(SHORT_FINDING, SHORT_FINDING), config_dir=shconf)
+
+
+def test_read_drafts_and_collect_drafts_carry_short(tmp_path):
+    from koten.sources.check import collect_drafts, normalize_drafts, read_drafts
+
+    p = tmp_path / "a-source-drafts.json"
+    row = {**SHORT_FINDING, "ref_id": " FN-x ", "kind": " finding "}
+    p.write_text(json.dumps({"made": "x", "short": [row]}, ensure_ascii=False), "utf-8")
+    assert read_drafts(p)["short"] == [row]
+    got = normalize_drafts(read_drafts(p))["short"][0]
+    assert got["ref_id"] == "FN-x" and got["kind"] == "finding"
+    p2 = tmp_path / "b-source-drafts.json"
+    p2.write_text(json.dumps({"short": [{**SHORT_FINDING, "say_ja": "後の文。"}]}), "utf-8")
+    c = collect_drafts([p, p2])
+    assert [x["say_ja"] for x in c["short"]] == ["後の文。"]  # 同じ short_id は後のファイル
+    assert collect_drafts([p])["short"][0]["ref_id"] == "FN-x"
+
+
+def test_sources_page_cli_writes_short_cards(shconf, tmp_path):
+    p = tmp_path / "x-source-drafts.json"
+    p.write_text(json.dumps(_sh_drafts(SHORT_FINDING), ensure_ascii=False), "utf-8")
+    out = tmp_path / "page.html"
+    shutil.copy(DEFAULT_CONFIG_DIR / "sources.yaml", shconf / "sources.yaml")
+    settings = shconf / "s.toml"
+    settings.write_text("[paths]\n", "utf-8")
+    r = CliRunner().invoke(app, ["sources", "page", "--drafts", str(p), "--out", str(out),
+                                 "--settings", str(settings)])  # fmt: skip
+    assert r.exit_code == 0, r.output
+    assert "短い言い方 1" in r.output and "あなたが読む資料 0" in r.output
+    assert "finding:FN-x" in out.read_text("utf-8")

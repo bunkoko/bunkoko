@@ -59,6 +59,7 @@ from koten.findings import (
     USES,
     Finding,
     FindingsError,
+    read_blocked,
     read_findings,
     strength_label,
 )
@@ -76,6 +77,7 @@ from koten.senjin import (
     read_senjin,
     senjin_sha,
 )
+from koten.shortlines import KIND_JA, TEXT_FIELDS, base_rows, ref_sha_of, short_id, short_problems
 from koten.stats.estat import OFFICIAL_LABELS
 from koten.stats.files import FILE_URL, cell_pos, read_grid
 from koten.stats.keys import KeyFormatError, StatKey, parse_key, series_entry
@@ -178,6 +180,25 @@ def senjin_key(d: dict[str, Any]) -> str:
     return _key("j", *(str(d.get(c, "")) for c in SENJIN_COLUMNS if c not in SENJIN_SHA_SKIP))
 
 
+# 短い言い方の下書き 1 行の欄（short_lines.csv の書く欄。check_note は鍵に入れない）
+SHORT_DRAFT_FIELDS = (
+    "kind",
+    "ref_id",
+    "say_ja",
+    "pop_point_ja",
+    "limits_point_ja",
+    "who_ja",
+    "source_url",
+    "source_where",
+    "evidence",
+)
+
+
+def short_key(d: dict[str, Any]) -> str:
+    """短い言い方の行の鍵。文・出典・確かめた場所のどれかを直したら、確かめ直してもらう。"""
+    return _key("short", *(str(d.get(c, "")) for c in SHORT_DRAFT_FIELDS))
+
+
 def interp_texts(config_dir: Path) -> dict[str, str]:
     """renderings.csv の rendering_id -> 文（display_text、空なら text）。先人のカードに出す。
 
@@ -194,7 +215,7 @@ def read_drafts(path: Path) -> dict[str, Any]:
     data = json.loads(path.read_text("utf-8"))
     if not isinstance(data, dict):
         raise SourcesError(f"{path} は下書きの形ではありません")
-    for part in ("stats", "findings", "leads", "series", "senjin"):
+    for part in ("stats", "findings", "leads", "series", "senjin", "short"):
         data.setdefault(part, [])
         if not isinstance(data[part], list):
             raise SourcesError(f"{path} の {part} が並びではありません")
@@ -208,6 +229,8 @@ _ID_FIELDS = (
     "finding_id",
     "lead_id",
     "senjin_id",
+    "ref_id",
+    "kind",
     "source_kind",
     "period_kind",
 )
@@ -225,7 +248,7 @@ def normalize_drafts(drafts: dict[str, Any]) -> dict[str, Any]:
     ページの鍵と取り込みの鍵・台帳との照らし合わせ・書く行が、同じ値になるように。何度でも同じ。
     """
     out = dict(drafts)
-    for part in ("stats", "findings", "leads", "series", "senjin"):
+    for part in ("stats", "findings", "leads", "series", "senjin", "short"):
         if isinstance(drafts.get(part), list):
             out[part] = [_strip_ids(d) for d in drafts[part]]
     return out
@@ -902,6 +925,7 @@ def page_items(
     *,
     excerpt: Callable[[dict[str, Any]], dict[str, Any] | None] | None = None,
     renderings: Mapping[str, str] | None = None,
+    config_dir: Path | None = None,
 ) -> list[dict[str, Any]]:
     """ページに出す1件ずつ。統計・研究は下書きの文、民間の調査・有料の論文は書誌だけ。
 
@@ -1024,6 +1048,7 @@ def page_items(
                 "f": {"text_ja": str(d.get("text_ja", ""))},
             }
         )
+    out += _short_items(drafts.get("short") or [], config_dir)
     # appId の入った下書きの系列はページに出さない（値は文に出さない。S3）。全部を一度に出す
     if leaks := [n for d in drafts.get("series") or [] if (n := app_id_note(d))]:
         raise SourcesError("、".join(leaks))
@@ -1032,6 +1057,57 @@ def page_items(
     keys = [x["k"] for x in out]
     if len(keys) != len(set(keys)):
         raise SourcesError("下書きに同じ中身の行が2つあります")
+    return out
+
+
+# 元の行（今の台帳）のうち、カードに見せる欄：kind → [(ラベル, 列)]
+_SHORT_BASE_SHOWN = {
+    "finding": (("元の文", "claim_ja"), ("調べた人", "population_ja"), ("限界", "limits_ja")),
+    "series": (("名前", "label"), ("単位", "unit")),
+    "stat": (("名前", "label"), ("単位", "unit")),
+    "senjin": (("人", "person_ja"), ("行い", "text_ja")),
+}
+
+
+def _short_items(rows: list[dict[str, Any]], config_dir: Path | None) -> list[dict[str, Any]]:
+    """短い言い方の下書きをカードにする。元の行が読めない・決まりに合わない行は、ページに出さない。"""
+    if not rows:
+        return []
+    if config_dir is None:
+        raise SourcesError("短い言い方の行があるが、元の行（今の台帳）を読む config の場所が無い")
+    bases = base_rows(config_dir)
+    blocked = read_blocked(config_dir)
+    out = []
+    for d in rows:
+        kind, ref = str(d.get("kind", "")), str(d.get("ref_id", ""))
+        sid = short_id(kind, ref)
+        base = bases.get(sid)
+        v = {c: str(d.get(c) or "").strip() for c in SHORT_DRAFT_FIELDS}
+        v.update(short_id=sid, status="draft", ref_sha=ref_sha_of(kind, base) if base else "x")
+        if problems := short_problems(v, base=base, blocked=blocked):
+            raise SourcesError(f"{sid}：{'、'.join(problems)}")
+        out.append(
+            {
+                "k": short_key(d),
+                "kind": "short",
+                "short_kind": kind,
+                "id": sid,
+                "theme": KIND_JA[kind],
+                "base": [
+                    {"label": label, "text": base.get(col, "")}
+                    for label, col in _SHORT_BASE_SHOWN[kind]
+                ],
+                "say": v["say_ja"],
+                "pop_point": v["pop_point_ja"],
+                "limits_point": v["limits_point_ja"],
+                "who": v["who_ja"],
+                "url": v["source_url"],
+                "source_where": v["source_where"],
+                "evidence": v["evidence"],
+                "check_note": str(d.get("check_note") or ""),
+                "f": {c: v[c] for c in TEXT_FIELDS[kind]},
+            }
+        )
     return out
 
 
@@ -1055,6 +1131,7 @@ def build_page(
     excerpt: Callable[[dict[str, Any]], dict[str, Any] | None] | None = None,
     items: list[dict[str, Any]] | None = None,
     renderings: Mapping[str, str] | None = None,
+    config_dir: Path | None = None,
 ) -> str:
     html = TEMPLATE.read_text("utf-8")
     if ITEMS_MARK not in html or MADE_MARK not in html:
@@ -1064,7 +1141,7 @@ def build_page(
         _script_json(
             items
             if items is not None
-            else page_items(drafts, excerpt=excerpt, renderings=renderings)
+            else page_items(drafts, excerpt=excerpt, renderings=renderings, config_dir=config_dir)
         ),
     ).replace(MADE_MARK, _script_json(str(drafts.get("made", ""))))
 
@@ -1721,6 +1798,7 @@ def collect_drafts(paths: list[Path]) -> dict[str, Any]:
         "leads": {},
         "series": {},
         "senjin": {},
+        "short": {},
     }
     for path in paths:
         d = read_drafts(path)
@@ -1731,10 +1809,14 @@ def collect_drafts(paths: list[Path]) -> dict[str, Any]:
             ("leads", "lead_id"),
             ("series", "series_id"),
             ("senjin", "senjin_id"),
+            ("short", ""),
         ):
             for x in d[part]:
                 x = _strip_ids(x)
-                out[part][x[idk]] = x
+                if part == "short":  # 短い言い方の行には ID の列が無い。kind:ref_id が ID
+                    out[part][short_id(str(x.get("kind", "")), str(x.get("ref_id", "")))] = x
+                else:
+                    out[part][x[idk]] = x
     return {**out, **{part: list(out[part].values()) for part in out if part != "made"}}
 
 

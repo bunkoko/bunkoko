@@ -627,3 +627,56 @@ def test_senjin_card_says_unreadable_when_interp_text_missing(browser, conf, tmp
         in page.inner_text("#main .card")
     )
     assert not page.errors
+
+
+def _short_page(browser, tmp_path, conf_dir, row, name):
+    drafts = {**_sdrafts(), "short": [row]}
+    items = page_items(drafts, config_dir=conf_dir)
+    html = tmp_path / f"{name}.html"
+    html.write_text(build_page(drafts, items=items, config_dir=conf_dir), "utf-8")
+    page = _open(browser, html)
+    page.wait_for_function("() => !document.getElementById('no').disabled")
+    return page, items
+
+
+def test_short_card_needs_the_compare_tick(browser, tmp_path):
+    from tests.short_fixture import make_sconf
+    from tests.test_sources import SHORT_FINDING
+
+    page, items = _short_page(browser, tmp_path, make_sconf(tmp_path), SHORT_FINDING, "sh")
+    text = page.inner_text("#main .card")
+    assert "研究の短い言い方｜finding:FN-x" in text
+    assert "元の文：" in text and SHORT_FINDING["say_ja"] in text
+    assert page.is_disabled("#yes")
+    assert page.inner_text("#why") == "元の文と比べたチェックを入れると押せます"
+    page.check("#ck-cmp")
+    assert not page.is_disabled("#yes")
+    page.click("summary:has-text('言い方を直す')")
+    assert page.input_value("#in-fix_say_ja") == SHORT_FINDING["say_ja"]
+    page.fill("#in-fix_pop_point_ja", "オランダの働く人86人")
+    page.click("#yes")
+    page.wait_for_function(f"() => !!window.__fake.store[{items[0]['k']!r}]")
+    doc = _stored(page, items[0]["k"])
+    assert doc["v"] == "ok" and doc["kind"] == "short" and doc["cmp"] is True
+    assert doc["fix"] == {"pop_point_ja": "オランダの働く人86人"}
+    assert not page.errors
+
+
+def test_short_senjin_card_needs_both_ticks_and_opens_the_source(browser, tmp_path):
+    from tests.short_fixture import make_sconf
+    from tests.test_sources import SHORT_SENJIN
+
+    page, items = _short_page(browser, tmp_path, make_sconf(tmp_path), SHORT_SENJIN, "shj")
+    assert page.get_attribute("#main a.open", "href") == SHORT_SENJIN["source_url"]
+    assert "第1巻" in page.inner_text("#main .card")
+    assert page.is_disabled("#yes")
+    page.check("#ck-cmp")
+    assert page.is_disabled("#yes")
+    assert page.inner_text("#why") == "出典の本文で確かめたチェックを入れると押せます"
+    page.check("#ck-read")
+    assert not page.is_disabled("#yes")
+    page.click("#yes")
+    page.wait_for_function(f"() => !!window.__fake.store[{items[0]['k']!r}]")
+    doc = _stored(page, items[0]["k"])
+    assert doc["cmp"] is True and doc["read"] is True and doc["fix"] == {}
+    assert not page.errors
