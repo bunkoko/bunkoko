@@ -14,10 +14,27 @@ import re
 from dataclasses import replace
 
 from koten.config import REPO_ROOT
+from koten.llm import load_prompt
+from koten.plan.targets import EFFECT_WORDS, POLITE_END
+from koten.script import gates
 from koten.script.gates import resolver_for
+from koten.script.placeholders import (
+    FINDING_KINDS,
+    PLACEHOLDER,
+    SENJIN_KINDS,
+    STAT_KINDS,
+    THESIS_KINDS,
+    marks,
+)
 from koten.script.run import schema_errors
-from koten.script.s_checks import CALL_TO_TRY, s_chapter_issues
-from koten.script.s_marks import needs
+from koten.script.s_checks import (
+    CALL_TO_TRY,
+    NARRATOR,
+    SLEEP_WORDS,
+    STILL,
+    s_chapter_issues,
+)
+from koten.script.s_marks import allowed_marks, mark, needs
 from koten.script.s_writer import (
     S_FALLBACK_QUESTION,
     S_ROLE_GUIDE,
@@ -26,11 +43,13 @@ from koten.script.s_writer import (
     SWriter,
 )
 from koten.script.writer import ScriptConfig
+from koten.shortlines import CHANGE_WORDS
 from tests.s_fixture import T_OTHER, TRY_TEXT
 from tests.test_placeholders_s import _targets_by_tier, load, planned, s_data, s_env  # noqa: F401
 from tests.test_s_checks import GOOD, QUOTE, chapter_with
 
 PROMPTS = REPO_ROOT / "prompts"
+SYSTEM = load_prompt(PROMPTS, "script_v6")[0]  # プロンプトの決まり（system）
 CID = "aozora:101#1/q1"  # 物語の候補（QUOTE の鍵）
 TITLES = {  # 見本 5 版の見出し（偽の書き手が返す）
     "opening": "仕事が終わらないのはなぜか",
@@ -283,21 +302,158 @@ def test_written_chapters_pass_the_checks(s_data):
         assert s_chapter_issues(d.chapter, s_data) == [], d.chapter["role"]
 
 
-def test_guide_examples_pass_the_checks(s_data):
-    """書き方の手本の文（記号の無い文）は、その役の章のプログラムの検査を通る（手本が決まりに
-    背かない。見本 5 版の「〜と重なる研究がある」「長く働く人は、はっきり減っている」は直した）。"""
-    examples = 0
-    for role, guide in S_ROLE_GUIDE.items():
-        base = GOOD.get(role)  # coping_work は s_data の企画に無い（書き方は coping と同じ）
-        if base is None:
-            continue
-        for ex in EXAMPLE.findall(guide):
-            if "{{" in ex or not ex.endswith("。"):
+def examples(text):
+    """書き方の中の手本の文：「。」で終わるか、記号を含む「」（書かない言い方の例は「。」で終えず、
+    記号を含めない。prompts/script_v6.md の頭の注）。"""
+    return [
+        ex
+        for ex in EXAMPLE.findall(text)
+        if "{{" in ex or (ex.endswith("。") and ex.strip("。、？！ 　"))
+    ]
+
+
+# 手本の記号の鍵の名前 → fixture の鍵（統計は s_data の企画の系列）
+STAT_KEYS = {
+    "比べる鍵": "s_long@2018~2025",
+    "年1の鍵": "s_long@2018",
+    "年2の鍵": "s_long@2025",
+    "今の鍵": "s_stress@2025",
+}
+
+
+def real_key(kind, key, ch, ex):
+    """手本の記号の鍵（「鍵」「ID」「候補」など）を、その章の本当の鍵にする。無ければ None。"""
+    if kind in STAT_KINDS:
+        if key == "鍵":  # 年の鍵と並ぶ「鍵」は比べる鍵、ひとりなら今の値の鍵
+            key = "比べる鍵" if "年1の鍵" in ex else "今の鍵"
+        return STAT_KEYS.get(key)
+    if kind in THESIS_KINDS:
+        tids = [ch["target_id"]] if ch.get("target_id") else list(ch.get("target_ids") or [])
+        i = {"鍵": 0, "次の鍵": 1}.get(key)
+        return tids[i] if i is not None and i < len(tids) else None
+    if kind in FINDING_KINDS and key == "ID":
+        return next(iter(ch.get("finding_ids") or []), None)
+    if kind in SENJIN_KINDS and key == "ID":
+        return ch.get("senjin_id")
+    if kind in ("quote", "title", "author") and key in ("候補", "候補の鍵"):
+        return next(iter(ch.get("candidate_ids") or []), None)
+    return None
+
+
+def with_real_keys(ex, ch):
+    """手本の記号を、章の本当の鍵の記号にした文。置き換えられない記号があれば None。"""
+    keys = [real_key(m.group(1), m.group(2), ch, ex) for m in PLACEHOLDER.finditer(ex)]
+    if None in keys:
+        return None
+    return PLACEHOLDER.sub(lambda m: mark(m.group(1), real_key(m.group(1), m.group(2), ch, ex)), ex)
+
+
+def coping_work_data(data):
+    """2本立ての回の仕事面の章：s_data の対処法の章（ch4・t_after）の役を coping_work にした
+    企画。"""
+    chs = [
+        {**c, "role": "coping_work"} if c["role"] == "coping" else c for c in data.plan["chapters"]
+    ]
+    return replace(data, plan={**data.plan, "chapters": chs})
+
+
+def test_prompt_and_guide_examples_pass_the_checks(s_data):
+    """プロンプトの決まり（system）と章の書き方（S_ROLE_GUIDE）の手本の文は、プログラムの検査を
+    通る（手本が検査に止められる書き方へ導かない）。手本の文を、その役の章（GOOD）の新しい段落に
+    して検査する。記号は、その章の本当の鍵に置き換え、置けない記号のある章では見ない。決まりの
+    手本はどの章でも、書き方の手本はその役の章で。「試してみてほしい」はおわりの章だけ、語り手の
+    考えは研究の章を除く（どちらもプロンプトが決めている）。coping_work は ch4 の役を替えて見る。"""
+    system = examples(SYSTEM)
+    worlds = {role: s_data for role in GOOD} | {"coping_work": coping_work_data(s_data)}
+    base = {**GOOD, "coping_work": GOOD["coping"]}
+    checked = {}
+    for role, data in worlds.items():
+        ch = chapter(data, role)
+        allowed = allowed_marks(ch, data)
+        for ex in dict.fromkeys(system + examples(S_ROLE_GUIDE[role])):
+            if (CALL_TO_TRY.search(ex) and role != "ending") or (
+                NARRATOR.search(ex) and role == "study"
+            ):
                 continue
-            head = base.split("\n")[0] if CALL_TO_TRY.search(ex) else base  # 呼びかけは一度だけ
-            assert s_chapter_issues(chapter_with(s_data, role, head + "\n" + ex), s_data) == [], ex
-            examples += 1
-    assert examples >= 15
+            text = with_real_keys(ex, ch)
+            if text is None or any(mark(k, v) not in allowed for k, v in marks(text)):
+                continue
+            head = base[role].split("\n")[0] if CALL_TO_TRY.search(ex) else base[role]
+            issues = s_chapter_issues(chapter_with(data, role, head + "\n" + text), data)
+            assert issues == [], (role, ex, issues)
+            checked.setdefault(ex, []).append(role)
+    every = set(system) | {ex for g in S_ROLE_GUIDE.values() for ex in examples(g)}
+    assert set(checked) == every, every - set(checked)  # どの手本も、どこかの章で見た
+    assert len(every) >= 40
+    # 記号のある手本も見ている（対処法の 3 つの役・統計の章・研究の章・答えをまとめる章）
+    assert {"coping_work", "coping", "coping_extra"} <= set(
+        checked["私なら、{{proposal:鍵}}ようにしてみたい。"]
+    )
+    assert set(checked["{{finding_src:ID}}の研究によると、{{finding_say:ID}}"]) >= {
+        "study",
+        "coping_work",
+        "coping",
+    }
+    assert (
+        "stats_past"
+        in checked[
+            "{{stat_name:比べる鍵}}は、{{stat_year:年1の鍵}}の{{stat_value:年1の鍵}}から、"
+            "{{stat_year:年2の鍵}}には{{stat_value:年2の鍵}}に{{stat_move:比べる鍵}}。"
+        ]
+    )
+    assert checked["私の答えは、{{answer:鍵}}。そして、{{answer:次の鍵}}。"] == ["recap"]
+
+
+def test_title_and_comment_examples_pass_the_checks(s_data):
+    """見出しの手本は見出しの検査を、問いかけの手本と決まった問いは問いかけの検査を通る。"""
+    line = next(x for x in SYSTEM.splitlines() if x.startswith("- 章の見出しは"))
+    titles = EXAMPLE.findall(re.search(r"（手本：(.+)）", line).group(1))
+    assert len(titles) >= 5
+    for t in titles:
+        ch = chapter_with(s_data, "stats_now", GOOD["stats_now"], title=t)
+        assert s_chapter_issues(ch, s_data) == [], t
+    line = next(x for x in SYSTEM.splitlines() if x.startswith("- comment_prompt は"))
+    comments = EXAMPLE.findall(re.search(r"（例：(.+?)）", line).group(1))
+    for q in [*comments, S_FALLBACK_QUESTION]:
+        assert gates.question_issues(q, s_data) == [] and len(q) <= gates.QUESTION_MAX, q
+
+
+def listed(pattern):
+    """プロンプトの決まりの、ある言葉の一覧（pattern の 1 つ目の組の中の「」か、・で分けた
+    言葉）。"""
+    part = re.search(pattern, SYSTEM).group(1)
+    return EXAMPLE.findall(part) or part.split("・")
+
+
+def alternatives(regex):
+    """「A|B|C」か「(?:A|B|C)続き」の正規表現の言葉（先読みの断りと続きは除く）。"""
+    pattern = re.sub(r"\(\?<?[!=][^)]*\)", "", regex.pattern)
+    return re.sub(r"^\(\?:([^()]*)\).*$", r"\1", pattern).split("|")
+
+
+def test_prompt_word_lists_are_the_checks_words():
+    """プロンプトが「書かない」と挙げる言葉の一覧は、検査が止める言葉そのもの（「効き目」と書いて
+    「効き」を止めると、「効きそう」で止まる）。"""
+    assert listed(r"効き目を約束しない。(.+?)を、どの段落にも書かない") == list(EFFECT_WORDS)
+    assert listed(r"動きの言葉（(.+?)）") == list(CHANGE_WORDS)
+    assert sorted(listed(r"続いていることを言う言葉（(.+?)）")) == sorted(alternatives(STILL))
+    assert listed(r"提案の記号のある段落には、(.+?)のことも書かない") == list(SLEEP_WORDS)
+    assert listed(r"段落）には、(.+?)と書かない") == alternatives(NARRATOR)
+    assert listed(r"文末を(.+?)にしない") == alternatives(POLITE_END)
+
+
+def test_what_the_prompt_says_is_stopped_is_stopped(s_data):
+    """プロンプトが「（〜も止まる）」と挙げる言い方（言葉の一部・例え話の人物の移り変わり）は、
+    統計の段落に書くと、本当に検査に止められる。"""
+    said = [
+        ex for part in re.findall(r"（([^（）]*?)も止まる", SYSTEM) for ex in EXAMPLE.findall(part)
+    ]
+    assert {"Aさんの仕事が増えてきて", "効き目", "効きそう", "電気が消える", "すなおに"} <= set(
+        said
+    )
+    head = GOOD["stats_now"].split("\n")[0]
+    for ex in said:
+        assert s_chapter_issues(chapter_with(s_data, "stats_now", f"{head}{ex}。"), s_data), ex
 
 
 def test_unreadable_output_gives_a_title_only_chapter(s_data):
