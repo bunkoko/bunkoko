@@ -17,7 +17,7 @@ AI が書くのは、章の見出し・語りのつなぎの文・例え話の�
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -33,6 +33,7 @@ S_SCHEMA_VERSION = "1.5"  # 1.5：形式 S（章の screen・台本の descripti
 S_FALLBACK_QUESTION = "この中で、明日試してみたいものはあっただろうか"
 PREVIOUS_MAX = 6000  # 前の章までの語りを渡す字数（古い章から切る）
 TITLE_CUT = 40
+UNREADABLE = "書き手の答えを読めなかった"  # 出力が読めなかった章の問題（流れが書き直させる）
 
 # 見出しが使えないときの仮の見出し
 S_ROLE_TITLES = {
@@ -217,6 +218,8 @@ class SChapterDraft:
     chapter: dict[str, Any]
     episode_title: str = ""
     comment_prompt: str = ""
+    # 形の問題（出力が読めなかった：UNREADABLE）。流れは検査の問題と同じに扱う
+    issues: list[str] = field(default_factory=list)
 
 
 def _seconds(chapter: dict[str, Any], tolerance: float) -> tuple[int, int, int]:
@@ -272,7 +275,7 @@ class SWriter:
         feedback: list[str],
     ) -> SChapterDraft:
         """1 章を書かせる。previous は書き終えた章（build の形）、feedback は前の問題。出力が 3 回
-        読めなければ、見出しの段落だけの章を返す（要る記号が無いので、検査が書き直させる）。"""
+        読めなければ、見出しの段落だけの章に問題 UNREADABLE を付けて返す（流れが書き直させる）。"""
         user = self.user_prompt(chapter, data, previous=previous, feedback=feedback)
         for _ in range(3):
             try:
@@ -285,7 +288,7 @@ class SWriter:
                     episode_title=str(raw.get("episode_title") or "").strip(),
                     comment_prompt=str(raw.get("comment_prompt") or "").strip(),
                 )
-        return SChapterDraft(self.build(chapter, {}))
+        return SChapterDraft(self.build(chapter, {}), issues=[UNREADABLE])
 
     def user_prompt(
         self,

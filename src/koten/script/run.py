@@ -133,12 +133,8 @@ def run_script(
     ).fetchone()
     if row is None:
         raise ScriptStateError(f"{episode_id} という回はありません")
-    if row["format"] == "S":  # 段2 は企画まで。S の章の書き方と検査は段3（段3 で外す）
-        raise ScriptStateError(
-            "形式 S の台本は段3 で作れるようになります"
-            "（今 台本まで作るなら --format A〜D で企画する）"
-            f"（この回を取り消すなら uv run koten episode discard --episode {episode_id}）"
-        )
+    if row["format"] == "S":  # 形式 S の書き手・検査・判定役は別（koten.script.s_run）
+        raise ScriptStateError("形式 S は run_s_script で作る")
     if row["state"] not in RUNNABLE_STATES and not force:
         raise ScriptStateError(
             f"{episode_id} は {row['state']} です（台本を作れるのは planned か error。"

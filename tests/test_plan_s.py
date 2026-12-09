@@ -41,7 +41,7 @@ from koten.plan.planner import (
 from koten.plan.targets import Basis, read_targets, target_sha
 from koten.ref.texts import load_canon
 from koten.script.data import EpisodeData
-from koten.script.run import ScriptStateError, schema_errors
+from koten.script.run import schema_errors
 from koten.senjin import SENJIN_FILE, Senjin, read_senjin, senjin_sha
 from tests.m4_corpus import MODEL, FakePlanLLM, build
 from tests.s_fixture import (
@@ -58,7 +58,6 @@ from tests.s_fixture import (
 )
 from tests.s_fixture import s_env as make_s_env
 from tests.test_plan import NOW, make_planner
-from tests.test_script import FakeScriptLLM, run
 from tests.test_senjin import GOOD as SJ_GOOD
 from tests.test_senjin import write_senjin
 
@@ -719,30 +718,13 @@ def test_cli_theme_without_format_means_format_c(env, settings_file, monkeypatch
     assert r.exit_code == 0 and "（保存していません） 形式B" in r.output, r.output
 
 
-def test_script_refuses_an_s_plan_until_stage_3(s_env):  # 段3 で外す
-    p = make_planner(s_env, cfg=S_CFG)
-    eid = p.save(p.plan("S", worry_id="W0007", now=NOW), now=NOW)
-    writer = FakeScriptLLM()
-    with pytest.raises(ScriptStateError) as e:
-        run(s_env, eid, writer_llm=writer)
-    assert str(e.value) == (
-        "形式 S の台本は段3 で作れるようになります（今 台本まで作るなら --format A〜D で企画する）"
-        f"（この回を取り消すなら uv run koten episode discard --episode {eid}）"
-    )
-    assert writer.calls == 0
-    state = p.conn.execute("SELECT state FROM episodes WHERE episode_id = ?", (eid,)).fetchone()[0]
-    assert state == "planned"
-
-
-def test_attach_commands_do_not_send_an_s_plan_to_the_script(s_env):  # 段3 で外す（M3）
+def test_attach_commands_send_both_plans_to_the_script(s_env):  # Ruling R4（形式 S も台本へ）
     p = make_planner(s_env, cfg=S_CFG)
     s_id = p.save(p.plan("S", worry_id="W0007", now=NOW), now=NOW)
     a_id = p.save(p.plan("A", worry_id="W0001", now=NOW), now=NOW)
     st = ["--settings", str(s_env.path)]
-    for eid, hint in (
-        (s_id, "形式 S の台本は段3 で作れるようになります\n"),
-        (a_id, f"台本を作る：uv run koten script --episode {a_id}\n"),
-    ):
+    for eid in (s_id, a_id):
+        hint = f"台本を作る：uv run koten script --episode {eid}\n"
         facts = CliRunner().invoke(app, ["facts", "attach", "--episode", eid, *st])
         ch = json.loads(
             p.conn.execute(
@@ -756,7 +738,7 @@ def test_attach_commands_do_not_send_an_s_plan_to_the_script(s_env):  # 段3 で
         for r in (facts, ref):
             assert r.exit_code == 0, r.output
             assert r.output.endswith(hint), r.output
-            assert ("台本を作る：" in r.output) == (eid == a_id), r.output
+            assert "段3" not in r.output
 
 
 def test_story_pick_records_the_select_tokens(s_env):  # R2-10

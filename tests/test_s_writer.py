@@ -463,6 +463,11 @@ def test_unreadable_output_gives_a_title_only_chapter(s_data):
     assert d.chapter["title"] == S_ROLE_TITLES["study"]
     assert [s["kind"] for s in d.chapter["segments"]] == ["transition"]
     assert s_chapter_issues(d.chapter, s_data)  # 要る記号が無いので、書き直しに回る
+    # 書き直しの指示は「要る記号が無い」でなく、答えを読めなかったこと（流れは検査の問題と同じに
+    # 扱う）
+    assert d.issues == ["書き手の答えを読めなかった"]
+    good = writer().write_chapter(chapter(s_data, "study"), s_data, previous=[], feedback=[])
+    assert good.issues == []
 
 
 def test_assemble_is_s_15(s_data):

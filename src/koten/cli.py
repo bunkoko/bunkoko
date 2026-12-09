@@ -80,11 +80,8 @@ def _episode_id(episode: str, conn) -> str:
     return row[0]
 
 
-def _echo_script_hint(plan: dict, episode: str, force: bool) -> None:
-    """企画に付け直したあとの次の一手。形式 S は段2 では台本を作れない（段3 で外す）。"""
-    if plan.get("format") == "S":
-        typer.echo("形式 S の台本は段3 で作れるようになります")
-        return
+def _echo_script_hint(episode: str, force: bool) -> None:
+    """企画に付け直したあとの次の一手（形式 S も同じ。koten script が形式 S の流れに回す）。"""
     typer.echo(f"台本を作る：uv run koten script --episode {episode}{' --force' if force else ''}")
 
 
@@ -1991,20 +1988,31 @@ def script(
     force: Annotated[bool, typer.Option(help="script_done などの回も作り直す")] = False,
     settings: SettingsOpt = None,
 ) -> None:
-    """台本JSONを作り、検証ゲート G1〜G6 を通す（planned → script_done、不合格なら error）。"""
+    """台本JSONを作り、検証ゲート G1〜G6 を通す（planned → script_done、不合格なら error）。
+
+    形式 S の回は、形式 S の書き手・検査・判定役の流れ（koten.script.s_run）で作る。確かめた短い
+    言い方が足りなければ、AI を呼ぶ前に止まる（uv run koten short todo --episode latest）。"""
     import json
 
     from koten.db import connect
     from koten.llm import LLMError, make_llm
+    from koten.plan.targets import TargetsError
     from koten.script import gates
     from koten.script.data import EpisodeData
     from koten.script.run import ScriptStateError, render, run_script
+    from koten.script.s_judge import SJudge
+    from koten.script.s_run import render_s, run_s_script
+    from koten.script.s_writer import SWriter
     from koten.script.writer import ScriptConfig, ScriptWriter
+    from koten.senjin import SenjinError
+    from koten.shortlines import ShortLinesError
     from koten.worries.master import load_blocked_keywords
 
     s = _settings(settings)
     conn = connect(s.ssd_root)
     episode = _episode_id(episode, conn)
+    fmt = conn.execute("SELECT format FROM episodes WHERE episode_id = ?", (episode,)).fetchone()
+    s_episode = fmt is not None and fmt["format"] == "S"
     if show:
         row = conn.execute(
             "SELECT state, state_msg, script_json FROM episodes WHERE episode_id = ?", (episode,)
@@ -2012,7 +2020,14 @@ def script(
         if row is None or not row["script_json"]:
             typer.secho(f"{episode} の台本はまだありません", fg="red", err=True)
             raise typer.Exit(2)
-        data = EpisodeData.load(conn, s.ssd_root, episode)
+        try:
+            # 形式 S は config の短い言い方・先人・的も読む（新しい記号を差し込むため）
+            data = EpisodeData.load(
+                conn, s.ssd_root, episode, config_dir=s.config_dir if s_episode else None
+            )
+        except (ShortLinesError, SenjinError, TargetsError) as e:
+            typer.secho(f"台帳を読めない：{e}", fg="red", err=True)
+            raise typer.Exit(2) from e
         typer.echo(f"状態：{row['state']}（{row['state_msg']}）")
         changed = (
             [f"背景の事実 {x}" for x in data.fact_issues]
@@ -2031,32 +2046,62 @@ def script(
 
         for x in reading_drift(script, data.readings) + data.reading_issues:
             typer.secho(f"※一節の日本語 {x}", fg="yellow")
-        for line in render(script, gates.resolver_for(data, script)):
+        if not s_episode:
+            for line in render(script, gates.resolver_for(data, script)):
+                typer.echo(line)
+            return
+        for x in data.senjin_issues:
+            typer.secho(f"※先人 {x}", fg="yellow")
+        for m in data.short_missing:
+            typer.secho(
+                f"※短い言い方 {m['short_id']}（{m['state']}。記号のまま出す。"
+                "uv run koten short todo --episode latest）",
+                fg="yellow",
+            )
+        typer.echo("この回の筋：")
+        _echo_thesis(conn, data.plan, senjin=_plan_senjin(s.config_dir, data.plan))
+        for line in render_s(script, data):
             typer.echo(line)
         return
     cfg = ScriptConfig.from_settings(
         s.section("script"), {**s.section("episode"), "chars_per_min": s.chars_per_min()}
     )
     prompts = s.config_dir.parent / "prompts"
-    writer = ScriptWriter(make_llm(s.section("llm.script")), prompts, cfg)
-    judge = gates.FaithfulnessJudge(
-        make_llm(s.section("llm.judge")), prompts, cfg.judge_prompt, cfg.judge_facts_prompt
-    )
     rec = s.section("recency")
+    common = dict(
+        work_episodes=rec.get("work_episodes", 10),
+        author_episodes=rec.get("author_episodes", 5),
+        force=force,
+        log=typer.echo,
+    )
     try:
-        r = run_script(
-            conn,
-            s.ssd_root,
-            episode,
-            writer,
-            judge,
-            load_blocked_keywords(s.config_dir),
-            cfg,
-            work_episodes=rec.get("work_episodes", 10),
-            author_episodes=rec.get("author_episodes", 5),
-            force=force,
-            log=typer.echo,
-        )
+        if s_episode:
+            r = run_s_script(
+                conn,
+                s.ssd_root,
+                s.config_dir,
+                episode,
+                SWriter(make_llm(s.section("llm.script")), prompts, cfg),
+                SJudge(make_llm(s.section("llm.judge")), prompts, cfg.s_judge_prompt),
+                load_blocked_keywords(s.config_dir),
+                cfg,
+                **common,
+            )
+        else:
+            writer = ScriptWriter(make_llm(s.section("llm.script")), prompts, cfg)
+            judge = gates.FaithfulnessJudge(
+                make_llm(s.section("llm.judge")), prompts, cfg.judge_prompt, cfg.judge_facts_prompt
+            )
+            r = run_script(
+                conn,
+                s.ssd_root,
+                episode,
+                writer,
+                judge,
+                load_blocked_keywords(s.config_dir),
+                cfg,
+                **common,
+            )
     except ScriptStateError as e:
         typer.secho(str(e), fg="red", err=True)
         raise typer.Exit(2) from e
@@ -2267,7 +2312,7 @@ def facts_attach(
     for c in plan["chapters"]:
         facts = "、".join(c["fact_ids"]) or "なし"
         typer.echo(f"  {c['chapter_id']} {c['role']}（{c['target_sec']}秒）背景の事実：{facts}")
-    _echo_script_hint(plan, episode, force)
+    _echo_script_hint(episode, force)
 
 
 @facts_app.command("draft")
@@ -3486,7 +3531,7 @@ def ref_attach(
         )
     refs = "、".join(ch["ref_ids"]) or "なし"
     typer.echo(f"  {chapter} {ch['role']}（{ch['target_sec']}秒）語釈・解釈：{refs}")
-    _echo_script_hint(plan, episode, force)
+    _echo_script_hint(episode, force)
 
 
 @ref_app.command("ndl-snapshot")

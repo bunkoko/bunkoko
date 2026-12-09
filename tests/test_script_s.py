@@ -1,0 +1,417 @@
+"""形式 S の台本の流れ（koten.script.s_run.run_s_script）と、koten script・--show。
+
+企画と鍵は tests/test_placeholders_s.py の planned（ch0 opening・ch1 stats_past・ch2 stats_now・
+ch3 study・ch4 coping：t_after・研究 FN-s-why と FN-s-try・先人 SJ-m・ch5 coping_extra：t_other・
+ch6 recap・ch7 story・ch8 ending）。計画の見本の鍵（ch2・ROLES）は、この企画の鍵と役の並び。偽の
+書き手は役ごとに tests/test_s_checks.py の GOOD の段落を返し（tests/test_s_writer.py の FakeSLLM）、
+偽の判定役は番号つきの文のどれにも同じ答え（既定は問題なし）を返す。GOOD の段落は目安の字数より
+短いので、どの章も長さの書き直しを使い切り、長さは注になる。
+"""
+
+# ruff: noqa: F811
+from __future__ import annotations
+
+import csv
+import json
+import re
+from collections import Counter
+
+import pytest
+from typer.testing import CliRunner
+
+from koten.cli import app
+from koten.config import REPO_ROOT
+from koten.db import connect
+from koten.script.gates import resolver_for
+from koten.script.run import ScriptStateError, run_script, schema_errors
+from koten.script.s_judge import PROBLEMS, SJudge
+from koten.script.s_run import MIN_PLAN_VERSION, run_s_script
+from koten.script.s_writer import S_FALLBACK_QUESTION, SWriter
+from koten.script.writer import ScriptConfig
+from koten.senjin import SENJIN_COLUMNS, SENJIN_FILE
+from koten.worries.master import load_blocked_keywords
+from tests.s_fixture import S_FINDINGS
+from tests.short_fixture import edit_finding
+from tests.test_placeholders_s import (  # noqa: F401
+    FINDING_SHORT,
+    _targets_by_tier,
+    load,
+    planned,
+    s_env,
+)
+from tests.test_plan_s import ROLES
+from tests.test_s_checks import BAD
+from tests.test_s_writer import FakeSLLM
+from tests.test_senjin import write_senjin
+
+PROMPTS = REPO_ROOT / "prompts"
+CHAPTER = re.compile(r"これから書く章：(ch\d+)（(\w+)）")
+BAD_NUMBER = BAD[1][1]  # stats_now：「入社3年目のAさんの、月曜日だ。」（検査の「数字」）
+
+
+class Writer(FakeSLLM):
+    """FakeSLLM に、章ごとの呼んだ数と、役ごとの段落の差し替えを足した偽の書き手。
+
+    over：役 → 段落（"\\n" で分ける）か、呼んだ回数（1 から）を受けて段落を返す関数。
+    title・comment：題と問いかけの差し替え。プロンプトが「昔の人の話は無い」と言う章では、先人の
+    記号の段落を書かない（書き手のプロンプトに従う）。"""
+
+    def __init__(self, over=None, title=None, comment=None):
+        super().__init__()
+        self.over = over or {}
+        self.title = title
+        self.comment = comment
+        self.calls: Counter[str] = Counter()
+
+    def complete(self, system, user, schema=None):
+        out = json.loads(super().complete(system, user, schema))
+        cid, role = CHAPTER.search(user).groups()
+        self.calls[cid] += 1
+        if role in self.over:
+            text = self.over[role]
+            text = text(self.calls[cid]) if callable(text) else text
+            out["paragraphs"] = [p for p in text.split("\n") if p.strip()]
+        if "昔の人の話は無い" in user:
+            out["paragraphs"] = [p for p in out["paragraphs"] if "{{senjin" not in p]
+        if self.title is not None and role == "opening":
+            out["episode_title"] = self.title
+        if self.comment is not None and role == "ending":
+            out["comment_prompt"] = self.comment
+        return json.dumps(out, ensure_ascii=False)
+
+    def calls_for(self, cid):
+        return self.calls[cid]
+
+    def prompts_for(self, cid):
+        return [p for p in self.prompts if CHAPTER.search(p).group(1) == cid]
+
+
+class Judge:
+    """番号つきの文のどれにも problems を返す偽の判定役（既定は問題なし）。"""
+
+    name = "fake-s-judge"
+
+    def __init__(self, problems=()):
+        self.problems = list(problems)
+        self.prompts: list[str] = []
+
+    def complete(self, system, user, schema=None):
+        self.prompts.append(user)
+        body = user.split("番号つきの文")[-1]
+        ns = [int(n) for n in re.findall(r"^(\d+)\. ", body, flags=re.M)]
+        return json.dumps({"sentences": [{"n": n, "problems": self.problems} for n in ns]})
+
+
+class Counting:
+    """呼んだ数だけを数える LLM（呼ばれてはいけない所で使う）。"""
+
+    name = "counting"
+
+    def __init__(self):
+        self.calls = 0
+
+    def complete(self, system, user, schema=None):
+        self.calls += 1
+        return "{}"
+
+
+class Broken:
+    """いつも JSON でない答えを返す書き手。プロンプトは prompts に残す。"""
+
+    name = "broken"
+
+    def __init__(self):
+        self.prompts: list[str] = []
+
+    def complete(self, system, user, schema=None):
+        self.prompts.append(user)
+        return "JSON ではない返事"
+
+
+def run(s_env, eid, writer=None, judge=None, cfg=None, **kw):
+    cfg = cfg or ScriptConfig()
+    logs: list[str] = []
+    r = run_s_script(
+        connect(s_env.ssd_root),
+        s_env.ssd_root,
+        s_env.config_dir,
+        eid,
+        SWriter(writer or Writer(), PROMPTS, cfg),
+        SJudge(judge or Judge(), PROMPTS, cfg.s_judge_prompt),
+        load_blocked_keywords(s_env.config_dir),
+        cfg,
+        log=logs.append,
+        **kw,
+    )
+    return r, logs
+
+
+def row_of(s_env, eid):
+    return (
+        connect(s_env.ssd_root)
+        .execute(
+            "SELECT state, state_msg, script_json, verification_json FROM episodes "
+            "WHERE episode_id = ?",
+            (eid,),
+        )
+        .fetchone()
+    )
+
+
+def state_of(s_env, eid):
+    return row_of(s_env, eid)["state"]
+
+
+def set_plan(s_env, eid, **kw):
+    conn = connect(s_env.ssd_root)
+    plan = json.loads(
+        conn.execute("SELECT plan_json FROM episodes WHERE episode_id = ?", (eid,)).fetchone()[0]
+    )
+    plan.update(kw)
+    with conn:
+        conn.execute(
+            "UPDATE episodes SET plan_json = ? WHERE episode_id = ?",
+            (json.dumps(plan, ensure_ascii=False), eid),
+        )
+
+
+def sql(s_env, query, *args):
+    conn = connect(s_env.ssd_root)
+    with conn:
+        conn.execute(query, args)
+
+
+@pytest.fixture
+def eid(s_env):
+    return planned(s_env)
+
+
+def test_s_script_reaches_script_done(s_env, eid):
+    w, j = Writer(), Judge()
+    r, logs = run(s_env, eid, writer=w, judge=j)
+    assert r.state == "script_done", r.state_msg
+    assert [c["role"] for c in r.script["chapters"]] == ROLES
+    assert r.script["schema_version"] == "1.5" and r.script["format"] == "S"
+    assert r.script["description"]
+    assert all("screen" in c for c in r.script["chapters"])
+    assert schema_errors(r.script) == []
+    row = row_of(s_env, eid)
+    assert row["state"] == "script_done" and json.loads(row["script_json"]) == r.script
+    v = json.loads(row["verification_json"])
+    assert v["G1"]["ok"] and v["G3"]["ok"] and v["G5"]["ok"]
+    assert r.script["verification"]["G1"]["ok"]
+    assert {f["finding_id"] for f in v["findings"]["used"]} >= {"FN-s-why", "FN-s-try"}
+    # GOOD の段落は短い：長さは書き直させ（1 + retries 回）、直らなくても止めず注にする
+    assert w.calls_for("ch0") == 1 + ScriptConfig().retries
+    assert "短すぎる" in w.prompts_for("ch0")[1]
+    assert any(n.startswith("ch0：短すぎる") for n in v["length_estimate"]["notes"])
+    # 判定役には、書き終えた章の語り（記号を差し込んだ文）を渡す
+    said = resolver_for(load(s_env, eid)).resolve("{{finding_say:FN-s-study1}}")
+    assert said in j.prompts[-1]
+    assert r.script["title"] != r.script["worries"][0]["text"]  # 書き手の題を使った
+    assert "script_done" in logs[-1]
+
+
+def test_s_script_stops_on_stale_short(s_env, eid):  # Review Focus 1
+    claim = next(f["claim_ja"] for f in S_FINDINGS if f["finding_id"] == "FN-s-why")
+    edit_finding(s_env.config_dir, "FN-s-why", claim_ja=claim + "（企画のあとで直した）")
+    counting, judge = Counting(), Counting()
+    r, logs = run(s_env, eid, writer=counting, judge=judge)
+    assert r.state == "error" and "short todo" in r.state_msg
+    assert "確かめた短い言い方が足りない：finding:FN-s-why（stale）" in r.state_msg
+    assert "uv run koten short todo --episode latest" in r.state_msg
+    assert counting.calls == 0 and judge.calls == 0
+    assert state_of(s_env, eid) == "error" and row_of(s_env, eid)["script_json"] is None
+    assert "short todo" in logs[-1]
+
+
+def test_s_script_refuses_old_plan(s_env, eid):  # Review Focus 2
+    set_plan(s_env, eid, schema_version="1.5")
+    counting = Counting()
+    with pytest.raises(ScriptStateError, match="古い版") as e:
+        run(s_env, eid, writer=counting, judge=counting)
+    assert str(e.value) == "企画が古い版（1.5）。uv run koten plan --worry W0007 で作り直す"
+    assert state_of(s_env, eid) == "planned" and counting.calls == 0
+    assert MIN_PLAN_VERSION == "1.6"
+
+
+def test_s_script_refuses_missing_other_format_and_done(s_env, eid):
+    with pytest.raises(ScriptStateError, match="という回はありません"):
+        run(s_env, "E20000101-01")
+    sql(s_env, "UPDATE episodes SET format = 'A' WHERE episode_id = ?", eid)
+    with pytest.raises(ScriptStateError, match="形式 S"):
+        run(s_env, eid)
+    sql(s_env, "UPDATE episodes SET format = 'S', state = 'script_done' WHERE episode_id = ?", eid)
+    with pytest.raises(ScriptStateError, match="--force"):
+        run(s_env, eid)
+    assert state_of(s_env, eid) == "script_done"
+    r, _ = run(s_env, eid, force=True)
+    assert r.state == "script_done"
+
+
+def test_run_script_sends_s_to_run_s_script(s_env, eid):
+    from koten.script import gates
+    from koten.script.writer import ScriptWriter
+
+    with pytest.raises(ScriptStateError, match="^形式 S は run_s_script で作る$"):
+        run_script(
+            connect(s_env.ssd_root),
+            s_env.ssd_root,
+            eid,
+            ScriptWriter(Counting(), PROMPTS, ScriptConfig()),
+            gates.FaithfulnessJudge(Counting(), PROMPTS),
+            {},
+            ScriptConfig(),
+        )
+
+
+def test_s_script_retries_then_errors(s_env, eid):  # 書き手がいつも「入社3年目」を書く
+    w = Writer(over={"stats_now": BAD_NUMBER})
+    r, _ = run(s_env, eid, writer=w, cfg=ScriptConfig(retries=1))
+    assert r.state == "error" and "数字" in r.state_msg
+    assert r.state_msg.startswith("ch2（stats_now）：")
+    assert w.calls_for("ch2") == 2 and w.calls_for("ch3") == 0  # 残りの章は書かせない
+    assert "入社3年目" in w.prompts_for("ch2")[1]  # 前の問題を次の回に渡す
+    row = row_of(s_env, eid)
+    assert row["state"] == "error" and row["script_json"] is None  # 途中の台本は残さない
+    v = json.loads(row["verification_json"])
+    assert not v["G1"]["ok"] and v["G1"]["issues"][0].startswith("ch2（stats_now）：検査：数字")
+    assert v["G3"]["ok"]
+
+
+def test_judge_problem_blocks(s_env, eid):  # 判定役がいつも adds_action
+    w = Writer()
+    r, _ = run(s_env, eid, writer=w, judge=Judge(["adds_action"]), cfg=ScriptConfig(retries=1))
+    assert r.state == "error" and r.state_msg.startswith("ch0（opening）：判定：")
+    assert PROBLEMS["adds_action"] in r.state_msg
+    assert w.calls_for("ch0") == 2 and w.calls_for("ch1") == 0
+    assert PROBLEMS["adds_action"] in w.prompts_for("ch0")[1]
+    v = json.loads(row_of(s_env, eid)["verification_json"])
+    assert v["G1"]["ok"] and not v["G3"]["ok"]
+    assert v["G3"]["issues"][0].startswith("ch0（opening）：判定：")
+
+
+def test_unreadable_writer_output_errors(s_env, eid):
+    b = Broken()
+    r, _ = run(s_env, eid, writer=b, cfg=ScriptConfig(retries=1))
+    assert r.state == "error"
+    assert r.state_msg == "ch0（opening）：書き手の答えを読めなかった"
+    assert len(b.prompts) == 6  # 1 回の書かせ方で 3 度まで読み直し、それを 2 回
+    # 書き直しの指示は、答えを読めなかったことだけ（要る記号が無いなどの話ではない）
+    assert b.prompts[3].endswith("前回の語りの問題（必ず直す）：\n- 書き手の答えを読めなかった")
+
+
+def test_rewrite_keeps_the_version_that_passed(s_env, eid):
+    """長さだけで書き直した版が検査に止められたら、検査を通った前の版に戻す（悪くしない）。"""
+    from tests.test_s_checks import GOOD
+
+    w = Writer(over={"stats_now": lambda n: GOOD["stats_now"] if n == 1 else BAD_NUMBER})
+    r, _ = run(s_env, eid, writer=w, cfg=ScriptConfig(retries=1))
+    assert r.state == "script_done", r.state_msg
+    ch2 = next(c for c in r.script["chapters"] if c["chapter_id"] == "ch2")
+    assert not any("入社3年目" in s["text"] for s in ch2["segments"])
+    assert w.calls_for("ch2") == 2
+
+
+@pytest.mark.parametrize(
+    "query,args,word",
+    [
+        ("UPDATE findings SET usable = 0 WHERE finding_id = ?", ("FN-s-why",), "FN-s-why"),
+        ("UPDATE stat_series SET status = '保留' WHERE series_id = ?", ("s_long",), "s_long@"),
+    ],
+)
+def test_unusable_stat_or_finding_stops_before_the_ai(s_env, eid, query, args, word):
+    sql(s_env, query, *args)
+    counting = Counting()
+    r, _ = run(s_env, eid, writer=counting, judge=counting)
+    assert r.state == "error" and word in r.state_msg and "uv run koten plan" in r.state_msg
+    assert counting.calls == 0
+
+
+def test_changed_text_does_not_stop(s_env, eid):
+    sql(s_env, "UPDATE findings SET text_sha = 'old' WHERE finding_id = ?", "FN-s-why")
+    r, _ = run(s_env, eid)
+    assert r.state == "script_done", r.state_msg
+    assert r.review_required  # 文が変わっただけの注は、人の確かめ（G6）に回す
+    assert any("FN-s-why" in x for x in r.verification["G6"]["reasons"])
+
+
+@pytest.mark.parametrize("kind", ["unchecked", "missing"])
+def test_senjin_issue_is_a_note(s_env, eid, kind):  # Ruling R17
+    if kind == "unchecked":
+        write_senjin(s_env.config_dir, {"senjin_id": "SJ-m", "targets": "t_after"})
+    else:
+        with (s_env.config_dir / SENJIN_FILE).open("w", encoding="utf-8", newline="") as f:
+            csv.DictWriter(f, fieldnames=list(SENJIN_COLUMNS)).writeheader()
+        # 台帳に無い先人の短い言い方は確かめ直しに出るが、台本で使わないので止めない
+        assert "senjin:SJ-m" in {m["short_id"] for m in load(s_env, eid).short_missing}
+    w = Writer()
+    r, logs = run(s_env, eid, writer=w)
+    assert r.state == "script_done", r.state_msg
+    assert r.verification["senjin"]["issues"]
+    assert any("先人" in x for x in logs)
+    assert any("uv run koten senjin list で確かめるか、企画を作り直す" in x for x in logs)
+    texts = [s["text"] for c in r.script["chapters"] for s in c["segments"]]
+    assert not any("{{senjin" in t for t in texts)  # その章は先人なしで書く
+
+
+def test_ledger_error_is_saved(s_env, eid):
+    (s_env.config_dir / SENJIN_FILE).write_text("senjin_id,nothing\nSJ-m,x\n", "utf-8")
+    counting = Counting()
+    r, _ = run(s_env, eid, writer=counting, judge=counting)
+    assert r.state == "error" and SENJIN_FILE in r.state_msg and counting.calls == 0
+    assert state_of(s_env, eid) == "error"
+
+
+def test_bad_title_and_question_fall_back(s_env, eid):
+    w = Writer(title="仕事が3倍に増えた理由", comment="あなたの年収はいくらだろうか")
+    r, _ = run(s_env, eid, writer=w)
+    assert r.state == "script_done", r.state_msg
+    assert r.script["title"] == r.script["worries"][0]["text"]
+    assert r.script["comment_prompt"] == S_FALLBACK_QUESTION
+    notes = r.verification["viewing"]["issues"]
+    assert any(n.startswith("仮のタイトルにした") for n in notes)
+    assert any(n.startswith("問いかけを決まった問いにした") for n in notes)
+
+
+class BothLLM:
+    """CLI の試し：書き手のプロンプトには Writer、判定役のプロンプトには Judge が答える。"""
+
+    name = "fake-both"
+
+    def __init__(self):
+        self.writer = Writer()
+        self.judge = Judge()
+
+    def complete(self, system, user, schema=None):
+        who = self.writer if CHAPTER.search(user) else self.judge
+        return who.complete(system, user, schema)
+
+
+def test_cli_script_and_show(s_env, eid, monkeypatch):
+    monkeypatch.setattr("koten.llm.make_llm", lambda conf, model=None: BothLLM())
+    st = ["--settings", str(s_env.path)]
+    r = CliRunner().invoke(app, ["script", "--episode", "latest", *st])
+    assert r.exit_code == 0, r.output
+    assert "script_done" in r.output and "台本を見る：" in r.output
+    out = CliRunner().invoke(app, ["script", "--episode", "latest", "--show", *st]).output
+    assert "画面：" in out and "説明欄：" in out
+    assert out.index("この回の筋") < out.index("## ch0") < out.index("## ch8")
+    assert out.index("## ch8") < out.index("説明欄：")
+    assert "  問い：" in out  # 企画の 4 行
+    assert FINDING_SHORT["FN-s-why"]["say_ja"] in out  # 語りは記号を差し込んだ文
+    assert f"画面：{FINDING_SHORT['FN-s-why']['pop_point_ja']}" in out
+    assert "{{" not in out
+
+
+def test_cli_stale_short_prints_the_line_and_command(s_env, eid, monkeypatch):  # Review Focus 1
+    counting = Counting()
+    monkeypatch.setattr("koten.llm.make_llm", lambda conf, model=None: counting)
+    st = ["--settings", str(s_env.path)]
+    claim = next(f["claim_ja"] for f in S_FINDINGS if f["finding_id"] == "FN-s-why")
+    edit_finding(s_env.config_dir, "FN-s-why", claim_ja=claim + "（企画のあとで直した）")
+    r = CliRunner().invoke(app, ["script", "--episode", "latest", *st])
+    assert r.exit_code == 1
+    assert "確かめた短い言い方が足りない：finding:FN-s-why（stale）" in r.output
+    assert "uv run koten short todo --episode latest" in r.output
+    assert counting.calls == 0
