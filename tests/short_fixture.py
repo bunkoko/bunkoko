@@ -78,9 +78,9 @@ SENJIN_ROW = _short(
 )
 
 
-def owner_row(row: dict[str, str]) -> dict[str, str]:
-    """オーナーが確かめた行（verified・印・checked_sha つき）にして返す。"""
-    out = {**row, "status": "verified", "checked_by": HUMAN_CHECKER, "checked_at": "2026-12-09"}
+def owner_row(row: dict[str, str], *, by: str = HUMAN_CHECKER) -> dict[str, str]:
+    """オーナーが確かめた行（verified・印・checked_sha つき）にして返す。by で確かめた人を替える"""
+    out = {**row, "status": "verified", "checked_by": by, "checked_at": "2026-12-09"}
     out["checked_sha"] = short_sha(ShortLine(**out))
     return out
 

@@ -64,6 +64,25 @@ def test_line_state_ok_missing_no_base(short_conf):
     assert line_state(None, None) == "no_base"  # 元の行が先（git pull の前は下書きを頼まない）
 
 
+def test_delegated_row_is_usable_but_not_an_owner_row(short_conf):
+    # 2026-12-09 オーナー「アは基本あなたの判断でおねがい」：任された Claude の確かめも使える
+    from koten.shortlines import DELEGATED_CHECKER
+
+    write_short(short_conf, [owner_row(FINDING_ROW, by=DELEGATED_CHECKER)])
+    line = read_short_lines(short_conf)[0]
+    assert line.checked_ok() and not line.owner_ok()
+    assert "finding:FN-x" in usable_lines(short_conf)
+    assert line_state(line, base_rows(short_conf)["finding:FN-x"]) == "ok"
+
+
+@pytest.mark.parametrize("by", ["AI（調べ役と見直し役）", "Claude", ""])
+def test_other_checkers_are_not_usable(short_conf, by):
+    write_short(short_conf, [owner_row(FINDING_ROW, by=by)])
+    line = read_short_lines(short_conf)[0]
+    assert not line.checked_ok() and usable_lines(short_conf) == {}
+    assert line_state(line, base_rows(short_conf)["finding:FN-x"]) == "stale"
+
+
 def test_line_state_draft_is_stale(short_conf):
     write_short(short_conf, [FINDING_ROW])  # 印が無い
     line = read_short_lines(short_conf)[0]

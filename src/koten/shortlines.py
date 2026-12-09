@@ -1,8 +1,9 @@
 """短い言い方の台帳：語りで読む短い言い方（config/short_lines.csv）。
 
 研究（findings.csv）・数字の系列（stat_series.csv）・数字（stats.csv）・先人（senjin.csv）の元の行を、
-語りでそのまま読める短さに言い直した文と、オーナーが確かめた印の一覧（Claude が下書きし、
-オーナーが確かめる）。
+語りでそのまま読める短さに言い直した文と、確かめた印の一覧（Claude が下書きし、オーナーが
+ページで確かめるか、オーナーが任せた Claude が元の文と比べて確かめる。2026-12-09 オーナー
+「アは基本あなたの判断でおねがい」）。
 
 - 研究：say_ja（20〜90字・「。」で終える・である調）、
   pop_point_ja（40字まで・名詞の形）・limits_point_ja（80字まで・名詞の形。「・」でつないでよい）
@@ -10,7 +11,8 @@
 - 先人：who_ja（1文・60字まで・「。」で終える）と、出典・確かめた場所（evidence。
   ウィキペディアは使えない。「」の引用は書かない）
 - 文に出る数字は、元の行にある数字だけ。効き目の約束・「」・除外カテゴリの言葉は書かない
-- オーナーの印（checked_by・checked_sha）は、短い言い方の文が変わると外れる。
+- 確かめた印（checked_by が オーナー か Claude（オーナーが任せた）・checked_sha）は、
+  短い言い方の文が変わると外れる。
   元の行が変わったときは、印は付いたままでも使えない（ref_sha が今の元の行と違う）
 - 決まりに合わない行が 1 つでもあれば、全部を止める（read_senjin と同じ形）。
   ただし元の行が変わった・無くなった行は、元の行に頼る決まり（元の行が無い・元の行に無い数字）
@@ -71,7 +73,12 @@ TEXT_FIELDS = {
     "stat": ("say_ja",),
     "senjin": ("who_ja", "source_url", "source_where", "evidence"),
 }
-# sha に入れない欄（オーナーの印と状態・メモ）
+# オーナーが任せた確かめ（2026-12-09 オーナー「アは基本あなたの判断でおねがい」）：Claude が
+# 元の文（先人は出典の本文も）と比べて確かめた行。オーナーの印とは分けて書き、どちらも語りで使える。
+# オーナーがページで押すと、その行はオーナーの印に置き換わる
+DELEGATED_CHECKER = "Claude（オーナーが任せた）"
+CHECKERS = (HUMAN_CHECKER, DELEGATED_CHECKER)
+# sha に入れない欄（確かめた人の印と状態・メモ）
 SHORT_SHA_SKIP = ("status", "checked_by", "checked_at", "checked_sha", "note")
 STATUSES = ("verified", "draft")
 SAY_MIN, SAY_MAX = 20, 90  # 研究の say_ja
@@ -110,13 +117,18 @@ class ShortLine:
     checked_sha: str
     note: str
 
-    def owner_ok(self) -> bool:
-        """status が verified で、オーナーの印があり、確かめたあとで文が変わっていない。"""
+    def checked_ok(self) -> bool:
+        """status が verified で、オーナーか、オーナーが任せた Claude の印があり、確かめたあとで
+        文が変わっていない（語りで使える印）。"""
         return (
             self.status == "verified"
-            and self.checked_by == HUMAN_CHECKER
+            and self.checked_by in CHECKERS
             and self.checked_sha == short_sha(self)
         )
+
+    def owner_ok(self) -> bool:
+        """checked_ok で、印がオーナーのもの（任せた Claude の確かめでなく、オーナーが押した）。"""
+        return self.checked_ok() and self.checked_by == HUMAN_CHECKER
 
 
 def short_id(kind: str, ref_id: str) -> str:
@@ -377,12 +389,13 @@ def _base_current(v: Mapping[str, str], base: Mapping[str, str] | None) -> bool:
 
 
 def usable_lines(config_dir: Path) -> dict[str, ShortLine]:
-    """語りで使える行：オーナーの印があり、ref_sha が今の元の行と同じ行だけ（short_id → 行）。"""
+    """語りで使える行：オーナーか、オーナーが任せた Claude の印があり（checked_ok）、ref_sha が
+    今の元の行と同じ行だけ（short_id → 行）。"""
     bases = base_rows(config_dir)
     out = {}
     for s in read_short_lines(config_dir):
         base = bases.get(s.short_id)
-        if s.owner_ok() and base is not None and s.ref_sha == ref_sha_of(s.kind, base):
+        if s.checked_ok() and base is not None and s.ref_sha == ref_sha_of(s.kind, base):
             out[s.short_id] = s
     return out
 
@@ -394,7 +407,7 @@ def line_state(s: ShortLine | None, base: Mapping[str, str] | None) -> str:
         return "no_base"
     if s is None:
         return "missing"
-    if s.owner_ok() and s.ref_sha == ref_sha_of(s.kind, base):
+    if s.checked_ok() and s.ref_sha == ref_sha_of(s.kind, base):
         return "ok"
     return "stale"
 
@@ -429,7 +442,7 @@ def needed_refs(plan: Mapping[str, Any]) -> list[tuple[str, str]]:
 
 
 def short_todo(plan: Mapping[str, Any], config_dir: Path) -> list[dict[str, str]]:
-    """回に要る短い言い方のうち、オーナーの確かめが済んでいない行
+    """回に要る短い言い方のうち、確かめ（オーナーか、オーナーが任せた Claude）が済んでいない行
     （state は missing・stale・no_base）。"""
     bases = base_rows(config_dir)
     lines = {s.short_id: s for s in read_short_lines(config_dir)}

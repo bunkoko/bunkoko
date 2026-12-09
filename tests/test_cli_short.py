@@ -54,7 +54,7 @@ def test_cli_short_todo_all_ok_writes_nothing(tmp_path, settings_file):
     out = tmp_path / "x.json"
     res = _run(settings_file, out)
     assert res.exit_code == 0, res.output
-    assert "どれもオーナーが確かめ済みです" in res.output
+    assert "どれも確かめ済みです" in res.output
     assert not out.exists()
 
 

@@ -78,6 +78,7 @@ from koten.senjin import (
     senjin_sha,
 )
 from koten.shortlines import (
+    DELEGATED_CHECKER,
     KIND_JA,
     KINDS,
     SHORT_COLUMNS,
@@ -86,6 +87,7 @@ from koten.shortlines import (
     ShortLine,
     ShortLinesError,
     base_rows,
+    line_state,
     read_short_lines,
     ref_sha_of,
     short_id,
@@ -1417,9 +1419,10 @@ def _short_orphaned(
 
 
 def _short_row(
-    d: dict[str, Any], c: dict[str, Any], base: dict[str, str], *, day: str
+    d: dict[str, Any], c: dict[str, Any], base: dict[str, str], *, day: str, by: str = CHECKER
 ) -> dict[str, str]:
-    """short_lines.csv の1行：人が「合っている」を押した行。直した文（fix）があればそれ。
+    """short_lines.csv の1行：人が「合っている」を押した行（by は確かめた人。任せた確かめは
+    DELEGATED_CHECKER）。直した文（fix）があればそれ。
     ref_sha は今の元の行から、checked_sha は直したあとの文から作る。"""
     kind = str(d.get("kind", "")).strip()
     v = {col: _text(d.get(col, "")) for col in SHORT_COLUMNS}
@@ -1431,7 +1434,7 @@ def _short_row(
         short_id=short_id(kind, v["ref_id"]),
         ref_sha=ref_sha_of(kind, base),
         status="verified",
-        checked_by=CHECKER,
+        checked_by=by,
         checked_at=day,
         note=_text(c.get("note", ""))[:200],
     )
@@ -1459,6 +1462,53 @@ def _short_text(config_dir: Path, new_rows: list[dict[str, str]]) -> str:
     if problems:
         raise SourcesError(f"{SHORT_FILE} に問題が出るので書きません：" + "、".join(problems))
     return _csv_text(list(SHORT_COLUMNS), rows)
+
+
+@dataclass
+class ShortAccept:
+    added: list[str] = field(default_factory=list)  # 台帳に書いた short_id
+    kept: list[str] = field(default_factory=list)  # オーナーが確かめた今の行なので置き換えない
+
+
+def accept_short(
+    drafts: dict[str, Any], config_dir: Path, *, day: str, ids: list[str] | None = None
+) -> ShortAccept:
+    """オーナーが任せた確かめ（2026-12-09 オーナー「アは基本あなたの判断でおねがい」）：
+    下書きの短い言い方を、Claude が元の文（先人は出典の本文も）と比べて確かめた行として
+    short_lines.csv に書く（checked_by は DELEGATED_CHECKER）。確かめは書く前に Claude がする。
+
+    ids を渡すとその行だけ（下書きに無い short_id は SourcesError）。下書きはページと同じ決まりで
+    今の元の行に対して確かめ、1行でも合わなければ何も書かない。オーナーが確かめた今の行
+    （元の行が変わっていない）は置き換えない（kept）。"""
+    rows = list(normalize_drafts(drafts).get("short") or [])
+    if ids is not None:
+        have = {short_id(str(d.get("kind", "")), str(d.get("ref_id", ""))) for d in rows}
+        if unknown := [i for i in ids if i not in have]:
+            raise SourcesError(f"下書きに無い短い言い方：{'・'.join(unknown)}")
+        rows = [
+            d for d in rows if short_id(str(d.get("kind", "")), str(d.get("ref_id", ""))) in ids
+        ]
+    res = ShortAccept()
+    if not rows:
+        return res
+    _short_items(rows, config_dir)  # 決まりに合わない・元の行が無い・重なりは、ここで全部止める
+    bases = base_rows(config_dir)
+    try:
+        lines = {s.short_id: s for s in read_short_lines(config_dir)}
+    except ShortLinesError as e:
+        raise SourcesError(f"{SHORT_FILE} に問題があるので書きません：{e}") from e
+    new: list[dict[str, str]] = []
+    for d in rows:
+        sid = short_id(str(d.get("kind", "")), str(d.get("ref_id", "")))
+        old, base = lines.get(sid), bases[sid]
+        if old is not None and old.owner_ok() and line_state(old, base) == "ok":
+            res.kept.append(sid)
+            continue
+        new.append(_short_row(d, {}, base, day=day, by=DELEGATED_CHECKER))
+    if new:
+        _replace_all([(config_dir / SHORT_FILE, _short_text(config_dir, new))])
+    res.added = [r["short_id"] for r in new]
+    return res
 
 
 def _series_cell(col: str, v: Any) -> str:

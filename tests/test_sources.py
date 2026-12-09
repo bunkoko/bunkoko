@@ -3568,3 +3568,95 @@ def test_short_from_todo_page(shconf):
     assert [r.short_id for r in read_short_lines(shconf)] == ["finding:FN-x"]
     assert "finding:FN-x" in usable_lines(shconf)
     assert res is not None
+
+
+# --- オーナーが任せた確かめ（2026-12-09 オーナー「アは基本あなたの判断でおねがい」） ------------
+
+
+def test_accept_short_writes_delegated_rows(shconf):
+    from koten.shortlines import DELEGATED_CHECKER, read_short_lines, short_sha, usable_lines
+    from koten.sources.check import accept_short
+
+    res = accept_short(_sh_drafts(SHORT_FINDING, SHORT_SENJIN), shconf, day="2026-12-09")
+    assert res.added == ["finding:FN-x", "senjin:SJ-x"] and res.kept == []
+    rows = read_short_lines(shconf)
+    assert {r.checked_by for r in rows} == {DELEGATED_CHECKER}
+    assert all(r.status == "verified" and r.checked_at == "2026-12-09" for r in rows)
+    assert all(r.checked_sha == short_sha(r) and not r.owner_ok() for r in rows)
+    assert set(usable_lines(shconf)) == {"finding:FN-x", "senjin:SJ-x"}
+
+
+def test_accept_short_keeps_a_current_owner_row(shconf):
+    from koten.shortlines import read_short_lines
+    from koten.sources.check import accept_short
+    from tests.short_fixture import owner_row, write_short
+
+    write_short(shconf, [owner_row(FINDING_ROW)])
+    other = {**SHORT_FINDING, "say_ja": SHORT_FINDING["say_ja"].replace("傾向", "様子")}
+    res = accept_short(_sh_drafts(other), shconf, day="2026-12-10")
+    assert res.added == [] and res.kept == ["finding:FN-x"]
+    row = read_short_lines(shconf)[0]
+    assert row.owner_ok() and row.say_ja == FINDING_ROW["say_ja"]
+
+
+def test_accept_short_replaces_a_stale_owner_row(shconf):
+    from koten.shortlines import DELEGATED_CHECKER, read_short_lines, usable_lines
+    from koten.sources.check import accept_short
+    from tests.short_fixture import edit_finding, owner_row, write_short
+
+    write_short(shconf, [owner_row(FINDING_ROW)])
+    edit_finding(shconf, "FN-x", limits_ja="5日間だけで、どちらが先かも分かっていません")
+    res = accept_short(_sh_drafts(SHORT_FINDING), shconf, day="2026-12-10")
+    assert res.added == ["finding:FN-x"]
+    assert read_short_lines(shconf)[0].checked_by == DELEGATED_CHECKER
+    assert "finding:FN-x" in usable_lines(shconf)
+
+
+def test_accept_short_only_the_listed_ids(shconf):
+    from koten.shortlines import read_short_lines
+    from koten.sources.check import accept_short
+
+    res = accept_short(_sh_drafts(SHORT_FINDING, SHORT_SENJIN), shconf, ids=["senjin:SJ-x"],
+                       day="2026-12-09")  # fmt: skip
+    assert res.added == ["senjin:SJ-x"]
+    assert [r.short_id for r in read_short_lines(shconf)] == ["senjin:SJ-x"]
+    with pytest.raises(SourcesError, match="finding:FN-none"):
+        accept_short(_sh_drafts(SHORT_FINDING), shconf, ids=["finding:FN-none"], day="2026-12-09")
+
+
+def test_accept_short_with_a_bad_draft_writes_nothing(shconf):
+    from koten.sources.check import accept_short
+
+    bad = {**SHORT_FINDING, "say_ja": "切り離しにくい傾向があった。必ず効く。"}
+    with pytest.raises(SourcesError, match="say_ja"):
+        accept_short(_sh_drafts(bad, SHORT_SENJIN), shconf, day="2026-12-09")
+    assert not (shconf / "short_lines.csv").exists()
+
+
+def test_owner_tap_replaces_a_delegated_row(shconf):
+    from koten.shortlines import read_short_lines
+    from koten.sources.check import accept_short
+
+    accept_short(_sh_drafts(SHORT_FINDING), shconf, day="2026-12-09")
+    _sh_merge(shconf, SHORT_FINDING, _sh_tap())
+    assert read_short_lines(shconf)[0].owner_ok()
+
+
+def test_short_accept_cli(shconf, tmp_path):
+    p = tmp_path / "x-source-drafts.json"
+    p.write_text(json.dumps(_sh_drafts(SHORT_FINDING), ensure_ascii=False), "utf-8")
+    shutil.copy(DEFAULT_CONFIG_DIR / "sources.yaml", shconf / "sources.yaml")
+    settings = shconf / "s.toml"  # config は settings の隣（sources.yaml があるので）
+    settings.write_text("[paths]\n", "utf-8")
+    r = CliRunner().invoke(
+        app, ["short", "accept", "--drafts", str(p), "--settings", str(settings)]
+    )
+    assert r.exit_code == 0, r.output
+    assert "finding:FN-x" in r.output and "1 行" in r.output
+    bad = tmp_path / "bad-source-drafts.json"
+    bad.write_text(json.dumps(_sh_drafts({**SHORT_FINDING, "say_ja": "短い。"}),
+                              ensure_ascii=False), "utf-8")  # fmt: skip
+    r = CliRunner().invoke(
+        app, ["short", "accept", "--drafts", str(bad), "--settings", str(settings)]
+    )
+    assert r.exit_code == 2 and "say_ja" in r.output

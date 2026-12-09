@@ -3042,7 +3042,10 @@ def sources_todo(
     )
 
 
-short_app = typer.Typer(no_args_is_help=True, help="回で使う短い言い方（オーナーが確かめた台帳）")
+short_app = typer.Typer(
+    no_args_is_help=True,
+    help="回で使う短い言い方（オーナーか、オーナーが任せた Claude が確かめた台帳）",
+)
 app.add_typer(short_app, name="short")
 
 
@@ -3094,7 +3097,9 @@ def short_todo_cmd(
         )
         raise typer.Exit(2)
     if not lines:
-        typer.echo("この回の短い言い方は、どれもオーナーが確かめ済みです")
+        typer.echo(
+            "この回の短い言い方は、どれも確かめ済みです（オーナーか、オーナーが任せた Claude）"
+        )
         return
     todo = {"episode_id": episode, "made": date.today().isoformat(), "short": lines}
     dest = Path(out) if out else REPO_ROOT / "docs" / "checks" / f"{episode}-short.json"
@@ -3104,6 +3109,49 @@ def short_todo_cmd(
         f"{dest} に、確かめが要る短い言い方 {len(lines)} 件を書きました。"
         "GitHub に入れて、Claude に「この回の短い言い方を下書きして」と伝える"
     )
+
+
+@short_app.command("accept")
+def short_accept_cmd(
+    drafts: Annotated[
+        str, typer.Option(help="短い言い方の下書き（docs/research/…-source-drafts.json）")
+    ],
+    id_: Annotated[
+        list[str] | None,
+        typer.Option("--id", help="この short_id の行だけ（何度でも。省くと下書きの全部）"),
+    ] = None,
+    settings: SettingsOpt = None,
+) -> None:
+    """オーナーが任せた確かめ（2026-12-09 オーナー「アは基本あなたの判断でおねがい」）：
+    Claude が元の文（先人は出典の本文も）と比べて確かめた下書きを、その印で台帳に書く。
+
+    確かめは書く前に Claude がする。迷う行は入れずに、ページでオーナーに見せる
+    （sources page）。オーナーが確かめた今の行は置き換えない。
+    """
+    from datetime import date
+    from pathlib import Path
+
+    from koten.sources.check import accept_short, read_drafts
+
+    s = _settings(settings)
+    try:
+        res = accept_short(
+            read_drafts(Path(drafts)), s.config_dir, day=date.today().isoformat(), ids=id_
+        )
+    except (OSError, ValueError) as e:  # SourcesError・ShortLinesError は ValueError の仲間
+        typer.secho(f"短い言い方を台帳に書けません：{e}", fg="red", err=True)
+        raise typer.Exit(2) from e
+    if res.added:
+        typer.echo(f"台帳に {len(res.added)} 行を書きました（Claude（オーナーが任せた））：")
+        for sid in res.added:
+            typer.echo(f"  {sid}")
+    if res.kept:
+        typer.echo(f"オーナーが確かめた行なので置き換えませんでした：{'・'.join(res.kept)}")
+    if not (res.added or res.kept):
+        typer.echo("下書きに短い言い方がありません")
+        return
+    if res.added:
+        typer.echo("config/short_lines.csv を commit・push してください")
 
 
 ref_app = typer.Typer(
