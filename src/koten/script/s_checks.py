@@ -71,19 +71,31 @@ DIGIT = re.compile(r"[0-9０-９]")
 RESEARCH_WORD = re.compile(r"研究|実験|論文")  # 研究の記号の文でだけ言える言葉
 # 統計か研究の記号の文でだけ言える言葉。gates の SURVEY_CLAIM はです・ます（「ことが分かりました」）
 # なので、である調の「ことが分かった」と、「アンケート」「調べたところ」を足す（Ruling R11）
+# 量の言い方を言える、数の入る記号（名前・年・動き・出典の記号だけでは量を言えない。M10）
+VALUE_KINDS = ("stat", "stat_value")
+SURVEY_MSG = "調査の言い方は、統計の記号（{{stat_value:鍵}}など）と同じ文でだけ使う"
+QUANT_MSG = "量の言い方は、数の記号（{{stat_value:鍵}}）と同じ文でだけ使う"
 SURVEY_WORD = re.compile(
     r"調査|アンケート|調べ(?:たところ|た結果)"
     r"|ことが[、,]?(?:(?:分か|わか)った|明らかになった|判明した|示された|確かめられた"
     r"|確認された|報告された)"
 )
-# 言い伝えの言い方の、である調（gates の HEARSAY はです・ますだけ）。いつも止める（Ruling R11）。
-# 「〜そうだ」は伝聞だけ（「降りそうだ」「多そうだ」「帰りたそうだ」「会社にいそうだ」は様子なので
-# 除く）
+# 言い伝えの言い方の、である調（gates の HEARSAY はです・ますだけ）。いつも止める（Ruling R11）
 PLAIN_HEARSAY = re.compile(
     r"(?:と|そう)も?(?:言|い)われて(?:いる|きた|おり)"
     r"|と(?:考えられ|指摘され|報告され|され|見られ|して知られ)て(?:いる|きた|おり)"
-    r"|(?:[るだ]|(?<=[っんいし])た|(?<![にがもはでて])い)そうだ"
 )
+# 「〜そうだ」。プロンプトは伝え聞きでも様子でも書かせない（様子は「〜ように見える」）。ここで
+# 止めるのは、伝え聞きになりうる形（「するそうだ」「休みだそうだ」「多いそうだ」、過去形の「言った・
+# 読んだ・書いた・話した・疲れた・寝たそうだ」）と、それと字の上で見分けられない様子の形（「言い
+# そうだ」「笑いそうだ」「言いたそうだ」「話したそうだ」。どれもプロンプトが書かせない）。言った人が
+# いても止める。字の上で様子の形とだけ分かる「降りそうだ」「多そうだ」「帰りたそうだ」「会社に
+# いそうだ」と、会話の「そうだ、」は止めない（プロンプトと判定役に任せる）
+SOUDA = re.compile(
+    r"(?:[るだ]|(?<=[っんいしえけげせぜてでねへべぺめれきぎじちぢにひびぴみ一-龥])た"
+    r"|(?<![にがもはでて])い)そうだ"
+)
+SOUDA_MSG = "「〜そうだ」は書かない（伝え聞きも様子も。様子は「〜ように見える」と書く）"
 # 続いていることを言う言葉（統計の段落で止める）。「なおさら」「直す」は除く
 STILL = re.compile(r"今も|相変わらず|変わらず|依然|なお(?![さしすせそ])")
 SLEEP_WORDS = ("眠り", "睡眠", "寝つき", "体調", "健康")
@@ -286,6 +298,7 @@ def _sentence_issues(
     src = {key for k, key in s.marks if k == "finding_src"}
     pair = bool(say & src)
     has_stat = bool(kinds & set(STAT_KINDS))
+    has_value = bool(kinds & set(VALUE_KINDS))
     # 3 研究：出典と短い一文は同じ鍵で同じ文に。研究の言葉はその文でだけ
     for key in sorted(say - src):
         out.append(
@@ -305,16 +318,17 @@ def _sentence_issues(
         )
     if m := NEVER_RESEARCH.search(ai):
         out.append(f"{CHECK}研究：「{m.group(0)}」は言わない（1 つの研究で言えることを越える）{q}")
-    # 4 調査：調査と量の言い方は、統計の記号のある文でだけ。時期・ほかの調査・言い伝えは言わない
+    # 4 調査：調査の言い方は統計の記号のある文でだけ、量の言い方は数の記号（stat_value）のある文で
+    # だけ（名前・年・動き・出典の記号だけの文では、量を言える数が無い）。時期・ほかの調査・言い伝え
+    # は言わない
     body = PLACEHOLDER.sub("", FINDING_ATTR.sub("", s.raw)) if pair else ai
-    if not has_stat:
-        for pattern in (SURVEY_CLAIM, QUANT_CLAIM) + (() if pair else (SURVEY_WORD,)):
-            if m := pattern.search(body):
-                out.append(
-                    f"{CHECK}調査：「{m.group(0)}」のような調査・量の言い方は、統計の記号"
-                    f"（{{{{stat_value:鍵}}}}など）と同じ文でだけ使う{q}"
-                )
-                break
+    checks = [] if has_stat else [(SURVEY_CLAIM, SURVEY_MSG)]
+    checks += [] if has_value else [(QUANT_CLAIM, QUANT_MSG)]
+    checks += [] if has_stat or pair else [(SURVEY_WORD, SURVEY_MSG)]
+    for pattern, msg in checks:
+        if m := pattern.search(body):
+            out.append(f"{CHECK}調査：「{m.group(0)}」のような{msg}{q}")
+            break
     if m := NEVER_EVIDENCE.search(ai):
         out.append(
             f"{CHECK}調査：「{m.group(0)}」は言わない（調べた時期は記号で入る。ほかの調査や国どうしの"
@@ -327,6 +341,8 @@ def _sentence_issues(
                 f"示せない）{q}"
             )
             break
+    if SOUDA.search(ai):
+        out.append(f"{CHECK}調査：{SOUDA_MSG}{q}")
     # 5 数字
     if DIGIT.search(ai):
         out.append(f"{CHECK}数字：AI の文に数字を書かない{q}")

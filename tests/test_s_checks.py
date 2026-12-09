@@ -458,3 +458,66 @@ def test_names_in_the_heading_are_an_issue(s_data):
     for title in ("『夜の机』を読む", f"{name}の夜"):
         ch = chapter_with(s_data, "story", GOOD["story"], title=title)
         assert heads(s_chapter_issues(ch, s_data)) == {"見出し"}, title
+
+
+SOUDA = "「〜そうだ」は書かない"
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Aさんは、何か言いたそうだ。",
+        "Aさんは、上司に会いたそうだ。",
+        "Aさんは、話したそうだ。",
+        "Aさんは、何か言いそうだ。",
+        "Aさんは、笑いそうだ。",
+        "Aさんは、疲れたそうだ。",  # 伝え聞き（過去形＋そうだ）
+        "Aさんは、もう寝たそうだ。",
+        "夜に仕事を考える人は多いそうだ。",
+        "上司から、明日は休みだそうだ。",  # 言った人がいても「そうだ」は書かない
+    ],
+)
+def test_souda_has_the_prompt_message(s_data, line):
+    """「〜そうだ」は、プロンプトのとおり伝え聞きでも様子でも書かない。問題の文は言い伝えの
+    「誰が言ったかを示せない」ではなく、プロンプトと同じ言い方（M1）。"""
+    issues = s_chapter_issues(chapter_with(s_data, "ending", GOOD["ending"] + "\n" + line), s_data)
+    assert heads(issues) == {"調査"}
+    assert len(issues) == 1 and SOUDA in issues[0] and "ように見える" in issues[0], issues
+    assert "誰が言ったか" not in issues[0]
+
+
+def test_hearsay_keeps_the_hearsay_message(s_data):
+    line = "仕事を持ち帰る人は多いと言われている。"
+    issues = s_chapter_issues(chapter_with(s_data, "ending", GOOD["ending"] + "\n" + line), s_data)
+    assert len(issues) == 1 and "誰が言ったかを示せない" in issues[0] and SOUDA not in issues[0]
+
+
+@pytest.mark.parametrize(
+    "line,ok",
+    [
+        # 名前・出典・年・動きの記号だけの文では、量の言い方を使わない（数の記号と同じ文で）
+        ("多くの会社員が、{{stat_name:s_stress@2025}}に当てはまる。", False),
+        ("多くの会社員が、{{stat_src:s_stress@2025}}に答えた。", False),
+        ("多くの会社員が、{{stat_year:s_stress@2025}}に答えた。", False),
+        (
+            "{{stat_name:s_stress@2025}}は{{stat_value:s_stress@2025}}で、多くの会社員が答えた。",
+            True,
+        ),
+    ],
+)
+def test_quantity_words_need_a_value_mark(s_data, line, ok):
+    """M10：「多くの人が」のような量の言い方は、数の記号（stat_value）と同じ文でだけ通す。"""
+    ch = chapter_with(s_data, "stats_now", GOOD["stats_now"] + "\n" + line)
+    issues = s_chapter_issues(ch, s_data)
+    if ok:
+        assert issues == []
+    else:
+        assert heads(issues) == {"調査"} and "{{stat_value:鍵}}" in issues[0], issues
+
+
+def test_quantity_words_with_only_a_move_mark_are_an_issue(s_data):
+    line = (
+        "多くの会社員が、{{stat_name:s_long@2018~2025}}の{{stat_move:s_long@2018~2025}}ことを知る。"
+    )
+    ch = chapter_with(s_data, "stats_past", GOOD["stats_past"] + "\n" + line)
+    assert heads(s_chapter_issues(ch, s_data)) == {"調査"}
