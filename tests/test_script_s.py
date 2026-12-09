@@ -32,6 +32,7 @@ from koten.senjin import SENJIN_COLUMNS, SENJIN_FILE
 from koten.worries.master import load_blocked_keywords
 from tests.s_fixture import S_FINDINGS
 from tests.short_fixture import edit_finding
+from tests.short_fixture import write_csv as write_rows
 from tests.test_placeholders_s import (  # noqa: F401
     FINDING_SHORT,
     _targets_by_tier,
@@ -175,6 +176,27 @@ def set_plan(s_env, eid, **kw):
         )
 
 
+def stale_finding(s_env, fid="FN-s-why"):
+    """研究の行（claim_ja）を企画のあとで直す（短い言い方の元の文が変わる）。"""
+    claim = next(f["claim_ja"] for f in S_FINDINGS if f["finding_id"] == fid)
+    edit_finding(s_env.config_dir, fid, claim_ja=claim + "（企画のあとで直した）")
+
+
+def drop_series_row(s_env, series_id="s_long"):
+    """系列の行を台帳から消す（短い言い方の元の行が無くなる）。"""
+    path = s_env.config_dir / "stat_series.csv"
+    with path.open(encoding="utf-8", newline="") as f:
+        reader = csv.DictReader(f)
+        cols, rows = reader.fieldnames, list(reader)
+    write_rows(path, cols, [r for r in rows if r["series_id"] != series_id])
+
+
+def drop_senjin_rows(s_env):
+    """先人の台帳を列の行だけにする（SJ-m の元の行が無くなる。台本は先人なしで書く）。"""
+    with (s_env.config_dir / SENJIN_FILE).open("w", encoding="utf-8", newline="") as f:
+        csv.DictWriter(f, fieldnames=list(SENJIN_COLUMNS)).writeheader()
+
+
 def sql(s_env, query, *args):
     conn = connect(s_env.ssd_root)
     with conn:
@@ -218,7 +240,7 @@ def test_s_script_stops_on_stale_short(s_env, eid):  # Review Focus 1
     counting, judge = Counting(), Counting()
     r, logs = run(s_env, eid, writer=counting, judge=judge)
     assert r.state == "error" and "short todo" in r.state_msg
-    assert "確かめた短い言い方が足りない：finding:FN-s-why（stale）" in r.state_msg
+    assert "確かめた短い言い方が足りない：finding:FN-s-why（元の文が変わった）" in r.state_msg
     assert "uv run koten short todo --episode latest" in r.state_msg
     assert counting.calls == 0 and judge.calls == 0
     assert state_of(s_env, eid) == "error" and row_of(s_env, eid)["script_json"] is None
@@ -412,6 +434,71 @@ def test_cli_stale_short_prints_the_line_and_command(s_env, eid, monkeypatch):  
     edit_finding(s_env.config_dir, "FN-s-why", claim_ja=claim + "（企画のあとで直した）")
     r = CliRunner().invoke(app, ["script", "--episode", "latest", *st])
     assert r.exit_code == 1
-    assert "確かめた短い言い方が足りない：finding:FN-s-why（stale）" in r.output
+    assert "確かめた短い言い方が足りない：finding:FN-s-why（元の文が変わった）" in r.output
     assert "uv run koten short todo --episode latest" in r.output
     assert counting.calls == 0
+
+
+# --- 修正 1 回目：元の行が台帳に無い短い言い方・使わない先人の行・止める文の日本語 ---------------
+
+
+def test_no_base_stops_with_the_replan_hint(s_env, eid):
+    drop_series_row(s_env)
+    counting = Counting()
+    r, _ = run(s_env, eid, writer=counting, judge=counting)
+    assert r.state == "error" and counting.calls == 0
+    assert r.state_msg == (
+        "短い言い方の元の行が台帳に無い：series:s_long（git pull で最新にするか、行を消したなら "
+        "uv run koten plan --worry W0007 で作り直す）"
+    )
+    assert "short todo" not in r.state_msg  # short todo は元の行の無い行を扱えない
+
+
+def test_every_stop_before_the_ai_is_reported_at_once(s_env, eid):
+    drop_series_row(s_env)
+    stale_finding(s_env)
+    sql(s_env, "UPDATE findings SET usable = 0 WHERE finding_id = ?", "FN-s-try")
+    r, _ = run(s_env, eid, writer=Counting(), judge=Counting())
+    parts = r.state_msg.split("；")
+    assert [p.split("：")[0] for p in parts] == [
+        "企画の記号が使えなくなった",
+        "短い言い方の元の行が台帳に無い",
+        "確かめた短い言い方が足りない",
+    ]
+    assert "FN-s-try" in parts[0] and "uv run koten plan --worry W0007" in parts[0]
+    assert parts[2] == (
+        "確かめた短い言い方が足りない：finding:FN-s-why（元の文が変わった）"
+        "（uv run koten short todo --episode latest）"
+    )
+    v = json.loads(row_of(s_env, eid)["verification_json"])
+    assert v["G1"]["issues"] == parts
+
+
+def test_missing_short_line_label(s_env):
+    eid = planned(s_env, skip=("finding:FN-s-why",))
+    r, _ = run(s_env, eid, writer=Counting(), judge=Counting())
+    assert "missing" not in r.state_msg  # 状態は日本語で言う
+    assert "確かめた短い言い方が足りない：finding:FN-s-why（まだ無い）" in r.state_msg
+
+
+def test_unused_senjin_no_base_is_not_in_the_stop_show_or_todo(s_env, eid, monkeypatch, tmp_path):
+    """先人の台帳から消えた行（台本は先人なしで書く。R17）の短い言い方は、止める文・--show・
+    short todo のどれにも出さない（short todo が元の行の無い行で止まらない）。"""
+    run(s_env, eid)
+    drop_senjin_rows(s_env)
+    stale_finding(s_env)
+    assert "senjin:SJ-m" in {m["short_id"] for m in load(s_env, eid).short_missing}
+    st = ["--settings", str(s_env.path)]
+    out = CliRunner().invoke(app, ["script", "--episode", eid, "--show", *st]).output
+    assert "※確かめた短い言い方が足りない：finding:FN-s-why（元の文が変わった）" in out
+    notes = [x for x in out.splitlines() if x.startswith("※")]
+    assert not any("senjin:SJ-m" in x for x in notes)  # 台本の中の記号は、解けないので記号のまま
+    r, _ = run(s_env, eid, writer=Counting(), judge=Counting(), force=True)
+    assert r.state == "error" and "finding:FN-s-why" in r.state_msg
+    assert "senjin:SJ-m" not in r.state_msg and "元の行が台帳に無い" not in r.state_msg
+    dest = tmp_path / "short.json"
+    todo = CliRunner().invoke(app, ["short", "todo", "--episode", eid, "--out", str(dest), *st])
+    assert todo.exit_code == 0, todo.output
+    assert [x["short_id"] for x in json.loads(dest.read_text("utf-8"))["short"]] == [
+        "finding:FN-s-why"
+    ]

@@ -2001,7 +2001,7 @@ def script(
     from koten.script.data import EpisodeData
     from koten.script.run import ScriptStateError, render, run_script
     from koten.script.s_judge import SJudge
-    from koten.script.s_run import render_s, run_s_script
+    from koten.script.s_run import render_s, run_s_script, short_problems
     from koten.script.s_writer import SWriter
     from koten.script.writer import ScriptConfig, ScriptWriter
     from koten.senjin import SenjinError
@@ -2052,12 +2052,10 @@ def script(
             return
         for x in data.senjin_issues:
             typer.secho(f"※先人 {x}", fg="yellow")
-        for m in data.short_missing:
-            typer.secho(
-                f"※短い言い方 {m['short_id']}（{m['state']}。記号のまま出す。"
-                "uv run koten short todo --episode latest）",
-                fg="yellow",
-            )
+        if problems := short_problems(data):
+            for x in problems:
+                typer.secho(f"※{x}", fg="yellow")
+            typer.secho("※差し込めない記号は、記号のまま出す", fg="yellow")
         typer.echo("この回の筋：")
         _echo_thesis(conn, data.plan, senjin=_plan_senjin(s.config_dir, data.plan))
         for line in render_s(script, data):
@@ -3148,6 +3146,9 @@ def short_todo_cmd(
         # （ShortLinesError・FindingsError はどれも ValueError の仲間）
         typer.secho(f"短い言い方を調べられません：{e}", fg="red", err=True)
         raise typer.Exit(2) from e
+    # 先人の台帳から消えた行は、台本で読まない（koten script はその章を先人なしで書く。Ruling R17）
+    # ので確かめに出さず、元の行が無いことで止めもしない
+    lines = [x for x in lines if not (x["kind"] == "senjin" and x["state"] == "no_base")]
     if gone := [x["short_id"] for x in lines if x["state"] == "no_base"]:
         typer.secho(
             f"元の行が見つかりません（{'・'.join(gone)}）。"

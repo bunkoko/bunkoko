@@ -3,9 +3,11 @@
 1. 回・形式・状態・企画の版を確かめる（だめなら ScriptStateError。状態は変えない）
 2. 台本で使うデータを読み（config の短い言い方・先人・的も）、G5（安全）・G2（ライセンス）・
    G4（再使用間隔）を確かめる（今の A〜D と同じ。だめなら error）
-3. AI を呼ぶ前の止め：回に要る確かめた短い言い方が足りない・企画の統計か研究が使えなくなった
-   （無い・使えない）。文が変わっただけの注は止めず、G6 の人の確かめに回す（A〜D と同じ）。
-   先人の行の問題は止めない（その章は先人なしで書く。Ruling R17）
+3. AI を呼ぶ前の止め（あるものをまとめて 1 度に出す）：企画の統計か研究が使えなくなった（無い・
+   使えない。企画の作り直し）・短い言い方の元の行が台帳に無い（git pull か企画の作り直し）・
+   確かめた短い言い方がまだ無いか元の文が変わった（short todo）。文が変わっただけの注は止めず、
+   G6 の人の確かめに回す（A〜D と同じ）。先人の行の問題は止めない（その章は先人なしで書く。
+   Ruling R17。その先人の短い言い方も要らない）
 4. 章ごとに（企画の章の順）、書き手（s_writer）→ プログラムの検査（s_checks）→ 長さ → 判定役
    （s_judge。検査の問題が無いときだけ）。問題があれば次の回に渡して書き直させる（1 + retries 回
    まで）。検査か判定役の問題が直らなければ回を error にする（章を外して進めない）。長さだけが
@@ -13,8 +15,9 @@
 5. 台本にまとめ、回をまたぐ検査・画面の文字（章の screen）・説明欄（description）・題と問いかけ・
    G6・長さの見積もり・研究と事実の記録・スキーマを通して script_done で保存する
 
-状態・verification_json・台本の保存は run.py の _save（A〜D と同じ形。episode list・M6・承認が
-同じに読む）。
+状態の確かめ（_check_runnable）・G5/G2/G4（_early_gates）・台本ができたあとの確かめ（_finish：
+G6・尺・記録・スキーマ）・保存（_save）は run.py の A〜D と同じ関数（episode list・M6・承認が同じに
+読む。A〜D とずれないように）。
 """
 
 from __future__ import annotations
@@ -22,7 +25,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -30,16 +33,16 @@ from koten.plan.targets import TargetsError
 from koten.script import gates
 from koten.script.data import EpisodeData
 from koten.script.run import (
-    RUNNABLE_STATES,
     ScriptResult,
     ScriptStateError,
-    _mmss,
+    _check_runnable,
+    _early_gates,
+    _finish,
     _save,
+    _start,
     chapter_length_issue,
     facts_record,
     findings_record,
-    length_estimate,
-    schema_errors,
 )
 from koten.script.s_checks import s_chapter_issues, s_script_issues
 from koten.script.s_judge import SJudge
@@ -53,6 +56,12 @@ MIN_PLAN_VERSION = "1.6"  # 対処法 3 つと答えをまとめる章のある�
 SHORT_TODO = "uv run koten short todo --episode latest"
 SENJIN_HINT = "uv run koten senjin list で確かめるか、企画を作り直す"
 MSG_ISSUES = 3  # 止めたときの状態の文に入れる問題の数
+# 短い言い方の確かめの状態（shortlines.line_state）を、止める文と --show で言う言葉
+SHORT_STATE_JA = {
+    "stale": "元の文が変わった",
+    "missing": "まだ無い",
+    "no_base": "元の行が台帳に無い",
+}
 
 
 def _version(v: str) -> tuple[int, ...]:
@@ -72,6 +81,29 @@ def _needed_short(data: EpisodeData) -> list[dict[str, str]]:
     """回に要るのに確かめ済みでない短い言い方。台本で使わない先人の行（オーナーの確かめ済みでない・
     台帳に無い。Ruling R6・R17）の短い言い方は要らない。"""
     return [m for m in data.short_missing if m["kind"] != "senjin" or m["ref_id"] in data.senjin]
+
+
+def short_problems(data: EpisodeData) -> list[str]:
+    """回に要るのに確かめ済みでない短い言い方を、直し方ごとの文にする（koten script の止めと
+    --show）。元の行が台帳に無い行は git pull か企画の作り直し（short todo は元の行の無い行を扱え
+    ない）、まだ無い・元の文が変わった行は short todo。"""
+    lines = _needed_short(data)
+    gone = [m["short_id"] for m in lines if m["state"] == "no_base"]
+    todo = [
+        f"{m['short_id']}（{SHORT_STATE_JA.get(m['state'], m['state'])}）"
+        for m in lines
+        if m["state"] != "no_base"
+    ]
+    out = []
+    if gone:
+        worry = data.plan["worries"][0]["worry_id"]
+        out.append(
+            f"短い言い方の元の行が台帳に無い：{'、'.join(gone)}（git pull で最新にするか、"
+            f"行を消したなら uv run koten plan --worry {worry} で作り直す）"
+        )
+    if todo:
+        out.append(f"確かめた短い言い方が足りない：{'、'.join(todo)}（{SHORT_TODO}）")
+    return out
 
 
 def run_s_script(
@@ -98,11 +130,7 @@ def run_s_script(
         raise ScriptStateError(f"{episode_id} という回はありません")
     if row["format"] != "S":
         raise ScriptStateError(f"{episode_id} は形式 S の回ではありません（形式 {row['format']}）")
-    if row["state"] not in RUNNABLE_STATES and not force:
-        raise ScriptStateError(
-            f"{episode_id} は {row['state']} です（台本を作れるのは planned か error。"
-            "作り直すときは --force）"
-        )
+    _check_runnable(episode_id, row["state"], force)
     plan = json.loads(row["plan_json"])
     version = str(plan.get("schema_version") or "")
     if _version(version) < _version(MIN_PLAN_VERSION):
@@ -111,11 +139,7 @@ def run_s_script(
             f"企画が古い版（{version}）。uv run koten plan --worry {worry} で作り直す"
         )
 
-    verification: dict[str, Any] = {
-        "created_at": (now or datetime.now(UTC)).isoformat(timespec="seconds"),
-        "llm": writer.llm.name,
-        "judge": judge.llm.name,
-    }
+    verification = _start(writer.llm.name, judge.llm.name, now)
 
     def error(msg: str) -> ScriptResult:
         return _save(conn, episode_id, "error", msg, False, None, verification, log)
@@ -125,33 +149,24 @@ def run_s_script(
         data = EpisodeData.load(conn, ssd_root, episode_id, config_dir=config_dir)
     except (ShortLinesError, SenjinError, TargetsError) as e:
         return error(f"台帳を読めない：{e}")
-    verification["G5"] = gates.g5_safety(data, categories)
-    verification["G2"] = gates.g2_license(data)
-    verification["G4"] = gates.g4_recency(conn, data, work_episodes, author_episodes)
-    early = [g for g in ("G5", "G2", "G4") if not verification[g]["ok"]]
-    if early:
-        msg = "；".join(f"{g}：{'、'.join(verification[g]['issues'])}" for g in early)
-        if "G5" in early:
-            msg = "回ごと中止（安全）。" + msg
-        else:
-            msg += "（企画からやり直す：koten plan）"
+    if msg := _early_gates(conn, data, categories, verification, work_episodes, author_episodes):
         return error(msg)
 
-    # 3. AI を呼ぶ前の止め：記号が解けなくなるもの
-    if missing := _needed_short(data):
-        lines = "、".join(f"{m['short_id']}（{m['state']}）" for m in missing)
-        msg = f"確かめた短い言い方が足りない：{lines}（{SHORT_TODO}）"
-        verification["G1"] = gates._gate([msg])
-        return error(msg)
+    # 3. AI を呼ぶ前の止め：記号が解けなくなるもの。直し方の違う止めも、まとめて 1 度に出す
+    #    （企画の作り直しで直るものを先に）
+    stops: list[str] = []
     unusable = [f"統計 {x}" for x in data.stat_issues if not _changed(x)]
     unusable += [f"研究の一文 {x}" for x in data.finding_issues if not _changed(x)]
     if unusable:
         worry = data.plan["worries"][0]["worry_id"]
-        verification["G1"] = gates._gate(unusable)
-        return error(
+        stops.append(
             f"企画の記号が使えなくなった：{'、'.join(unusable)}"
             f"（企画を作り直す：uv run koten plan --worry {worry}）"
         )
+    stops += short_problems(data)
+    if stops:
+        verification["G1"] = gates._gate(stops)
+        return error("；".join(stops))
     for x in data.senjin_issues:
         log(f"  先人の注：{x}")
     if data.senjin_issues:
@@ -229,23 +244,16 @@ def run_s_script(
         viewing.append(f"問いかけを決まった問いにした（{'、'.join(bad)}）")
     verification["G1"] = gates._gate([])
     verification["G3"] = gates._gate([])
-    verification["G6"] = gates.g6_review(data, script)
-    est = length_estimate(script, resolver, cfg.chars_per_min)
-    est["notes"] = length_notes  # 書き直しても目安に収まらなかった章
-    verification["length_estimate"] = est
-    if not cfg.min_sec <= est["est_sec"] <= cfg.max_sec:
-        span = f"{_mmss(cfg.min_sec)}〜{_mmss(cfg.max_sec)}"
-        viewing.append(f"尺の見積もり {_mmss(est['est_sec'])} が {span} の外")
-    verification["viewing"] = gates._gate(viewing)
-    verification["facts"] = facts_record(script, data)
-    verification["findings"] = findings_record(script, data)
-    review = bool(script["review_required"] or verification["G6"]["review_required"])
-    script["review_required"] = review
-    script["verification"] = {
-        k: v for k, v in verification.items() if k in ("G1", "G2", "G3", "G4", "G5", "G6")
-    }
-    errors = schema_errors(script)
-    verification["schema"] = gates._gate(errors)
+    review, errors = _finish(
+        script,
+        data,
+        resolver,
+        cfg,
+        verification,
+        viewing=viewing,
+        length_notes=length_notes,
+        records={"facts": facts_record, "findings": findings_record},
+    )
     if errors:
         msg = f"スキーマ：{'、'.join(errors)[:300]}"
         return _save(conn, episode_id, "error", msg, review, None, verification, log)

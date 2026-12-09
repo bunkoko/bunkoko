@@ -113,6 +113,86 @@ def _mmss(sec: int) -> str:
     return f"{sec // 60}分{sec % 60:02d}秒"
 
 
+# --- A〜D（run_script）と形式 S（s_run.run_s_script）で同じ所 ----------------------------------
+
+GATE_KEYS = ("G1", "G2", "G3", "G4", "G5", "G6")  # 台本の verification に写すゲート
+
+
+def _check_runnable(episode_id: str, state: str, force: bool) -> None:
+    """台本を作れる状態か（planned か error。作り直すときは --force）。だめなら状態を変えずに
+    断る。"""
+    if state not in RUNNABLE_STATES and not force:
+        raise ScriptStateError(
+            f"{episode_id} は {state} です（台本を作れるのは planned か error。"
+            "作り直すときは --force）"
+        )
+
+
+def _start(writer_name: str, judge_name: str, now: datetime | None) -> dict[str, Any]:
+    """verification_json の頭（作った時・書き手と判定役の LLM）。"""
+    return {
+        "created_at": (now or datetime.now(UTC)).isoformat(timespec="seconds"),
+        "llm": writer_name,
+        "judge": judge_name,
+    }
+
+
+def _early_gates(
+    conn: sqlite3.Connection,
+    data: EpisodeData,
+    categories: dict[str, list[str]],
+    verification: dict[str, Any],
+    work_episodes: int,
+    author_episodes: int,
+) -> str | None:
+    """LLM を呼ぶ前に止めるゲート G5（安全）・G2（ライセンス）・G4（再使用間隔）を verification に
+    入れる。どれかがだめなら、error にする状態の文を返す（だめでなければ None）。"""
+    verification["G5"] = gates.g5_safety(data, categories)
+    verification["G2"] = gates.g2_license(data)
+    verification["G4"] = gates.g4_recency(conn, data, work_episodes, author_episodes)
+    early = [g for g in ("G5", "G2", "G4") if not verification[g]["ok"]]
+    if not early:
+        return None
+    msg = "；".join(f"{g}：{'、'.join(verification[g]['issues'])}" for g in early)
+    if "G5" in early:
+        return "回ごと中止（安全）。" + msg
+    return msg + "（企画からやり直す：koten plan）"
+
+
+def _finish(
+    script: dict[str, Any],
+    data: EpisodeData,
+    resolver: Resolver,
+    cfg: ScriptConfig,
+    verification: dict[str, Any],
+    *,
+    viewing: list[str],
+    length_notes: list[str],
+    records: dict[str, Callable[[dict[str, Any], EpisodeData], dict[str, Any]]],
+    needs_human: bool = False,
+) -> tuple[bool, list[str]]:
+    """台本ができたあとの確かめ（G1・G3 は呼ぶ側が先に入れる）：G6・尺の見積もり（length_notes は
+    書き直しても目安に収まらなかった章）・視聴の注意（viewing。尺の外れも足す）・使った資料の記録
+    （records：verification の名前 → 記録を作る関数）・review_required・台本の verification
+    （GATE_KEYS）・スキーマ。（人の確認が要るか, スキーマの問題）を返す。"""
+    verification["G6"] = gates.g6_review(data, script)
+    est = length_estimate(script, resolver, cfg.chars_per_min)
+    est["notes"] = length_notes  # 書き直しても目安に収まらなかった章
+    verification["length_estimate"] = est
+    if not cfg.min_sec <= est["est_sec"] <= cfg.max_sec:
+        span = f"{_mmss(cfg.min_sec)}〜{_mmss(cfg.max_sec)}"
+        viewing.append(f"尺の見積もり {_mmss(est['est_sec'])} が {span} の外")
+    verification["viewing"] = gates._gate(viewing)
+    for name, record in records.items():
+        verification[name] = record(script, data)
+    review = bool(script["review_required"] or verification["G6"]["review_required"] or needs_human)
+    script["review_required"] = review
+    script["verification"] = {k: v for k, v in verification.items() if k in GATE_KEYS}
+    errors = schema_errors(script)
+    verification["schema"] = gates._gate(errors)
+    return review, errors
+
+
 def run_script(
     conn: sqlite3.Connection,
     ssd_root: Path,
@@ -135,29 +215,12 @@ def run_script(
         raise ScriptStateError(f"{episode_id} という回はありません")
     if row["format"] == "S":  # 形式 S の書き手・検査・判定役は別（koten.script.s_run）
         raise ScriptStateError("形式 S は run_s_script で作る")
-    if row["state"] not in RUNNABLE_STATES and not force:
-        raise ScriptStateError(
-            f"{episode_id} は {row['state']} です（台本を作れるのは planned か error。"
-            "作り直すときは --force）"
-        )
+    _check_runnable(episode_id, row["state"], force)
     data = EpisodeData.load(conn, ssd_root, episode_id)
-    verification: dict[str, Any] = {
-        "created_at": (now or datetime.now(UTC)).isoformat(timespec="seconds"),
-        "llm": writer.llm.name,
-        "judge": judge.llm.name,
-    }
+    verification = _start(writer.llm.name, judge.llm.name, now)
 
     # 1. LLM を呼ぶ前に止めるべきもの
-    verification["G5"] = gates.g5_safety(data, categories)
-    verification["G2"] = gates.g2_license(data)
-    verification["G4"] = gates.g4_recency(conn, data, work_episodes, author_episodes)
-    early = [g for g in ("G5", "G2", "G4") if not verification[g]["ok"]]
-    if early:
-        msg = "；".join(f"{g}：{'、'.join(verification[g]['issues'])}" for g in early)
-        if "G5" in early:
-            msg = "回ごと中止（安全）。" + msg
-        else:
-            msg += "（企画からやり直す：koten plan）"
+    if msg := _early_gates(conn, data, categories, verification, work_episodes, author_episodes):
         return _save(conn, episode_id, "error", msg, False, None, verification, log)
 
     # 2. 章ごとに書かせ、G1・G3 に通す
@@ -342,26 +405,22 @@ def run_script(
         viewing.append("問いかけが無かったので決まった問いにした")
     verification["G1"] = gates._gate(g1_issues)
     verification["G3"] = gates._gate(g3_issues, needs_human=bool(g3_issues))
-    verification["G6"] = gates.g6_review(data, script)
-    est = length_estimate(script, resolver, cfg.chars_per_min)
-    est["notes"] = length_notes  # 書き直しても目安に収まらなかった章
-    verification["length_estimate"] = est
-    if not cfg.min_sec <= est["est_sec"] <= cfg.max_sec:
-        span = f"{_mmss(cfg.min_sec)}〜{_mmss(cfg.max_sec)}"
-        viewing.append(f"尺の見積もり {_mmss(est['est_sec'])} が {span} の外")
-    verification["viewing"] = gates._gate(viewing)
-    verification["facts"] = facts_record(script, data)
-    verification["refs"] = refs_record(script, data)
-    verification["findings"] = findings_record(script, data)
-    verification["readings"] = readings_record(script, data)
-    review = bool(script["review_required"] or verification["G6"]["review_required"] or g3_issues)
-    script["review_required"] = review
-    script["verification"] = {
-        k: v for k, v in verification.items() if k in ("G1", "G2", "G3", "G4", "G5", "G6")
-    }
-    errors = schema_errors(script)
-    verification["schema"] = gates._gate(errors)
-
+    review, errors = _finish(
+        script,
+        data,
+        resolver,
+        cfg,
+        verification,
+        viewing=viewing,
+        length_notes=length_notes,
+        records={
+            "facts": facts_record,
+            "refs": refs_record,
+            "findings": findings_record,
+            "readings": readings_record,
+        },
+        needs_human=bool(g3_issues),
+    )
     if g1_issues or errors:
         msg = "；".join(
             [f"G1：{'、'.join(g1_issues)[:300]}"] * bool(g1_issues)
