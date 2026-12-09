@@ -224,10 +224,18 @@ def test_the_note_by_the_buttons_never_hides_the_card(browser, conf, tmp_path): 
     page.wait_for_function("() => !document.getElementById('no').disabled")
     _show(page, "work_rate")
     page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
-    page.wait_for_timeout(200)
-    last = "[...document.querySelectorAll('#main .state')].pop().getBoundingClientRect().bottom"
-    bar = "document.querySelector('.actions').getBoundingClientRect().top"
-    assert page.evaluate(last) <= page.evaluate(bar)
+    # 決まった時間を待たずに、いちばん下まで動いたのを待つ（重いときに 200ms では足りなかった）
+    page.wait_for_function(
+        "() => Math.ceil(window.scrollY + window.innerHeight)"
+        " >= document.documentElement.scrollHeight"
+    )
+    # 2つの位置は同じときに測る（間に描き直しが入らないように）
+    last, bar = page.evaluate(
+        "() => [[...document.querySelectorAll('#main .state')].pop()"
+        ".getBoundingClientRect().bottom,"
+        " document.querySelector('.actions').getBoundingClientRect().top]"
+    )
+    assert last <= bar
 
 
 def test_buttons_open_after_ten_seconds_without_an_answer(browser, conf, tmp_path):
@@ -679,4 +687,24 @@ def test_short_senjin_card_needs_both_ticks_and_opens_the_source(browser, tmp_pa
     page.wait_for_function(f"() => !!window.__fake.store[{items[0]['k']!r}]")
     doc = _stored(page, items[0]["k"])
     assert doc["cmp"] is True and doc["read"] is True and doc["fix"] == {}
+    assert not page.errors
+
+
+def test_reopen_list_shows_what_each_short_card_says(browser, tmp_path):  # M9
+    # 押したものを開き直す一覧：短い言い方は ID だけでなく、言い方（昔の人は「どんな人か」）も出す
+    from tests.short_fixture import make_sconf
+    from tests.test_sources import SHORT_FINDING, SHORT_SENJIN
+
+    conf_dir = make_sconf(tmp_path)
+    drafts = {**_sdrafts(), "short": [SHORT_FINDING, SHORT_SENJIN]}
+    items = page_items(drafts, config_dir=conf_dir)
+    html = tmp_path / "shr.html"
+    html.write_text(build_page(drafts, items=items, config_dir=conf_dir), "utf-8")
+    docs = {it["k"]: {"k": it["k"], "kind": "short", "v": "ok", "at": 1_000, "note": "",
+                      "fix": {}, "cmp": True, "read": True} for it in items}  # fmt: skip
+    page = _open(browser, html, {"docs": docs})
+    page.wait_for_selector(".reopen button")
+    names = page.locator(".reopen button").all_inner_texts()
+    assert f"合っている｜finding:FN-x｜{SHORT_FINDING['say_ja']}" in names
+    assert f"合っている｜senjin:SJ-x｜{SHORT_SENJIN['who_ja']}" in names
     assert not page.errors

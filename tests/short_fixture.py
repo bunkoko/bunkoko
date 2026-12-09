@@ -108,7 +108,7 @@ def edit_finding(config: Path, finding_id: str, **vals: str) -> None:
 
 
 def make_sconf(tmp_path: Path) -> Path:
-    """tmp の config に 4 つの台帳を 1 行ずつ書く（フィクスチャ sconf は tests/conftest.py）。"""
+    """tmp の config に 4 つの台帳を 1 行ずつ書く（フィクスチャ short_conf は conftest.py）。"""
     write_csv(tmp_path / "findings.csv", FINDING_COLUMNS, [FINDING_BASE])
     write_csv(tmp_path / "stat_series.csv", SERIES_COLUMNS, [SERIES_BASE])
     write_csv(tmp_path / "stats.csv", STATS_FILE_COLUMNS, [STAT_BASE])

@@ -79,6 +79,7 @@ from koten.senjin import (
 )
 from koten.shortlines import (
     KIND_JA,
+    KINDS,
     SHORT_COLUMNS,
     SHORT_FILE,
     TEXT_FIELDS,
@@ -207,9 +208,25 @@ SHORT_DRAFT_FIELDS = (
 )
 
 
-def short_key(d: dict[str, Any]) -> str:
-    """短い言い方の行の鍵。文・出典・確かめた場所のどれかを直したら、確かめ直してもらう。"""
+def _short_text_key(d: dict[str, Any]) -> str:
     return _key("short", *(str(d.get(c, "")) for c in SHORT_DRAFT_FIELDS))
+
+
+def short_key(d: dict[str, Any], base_sha: str) -> str:
+    """短い言い方の行の鍵：下書きの文の部分と、カードを作ったときの元の行の指紋（ref_sha_of）。
+
+    文・出典・確かめた場所のどれかを直したら、確かめ直してもらう。ページを作ったあとで元の行が
+    変わったら（オーナーが見た元の行と違う）、押した結果は当たらない（R10）。前の部分は文だけで
+    決まるので、取り込みで「元の行が変わったので確かめ直す」と言える。
+    """
+    return f"{_short_text_key(d)}-{base_sha}"
+
+
+def _short_base_sha(d: dict[str, Any], bases: Mapping[str, dict[str, str]]) -> str:
+    """下書きの行の、今の元の行の指紋（元の行が無い・種類が違うなら空）。"""
+    kind = str(d.get("kind", ""))
+    base = bases.get(short_id(kind, str(d.get("ref_id", ""))))
+    return ref_sha_of(kind, base) if base is not None and kind in KINDS else ""
 
 
 def interp_texts(config_dir: Path) -> dict[str, str]:
@@ -1083,7 +1100,8 @@ _SHORT_BASE_SHOWN = {
 
 
 def _short_items(rows: list[dict[str, Any]], config_dir: Path | None) -> list[dict[str, Any]]:
-    """短い言い方の下書きをカードにする。元の行が読めない・決まりに合わない行は、ページに出さない。"""
+    """短い言い方の下書きをカードにする。元の行が無い・決まりに合わない・同じ元の行の下書きが
+    2つある行が1つでもあれば、全部の問題を1つの SourcesError にして、ページを作らない。"""
     if not rows:
         return []
     if config_dir is None:
@@ -1091,17 +1109,25 @@ def _short_items(rows: list[dict[str, Any]], config_dir: Path | None) -> list[di
     bases = base_rows(config_dir)
     blocked = read_blocked(config_dir)
     out = []
+    problems: list[str] = []
+    seen: set[str] = set()
     for d in rows:
         kind, ref = str(d.get("kind", "")), str(d.get("ref_id", ""))
         sid = short_id(kind, ref)
+        if sid in seen:  # 2枚のカードになり、両方を押すと後のほうが残る（M1）
+            problems.append(f"{sid}：同じ元の行の短い言い方が2つある（1つにする）")
+            continue
+        seen.add(sid)
         base = bases.get(sid)
+        base_sha = _short_base_sha(d, bases)
         v = {c: str(d.get(c) or "").strip() for c in SHORT_DRAFT_FIELDS}
-        v.update(short_id=sid, status="draft", ref_sha=ref_sha_of(kind, base) if base else "x")
-        if problems := short_problems(v, base=base, blocked=blocked):
-            raise SourcesError(f"{sid}：{'、'.join(problems)}")
+        v.update(short_id=sid, status="draft", ref_sha=base_sha or "x")
+        if found := short_problems(v, base=base, blocked=blocked):
+            problems.append(f"{sid}：{'、'.join(found)}")
+            continue
         out.append(
             {
-                "k": short_key(d),
+                "k": short_key(d, base_sha),
                 "kind": "short",
                 "short_kind": kind,
                 "id": sid,
@@ -1121,6 +1147,8 @@ def _short_items(rows: list[dict[str, Any]], config_dir: Path | None) -> list[di
                 "f": {c: v[c] for c in TEXT_FIELDS[kind]},
             }
         )
+    if problems:
+        raise SourcesError("短い言い方の下書きに問題があります：\n" + "\n".join(problems))
     return out
 
 
@@ -1198,6 +1226,8 @@ class MergeResult:
     senjin_added: list[str] = field(default_factory=list)
     # 人が「合っている」を押して short_lines.csv に書いた短い言い方の行（short_id）
     short_added: list[str] = field(default_factory=list)
+    # 統計の replaces で元の行を外したので、使えなくなった短い言い方（short_id。行は消さない）
+    short_orphaned: list[str] = field(default_factory=list)
 
 
 def _day(at: Any) -> str:
@@ -1334,6 +1364,56 @@ def _senjin_text(config_dir: Path, new_rows: list[dict[str, str]]) -> str:
     except (SenjinError, TargetsError) as e:
         raise SourcesError(f"{SENJIN_FILE} に問題が出るので書きません：{e}") from e
     return text
+
+
+def _short_rebased(
+    by_key: dict[str, tuple[str, dict[str, Any]]],
+    checks: dict[str, Any],
+    bases: Mapping[str, dict[str, str]],
+    res: MergeResult,
+) -> None:
+    """ページを作ったあとで元の行が変わった・無くなった短い言い方（R10）。
+
+    押した結果の鍵は、文の部分が今の下書きと同じで、元の行の指紋の部分だけが違う。その結果は
+    当てず（オーナーが見た元の行と違う）、知らない結果・押していない行には数えず、確かめ直しとして
+    skipped に書く。
+    """
+    for key, (kind, d) in by_key.items():
+        if kind != "short" or key in checks:
+            continue
+        head = f"{_short_text_key(d)}-"
+        old = [k for k in res.unknown if k.startswith(head)]
+        if not old:
+            continue
+        res.unknown = [k for k in res.unknown if k not in old]
+        res.unchecked -= 1
+        sid = short_id(str(d.get("kind", "")), str(d.get("ref_id", "")))
+        if sid in bases:
+            why = (
+                "元の行が変わったので確かめ直す"
+                "（ページを作ったあとで元の行が直された。ページを作り直して押し直す）"
+            )
+        else:
+            why = (
+                "元の行が今の台帳に無いので入れなかった"
+                "（git pull で最新の台帳を取ってから、下書きとページを作り直す）"
+            )
+        res.skipped.append(f"{sid}：{why}")
+
+
+def _short_orphaned(
+    config_dir: Path, stats_removed: list[str], new_short: list[dict[str, str]]
+) -> list[str]:
+    """統計の replaces で外した行を元にしていた短い言い方（台帳の行とこの取り込みで書く行）。
+
+    台帳の決まりでは読まずに、short_id の列だけを見る（短い言い方の台帳の問題で、統計の取り込みを
+    止めない）。行は消さない（使えない行として残り、short todo に出る。R11）。
+    """
+    if not stats_removed:
+        return []
+    _, rows = _read_csv(config_dir / SHORT_FILE)
+    have = {(r.get("short_id") or "").strip() for r in rows} | {r["short_id"] for r in new_short}
+    return [sid for x in stats_removed if (sid := short_id("stat", x)) in have]
 
 
 def _short_row(
@@ -1558,7 +1638,8 @@ def merge_checks(
     *,
     accept_rest: bool = False,
 ) -> MergeResult:
-    """押した結果を、stats.csv・findings.csv・stat_series.csv（統計の系列）に書く。
+    """押した結果を、stats.csv・findings.csv・stat_series.csv（統計の系列）・senjin.csv（先人）・
+    short_lines.csv（短い言い方）に書く。
 
     - 人が「合っている」「入れる」を押した行：人が確かめた行（checked_by オーナー・verified）
     - accept_rest のとき、統計と CC BY の研究と統計の系列で押していない行：AI が確かめた行
@@ -1585,9 +1666,14 @@ def merge_checks(
     - 台帳にある系列のカード（数が出ていたもの）に「違う」が押されたら、その行を保留にする
       （series_held。メモはオーナーの言葉を足す）
     - どれかの台帳が決まりに合わなくなるなら、どれも書かずに止める（SourcesError）。
-      書くときは3つとも一時ファイルに書いてから置き換える
+      書くときは書く台帳を全部一時ファイルに書いてから置き換える
     - 統計の下書きの replaces に書いた古い行（転載サイトを出典にした行など）は、置き換える行を
-      入れたときに外す
+      入れたときに外す。外した行を元にしていた短い言い方は消さずに short_orphaned で知らせる
+      （元の行が無いので使えない。R11）
+    - 短い言い方（short_lines.csv）は、オーナーが「合っている」を押し、元の文と比べた印
+      （昔の人は出典の本文の印も）がある行だけを入れる（accept_rest でも入れない）。押した結果の
+      鍵はページを作ったときの元の行の指紋を含むので、そのあとで元の行が変わった・無くなった行は
+      入れず、確かめ直しとして skipped に書く（R10）
     - ID と種類（series_id・stat_id・finding_id・lead_id・source_kind・period_kind）は、
       下書きでも台帳でも、前後の空白を取った値で照らし、書く（R26）
     """
@@ -1606,10 +1692,12 @@ def merge_checks(
         by_key[series_key(d)] = ("series", d)
     for d in drafts.get("senjin") or []:
         by_key[senjin_key(d)] = ("senjin", d)
+    short_bases = base_rows(config_dir) if drafts.get("short") else {}
     for d in drafts.get("short") or []:
-        by_key[short_key(d)] = ("short", d)
+        by_key[short_key(d, _short_base_sha(d, short_bases))] = ("short", d)
     res.unknown = [k for k in checks if k not in by_key]
     res.unchecked = sum(1 for k in by_key if k not in checks)
+    _short_rebased(by_key, checks, short_bases, res)
 
     stats_path = config_dir / "stats.csv"
     cols, old = _read_csv(stats_path)
@@ -1632,7 +1720,6 @@ def merge_checks(
     new_findings: list[dict[str, str]] = []
     new_senjin: list[dict[str, str]] = []
     new_short: list[dict[str, str]] = []
-    short_bases = base_rows(config_dir) if drafts.get("short") else {}
     removes: set[str] = set()
     ledger_series = {r["series_id"]: r for r in old_series}
     for key, (kind, d) in by_key.items():
@@ -1845,6 +1932,7 @@ def merge_checks(
     senjin_text = _senjin_text(config_dir, new_senjin) if new_senjin else ""
 
     short_text = _short_text(config_dir, new_short) if new_short else ""
+    res.short_orphaned = _short_orphaned(config_dir, res.stats_removed, new_short)
 
     writes: list[tuple[Path, str]] = []
     if new_short:

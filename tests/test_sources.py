@@ -3181,24 +3181,59 @@ def test_key_changes_with_text():
     from koten.sources.check import short_key
 
     other = SHORT_FINDING["say_ja"].replace("晩", "夜")
-    assert short_key(SHORT_FINDING) != short_key({**SHORT_FINDING, "say_ja": other})
-    assert short_key(SHORT_FINDING) != short_key({**SHORT_FINDING, "ref_id": "FN-y"})
-    assert short_key(SHORT_FINDING) == short_key(dict(SHORT_FINDING))
+    key = short_key(SHORT_FINDING, "b1")
+    assert key != short_key({**SHORT_FINDING, "say_ja": other}, "b1")
+    assert key != short_key({**SHORT_FINDING, "ref_id": "FN-y"}, "b1")
+    assert key == short_key(dict(SHORT_FINDING), "b1")
+
+
+def test_key_changes_with_the_base_fingerprint():  # I1・R10
+    from koten.sources.check import short_key
+
+    assert short_key(SHORT_FINDING, "b1") != short_key(SHORT_FINDING, "b2")
 
 
 def test_short_key_covers_every_draft_field():
     from koten.sources.check import short_key
 
     for col in _SHORT_DRAFT_COLS:
-        assert short_key({**SHORT_SENJIN, col: "別の文"}) != short_key(SHORT_SENJIN), col
+        changed = short_key({**SHORT_SENJIN, col: "別の文"}, "b1")
+        assert changed != short_key(SHORT_SENJIN, "b1"), col
+
+
+def test_page_key_carries_the_current_base_fingerprint(shconf):  # I1・R10
+    from koten.shortlines import ref_sha_of
+    from koten.sources.check import short_key
+    from tests.short_fixture import edit_finding
+
+    k1 = page_items(_sh_drafts(SHORT_FINDING), config_dir=shconf)[0]["k"]
+    assert k1 == short_key(SHORT_FINDING, ref_sha_of("finding", base_rows(shconf)["finding:FN-x"]))
+    edit_finding(shconf, "FN-x", limits_ja="5日間だけで、どちらが先かは分かっていません。86人だけ")
+    assert page_items(_sh_drafts(SHORT_FINDING), config_dir=shconf)[0]["k"] != k1
 
 
 def test_short_page_item_keys_are_unique_per_row(shconf):
     d2 = {"kind": "series", "ref_id": "sx_series", "say_ja": "週60時間以上働いた人の割合"}
     keys = [x["k"] for x in page_items(_sh_drafts(SHORT_FINDING, d2), config_dir=shconf)]
     assert len(set(keys)) == 2
-    with pytest.raises(SourcesError, match="同じ中身"):
+    with pytest.raises(SourcesError, match="finding:FN-x"):
         page_items(_sh_drafts(SHORT_FINDING, SHORT_FINDING), config_dir=shconf)
+
+
+def test_page_refuses_two_drafts_for_the_same_short_id(shconf):  # M1
+    other = {**SHORT_FINDING, "say_ja": SHORT_FINDING["say_ja"].replace("晩", "夜")}
+    with pytest.raises(SourcesError, match="finding:FN-x.*2つ"):
+        page_items(_sh_drafts(SHORT_FINDING, other), config_dir=shconf)
+
+
+def test_page_lists_every_short_problem_at_once(shconf):  # M2
+    bad1 = {**SHORT_FINDING, "say_ja": "切り離しにくい傾向がありました。"}
+    bad2 = {"kind": "series", "ref_id": "sx_series", "say_ja": "週60時間以上働いた人が減った割合"}
+    with pytest.raises(SourcesError) as e:
+        page_items(_sh_drafts(bad1, bad2), config_dir=shconf)
+    msg = str(e.value)
+    assert "finding:FN-x" in msg and "です・ます" in msg
+    assert "series:sx_series" in msg and "増え方の言葉" in msg
 
 
 def test_read_drafts_and_collect_drafts_carry_short(tmp_path):
@@ -3234,9 +3269,6 @@ def test_sources_page_cli_writes_short_cards(shconf, tmp_path):
 # --- 短い言い方の押した結果を台帳に書く（段3-1 Task 3） -------------------------------------
 
 
-from koten.sources.check import short_key  # noqa: E402
-
-
 def _sh_tap(**over):
     """「合っている」＋元の文と比べた印（先人は出典の本文の印も）の押した結果。"""
     return {
@@ -3249,8 +3281,13 @@ def _sh_tap(**over):
     }  # 2026-12-09 JST
 
 
+def _sh_key(shconf, draft):
+    """ページと同じ鍵（今の元の行の指紋つき）。ページを作ってから押したのと同じ。"""
+    return page_items(_sh_drafts(draft), config_dir=shconf)[0]["k"]
+
+
 def _sh_merge(shconf, draft, tap, **kw):
-    return merge_checks(_sh_drafts(draft), {short_key(draft): tap}, shconf, **kw)
+    return merge_checks(_sh_drafts(draft), {_sh_key(shconf, draft): tap}, shconf, **kw)
 
 
 def test_short_ok_becomes_owner_row(shconf):
@@ -3303,9 +3340,8 @@ def test_short_finding_does_not_need_the_source_tick(shconf):
 
 
 def test_merge_only_tapped_ok(shconf):
-    res = merge_checks(
-        _sh_drafts(SHORT_FINDING), {short_key(SHORT_FINDING): {"v": "ng", "at": 1}}, shconf
-    )
+    tap = {_sh_key(shconf, SHORT_FINDING): {"v": "ng", "at": 1}}
+    res = merge_checks(_sh_drafts(SHORT_FINDING), tap, shconf)
     assert res.rejected == ["finding:FN-x"] and not (shconf / "short_lines.csv").exists()
 
 
@@ -3341,12 +3377,56 @@ def test_bad_short_writes_no_ledger(shconf):
 
 
 def test_short_refuses_when_base_row_is_gone(shconf):
+    # ページを作ったあとで元の行が消えた：押した結果は当てず、書かない。どの行かを言う
     from tests.short_fixture import write_csv
 
+    key = _sh_key(shconf, SHORT_FINDING)
     write_csv(shconf / "findings.csv", FINDING_COLUMNS, [])
-    with pytest.raises(SourcesError, match="元の行"):
-        _sh_merge(shconf, SHORT_FINDING, _sh_tap())
+    res = merge_checks(_sh_drafts(SHORT_FINDING), {key: _sh_tap()}, shconf)
+    assert res.short_added == [] and res.unknown == [] and res.unchecked == 0
+    assert len(res.skipped) == 1 and "finding:FN-x" in res.skipped[0]
+    assert "元の行が今の台帳に無い" in res.skipped[0]
     assert not (shconf / "short_lines.csv").exists()
+
+
+def test_base_change_after_the_page_is_not_absorbed_into_the_tick(shconf):  # I1・R10
+    # ページを作った（オーナーは今の限界の文を見た）→ そのあと元の行の限界が直された →
+    # 押した結果で取り込む：書かない。「元の行が変わったので確かめ直す」と言う
+    from tests.short_fixture import edit_finding
+
+    key = _sh_key(shconf, SHORT_FINDING)
+    limits = "5日間だけで、どちらが先かは分かっていません。86人だけの結果です"
+    edit_finding(shconf, "FN-x", limits_ja=limits)
+    res = merge_checks(_sh_drafts(SHORT_FINDING), {key: _sh_tap()}, shconf)
+    assert res.short_added == [] and not (shconf / "short_lines.csv").exists()
+    assert res.unknown == [] and res.unchecked == 0  # 押していない・知らない結果には数えない
+    assert len(res.skipped) == 1 and res.skipped[0].startswith("finding:FN-x：")
+    assert "元の行が変わったので確かめ直す" in res.skipped[0]
+    # 作り直したページで押し直せば入る
+    res = _sh_merge(shconf, SHORT_FINDING, _sh_tap())
+    assert res.short_added == ["finding:FN-x"]
+
+
+def test_base_number_change_recovers_by_redrafting(shconf):  # C1・R9
+    # 元の行の数字を直した（86人→90人）→ 台帳の行は確かめ直し（読み込みは止まらない）→
+    # short todo に出る → 90人で下書きし直して押す → 取り込める → 使える
+    from koten.shortlines import read_short_lines, short_todo, usable_lines
+    from koten.sources.check import todo_drafts
+    from tests.short_fixture import FINDING_ROW as FR
+    from tests.short_fixture import edit_finding, owner_row, write_short
+
+    write_short(shconf, [owner_row(FR)])
+    edit_finding(shconf, "FN-x", population_ja="オランダの働く人90人")
+    assert [r.short_id for r in read_short_lines(shconf)] == ["finding:FN-x"]
+    assert usable_lines(shconf) == {}
+    todo = short_todo({"chapters": [{"finding_ids": ["FN-x"]}]}, shconf)
+    assert [(x["short_id"], x["state"]) for x in todo] == [("finding:FN-x", "stale")]
+    fixed = {**SHORT_FINDING, "pop_point_ja": "オランダの働く人90人に尋ねたもの"}
+    data = todo_drafts(_sh_drafts(fixed), {"episode_id": "E1", "short": todo}, shconf)
+    items = page_items(data, config_dir=shconf)
+    res = merge_checks(data, {items[0]["k"]: _sh_tap()}, shconf)
+    assert res.short_added == ["finding:FN-x"]
+    assert usable_lines(shconf)["finding:FN-x"].pop_point_ja == fixed["pop_point_ja"]
 
 
 def test_short_uses_the_current_base_for_ref_sha(shconf):
@@ -3360,18 +3440,61 @@ def test_short_uses_the_current_base_for_ref_sha(shconf):
     assert "finding:FN-x" in usable_lines(shconf)
 
 
-def test_bad_short_blocks_other_ledgers_too(shconf):
-    d = {**SHORT_FINDING}
-    with pytest.raises(SourcesError):
-        _sh_merge(shconf, d, _sh_tap(fix={"say_ja": "短い。"}))
+def _stats_ready(shconf):
+    """shconf の stats.csv を、統計の取り込みが通る st_x の行にする（系列の台帳は外す）。"""
+    from koten.sources.check import STATS_FILE_COLUMNS
+    from tests.short_fixture import STAT_BASE, write_csv
+
+    row = {**{k: v for k, v in STAT.items() if k in STATS_FILE_COLUMNS}, **STAT_BASE,
+           "status": "", "checked_by": "AI", "checked_at": "2026-12-01"}  # fmt: skip
+    write_csv(shconf / "stats.csv", STATS_FILE_COLUMNS, [row])
+    (shconf / SERIES_FILE).unlink()
+
+
+def test_bad_short_blocks_other_ledgers_too(shconf):  # M8
+    # 同じ取り込みの統計（押した）も書かない
+    _stats_ready(shconf)
+    before = (shconf / "stats.csv").read_bytes()
+    stat = {**STAT, "stat_id": "st_y", "replaces": ""}
+    drafts = {**_sh_drafts(SHORT_FINDING), "stats": [stat]}
+    checks = {
+        stat_key(stat): {"v": "ok", "at": _at(), "fix": {}},
+        _sh_key(shconf, SHORT_FINDING): _sh_tap(fix={"say_ja": "短い。"}),
+    }
+    with pytest.raises(SourcesError, match="say_ja"):
+        merge_checks(drafts, checks, shconf)
+    assert (shconf / "stats.csv").read_bytes() == before
     assert not (shconf / "short_lines.csv").exists()
+    # 短い言い方が無ければ、同じ統計は書ける（上の止まり方は短い言い方のせい）
+    del checks[_sh_key(shconf, SHORT_FINDING)]
+    assert merge_checks(drafts, checks, shconf).stats_added == ["st_y"]
+
+
+def test_stats_replaces_orphans_the_short_line_but_the_ledger_still_reads(shconf):  # I2・R11
+    from koten.shortlines import line_state, read_short_lines, usable_lines
+    from tests.short_fixture import STAT_ROW, owner_row, write_short
+
+    _stats_ready(shconf)
+    write_short(shconf, [owner_row(STAT_ROW), owner_row(FINDING_ROW)])
+    assert "stat:st_x" in usable_lines(shconf)
+    new = {**STAT, "stat_id": "st_y", "replaces": "st_x"}
+    drafts = {**_sh_drafts(), "stats": [new]}
+    res = merge_checks(drafts, {stat_key(new): {"v": "ok", "at": _at(), "fix": {}}}, shconf)
+    assert res.stats_removed == ["st_x"] and res.stats_added == ["st_y"]
+    assert res.short_orphaned == ["stat:st_x"]
+    rows = read_short_lines(shconf)  # 止まらない
+    assert [r.short_id for r in rows] == ["stat:st_x", "finding:FN-x"]  # 消さない
+    assert line_state(rows[0], base_rows(shconf).get("stat:st_x")) == "no_base"
+    assert set(usable_lines(shconf)) == {"finding:FN-x"}
+    # そのあとの短い言い方の取り込みも止まらない
+    assert _sh_merge(shconf, SHORT_FINDING, _sh_tap()).short_added == ["finding:FN-x"]
 
 
 def test_sources_merge_cli_reports_short(shconf, tmp_path):
     p = tmp_path / "d.json"
     p.write_text(json.dumps(_sh_drafts(SHORT_FINDING), ensure_ascii=False), "utf-8")
     t = tmp_path / "t.json"
-    t.write_text(json.dumps({short_key(SHORT_FINDING): _sh_tap()}), "utf-8")
+    t.write_text(json.dumps({_sh_key(shconf, SHORT_FINDING): _sh_tap()}), "utf-8")
     shutil.copy(DEFAULT_CONFIG_DIR / "sources.yaml", shconf / "sources.yaml")
     settings = shconf / "s.toml"
     settings.write_text("[paths]\n", "utf-8")
@@ -3379,6 +3502,30 @@ def test_sources_merge_cli_reports_short(shconf, tmp_path):
                                  "--settings", str(settings)])  # fmt: skip
     assert r.exit_code == 0, r.output
     assert "短い言い方：1" in r.output and "finding:FN-x" in r.output
+
+
+def test_sources_merge_cli_reports_orphaned_and_rebased_short(shconf, tmp_path):  # I1・I2
+    from tests.short_fixture import STAT_ROW, edit_finding, owner_row, write_short
+
+    _stats_ready(shconf)
+    write_short(shconf, [owner_row(STAT_ROW)])
+    new = {**STAT, "stat_id": "st_y", "replaces": "st_x"}
+    p = tmp_path / "d.json"
+    p.write_text(json.dumps({**_sh_drafts(SHORT_FINDING), "stats": [new]}), "utf-8")
+    t = tmp_path / "t.json"
+    taps = {stat_key(new): {"v": "ok", "at": _at(), "fix": {}},
+            _sh_key(shconf, SHORT_FINDING): _sh_tap()}  # fmt: skip
+    t.write_text(json.dumps(taps), "utf-8")
+    edit_finding(shconf, "FN-x", limits_ja="5日間だけの調査")  # ページを作ったあとで直した
+    shutil.copy(DEFAULT_CONFIG_DIR / "sources.yaml", shconf / "sources.yaml")
+    settings = shconf / "s.toml"
+    settings.write_text("[paths]\n", "utf-8")
+    r = CliRunner().invoke(app, ["sources", "merge", "--from", str(t), "--drafts", str(p),
+                                 "--settings", str(settings)])  # fmt: skip
+    assert r.exit_code == 0, r.output
+    assert "元の行が無くなった短い言い方：stat:st_x（使えなくなりました）" in r.output
+    assert "finding:FN-x：元の行が変わったので確かめ直す" in r.output
+    assert "下書きに無い結果" not in r.output
 
 
 # --- 回に要る短い言い方のページ（段3-1 Task 4） ---------------------------------------------

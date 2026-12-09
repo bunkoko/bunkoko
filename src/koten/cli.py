@@ -2816,10 +2816,12 @@ def sources_merge(
     ] = False,
     settings: SettingsOpt = None,
 ) -> None:
-    """ページで押した結果を、config/stats.csv・findings.csv・stat_series.csv・senjin.csv に書く。
+    """ページで押した結果を、config/stats.csv・findings.csv・stat_series.csv・senjin.csv・
+    short_lines.csv（短い言い方）に書く。
 
     書いたあとは `uv run koten db init`（統計・統計の系列）と `uv run koten findings build`
     （研究）で SSD に入れる。押した結果が無いときは {} だけの JSON を --from に渡す。
+    短い言い方は「合っている」を押した行だけが入る（--accept-rest でも入らない）。
     """
     import json
     from pathlib import Path
@@ -2865,6 +2867,11 @@ def sources_merge(
         typer.echo(f"先人の行：{len(res.senjin_added)}（{'、'.join(res.senjin_added)}）")
     if res.short_added:
         typer.echo(f"短い言い方：{len(res.short_added)}（{'、'.join(res.short_added)}）")
+    if res.short_orphaned:
+        typer.secho(
+            f"元の行が無くなった短い言い方：{'、'.join(res.short_orphaned)}（使えなくなりました）",
+            fg="yellow",
+        )
     for why in res.skipped:
         typer.secho(f"  入れなかった：{why}", fg="yellow")
     if res.unchecked and not accept_rest:
@@ -3058,18 +3065,24 @@ def short_todo_cmd(
 
     from koten.config import REPO_ROOT
     from koten.db import connect
-    from koten.shortlines import ShortLinesError, short_todo
+    from koten.shortlines import short_todo
 
     s = _settings(settings)
     conn = connect(s.ssd_root)
     episode = _episode_id(episode, conn)
     row = conn.execute("SELECT plan_json FROM episodes WHERE episode_id = ?", (episode,)).fetchone()
-    if row is None or not row[0]:
+    try:
+        plan = json.loads(row[0]) if row is not None and row[0] else None
+    except ValueError:
+        plan = None
+    if not isinstance(plan, dict):
         typer.secho(f"回 {episode} の企画を読めません", fg="red", err=True)
         raise typer.Exit(2)
     try:
-        lines = short_todo(json.loads(row[0]), s.config_dir)
-    except ShortLinesError as e:
+        lines = short_todo(plan, s.config_dir)
+    except (OSError, ValueError) as e:
+        # 短い言い方・元の台帳・除外カテゴリの言葉（blocked_keywords.yaml）が読めない
+        # （ShortLinesError・FindingsError はどれも ValueError の仲間）
         typer.secho(f"短い言い方を調べられません：{e}", fg="red", err=True)
         raise typer.Exit(2) from e
     if gone := [x["short_id"] for x in lines if x["state"] == "no_base"]:

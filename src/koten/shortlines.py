@@ -7,12 +7,14 @@
 - 研究：say_ja（20〜90字・「。」で終える・である調）、
   pop_point_ja（40字まで・名詞の形）・limits_point_ja（80字まで・名詞の形。「・」でつないでよい）
 - 数字（series・stat）：say_ja（40字まで・名詞の形。増え方の言葉は書かない）
-- 先人：who_ja（60字まで・「。」で終える）と、出典・確かめた場所（evidence。
-  ウィキペディアは使えない）
+- 先人：who_ja（1文・60字まで・「。」で終える）と、出典・確かめた場所（evidence。
+  ウィキペディアは使えない。「」の引用は書かない）
 - 文に出る数字は、元の行にある数字だけ。効き目の約束・「」・除外カテゴリの言葉は書かない
 - オーナーの印（checked_by・checked_sha）は、短い言い方の文が変わると外れる。
   元の行が変わったときは、印は付いたままでも使えない（ref_sha が今の元の行と違う）
-- 決まりに合わない行が 1 つでもあれば、全部を止める（read_senjin と同じ形）
+- 決まりに合わない行が 1 つでもあれば、全部を止める（read_senjin と同じ形）。
+  ただし元の行が変わった・無くなった行は、元の行に頼る決まり（元の行が無い・元の行に無い数字）
+  を見ずに読む（止めない）。その行は使えず、確かめ直し（stale・no_base）として数える
 """
 
 from __future__ import annotations
@@ -81,6 +83,7 @@ CHANGE_WORDS = ("増え", "減っ", "減り", "上が", "下が", "高ま", "低
 DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}$")
 NUMBER = re.compile(r"[0-9]+(?:\.[0-9]+)?")
 QUOTES = re.compile(r"[「」『』]")
+EVIDENCE_QUOTES = re.compile(r"[「」]")  # 確かめた様子では、書名の『』は使ってよい
 END_MARKS = "。．. ？?！!"
 
 
@@ -183,9 +186,10 @@ def _day_ok(text: str) -> bool:
 
 
 def _common_problems(
-    col: str, text: str, *, allowed: list[str], blocked: dict[str, list[str]]
+    col: str, text: str, *, allowed: list[str] | None, blocked: dict[str, list[str]]
 ) -> list[str]:
-    """どの欄にも共通の決まり：効き目の約束・「」・除外カテゴリの言葉・元の行に無い数字。"""
+    """どの欄にも共通の決まり：効き目の約束・「」・除外カテゴリの言葉・元の行に無い数字
+    （allowed が None のときは数字を見ない。元の行が変わった・無くなった台帳の行）。"""
     out = []
     if hit := next((w for w in EFFECT_WORDS if w in text), None):
         out.append(f"{col} に効き目の言葉（「{hit}」）を書かない")
@@ -193,7 +197,7 @@ def _common_problems(
         out.append(f"{col} に引用（「」）を書かない")
     if found := keyword_block(text, blocked):
         out.append(f"{col} に除外カテゴリの言葉（「{found[1]}」。{found[0]}）を書かない")
-    if extra := sorted({n for n in _numbers(text) if n not in allowed}):
+    if allowed is not None and (extra := sorted({n for n in _numbers(text) if n not in allowed})):
         out.append(f"{col} に元の行に無い数字（{'・'.join(extra)}）がある")
     return out
 
@@ -223,9 +227,19 @@ def _noun_problems(col: str, text: str, hi: int) -> list[str]:
 
 
 def short_problems(
-    v: Mapping[str, str], *, base: Mapping[str, str] | None, blocked: dict[str, list[str]]
+    v: Mapping[str, str],
+    *,
+    base: Mapping[str, str] | None,
+    blocked: dict[str, list[str]],
+    against_base: bool = True,
 ) -> list[str]:
-    """1 行の問題（下書きにも台帳にも使う）。base は元の行で、無ければ「元の行が無い」。"""
+    """1 行の問題（下書きにも台帳にも使う）。base は今の元の行で、無ければ「元の行が無い」。
+
+    against_base=False のときは、元の行に頼る決まり（元の行が無い・元の行に無い数字）を見ない。
+    読み込みで、ref_sha が今の元の行と違う行（元の行が変わった・無くなった）に使う。その行は
+    使えない（line_state が stale・no_base）ので、読み込みを止めずに確かめ直しとして数える。
+    下書き（ページ）と取り込みで書く行は、いつも今の元の行で確かめる（既定の True）。
+    """
     kind = v.get("kind", "")
     out: list[str] = []
     if kind not in KINDS:
@@ -248,9 +262,12 @@ def short_problems(
     for col in TEXT_FIELDS[kind]:
         if not v.get(col):
             out.append(f"{col} が空")
-    if base is None:
+    if not against_base:
+        allowed = None
+    elif base is None:
         return [*out, f"元の行が無い（{v.get('short_id', '')}）"]
-    allowed = _numbers(base_text(kind, base))
+    else:
+        allowed = _numbers(base_text(kind, base))
     if kind == "finding":
         out += _finding_problems(v, allowed, blocked)
     elif kind == "senjin":
@@ -261,7 +278,7 @@ def short_problems(
 
 
 def _finding_problems(
-    v: Mapping[str, str], allowed: list[str], blocked: dict[str, list[str]]
+    v: Mapping[str, str], allowed: list[str] | None, blocked: dict[str, list[str]]
 ) -> list[str]:
     out = []
     for col in TEXT_FIELDS["finding"]:
@@ -277,7 +294,7 @@ def _finding_problems(
 
 
 def _stat_problems(
-    v: Mapping[str, str], allowed: list[str], blocked: dict[str, list[str]]
+    v: Mapping[str, str], allowed: list[str] | None, blocked: dict[str, list[str]]
 ) -> list[str]:
     text = v.get("say_ja", "")
     if not text:
@@ -292,22 +309,33 @@ def _stat_problems(
 
 
 def _senjin_problems(
-    v: Mapping[str, str], allowed: list[str], blocked: dict[str, list[str]]
+    v: Mapping[str, str], allowed: list[str] | None, blocked: dict[str, list[str]]
 ) -> list[str]:
     out = []
     if text := v.get("who_ja", ""):
         out += _common_problems("who_ja", text, allowed=allowed, blocked=blocked)
         out += _sentence_problems("who_ja", text, 1, WHO_MAX)
+        if text.count("。") > 1:
+            out.append("who_ja は1文で書く（「。」は終わりの1つだけ）")
         if hit := next((w for w in RESEARCH_WORDS if w in text), None):
             out.append(f"who_ja に研究と調査の言葉（「{hit}」）を書かない")
     out += wikipedia_problems(v.get("source_url", ""), v.get("evidence", ""))
-    if len(v.get("evidence", "")) > EVIDENCE_MAX:
-        out.append(f"evidence が長い（{len(v['evidence'])}字。{EVIDENCE_MAX}字まで）")
+    evidence = v.get("evidence", "")
+    if len(evidence) > EVIDENCE_MAX:
+        out.append(f"evidence が長い（{len(evidence)}字。{EVIDENCE_MAX}字まで）")
+    if EVIDENCE_QUOTES.search(evidence):
+        # 本の文は写さず、自分の言葉で言い直す（senjin.csv の権利のある本と同じ）。
+        # 英語の本の語句を ' ' で示すのはよい
+        out.append("evidence に引用（「」）を書かない（自分の言葉で言い直す）")
     return out
 
 
 def read_short_lines(config_dir: Path) -> list[ShortLine]:
-    """config/short_lines.csv を読む。決まりに合わない行が1つでもあれば、全部を止める。"""
+    """config/short_lines.csv を読む。決まりに合わない行が1つでもあれば、全部を止める。
+
+    元の行が変わった・無くなった行（ref_sha が今の元の行と違う）は、元の行に頼る決まりを見ずに
+    読む。元の行を直した・外しただけで台帳の全部が読めなくならないように（その行は使えない）。
+    """
     path = config_dir / SHORT_FILE
     if not path.exists():
         return []
@@ -329,14 +357,23 @@ def read_short_lines(config_dir: Path) -> list[ShortLine]:
         if v["short_id"] in seen:
             problems.append(f"{where}：{v['short_id']} が重なっている")
         seen.add(v["short_id"])
+        base = bases.get(v["short_id"])
+        # 元の行が変わった・無くなった行は、元の行に頼る決まりを見ない（止めずに確かめ直し。R9）
+        current = _base_current(v, base)
         problems += [
             f"{where}：{p}"
-            for p in short_problems(v, base=bases.get(v["short_id"]), blocked=blocked)
+            for p in short_problems(v, base=base, blocked=blocked, against_base=current)
         ]
         out.append(ShortLine(**v))
     if problems:
         raise ShortLinesError(f"{path.name} に問題があります：\n" + "\n".join(problems))
     return out
+
+
+def _base_current(v: Mapping[str, str], base: Mapping[str, str] | None) -> bool:
+    """行の ref_sha が、今の元の行の指紋と同じか（元の行が無い・種類が違うなら False）。"""
+    kind = v.get("kind", "")
+    return base is not None and kind in KINDS and v.get("ref_sha") == ref_sha_of(kind, base)
 
 
 def usable_lines(config_dir: Path) -> dict[str, ShortLine]:

@@ -646,7 +646,8 @@ function reopenList() {
       // 同じ言い方の系列も見分けられるようにする（m6）
       const words = isLead(it) ? { ok: "入れる", ng: "使わない" } : { ok: "合っている", ng: "違う" };
       const id = String(it.id || it.k);
-      let name = String(it.label || it.line || it.title || (it.lines || [])[0] || "");
+      // 短い言い方は、言い方（昔の人は「どんな人か」）を出す（M9）
+      let name = String(it.label || it.line || it.title || (it.lines || [])[0] || it.say || it.who || "");
       const cut = name.lastIndexOf("のうち、");  // 系列の label は「誰のうち、何の数か」：何の数かの所を出す
       if (it.kind === "series" && cut >= 0) name = name.slice(cut + 4);
       const short = name.length > 70 ? name.slice(0, 70) + "…" : name;

@@ -27,15 +27,15 @@ from tests.short_fixture import (
 )
 
 
-def test_owner_row_reads_and_is_usable(sconf):
-    write_short(sconf, [owner_row(FINDING_ROW)])
-    rows = read_short_lines(sconf)
-    assert rows[0].owner_ok() and "finding:FN-x" in usable_lines(sconf)
+def test_owner_row_reads_and_is_usable(short_conf):
+    write_short(short_conf, [owner_row(FINDING_ROW)])
+    rows = read_short_lines(short_conf)
+    assert rows[0].owner_ok() and "finding:FN-x" in usable_lines(short_conf)
 
 
-def test_all_kinds_are_readable(sconf):
-    write_short(sconf, [owner_row(r) for r in (FINDING_ROW, SERIES_ROW, STAT_ROW, SENJIN_ROW)])
-    assert set(usable_lines(sconf)) == {
+def test_all_kinds_are_readable(short_conf):
+    write_short(short_conf, [owner_row(r) for r in (FINDING_ROW, SERIES_ROW, STAT_ROW, SENJIN_ROW)])
+    assert set(usable_lines(short_conf)) == {
         "finding:FN-x",
         "series:sx_series",
         "stat:st_x",
@@ -43,35 +43,38 @@ def test_all_kinds_are_readable(sconf):
     }
 
 
-def test_stale_when_base_changes(sconf):  # Review Focus 1
-    write_short(sconf, [owner_row(FINDING_ROW)])
-    edit_finding(sconf, "FN-x", claim_ja="（直した文）")
-    assert read_short_lines(sconf)[0].owner_ok()  # 読み込みは止めない
-    assert usable_lines(sconf) == {}
-    assert line_state(read_short_lines(sconf)[0], base_rows(sconf)["finding:FN-x"]) == "stale"
+def test_stale_when_base_changes(short_conf):  # Review Focus 1
+    write_short(short_conf, [owner_row(FINDING_ROW)])
+    edit_finding(short_conf, "FN-x", claim_ja="（直した文）")
+    assert read_short_lines(short_conf)[0].owner_ok()  # 読み込みは止めない
+    assert usable_lines(short_conf) == {}
+    assert (
+        line_state(read_short_lines(short_conf)[0], base_rows(short_conf)["finding:FN-x"])
+        == "stale"
+    )
 
 
-def test_line_state_ok_missing_no_base(sconf):
-    write_short(sconf, [owner_row(FINDING_ROW)])
-    line = read_short_lines(sconf)[0]
-    base = base_rows(sconf)["finding:FN-x"]
+def test_line_state_ok_missing_no_base(short_conf):
+    write_short(short_conf, [owner_row(FINDING_ROW)])
+    line = read_short_lines(short_conf)[0]
+    base = base_rows(short_conf)["finding:FN-x"]
     assert line_state(line, base) == "ok"
     assert line_state(None, base) == "missing"
     assert line_state(line, None) == "no_base"
     assert line_state(None, None) == "no_base"  # 元の行が先（git pull の前は下書きを頼まない）
 
 
-def test_line_state_draft_is_stale(sconf):
-    write_short(sconf, [FINDING_ROW])  # 印が無い
-    line = read_short_lines(sconf)[0]
-    assert line_state(line, base_rows(sconf)["finding:FN-x"]) == "stale"
+def test_line_state_draft_is_stale(short_conf):
+    write_short(short_conf, [FINDING_ROW])  # 印が無い
+    line = read_short_lines(short_conf)[0]
+    assert line_state(line, base_rows(short_conf)["finding:FN-x"]) == "stale"
 
 
-def test_edit_drops_owner_mark(sconf):
+def test_edit_drops_owner_mark(short_conf):
     row = owner_row(FINDING_ROW)
     row["say_ja"] = row["say_ja"].replace("傾向", "様子")
-    write_short(sconf, [row])
-    assert not read_short_lines(sconf)[0].owner_ok()
+    write_short(short_conf, [row])
+    assert not read_short_lines(short_conf)[0].owner_ok()
 
 
 @pytest.mark.parametrize(
@@ -116,30 +119,30 @@ def test_edit_drops_owner_mark(sconf):
         ({"who_ja": "古代ローマの皇帝だ。"}, "who_ja は senjin の行だけ"),
     ],
 )
-def test_finding_row_problems(sconf, patch, words):
-    write_short(sconf, [{**owner_row(FINDING_ROW), **patch}])
+def test_finding_row_problems(short_conf, patch, words):
+    write_short(short_conf, [{**owner_row(FINDING_ROW), **patch}])
     with pytest.raises(ShortLinesError, match=re.escape(words)):
-        read_short_lines(sconf)
+        read_short_lines(short_conf)
 
 
-def test_finding_long_pop_point_triggers_only_the_length_problem(sconf):
+def test_finding_long_pop_point_triggers_only_the_length_problem(short_conf):
     text = "オランダの働く人86人に、5日間、毎晩、仕事のあとに尋ねたものを集めて分けて見たもの"
     assert len(text) > 40
-    write_short(sconf, [{**owner_row(FINDING_ROW), "pop_point_ja": text}])
+    write_short(short_conf, [{**owner_row(FINDING_ROW), "pop_point_ja": text}])
     with pytest.raises(ShortLinesError) as e:
-        read_short_lines(sconf)
+        read_short_lines(short_conf)
     assert "40字まで" in str(e.value)
     assert "です・ます" not in str(e.value) and "元の行に無い数字" not in str(e.value)
 
 
-def test_excluded_category_word_is_a_problem(sconf):
-    (sconf / "blocked_keywords.yaml").write_text(
+def test_excluded_category_word_is_a_problem(short_conf):
+    (short_conf / "blocked_keywords.yaml").write_text(
         "categories:\n  お金:\n    - 株\n", encoding="utf-8"
     )
     row = {**owner_row(FINDING_ROW), "say_ja": FINDING_ROW["say_ja"].replace("仕事", "株")}
-    write_short(sconf, [row])
+    write_short(short_conf, [row])
     with pytest.raises(ShortLinesError, match="除外カテゴリ"):
-        read_short_lines(sconf)
+        read_short_lines(short_conf)
 
 
 @pytest.mark.parametrize(
@@ -169,44 +172,114 @@ def test_excluded_category_word_is_a_problem(sconf):
         (SERIES_ROW, {"pop_point_ja": "どこか"}, "pop_point_ja は finding の行だけ"),
     ],
 )
-def test_other_kind_problems(sconf, base_row, patch, words):
-    write_short(sconf, [{**owner_row(base_row), **patch}])
+def test_other_kind_problems(short_conf, base_row, patch, words):
+    write_short(short_conf, [{**owner_row(base_row), **patch}])
     with pytest.raises(ShortLinesError, match=re.escape(words)):
-        read_short_lines(sconf)
+        read_short_lines(short_conf)
 
 
-def test_whole_file_stops_and_lists_every_problem(sconf):
+def test_whole_file_stops_and_lists_every_problem(short_conf):
     write_short(
-        sconf,
+        short_conf,
         [
             {**owner_row(FINDING_ROW), "say_ja": "短い。"},
             {**owner_row(SERIES_ROW), "say_ja": "x。"},
         ],
     )
     with pytest.raises(ShortLinesError) as e:
-        read_short_lines(sconf)
+        read_short_lines(short_conf)
     assert "2行目" in str(e.value) and "3行目" in str(e.value)
 
 
-def test_id_kind_ref_must_agree_and_be_unique(sconf):
+def test_id_kind_ref_must_agree_and_be_unique(short_conf):
     good = owner_row(FINDING_ROW)
-    write_short(sconf, [{**good, "short_id": "finding:FN-y"}])
+    write_short(short_conf, [{**good, "short_id": "finding:FN-y"}])
     with pytest.raises(ShortLinesError, match="kind:ref_id"):
-        read_short_lines(sconf)
-    write_short(sconf, [good, good])
+        read_short_lines(short_conf)
+    write_short(short_conf, [good, good])
     with pytest.raises(ShortLinesError, match="重なっている"):
-        read_short_lines(sconf)
-    write_short(sconf, [{**good, "kind": "paper", "short_id": "paper:FN-x"}])
+        read_short_lines(short_conf)
+    write_short(short_conf, [{**good, "kind": "paper", "short_id": "paper:FN-x"}])
     with pytest.raises(ShortLinesError, match="kind は"):
-        read_short_lines(sconf)
+        read_short_lines(short_conf)
     assert short_id("finding", "FN-x") == "finding:FN-x" and "finding" in KINDS
 
 
-def test_missing_base_is_a_problem(sconf):
+def test_row_without_base_loads_and_is_unusable(short_conf):  # R9
+    # 元の行が無くなった行（統計の replaces で外した・研究を消した）は、読み込みを止めない。
+    # 使えない行（no_base）として数える
     row = {**owner_row(FINDING_ROW), "short_id": "finding:FN-none", "ref_id": "FN-none"}
-    write_short(sconf, [row])
-    with pytest.raises(ShortLinesError, match="元の行が無い"):
-        read_short_lines(sconf)
+    write_short(short_conf, [row, owner_row(SENJIN_ROW)])
+    rows = read_short_lines(short_conf)
+    assert [r.short_id for r in rows] == ["finding:FN-none", "senjin:SJ-x"]
+    assert line_state(rows[0], base_rows(short_conf).get("finding:FN-none")) == "no_base"
+    assert set(usable_lines(short_conf)) == {"senjin:SJ-x"}
+
+
+def test_base_number_change_makes_the_row_stale_not_unreadable(short_conf):  # C1・R9
+    # 元の行の数字を直した（86人→90人）：前の短い言い方の 86 は今の元の行に無いが、
+    # 読み込みは止めず、その行は「確かめ直し」（stale）。ほかの行は使える
+    write_short(short_conf, [owner_row(FINDING_ROW), owner_row(SENJIN_ROW)])
+    edit_finding(short_conf, "FN-x", population_ja="オランダの働く人90人")
+    rows = read_short_lines(short_conf)
+    assert line_state(rows[0], base_rows(short_conf)["finding:FN-x"]) == "stale"
+    assert set(usable_lines(short_conf)) == {"senjin:SJ-x"}
+
+
+@pytest.mark.parametrize(
+    "patch, words",
+    [
+        ({"say_ja": "切り離しにくい傾向がありました。"}, "です・ます"),
+        ({"say_ja": "短い。"}, "20〜90字"),
+        ({"pop_point_ja": "「オランダの働く人」86人"}, "「」"),
+        ({"status": "done"}, "status は"),
+    ],
+)
+def test_stale_or_baseless_row_still_follows_the_other_rules(short_conf, patch, words):  # R9
+    # 元の行に頼らない決まり（字数・終わり方・言葉・状態など）は、どの行にも当てる
+    edit_finding(short_conf, "FN-x", population_ja="オランダの働く人90人")
+    write_short(short_conf, [{**owner_row(FINDING_ROW), **patch}])
+    with pytest.raises(ShortLinesError, match=re.escape(words)):
+        read_short_lines(short_conf)
+    gone = {"short_id": "finding:FN-none", "ref_id": "FN-none"}
+    write_short(short_conf, [{**owner_row(FINDING_ROW), **gone, **patch}])
+    with pytest.raises(ShortLinesError, match=re.escape(words)):
+        read_short_lines(short_conf)
+
+
+def test_numbers_are_checked_only_against_the_current_base(short_conf):  # R9
+    # ref_sha が今の元の行と同じ行は、今までどおり元の行に無い数字で止まる
+    write_short(short_conf, [{**owner_row(FINDING_ROW), "pop_point_ja": "オランダの働く人90人"}])
+    with pytest.raises(ShortLinesError, match="元の行に無い数字（90）"):
+        read_short_lines(short_conf)
+
+
+def test_draft_without_base_is_a_problem_for_the_page_and_the_merge(short_conf):
+    # 下書き（ページ）と取り込みで書く行は、今の元の行で確かめる（無ければ問題）
+    from koten.findings import read_blocked
+    from koten.shortlines import short_problems
+
+    row = {**FINDING_ROW, "short_id": "finding:FN-none", "ref_id": "FN-none"}
+    got = short_problems(row, base=None, blocked=read_blocked(short_conf))
+    assert any("元の行が無い" in p for p in got)
+
+
+def test_senjin_who_is_one_sentence(short_conf):  # M4
+    row = {**owner_row(SENJIN_ROW), "who_ja": "古代ローマの皇帝だ。手記を書き続けた人だ。"}
+    write_short(short_conf, [row])
+    with pytest.raises(ShortLinesError, match="1文"):
+        read_short_lines(short_conf)
+
+
+def test_senjin_evidence_has_no_corner_quotes(short_conf):  # M5
+    row = {**owner_row(SENJIN_ROW), "evidence": "第1巻の序に「皇帝」とある"}
+    write_short(short_conf, [row])
+    with pytest.raises(ShortLinesError, match="evidence に引用（「」）"):
+        read_short_lines(short_conf)
+    # 英語の本の語句を ' ' で示すのはよい（下書きの evidence の書き方）
+    ok = {**owner_row(SENJIN_ROW), "evidence": "book-1.xhtml 'the emperor' の段落で確かめた"}
+    write_short(short_conf, [ok])
+    assert read_short_lines(short_conf)[0].evidence == ok["evidence"]
 
 
 def test_no_file_is_empty(tmp_path):
@@ -214,15 +287,15 @@ def test_no_file_is_empty(tmp_path):
     assert usable_lines(tmp_path) == {}
 
 
-def test_columns_must_match(sconf):
-    write_csv(sconf / SHORT_FILE, SHORT_COLUMNS[:-1], [owner_row(FINDING_ROW)])
+def test_columns_must_match(short_conf):
+    write_csv(short_conf / SHORT_FILE, SHORT_COLUMNS[:-1], [owner_row(FINDING_ROW)])
     with pytest.raises(ShortLinesError, match="列は"):
-        read_short_lines(sconf)
+        read_short_lines(short_conf)
 
 
-def test_blank_rows_are_skipped(sconf):
-    write_short(sconf, [{c: "" for c in SHORT_COLUMNS}, owner_row(FINDING_ROW)])
-    assert len(read_short_lines(sconf)) == 1
+def test_blank_rows_are_skipped(short_conf):
+    write_short(short_conf, [{c: "" for c in SHORT_COLUMNS}, owner_row(FINDING_ROW)])
+    assert len(read_short_lines(short_conf)) == 1
 
 
 # --- 回に要る短い言い方（段3-1 Task 4） ---------------------------------------------------
@@ -256,14 +329,14 @@ def test_needed_refs_names_an_unreadable_key():
         needed_refs({"chapters": [{"stat_ids": ["a@b@c"]}]})
 
 
-def test_todo_lists_missing_and_stale(sconf):
+def test_todo_lists_missing_and_stale(short_conf):
     from koten.shortlines import short_todo
 
-    write_short(sconf, [owner_row(FINDING_ROW)])
-    edit_finding(sconf, "FN-x", claim_ja="（直した文）")
+    write_short(short_conf, [owner_row(FINDING_ROW)])
+    edit_finding(short_conf, "FN-x", claim_ja="（直した文）")
     plan = {"chapters": [{"role": "study", "finding_ids": ["FN-x"]},
                          {"role": "coping", "finding_ids": [], "senjin_id": "SJ-x"}]}  # fmt: skip
-    got = short_todo(plan, sconf)
+    got = short_todo(plan, short_conf)
     assert [(g["short_id"], g["state"]) for g in got] == [
         ("finding:FN-x", "stale"),
         ("senjin:SJ-x", "missing"),
@@ -273,25 +346,25 @@ def test_todo_lists_missing_and_stale(sconf):
     }  # fmt: skip
 
 
-def test_todo_is_empty_when_all_ok_and_unknown_ref_is_missing(sconf):
+def test_todo_is_empty_when_all_ok_and_unknown_ref_is_missing(short_conf):
     from koten.shortlines import short_todo
 
-    write_short(sconf, [owner_row(FINDING_ROW)])
-    assert short_todo({"chapters": [{"finding_ids": ["FN-x"]}]}, sconf) == []
-    got = short_todo({"chapters": [{"finding_ids": ["FN-none"]}]}, sconf)
+    write_short(short_conf, [owner_row(FINDING_ROW)])
+    assert short_todo({"chapters": [{"finding_ids": ["FN-x"]}]}, short_conf) == []
+    got = short_todo({"chapters": [{"finding_ids": ["FN-none"]}]}, short_conf)
     assert [(g["short_id"], g["state"]) for g in got] == [("finding:FN-none", "no_base")]
 
 
-def test_limits_point_allows_up_to_80_chars(sconf):
+def test_limits_point_allows_up_to_80_chars(short_conf):
     ok = "5日間だけの調べで、どちらが先かは分からない・86人だけで、広く当てはまるかは分からない"
     assert 40 < len(ok) <= 80
-    write_short(sconf, [{**owner_row(FINDING_ROW), "limits_point_ja": ok}])
-    assert read_short_lines(sconf)[0].limits_point_ja == ok
+    write_short(short_conf, [{**owner_row(FINDING_ROW), "limits_point_ja": ok}])
+    assert read_short_lines(short_conf)[0].limits_point_ja == ok
 
 
-def test_limits_point_over_80_chars_fails(sconf):
+def test_limits_point_over_80_chars_fails(short_conf):
     long = "5日間だけの調べで、どちらが先かは分からない・" * 4
     assert len(long) > 80
-    write_short(sconf, [{**owner_row(FINDING_ROW), "limits_point_ja": long}])
+    write_short(short_conf, [{**owner_row(FINDING_ROW), "limits_point_ja": long}])
     with pytest.raises(ShortLinesError, match="80字まで"):
-        read_short_lines(sconf)
+        read_short_lines(short_conf)

@@ -72,3 +72,24 @@ def test_cli_short_todo_stops_when_base_row_is_absent(tmp_path, settings_file):
     assert res.exit_code != 0
     assert "finding:FN-none" in res.output and "git pull" in res.output
     assert not out.exists()
+
+
+def test_cli_short_todo_says_plainly_when_blocked_words_are_broken(tmp_path, settings_file):  # M3
+    _setup(tmp_path, settings_file)
+    write_short(tmp_path, [owner_row(FINDING_ROW)])
+    (tmp_path / "blocked_keywords.yaml").write_text("categories: [\n", "utf-8")
+    out = tmp_path / "x.json"
+    res = _run(settings_file, out)
+    assert res.exit_code == 2 and isinstance(res.exception, SystemExit)  # 途中で落ちない
+    assert "短い言い方を調べられません" in res.output and "blocked_keywords.yaml" in res.output
+    assert not out.exists()
+
+
+def test_cli_short_todo_says_plainly_when_the_plan_is_broken(tmp_path, settings_file):  # M3
+    _setup(tmp_path, settings_file)
+    conn = connect(tmp_path / "ssd")
+    with conn:
+        conn.execute("UPDATE episodes SET plan_json = '{' WHERE episode_id = 'E20261209-01'")
+    res = _run(settings_file, tmp_path / "x.json")
+    assert res.exit_code == 2 and isinstance(res.exception, SystemExit)
+    assert "E20261209-01 の企画を読めません" in res.output

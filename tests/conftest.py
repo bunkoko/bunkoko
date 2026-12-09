@@ -250,7 +250,7 @@ def hdd_with_chunks(settings_file):
 
 
 @pytest.fixture
-def sconf(tmp_path: Path) -> Path:
+def short_conf(tmp_path: Path) -> Path:
     """短い言い方の台帳のテスト用 config（tests/short_fixture.py）。"""
     from tests.short_fixture import make_sconf
 
