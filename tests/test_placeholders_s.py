@@ -227,6 +227,24 @@ def test_changed_senjin_is_an_issue(s_env):
     assert data.senjin["SJ-m"].text_ja == "別のしたこと"  # 今の行を使う
 
 
+def test_unchecked_senjin_row_is_left_out(s_env):
+    eid = planned(s_env)
+    # オーナーの印の無い行（draft）と、確かめたあとで文だけ書き換えた行（印の指紋が合わない）
+    for row in (
+        {"senjin_id": "SJ-m", "targets": "t_after"},
+        {**owned(senjin_id="SJ-m", targets="t_after"), "text_ja": "印のあとで書き換えた"},
+    ):
+        write_senjin(s_env.config_dir, row)
+        data = load(s_env, eid)
+        assert data.senjin == {}
+        assert data.senjin_issues == [
+            "先人の行 SJ-m はオーナーの確かめ済みでない"
+            "（台本で使わない。uv run koten senjin list で確かめる）"
+        ]
+        with pytest.raises(UnresolvedPlaceholder, match="企画に無い先人"):
+            resolver_for(data).resolve("{{senjin:SJ-m}}")
+
+
 def test_senjin_missing_from_the_ledger_is_an_issue(s_env):
     eid = planned(s_env)
     with (s_env.config_dir / SENJIN_FILE).open("w", encoding="utf-8", newline="") as f:

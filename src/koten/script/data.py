@@ -89,6 +89,12 @@ def load_plan_senjin(plan: dict[str, Any], config_dir: Path) -> tuple[dict[str, 
         if r is None:
             issues.append(f"{sid}：先人の台帳に無い")
             continue
+        if not r.owner_ok():  # オーナーが確かめていない行は台本で読まない（編集後の確かめ直しも）
+            issues.append(
+                f"先人の行 {sid} はオーナーの確かめ済みでない"
+                "（台本で使わない。uv run koten senjin list で確かめる）"
+            )
+            continue
         if (plan.get("senjin") or {}).get(sid) not in (None, senjin_sha(r)):
             issues.append(f"{sid}：企画のあとで先人の行が変わった（今の行を使う）")
         found[sid] = r
