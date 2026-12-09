@@ -15,6 +15,7 @@ docs/superpowers/plans/2026-12-09-stage3-script-v6.md の Task 4 の 1〜15 と�
 from __future__ import annotations
 
 import re
+from itertools import chain
 from typing import TYPE_CHECKING, Any
 
 from koten.number_words import NUMBER_CLAIM
@@ -64,7 +65,21 @@ CALL_TO_TRY = re.compile(r"試して(?:みて)?ほしい")  # おわりの章で
 
 DIGIT = re.compile(r"[0-9０-９]")
 RESEARCH_WORD = re.compile(r"研究|実験|論文")  # 研究の記号の文でだけ言える言葉
-SURVEY_WORD = re.compile(r"調査")  # 統計か研究の記号の文でだけ言える言葉
+# 統計か研究の記号の文でだけ言える言葉。gates の SURVEY_CLAIM はです・ます（「ことが分かりました」）
+# なので、である調の「ことが分かった」と、「アンケート」「調べたところ」を足す（Ruling R11）
+SURVEY_WORD = re.compile(
+    r"調査|アンケート|調べ(?:たところ|た結果)"
+    r"|ことが[、,]?(?:(?:分か|わか)った|明らかになった|判明した|示された|確かめられた"
+    r"|確認された|報告された)"
+)
+# 言い伝えの言い方の、である調（gates の HEARSAY はです・ますだけ）。いつも止める（Ruling R11）。
+# 「〜そうだ」は伝聞だけ（「降りそうだ」「多そうだ」「帰りたそうだ」「会社にいそうだ」は様子なので
+# 除く）
+PLAIN_HEARSAY = re.compile(
+    r"(?:と|そう)も?(?:言|い)われて(?:いる|きた|おり)"
+    r"|と(?:考えられ|指摘され|報告され|され|見られ|して知られ)て(?:いる|きた|おり)"
+    r"|(?:[るだ]|(?<=[っんいし])た|(?<![にがもはでて])い)そうだ"
+)
 # 続いていることを言う言葉（統計の段落で止める）。「なおさら」「直す」は除く
 STILL = re.compile(r"今も|相変わらず|変わらず|依然|なお(?![さしすせそ])")
 SLEEP_WORDS = ("眠り", "睡眠", "寝つき", "体調", "健康")
@@ -265,7 +280,7 @@ def _sentence_issues(
             f"{CHECK}調査：「{m.group(0)}」は言わない（調べた時期は記号で入る。ほかの調査や国どうしの"
             f"順位は無い）{q}"
         )
-    for m in HEARSAY.finditer(ai):
+    for m in chain(HEARSAY.finditer(ai), PLAIN_HEARSAY.finditer(ai)):
         if not TOLD_BY.search(ai[: m.start()]):
             out.append(
                 f"{CHECK}調査：「{m.group(0)}」のような言い伝えの言い方をしない（誰が言ったかを"

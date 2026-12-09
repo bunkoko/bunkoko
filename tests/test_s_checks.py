@@ -294,6 +294,13 @@ EXTRA = [  # (役, 段落, 決まりの頭)。どれも GOOD に 1 つだけ足�
         "調査",
     ),
     ("ending", GOOD["ending"] + "\n仕事は持ち帰るなと、よく言われる。", "調査"),
+    # 4 調査：である調の言い伝えと「分かった」「アンケート」「調べたところ」（Ruling R11）
+    ("ending", GOOD["ending"] + "\n仕事を持ち帰る人は多いと言われている。", "調査"),
+    ("ending", GOOD["ending"] + "\n夜も働くのは体に悪いと考えられている。", "調査"),
+    ("ending", GOOD["ending"] + "\n夜に仕事を考える人は多いそうだ。", "調査"),
+    ("ending", GOOD["ending"] + "\n夜に仕事を考えると眠りが浅くなることが分かった。", "調査"),
+    ("ending", GOOD["ending"] + "\nアンケートを取ると、Aさんのような人が多い。", "調査"),
+    ("ending", GOOD["ending"] + "\nある大学が調べたところ、夜に働く人は多い。", "調査"),
     # 5 数字
     ("stats_now", GOOD["stats_now"] + "\nAさんの同期の半数は、もう帰った。", "数字"),
     ("ending", GOOD["ending"].replace("次の", "３日後の"), "数字"),
@@ -365,6 +372,11 @@ def test_unresolvable_mark_is_an_issue(s_data):
         # 自分のことの増え方（PERSONAL_TREND）と、言った人がいる「言われる」（TOLD_BY）
         ("ending", GOOD["ending"] + "\nあなたの仕事が増えてきて、夜も考えてしまう。"),
         ("ending", GOOD["ending"] + "\nAさんは、上司によく言われる。"),
+        ("ending", GOOD["ending"] + "\nAさんは、上司に「まだか」と言われている。"),
+        # 様子の「そうだ」と、会話の「そうだ」は言い伝えではない
+        ("ending", GOOD["ending"] + "\n帰りの空は、雨が降りそうだ。"),
+        ("ending", GOOD["ending"] + "\nAさんは帰りたそうだ。課長は、まだ会社にいそうだ。"),
+        ("ending", GOOD["ending"] + "\nAさんは「そうだ、紙に書こう。」と思った。"),
         # 統計の記号の無い段落の「今も」・提案の記号の無い段落の「眠り」
         ("stats_now", GOOD["stats_now"] + "\nAさんは、今も机に向かっている。"),
         ("coping", GOOD["coping"] + "\nAさんは、その夜はよく眠りについた。"),
