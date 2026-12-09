@@ -1,0 +1,543 @@
+"""形式 S（統計から考える回）の台本の書き手（段3-2。prompts/script_v6.md）。
+
+AI が書くのは、章の見出し・語りのつなぎの文・例え話の人物の場面だけ。数・研究・昔の人・問い・答え・
+提案・物語の原文・背景の事実は記号（{{種類:鍵}}）で書かせ、プログラムが確かめた文を差し込む。
+章ごとに、使える記号と差し込まれる文の一覧（s_marks.allowed_marks）・要る記号（s_marks.needs）・
+目安の字数・回の章の並び・前の章までの語り（記号を差し込んだ文）を渡す。
+
+- write_chapter：1 章を書かせ、build で台本の章にする
+- build：段落の並びに ID・画面の種類・研究と事実の ID を付ける（はじめの章のほかは、頭に見出しの
+  段落）
+- assemble：章を台本 JSON（版 1.5・形式 S）にまとめる。章の screen と台本の description は
+  画面の文字と説明欄の部品（Task 7）が足す
+
+書いたものの検査は koten.script.s_checks、判定は判定役（Task 6）、書き直しの流れは Task 8。
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from koten.llm import ChatLLM, fill, load_prompt, parse_json_object
+from koten.plan.planner import COPING_ROLES
+from koten.script.data import EpisodeData
+from koten.script.gates import resolver_for
+from koten.script.placeholders import FINDING_KINDS, PLACEHOLDER, STAT_KINDS, Resolver, marks
+from koten.script.s_marks import allowed_marks, needs
+from koten.script.writer import ScriptConfig, _cut, featured_books
+
+S_SCHEMA_VERSION = "1.5"  # 1.5：形式 S（章の screen・台本の description は Task 7）
+S_FALLBACK_QUESTION = "この中で、明日試してみたいものはあっただろうか"
+PREVIOUS_MAX = 6000  # 前の章までの語りを渡す字数（古い章から切る）
+TITLE_CUT = 40
+
+# 見出しが使えないときの仮の見出し
+S_ROLE_TITLES = {
+    "opening": "はじめに",
+    "stats_past": "昔と比べると",
+    "stats_now": "いま",
+    "study": "今の働く人では",
+    "coping_work": "どうすればいいか",
+    "coping": "どうすればいいか",
+    "coping_extra": "どうすればいいか",
+    "recap": "答えをまとめる",
+    "story": "物語で振り返る",
+    "ending": "おわりに",
+}
+# 章の役の名前（プロンプトで書き手に見せる）
+S_ROLE_NAMES = {
+    "opening": "つかみ",
+    "stats_past": "昔と比べる数字",
+    "stats_now": "いまの数字と、例え話の人物",
+    "study": "今の人を調べた研究",
+    "coping_work": "対処法（仕事のやり方の面）",
+    "coping": "対処法",
+    "coping_extra": "もう一つの対処法",
+    "recap": "答えをまとめる",
+    "story": "物語で振り返る",
+    "ending": "おわり",
+}
+
+_COPING = (
+    "この章の問いに、答えと提案で応える。問い（{{question:鍵}}。続けて {{question2:鍵}} を言って"
+    "よい）→ 答え（{{answer:鍵}}）→ 提案（{{proposal:鍵}}）の順は守る。研究・昔の人の話・例え話の"
+    "人物の場面は、そのあいだのどこに置いてもよいが、前の対処法の章と同じ並びにしない。"
+    "問いと答えは記号で言う（手本：「{{question:鍵}}。{{question2:鍵}}。」「だから答えはこうだ。"
+    "{{answer:鍵}}。」「私の答えはこうだ。{{answer:鍵}}。」）。"
+    "研究は「{{finding_src:ID}}の研究によると、{{finding_say:ID}}」の一文で読み、その前のつなぎの文に"
+    "研究・実験・調査の言葉を使わない（手本：「帰りの電車のAさんを、もう少し見てみる。」）。研究の記号の"
+    "ある段落には、「私は」「私の考えでは」「これは私の考え」のような語り手の考えを書かない。"
+    "昔の人は、前置きしてから名前と「どんな人か」を出し、したことを記号で言う（手本：「では、"
+    "うまくいかなかったことを、どう扱えばいいのか。ここで、{{senjin_name:ID}}という人の話をしよう。"
+    "{{senjin_who:ID}}{{senjin_name:ID}}は、{{senjin:ID}}。」）。そのあと、したことを今の私たちに"
+    "引き寄せる一文を足してよい（手本：「失敗を、自分を裁く材料ではなく、書き留めて正すものとして"
+    "扱った、と言える。」）。記号の文に無い経歴・気持ち・言葉を足さない。"
+    "提案は、研究の無い段落で、押しつけない形で言う（手本：「これは私の考えだが、{{proposal:鍵}}の"
+    "がいいのではないだろうか。」「私なら、{{proposal:鍵}}ようにしてみたい。」「{{proposal:鍵}}のは、"
+    "どうだろうか。」）。前の対処法の章と違う言い方にする。"
+    "提案のあとに段落を変え、例え話の人物が提案どおりにする場面を描く（手本：「Aさんなら、夕食の"
+    "あとは、会社のメールも資料も開かないと決める。風呂に入っていて、月曜に残した見積もりのことが"
+    "浮かんだら、週末に見に行く試合のことに頭を向ける。」）。提案に無い行いを足さない。提案の文と"
+    "同じ言葉を十二字以上続けず、その人の具体的な行いで描く。"
+    "確かめ方の文（「試した日と試さない日で比べてほしい」）と、「試してみてほしい」の呼びかけは"
+    "書かない。"
+)
+
+# 章の役ごとの書き方（見本 5 版の語りを手本に。手本は別の回の語りで、言い回しの参考）
+S_ROLE_GUIDE = {
+    "opening": (
+        "つかみ（最初の三十秒ほど）。見た人が数字で「へえ」と思い、「なぜ？」と気になるようにする。"
+        "統計の記号で、驚きのある数を一つか二つ読む（手本：「{{stat_name:鍵}}は、"
+        "{{stat_year:年1の鍵}}には{{stat_value:年1の鍵}}だった。{{stat_year:年2の鍵}}には"
+        "{{stat_value:年2の鍵}}だ。」）。段落を変えて、数を受けた問いかけを自分の言葉で一つ言う"
+        "（手本：「それなのに、なぜ「仕事が終わらない」と感じるのか。」）。最後に「今回は、ある"
+        "会社員の一日を思い浮かべながら考える。」のように、例え話の人物の一日を通して考えると言う"
+        "（人物の紹介は、いまの数字の章でする）。物語や小説の予告はしない。問い・答えの記号は"
+        "使わない。挨拶・チャンネルの紹介・登録のお願いは入れない。"
+    ),
+    "stats_past": (
+        "昔と比べる数字の章。比べる統計ごとに、名前・二つの年・二つの数・動きを記号で読む（手本："
+        "「まず、時間の数字から見る。{{stat_name:比べる鍵}}は、{{stat_year:年1の鍵}}の"
+        "{{stat_value:年1の鍵}}から、{{stat_year:年2の鍵}}には{{stat_value:年2の鍵}}に"
+        "{{stat_move:比べる鍵}}。」）。統計と統計のあいだは、短いつなぎだけにする（手本：「休みの"
+        "ほうも見てみる。」）。最後に段落を変えて、数字の上で何が言えるかを一言で言う（手本："
+        "「数字の上では、働き方は昔と同じではない。」）。この一言でも、増え・減り・上がり・下がりの"
+        "ような動きの言葉を自分で書かない。例え話の人物はまだ出さない。"
+    ),
+    "stats_now": (
+        "いまの数字と、例え話の人物の章。今の値を一つずつ記号で読む（手本：「では、仕事の重さは"
+        "どうか。{{stat_name:鍵}}は、{{stat_year:鍵}}で{{stat_value:鍵}}だ。」）。昔と比べた統計は、"
+        "名前の記号 {{stat_name:…}} でだけ触れてよい（数・年は読まない）。数を読み終えたら段落を"
+        "変え、例え話の人物を出す（手本：「ここで、ある一日を思い浮かべてみてほしい。たとえば、"
+        "Aさんという会社員がいるとしよう。」）。そのあと、その人の一日の困りごとを、目に浮かぶ場面で"
+        "描く（手本：「週の初めの朝、Aさんは、今週やることを紙に書き出す。上から順に片づけていく。"
+        "昼過ぎ、上司から急ぎの頼まれごとが入る。夕方、紙の下のほうは、まだ手つかずのまま残って"
+        "いる。帰りの電車でも、残った仕事のことを考えている。」）。場面は、この回の悩みに沿い、"
+        "あとの対処法の章で、その人が提案どおりにする場面につなげられるものにする。例えの中に、"
+        "年数・件数・時刻・人数のような数を書かない。"
+    ),
+    "study": (
+        "今の人を調べた研究の章。例え話の人物の場面からつなぎ、研究を一つずつ、"
+        "「{{finding_src:ID}}の研究によると、{{finding_say:ID}}」の一文で読む。つなぎの文には、"
+        "研究・実験・調査の言葉を使わない（手本：「Aさんの帰り道と重なることを、もう少し見て"
+        "みる。」）。研究の一文のあとは段落を変え、研究に感想や評価を足さずに、例え話の人物の場面に"
+        "戻る（手本：「仕事が終わらない日は、仕事中だけでなく、夜まで続くのかもしれない。この夜の"
+        "ことは、あとでもう一度考える。」）。この章では、どの段落にも「私は」「私には」「私の考え"
+        "では」「私の見方では」「これは私の考え」と書かない。"
+    ),
+    "coping_work": "対処法の章（仕事のやり方の面）。"
+    + _COPING
+    + "並びの例（この章に無いものは飛ばす）：問い → 答え → 昔の人 → 提案 → 例え話の人物の場面。",
+    "coping": "対処法の章。"
+    + _COPING
+    + "並びの例（この章に無いものは飛ばす）：例え話の人物の場面 → 研究 → 問い → 答え → 昔の人 → "
+    "提案 → 例え話の人物の場面。",
+    "coping_extra": "もう一つの対処法の章。"
+    + _COPING
+    + "並びの例（この章に無いものは飛ばす）：例え話の人物の場面 → 昔の人 → 問い → 研究 → 答え → "
+    "提案 → 例え話の人物の場面。",
+    "recap": (
+        "答えをまとめる章。短くする。「ここまでを、まとめておく。」で始め、この回の問いを一つ記号で"
+        "言い（手本：「この回の問いは、「{{question:鍵}}」だった。」）、対処法の章の答えをすべて、"
+        "記号で順に言う（手本：「私の答えは、{{answer:鍵}}。そして、{{answer:次の鍵}}。」）。"
+        "提案の記号・研究・昔の人・例え話の新しい場面は入れない。"
+    ),
+    "story": (
+        "物語の章。この回で話したことを、物語の一場面で振り返る。初めて見る人にも、なぜこの物語を"
+        "読むのかが分かるようにする。流れは次のとおり。作品を紹介する（作品名 {{title:候補}}・書"
+        "いた人 {{author:候補}}・背景の事実 {{fact:…}} の記号で。記号の無い年や経歴を書かない）"
+        "→ なぜこの物語を読むのかを言う（手本：「この小説を読むのは、疲れて何も目に入らなくなっ"
+        "た人が、窓の外の小さな出来事に心を動かされて、その疲れを少しのあいだ忘れる場面があるから"
+        "だ。」）→ 原文の前の場面を、前後の文脈に書いてあることだけで短く言う → 原文"
+        "（{{quote:候補}} だけの段落）→ 原文のあとで、何が起きたかを言い直す（原文と前後の文脈に"
+        "あることだけ）→ 例え話の人物の場面（それまでの章のどこか）を思い出せる文で、似ている"
+        "所を言う（手本：「風呂の中で、月曜に残した見積もりのことが浮かんだら、週末に見に行く試合のことに頭を"
+        "向ける。あのときのAさんと、同じ向きの話だと私は思う。」）→ 「もちろん、これは小説で、何"
+        "かを確かめたものではない。」のように一度だけことわる → 私の考えを一言で言う（手本：「そ"
+        "れでも私は、仕事の終わりを決めて、その先の時間を、仕事でないことのために空けておきたい。"
+        "」）。前の章を名前で指さない（「家に帰ってからの部分で話した」とは書かない）。本文に無い"
+        "こと（「仕事帰りだ」など）を言わず、読む理由を崩す断り（「仕事帰りかどうかは書かれていな"
+        "い」など）も足さない。研究・統計・問い・答え・提案の記号は置かない。物語のあとに問いと答"
+        "えのまとめを書かない。"
+    ),
+    "ending": (
+        "おわりの章。例え話の人物の次の日を描き、対処法の章のそれぞれの提案を、その人がする場面で"
+        "一つずつ見せる（手本：「Aさんの次の月曜日は、紙に書いた仕事のそれぞれに「そもそも要るか」と"
+        "聞くところから始まる。帰りの電車で自分を責める言葉が浮かんだら、その日のことを記録に書き"
+        "換える。夕食のあとは、仕事の連絡を開かない。」）。提案の文と同じ言葉を十二字以上続けず、"
+        "提案に無い行いを足さない。そのあと段落を変え、「あなたも、明日、この中のどれか一つを試して"
+        "みてほしい。」と一度だけ呼びかけ、コメントを募る（手本：「試したこと、試せなかったことを、"
+        "コメントで教えてほしい。」）。答え・提案の記号は置かない（この章で使える記号は無い）。"
+        "効き目を約束しない。長いあいさつで締めない。"
+    ),
+}
+
+# 記号の種類の名前（使える記号の一覧で見せる）
+MARK_NAMES = {
+    "stat_name": "統計の名前",
+    "stat_value": "数と単位",
+    "stat_year": "年",
+    "stat_move": "動きの言葉",
+    "stat_src": "調査の名前。画面に出るので、語りで言わなくてよい",
+    "finding_say": "研究の短い一文",
+    "finding_src": "研究の出典。短い一文と同じ文でだけ使う",
+    "senjin": "昔の人のしたこと",
+    "senjin_name": "昔の人の名前",
+    "senjin_who": "昔の人がどんな人か",
+    "senjin_src": "昔の人の話の出典。画面に出るので、語りで言わなくてよい",
+    "question": "問い",
+    "question2": "問いの続き",
+    "answer": "答え",
+    "proposal": "提案",
+    "quote": "物語の原文。この記号だけの段落に一度だけ置く",
+    "title": "作品名",
+    "author": "書いた人",
+    "fact": "背景の事実",
+}
+
+S_CHAPTER_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "title": {"type": "string"},
+        "paragraphs": {"type": "array", "items": {"type": "string"}},
+        "episode_title": {"type": "string"},
+        "comment_prompt": {"type": "string"},
+    },
+    "required": ["title", "paragraphs", "episode_title", "comment_prompt"],
+    "additionalProperties": False,
+}
+
+
+@dataclass
+class SChapterDraft:
+    chapter: dict[str, Any]
+    episode_title: str = ""
+    comment_prompt: str = ""
+
+
+def _seconds(chapter: dict[str, Any], tolerance: float) -> tuple[int, int, int]:
+    """章の目安の秒（真ん中・下の端・上の端）。企画の target_sec は数（版 1.6 の企画は秒を割り振った
+    あとの数）か [下, 上]。数なら、長さの検査（run.chapter_length_issue）と同じ ±tolerance を範囲に
+    する。"""
+    sec = chapter["target_sec"]
+    if isinstance(sec, list | tuple):
+        lo, hi = int(sec[0]), int(sec[1])
+        return round((lo + hi) / 2), lo, hi
+    return int(sec), round(sec * (1 - tolerance)), round(sec * (1 + tolerance))
+
+
+def _fact_id(key: str) -> str:
+    return key.partition(".")[0].strip()
+
+
+def _card(kind: str, key: str) -> dict[str, Any] | None:
+    """記号の種類の画面（統計 → グラフ、研究 → 研究のカード、事実 → 事実のカード）。"""
+    if kind in STAT_KINDS:
+        return {"type": "chart", "ref": key}
+    if kind in FINDING_KINDS:
+        return {"type": "finding_card", "ref": key}
+    if kind == "fact":
+        return {"type": "fact_card", "ref": _fact_id(key)}
+    return None
+
+
+def _resolved(text: str, resolver: Resolver) -> str:
+    """記号を差し込んだ文。差し込めない記号は記号のまま残す（止めるのは流れの側）。"""
+
+    def one(m: re.Match[str]) -> str:
+        try:
+            return resolver.value(m.group(1), m.group(2))
+        except KeyError:  # UnresolvedPlaceholder も KeyError
+            return m.group(0)
+
+    return PLACEHOLDER.sub(one, text)
+
+
+class SWriter:
+    def __init__(self, llm: ChatLLM, prompts_dir: Path, cfg: ScriptConfig):
+        self.llm = llm
+        self.cfg = cfg
+        self.system, self.user_tpl = load_prompt(prompts_dir, cfg.s_prompt)
+
+    def write_chapter(
+        self,
+        chapter: dict[str, Any],
+        data: EpisodeData,
+        *,
+        previous: list[dict[str, Any]],
+        feedback: list[str],
+    ) -> SChapterDraft:
+        """1 章を書かせる。previous は書き終えた章（build の形）、feedback は前の問題。出力が 3 回
+        読めなければ、見出しの段落だけの章を返す（要る記号が無いので、検査が書き直させる）。"""
+        user = self.user_prompt(chapter, data, previous=previous, feedback=feedback)
+        for _ in range(3):
+            try:
+                raw = parse_json_object(self.llm.complete(self.system, user, S_CHAPTER_SCHEMA))
+            except ValueError:
+                continue
+            if isinstance(raw.get("paragraphs"), list):
+                return SChapterDraft(
+                    self.build(chapter, raw),
+                    episode_title=str(raw.get("episode_title") or "").strip(),
+                    comment_prompt=str(raw.get("comment_prompt") or "").strip(),
+                )
+        return SChapterDraft(self.build(chapter, {}))
+
+    def user_prompt(
+        self,
+        chapter: dict[str, Any],
+        data: EpisodeData,
+        *,
+        previous: list[dict[str, Any]],
+        feedback: list[str],
+    ) -> str:
+        role = chapter["role"]
+        aim, lo, hi = _seconds(chapter, self.cfg.length_tolerance)
+        per_min = self.cfg.chars_per_min
+        fb = ""
+        if feedback:
+            fb = "\n前回の語りの問題（必ず直す）：\n" + "\n".join(f"- {x}" for x in feedback)
+        return fill(
+            self.user_tpl,
+            worries="\n".join(f"- {w['worry_id']}：{w['text']}" for w in data.plan["worries"]),
+            outline=_outline(data.plan, chapter, previous),
+            chapter_id=chapter["chapter_id"],
+            role=role,
+            role_name=S_ROLE_NAMES.get(role, role),
+            guide=S_ROLE_GUIDE.get(role, ""),
+            notes=_notes(chapter, data),
+            target_chars=int(aim * per_min / 60),
+            min_chars=int(lo * per_min / 60),
+            max_chars=int(hi * per_min / 60),
+            target_sec=aim,
+            allowed=_allowed(chapter, data),
+            needs="\n".join(f"- {n.why}" for n in needs(chapter, data)) or "（なし）",
+            previous=_previous(previous, resolver_for(data)),
+            feedback=fb,
+        )
+
+    def build(self, chapter: dict[str, Any], raw: dict[str, Any]) -> dict[str, Any]:
+        """段落の並びを台本の章にする。段落がちょうど {{quote:候補}} なら物語の原文（quote）、ほかは
+        語り。画面は段落の記号のうち、最初の統計・研究・事実の記号の種類で決める（無ければ
+        photo）。"""
+        cid, role = chapter["chapter_id"], chapter["role"]
+        title = _cut(str(raw.get("title") or "").strip(), TITLE_CUT)
+        title = title or S_ROLE_TITLES.get(role, "章")
+        segs: list[dict[str, Any]] = []
+        if role != "opening":  # はじめの章には見出しの段落を置かない（今の A〜D と同じ）
+            segs.append(
+                {"kind": "transition", "text": title, "visual": {"type": "title_card", "ref": None}}
+            )
+        for p in raw.get("paragraphs") or []:
+            text = p.strip() if isinstance(p, str) else ""
+            if not text:
+                continue
+            m = PLACEHOLDER.fullmatch(text)
+            if m and m.group(1) == "quote":
+                ref = m.group(2).strip()
+                segs.append(
+                    {
+                        "kind": "quote",
+                        "text": text,
+                        "read_as": "original",
+                        "visual": {"type": "quote_card", "ref": ref},
+                    }
+                )
+                continue
+            found = marks(text)
+            card = next((c for kind, key in found if (c := _card(kind, key))), None)
+            seg: dict[str, Any] = {
+                "kind": "narration",
+                "text": text,
+                "visual": card or {"type": "photo", "ref": None},
+            }
+            facts = list(dict.fromkeys(_fact_id(key) for kind, key in found if kind == "fact"))
+            findings = list(dict.fromkeys(key for kind, key in found if kind in FINDING_KINDS))
+            if facts:
+                seg["facts"] = facts
+            if findings:
+                seg["findings"] = findings
+            segs.append(seg)
+        segments = [{"seg_id": f"{cid}-s{i}", **s} for i, s in enumerate(segs, start=1)]
+        out: dict[str, Any] = {
+            "chapter_id": cid,
+            "role": role,
+            "title": title,
+            "target_sec": _seconds(chapter, self.cfg.length_tolerance)[0],
+            "segments": segments,
+        }
+        if chapter.get("candidate_ids"):
+            out["sources"] = list(chapter["candidate_ids"])
+        for name in ("facts", "findings"):
+            used = list(dict.fromkeys(x for s in segments for x in s.get(name, [])))
+            if used:
+                out[name] = used
+        return out
+
+    def assemble(self, data: EpisodeData, drafts: list[SChapterDraft]) -> dict[str, Any]:
+        """章を台本 JSON にする。題は opening の episode_title（無ければ悩みの文）、問いかけは
+        ending の comment_prompt（無ければ S_FALLBACK_QUESTION）。人の一言の枠は企画の物語の章。"""
+        plan = data.plan
+        human = next((c for c in plan["chapters"] if c.get("human_take")), plan["chapters"][-1])
+        title = next((d.episode_title for d in drafts if d.chapter["role"] == "opening"), "")
+        comment = next((d.comment_prompt for d in drafts if d.chapter["role"] == "ending"), "")
+        return {
+            "schema_version": S_SCHEMA_VERSION,
+            "episode_id": data.episode_id,
+            "format": "S",
+            "title": title or plan["worries"][0]["text"],
+            "theme": plan["theme"],
+            "worries": [{"worry_id": w["worry_id"], "text": w["text"]} for w in plan["worries"]],
+            "chapters": [d.chapter for d in drafts],
+            "human_take": {"chapter_id": human["chapter_id"], "text": None, "audio_path": None},
+            "comment_prompt": comment or S_FALLBACK_QUESTION,
+            "featured_books": featured_books(data),
+            "ad_break_candidates_sec": None,
+            "review_required": bool(plan.get("review_required")),
+            "verification": None,
+            "timings": None,
+        }
+
+
+def _outline(plan: dict[str, Any], chapter: dict[str, Any], previous: list[dict[str, Any]]) -> str:
+    """回の章の並び（役と、書き終えた章の見出し）。"""
+    titles = {c.get("chapter_id"): c.get("title") for c in previous}
+    lines = []
+    for c in plan["chapters"]:
+        cid, role = c["chapter_id"], c["role"]
+        line = f"- {cid} {S_ROLE_NAMES.get(role, role)}（{role}）"
+        if cid == chapter["chapter_id"]:
+            line += " ← この章"
+        elif titles.get(cid):
+            line += f"：見出し「{titles[cid]}」"
+        lines.append(line)
+    return "\n".join(lines)
+
+
+def _allowed(chapter: dict[str, Any], data: EpisodeData) -> str:
+    """使える記号と、差し込まれる文の一覧。"""
+    lines = []
+    for name, text in allowed_marks(chapter, data).items():
+        m = PLACEHOLDER.fullmatch(name)
+        kind = m.group(1) if m else ""
+        if not text:
+            value = "（今は差し込めない。使わない）"
+        elif text.endswith("。"):
+            value = f"{text}　※「。」で終わる。あとに「。」を付けない"
+        else:
+            value = text
+        lines.append(f"- {name}（{MARK_NAMES.get(kind, kind)}）＝{value}")
+    return "\n".join(lines) or "（なし。記号を使わずに書く）"
+
+
+def _notes(chapter: dict[str, Any], data: EpisodeData) -> str:
+    """章ごとの材料（対処法の研究と昔の人・物語の作品と文脈・おわりの章の提案）。"""
+    role = chapter["role"]
+    if role in COPING_ROLES:
+        lines = _coping_notes(chapter, data)
+    elif role == "story":
+        lines = _story_notes(chapter, data)
+    elif role == "ending":
+        lines = _ending_notes(data)
+    else:
+        lines = []
+    return "\n".join(lines) or "（なし）"
+
+
+def _coping_notes(chapter: dict[str, Any], data: EpisodeData) -> list[str]:
+    basis = chapter.get("basis") or {}
+    why, tested = basis.get("why"), basis.get("tested")
+    lines = []
+    if why:
+        lines.append(
+            f"- {{{{finding_say:{why}}}}} は、なぜそうなるのかを示す研究である。問いや答えの近くで"
+            "読む。"
+        )
+    if tested:
+        lines.append(
+            f"- {{{{finding_say:{tested}}}}} は、提案に近いことを試した研究である。提案より前に"
+            "読む。研究が試したことと提案は同じではないので、提案そのものを研究が確かめたようには"
+            "言わない。"
+        )
+    else:
+        lines.append(
+            "- この章で読む、提案を試した研究は無い。提案は語り手の考えとして言う（「試した研究は"
+            "無い」とわざわざ言わなくてよい）。"
+        )
+    if not (why or tested):
+        lines.append("- この章に研究は無い。研究の話をしない。")
+    sid = chapter.get("senjin_id")
+    if sid and sid in data.senjin:
+        lines.append(
+            f"- 昔の人の話（{{{{senjin_name:{sid}}}}}）を入れる。前置きしてから、名前と"
+            "「どんな人か」を出す。"
+        )
+    else:
+        lines.append("- この章に昔の人の話は無い。昔の人を自分で出さない。")
+    return lines
+
+
+def _story_notes(chapter: dict[str, Any], data: EpisodeData) -> list[str]:
+    kind = chapter.get("kind") or "物語"
+    lines = []
+    for cid in chapter.get("candidate_ids") or []:
+        c = data.candidates.get(cid)
+        if c is None:
+            continue
+        lines.append(f"- 物語の候補：{cid}（原文は {{{{quote:{cid}}}}} だけの段落に置く）")
+        lines.append(
+            f"  作品の種類：{kind}（ことわりは「もちろん、これは{kind}で、何かを確かめたもの"
+            "ではない。」のように言う）"
+        )
+        if chapter.get("shows"):
+            lines.append(f"  この一節を選んだわけ（一節が見せること）：{chapter['shows']}")
+        lines.append(
+            "  原文の前後の文脈（言い直しに使ってよいのは、原文とここに書いてあることだけ）："
+            f"{c.get('context_text') or ''}"
+        )
+    if not chapter.get("fact_ids"):
+        lines.append(
+            "- 背景の事実の記号は無い。作品の年や書いた人の経歴を書かない（名前は {{title:…}}・"
+            "{{author:…}} の記号で言う）。"
+        )
+    return lines
+
+
+def _ending_notes(data: EpisodeData) -> list[str]:
+    proposals = [
+        data.targets[c["target_id"]]["proposal"]["text"]
+        for c in data.plan["chapters"]
+        if c["role"] in COPING_ROLES and c.get("target_id") in data.targets
+    ]
+    if not proposals:
+        return []
+    return [
+        "- この回の提案（記号は置けない。例え話の人物の次の日の行いとして描く。提案の文と同じ言葉を"
+        "十二字以上続けず、提案に無い行いを足さない）：",
+        *(f"  ・{p}" for p in proposals),
+    ]
+
+
+def _previous(previous: list[dict[str, Any]], resolver: Resolver) -> str:
+    """前の章までの語り（記号を差し込んだ文）。PREVIOUS_MAX 字まで、古い章から切る。1 つの章だけで
+    長すぎるときは、その章の終わりを残す。"""
+    blocks = []
+    for ch in previous:
+        body = "\n".join(
+            _resolved(s.get("text") or "", resolver)
+            for s in ch.get("segments") or []
+            if s.get("kind") != "transition"
+        )
+        head = f"■ {ch.get('chapter_id')}（{ch.get('role')}）「{ch.get('title') or ''}」"
+        blocks.append(f"{head}\n{body}")
+    kept: list[str] = []
+    for block in reversed(blocks):
+        if sum(len(b) for b in kept) + len(block) > PREVIOUS_MAX:
+            if not kept:
+                kept.append("…" + block[-(PREVIOUS_MAX - 1) :])
+            break
+        kept.append(block)
+    return "\n\n".join(reversed(kept)) or "（まだ無い。この章が最初の章）"

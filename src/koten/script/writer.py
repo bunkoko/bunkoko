@@ -111,6 +111,8 @@ class ScriptConfig:
     prompt: str = "script_v5"
     judge_prompt: str = "judge_v1"
     judge_facts_prompt: str = "judge_v4"  # 背景の事実・語釈・解釈・研究を使った章の判定（1文ずつ）
+    s_prompt: str = "script_v6"  # 形式 S（統計から考える回）の書き手（koten.script.s_writer）
+    s_judge_prompt: str = "judge_v5"  # 形式 S の判定役
     chars_per_min: int = 300
     min_sec: int = 600
     max_sec: int = 900
@@ -493,19 +495,6 @@ class ScriptWriter:
         comment = plan.get("question") or next(
             (d.comment_prompt for d in reversed(drafts) if d.comment_prompt), ""
         )
-        books, seen = [], set()
-        for s in plan["selection"]:
-            if s["work_id"] in seen:
-                continue
-            seen.add(s["work_id"])
-            c = data.candidates.get(s["candidate_id"], {})
-            authors = author_label(c) or "・".join(s.get("authors") or [])
-            books.append(
-                {
-                    "work_id": s["work_id"],
-                    "query": f"{authors} {c.get('title', s.get('title', ''))}",
-                }
-            )
         return {
             "schema_version": SCRIPT_SCHEMA_VERSION,
             "episode_id": data.episode_id,
@@ -516,12 +505,30 @@ class ScriptWriter:
             "chapters": [d.chapter for d in drafts],
             "human_take": {"chapter_id": human["chapter_id"], "text": None, "audio_path": None},
             "comment_prompt": comment,
-            "featured_books": books,
+            "featured_books": featured_books(data),
             "ad_break_candidates_sec": None,
             "review_required": bool(plan.get("review_required")),
             "verification": None,
             "timings": None,
         }
+
+
+def featured_books(data: EpisodeData) -> list[dict[str, str]]:
+    """紹介する本の一覧（企画で選んだ一節の作品。同じ作品は 1 度だけ）。"""
+    books, seen = [], set()
+    for s in data.plan["selection"]:
+        if s["work_id"] in seen:
+            continue
+        seen.add(s["work_id"])
+        c = data.candidates.get(s["candidate_id"], {})
+        authors = author_label(c) or "・".join(s.get("authors") or [])
+        books.append(
+            {
+                "work_id": s["work_id"],
+                "query": f"{authors} {c.get('title', s.get('title', ''))}",
+            }
+        )
+    return books
 
 
 def _cut(text: str, n: int) -> str:
