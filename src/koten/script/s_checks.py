@@ -40,6 +40,7 @@ from koten.script.placeholders import (
     STAT_KINDS,
     THESIS_KINDS,
     Resolver,
+    UnresolvedPlaceholder,
     marks,
 )
 from koten.script.s_marks import (
@@ -124,13 +125,22 @@ def _plain(text: str) -> str:
     return COPY_PUNCT.sub("", normalize_for_match(text))
 
 
-def _copy_sources(allowed: dict[str, str]) -> list[tuple[str, str, str]]:
-    """章で使える記号のうち、書き写しを見る文（記号, 何の文か, 句読点を除いた文）。"""
+def _copy_sources(data: EpisodeData, resolver: Resolver) -> list[tuple[str, str, str]]:
+    """回のどの章でも書き写させない文（記号, 何の文か, 句読点を除いた文）。回のすべての的の
+    問い・答え・提案、企画の研究の短い一文、先人の行いと「どんな人か」（Ruling R10）。"""
+    finding_ids = (i for c in data.plan.get("chapters", []) for i in c.get("finding_ids") or [])
+    pairs = [(k, t) for t in data.targets for k in ("question", "question2", "answer", "proposal")]
+    pairs += [("finding_say", f) for f in dict.fromkeys(finding_ids)]
+    pairs += [(k, sid) for sid in data.senjin for k in ("senjin", "senjin_who")]
     out = []
-    for name, text in allowed.items():
-        m = PLACEHOLDER.fullmatch(name)
-        if m and m.group(1) in COPY_KINDS and len(_plain(text)) >= COPY_RUN:
-            out.append((name, COPY_KINDS[m.group(1)], _plain(text)))
+    for kind, key in pairs:
+        name = mark(kind, key)
+        try:
+            text = _plain(resolver.resolve(name))
+        except UnresolvedPlaceholder:
+            continue  # 差し込めない記号は 1 記号で止まる
+        if len(text) >= COPY_RUN:
+            out.append((name, COPY_KINDS[kind], text))
     return out
 
 
@@ -212,6 +222,7 @@ def _sentence_issues(
     proposal_para: bool,
     research_para: bool,
     sources: list[tuple[str, str, str]],
+    allowed: dict[str, str],
 ) -> list[str]:
     """1 文の AI の文の問題（決まり 3〜9・11〜13）。"""
     ai, q, out = s.ai, _q(s.raw), []
@@ -301,7 +312,12 @@ def _sentence_issues(
         out.append(f"{CHECK}である調：です・ますで終えず、である調で書く{q}")
     # 9 書き写し
     for name, what in _copied(s.raw, sources):
-        out.append(f"{CHECK}書き写し：{what}の文を書き写さない。記号 {name} を使う{q}")
+        use = (
+            f"記号 {name} を使う"
+            if name in allowed
+            else f"この章では記号 {name} も置けないので外す"
+        )
+        out.append(f"{CHECK}書き写し：{what}の文を書き写さない。{use}{q}")
     # 11 研究の所
     if research_para and (m := NARRATOR.search(ai)):
         out.append(
@@ -404,7 +420,7 @@ def s_chapter_issues(chapter: dict[str, Any], data: EpisodeData) -> list[str]:
     role = ch.get("role") or ""
     resolver = resolver_for(data)
     allowed = allowed_marks(ch, data)
-    sources = _copy_sources(allowed)
+    sources = _copy_sources(data, resolver)
     body = [s for s in chapter.get("segments") or [] if s.get("kind") != "transition"]
     issues = _title_issues(chapter)
     for seg in body:
@@ -420,6 +436,7 @@ def s_chapter_issues(chapter: dict[str, Any], data: EpisodeData) -> list[str]:
                 research_para=role == "study"
                 or (role in COPING_ROLES and bool(here & set(FINDING_KINDS))),
                 sources=sources,
+                allowed=allowed,
             )
         issues += _say_issues(text)
     issues += _need_issues(ch, data, body)

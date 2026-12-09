@@ -220,6 +220,28 @@ def test_copied_thesis_text_is_an_issue(s_data):
     assert heads(issues) == {"書き写し"} and "{{senjin_who:SJ-m}}" in issues[0]
 
 
+@pytest.mark.parametrize(
+    "role,text,name",
+    [
+        (
+            "ending",
+            GOOD["ending"] + "\nAさんは、仕事の作業ややりとりをしない時間を決めた。",
+            "{{proposal:t_after}}",
+        ),
+        (
+            "recap",
+            GOOD["recap"] + "\nつまり、朝のうちに、その日に手をつける仕事を書き出してから始める。",
+            "{{proposal:t_other}}",
+        ),
+    ],
+)
+def test_thesis_copied_into_any_chapter_is_an_issue(s_data, role, text, name):
+    """書き写しは、回のすべての的・研究・先人の文と比べる（その章で使えない記号の文も。R10）。"""
+    issues = s_chapter_issues(chapter_with(s_data, role, text), s_data)
+    assert heads(issues) == {"書き写し"}
+    assert name in issues[0] and "置けない" in issues[0]
+
+
 def test_call_to_try_only_once(s_data):
     call = "あなたも、明日、これを試してみてほしい。"
     coping_with_call = chapter_with(s_data, "coping", GOOD["coping"] + "\n" + call)
