@@ -3379,3 +3379,45 @@ def test_sources_merge_cli_reports_short(shconf, tmp_path):
                                  "--settings", str(settings)])  # fmt: skip
     assert r.exit_code == 0, r.output
     assert "短い言い方：1" in r.output and "finding:FN-x" in r.output
+
+
+# --- 回に要る短い言い方のページ（段3-1 Task 4） ---------------------------------------------
+
+
+def _short_todo(*ids):
+    return {"episode_id": "E1", "made": "2026-12-09",
+            "short": [{"short_id": i, "kind": i.split(":")[0], "ref_id": i.split(":")[1],
+                       "state": "missing"} for i in ids]}  # fmt: skip
+
+
+def test_todo_page_has_short_items(shconf):
+    from koten.sources.check import todo_drafts
+
+    drafts = _sh_drafts(SHORT_FINDING, SHORT_SENJIN)
+    data = todo_drafts(drafts, _short_todo("senjin:SJ-x"), shconf)
+    assert [(d["kind"], d["ref_id"]) for d in data["short"]] == [("senjin", "SJ-x")]
+    items = page_items(data, config_dir=shconf)
+    assert [x["id"] for x in items if x["kind"] == "short"] == ["senjin:SJ-x"]
+    # short_id だけの文字列でも読める
+    data = todo_drafts(drafts, {"episode_id": "E1", "short": ["finding:FN-x"]}, shconf)
+    assert [d["ref_id"] for d in data["short"]] == ["FN-x"]
+
+
+def test_todo_page_refuses_short_without_draft(shconf):
+    from koten.sources.check import todo_drafts
+
+    with pytest.raises(SourcesError, match="下書きがまだありません.*finding:FN-x"):
+        todo_drafts(_sh_drafts(SHORT_SENJIN), _short_todo("finding:FN-x"), shconf)
+
+
+def test_short_from_todo_page(shconf):
+    from koten.shortlines import read_short_lines, usable_lines
+    from koten.sources.check import todo_drafts
+
+    data = todo_drafts(_sh_drafts(SHORT_FINDING), _short_todo("finding:FN-x"), shconf)
+    items = page_items(data, config_dir=shconf)
+    assert len(items) == 1
+    res = merge_checks(data, {items[0]["k"]: _sh_tap()}, shconf)
+    assert [r.short_id for r in read_short_lines(shconf)] == ["finding:FN-x"]
+    assert "finding:FN-x" in usable_lines(shconf)
+    assert res is not None

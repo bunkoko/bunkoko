@@ -25,6 +25,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, fields
 from datetime import date
 from pathlib import Path
+from typing import Any
 
 from koten.db import HUMAN_CHECKER
 from koten.facts.store import text_sha
@@ -357,3 +358,46 @@ def line_state(s: ShortLine | None, base: Mapping[str, str] | None) -> str:
     if s.owner_ok() and s.ref_sha == ref_sha_of(s.kind, base):
         return "ok"
     return "stale"
+
+
+def needed_refs(plan: Mapping[str, Any]) -> list[tuple[str, str]]:
+    """企画の章が使う短い言い方の元（kind, ref_id）。章の順・章の中の順で、同じものは 1 度だけ。
+
+    stat_ids の記号は parse_key で読む（系列の記号は系列の ID・ほかは stats.csv の行）。
+    章に無い欄・None は飛ばす（版 1.4 の企画も読める）。記号が読めないときは、その記号を
+    名前に出して止める（企画の不具合）。
+    """
+    from koten.stats.keys import KeyFormatError, parse_key
+
+    out: list[tuple[str, str]] = []
+
+    def add(kind: str, ref: str) -> None:
+        if ref and (kind, ref) not in out:
+            out.append((kind, ref))
+
+    for ch in plan.get("chapters") or []:
+        for key in ch.get("stat_ids") or []:
+            try:
+                k = parse_key(str(key))
+            except KeyFormatError as e:
+                raise ShortLinesError(f"企画の統計の記号 {key} を読めません：{e}") from e
+            add("stat" if k.kind == "stat" else "series", k.ident)
+        for fid in ch.get("finding_ids") or []:
+            add("finding", str(fid).strip())
+        if ch.get("senjin_id"):
+            add("senjin", str(ch["senjin_id"]).strip())
+    return out
+
+
+def short_todo(plan: Mapping[str, Any], config_dir: Path) -> list[dict[str, str]]:
+    """回に要る短い言い方のうち、オーナーの確かめが済んでいない行
+    （state は missing・stale・no_base）。"""
+    bases = base_rows(config_dir)
+    lines = {s.short_id: s for s in read_short_lines(config_dir)}
+    out = []
+    for kind, ref in needed_refs(plan):
+        sid = short_id(kind, ref)
+        state = line_state(lines.get(sid), bases.get(sid))
+        if state != "ok":
+            out.append({"short_id": sid, "kind": kind, "ref_id": ref, "state": state})
+    return out

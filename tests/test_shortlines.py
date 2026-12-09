@@ -222,3 +222,60 @@ def test_columns_must_match(sconf):
 def test_blank_rows_are_skipped(sconf):
     write_short(sconf, [{c: "" for c in SHORT_COLUMNS}, owner_row(FINDING_ROW)])
     assert len(read_short_lines(sconf)) == 1
+
+
+# --- 回に要る短い言い方（段3-1 Task 4） ---------------------------------------------------
+
+
+def test_needed_refs_dedup_kinds():
+    from koten.shortlines import needed_refs
+
+    plan = {"chapters": [
+        {"role": "stats_now", "stat_ids": ["lfs_long_hours@2025", "anzen_r7_amount"]},
+        {"role": "stats_past", "stat_ids": ["lfs_long_hours@2018~2025"]},
+        {"role": "study", "finding_ids": ["FN-a"]},
+        {"role": "coping_work", "finding_ids": [], "senjin_id": "SJ-x"},
+        {"role": "coping", "finding_ids": ["FN-b"], "senjin_id": None},
+        {"role": "story", "candidate_ids": ["c1"]},
+    ]}  # fmt: skip
+    assert needed_refs(plan) == [
+        ("series", "lfs_long_hours"),
+        ("stat", "anzen_r7_amount"),
+        ("finding", "FN-a"),
+        ("senjin", "SJ-x"),
+        ("finding", "FN-b"),
+    ]
+    assert needed_refs({}) == []  # 章の無い企画（古い版）
+
+
+def test_needed_refs_names_an_unreadable_key():
+    from koten.shortlines import ShortLinesError, needed_refs
+
+    with pytest.raises(ShortLinesError, match="a@b@c"):
+        needed_refs({"chapters": [{"stat_ids": ["a@b@c"]}]})
+
+
+def test_todo_lists_missing_and_stale(sconf):
+    from koten.shortlines import short_todo
+
+    write_short(sconf, [owner_row(FINDING_ROW)])
+    edit_finding(sconf, "FN-x", claim_ja="（直した文）")
+    plan = {"chapters": [{"role": "study", "finding_ids": ["FN-x"]},
+                         {"role": "coping", "finding_ids": [], "senjin_id": "SJ-x"}]}  # fmt: skip
+    got = short_todo(plan, sconf)
+    assert [(g["short_id"], g["state"]) for g in got] == [
+        ("finding:FN-x", "stale"),
+        ("senjin:SJ-x", "missing"),
+    ]
+    assert got[1] == {
+        "short_id": "senjin:SJ-x", "kind": "senjin", "ref_id": "SJ-x", "state": "missing",
+    }  # fmt: skip
+
+
+def test_todo_is_empty_when_all_ok_and_unknown_ref_is_missing(sconf):
+    from koten.shortlines import short_todo
+
+    write_short(sconf, [owner_row(FINDING_ROW)])
+    assert short_todo({"chapters": [{"finding_ids": ["FN-x"]}]}, sconf) == []
+    got = short_todo({"chapters": [{"finding_ids": ["FN-none"]}]}, sconf)
+    assert [(g["short_id"], g["state"]) for g in got] == [("finding:FN-none", "missing")]

@@ -3035,6 +3035,64 @@ def sources_todo(
     )
 
 
+short_app = typer.Typer(no_args_is_help=True, help="回で使う短い言い方（オーナーが確かめた台帳）")
+app.add_typer(short_app, name="short")
+
+
+@short_app.command("todo")
+def short_todo_cmd(
+    episode: Annotated[str, typer.Option(help="回の ID（latest でいちばん新しい回）")],
+    out: Annotated[
+        str | None, typer.Option(help="書き出す先（省くと docs/checks/<回>-short.json）")
+    ] = None,
+    settings: SettingsOpt = None,
+) -> None:
+    """回に要る短い言い方のうち、台帳に無い・元の行が変わって確かめ直しが要る行を書き出す
+    （SSD だけを読む）。
+
+    GitHub に入れて Claude に渡すと、その行の下書きと、確かめのページができる。
+    """
+    import json
+    from datetime import date
+    from pathlib import Path
+
+    from koten.config import REPO_ROOT
+    from koten.db import connect
+    from koten.shortlines import ShortLinesError, short_todo
+
+    s = _settings(settings)
+    conn = connect(s.ssd_root)
+    episode = _episode_id(episode, conn)
+    row = conn.execute("SELECT plan_json FROM episodes WHERE episode_id = ?", (episode,)).fetchone()
+    if row is None or not row[0]:
+        typer.secho(f"回 {episode} の企画を読めません", fg="red", err=True)
+        raise typer.Exit(2)
+    try:
+        lines = short_todo(json.loads(row[0]), s.config_dir)
+    except ShortLinesError as e:
+        typer.secho(f"短い言い方を調べられません：{e}", fg="red", err=True)
+        raise typer.Exit(2) from e
+    if gone := [x["short_id"] for x in lines if x["state"] == "no_base"]:
+        typer.secho(
+            f"元の行が見つかりません（{'・'.join(gone)}）。"
+            "git pull で最新の台帳を取ってから、もう一度実行してください",
+            fg="red",
+            err=True,
+        )
+        raise typer.Exit(2)
+    if not lines:
+        typer.echo("この回の短い言い方は、どれもオーナーが確かめ済みです")
+        return
+    todo = {"episode_id": episode, "made": date.today().isoformat(), "short": lines}
+    dest = Path(out) if out else REPO_ROOT / "docs" / "checks" / f"{episode}-short.json"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_text(json.dumps(todo, ensure_ascii=False, indent=1) + "\n", "utf-8")
+    typer.echo(
+        f"{dest} に、確かめが要る短い言い方 {len(lines)} 件を書きました。"
+        "GitHub に入れて、Claude に「この回の短い言い方を下書きして」と伝える"
+    )
+
+
 ref_app = typer.Typer(
     no_args_is_help=True, help="資料の台帳（時代の解釈・昔の辞書・古い訳）と、その本文"
 )

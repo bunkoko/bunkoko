@@ -1925,7 +1925,10 @@ def todo_drafts(drafts: dict[str, Any], todo: dict[str, Any], config_dir: Path) 
     ledger_f = {r["finding_id"]: r for r in map(_strip_ids, find_rows)}
     draft_s = {d["stat_id"]: d for d in drafts["stats"]}
     draft_f = {d["finding_id"]: d for d in drafts["findings"]}
-    todo = {k: [str(x).strip() for x in v] if isinstance(v, list) else v for k, v in todo.items()}
+    todo = {
+        k: [str(x).strip() for x in v] if isinstance(v, list) and k != "short" else v
+        for k, v in todo.items()
+    }
     stats, findings, missing = [], [], []
     for sid in todo.get("stats") or []:
         if sid not in ledger_s:
@@ -1967,9 +1970,27 @@ def todo_drafts(drafts: dict[str, Any], todo: dict[str, Any], config_dir: Path) 
                 "keys": list(read.get(rid) or []),
             }
         )
+    # 短い言い方：todo は {"short_id", ...} の並び（short_id だけの文字列でもよい）。
+    # 下書きがある行だけページにできる（無ければ Claude が下書きしてから作り直す）
+    draft_short = {
+        short_id(str(d.get("kind", "")), str(d.get("ref_id", ""))): d
+        for d in drafts.get("short") or []
+    }
+    short, undrafted = [], []
+    for x in todo.get("short") or []:
+        sid = str(x.get("short_id", "") if isinstance(x, dict) else x).strip()
+        if sid in draft_short:
+            short.append(draft_short[sid])
+        else:
+            undrafted.append(sid)
     if missing:
         raise SourcesError(
             f"台帳に無い行があります（{'・'.join(missing)}）：git pull してから作り直す"
+        )
+    if undrafted:
+        raise SourcesError(
+            f"短い言い方の下書きがまだありません（{'・'.join(undrafted)}）："
+            "Claude に下書きしてもらってから、ページを作り直す"
         )
     return with_series_data(
         {
@@ -1978,6 +1999,7 @@ def todo_drafts(drafts: dict[str, Any], todo: dict[str, Any], config_dir: Path) 
             "findings": findings,
             "leads": [],
             "series": series,
+            "short": short,
         },
         config_dir,
     )
