@@ -56,3 +56,19 @@ def test_cli_short_todo_all_ok_writes_nothing(tmp_path, settings_file):
     assert res.exit_code == 0, res.output
     assert "どれもオーナーが確かめ済みです" in res.output
     assert not out.exists()
+
+
+def test_cli_short_todo_stops_when_base_row_is_absent(tmp_path, settings_file):
+    _setup(tmp_path, settings_file)
+    conn = connect(tmp_path / "ssd")
+    plan = {"chapters": [{"role": "study", "finding_ids": ["FN-none"]}]}
+    with conn:
+        conn.execute(
+            "UPDATE episodes SET plan_json = ? WHERE episode_id = 'E20261209-01'",
+            (json.dumps(plan),),
+        )
+    out = tmp_path / "x.json"
+    res = _run(settings_file, out)
+    assert res.exit_code != 0
+    assert "finding:FN-none" in res.output and "git pull" in res.output
+    assert not out.exists()

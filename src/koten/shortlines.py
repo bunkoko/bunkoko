@@ -351,10 +351,10 @@ def usable_lines(config_dir: Path) -> dict[str, ShortLine]:
 def line_state(s: ShortLine | None, base: Mapping[str, str] | None) -> str:
     """ "ok"・"missing"（行が無い）・"stale"（元の行が変わった・印が外れた）・
     "no_base"（元の行が無い）。"""
-    if s is None:
-        return "missing"
     if base is None:
         return "no_base"
+    if s is None:
+        return "missing"
     if s.owner_ok() and s.ref_sha == ref_sha_of(s.kind, base):
         return "ok"
     return "stale"

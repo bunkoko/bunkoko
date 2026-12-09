@@ -58,6 +58,7 @@ def test_line_state_ok_missing_no_base(sconf):
     assert line_state(line, base) == "ok"
     assert line_state(None, base) == "missing"
     assert line_state(line, None) == "no_base"
+    assert line_state(None, None) == "no_base"  # 元の行が先（git pull の前は下書きを頼まない）
 
 
 def test_line_state_draft_is_stale(sconf):
@@ -278,4 +279,4 @@ def test_todo_is_empty_when_all_ok_and_unknown_ref_is_missing(sconf):
     write_short(sconf, [owner_row(FINDING_ROW)])
     assert short_todo({"chapters": [{"finding_ids": ["FN-x"]}]}, sconf) == []
     got = short_todo({"chapters": [{"finding_ids": ["FN-none"]}]}, sconf)
-    assert [(g["short_id"], g["state"]) for g in got] == [("finding:FN-none", "missing")]
+    assert [(g["short_id"], g["state"]) for g in got] == [("finding:FN-none", "no_base")]
