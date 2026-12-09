@@ -293,3 +293,26 @@ def test_stat_numbers_reads_every_value_with_and_without_commas(kdb):
     assert stat_numbers(d) == ["253", "1,398", "1398"]
     assert stat_numbers({"value": "7割超"}) == ["7割超"]
     assert stat_numbers({"value": "", "value1": None}) == []
+
+
+@pytest.mark.parametrize(
+    "mark",
+    [
+        "{{stat_value:work_rate@2024}}",
+        "{{stat_name:work_rate@2019~2024}}",
+        "{{stat_move:work_rate@2019~2024}}",
+        "{{finding_say:FN-x}}",
+        "{{answer:t_after}}",
+        "{{senjin_name:SJ-m}}",
+    ],
+)
+def test_g1_flags_the_s_only_marks_in_a_to_d(kdb, mark):
+    """形式 S だけの記号（統計の名前・数・年・動き・出典、研究の短い一文、先人、問い・答え・提案）
+    は、A〜D の台本では使えない（差し込めても、渡した統計の確かめ R2-42 を通らない。M4）。"""
+    key = "work_rate@2019~2024"
+    data = EpisodeData.load(kdb.conn, kdb.ssd, episode(kdb, [{"stat_ids": [key]}]))
+    issues = gates.g1_chapter(chapter(narr(f"{mark}を見る。")), data, [])
+    assert f"ch0-s1：形式 S だけの記号 {mark} は使えない（形式 A〜D の記号で書く）" in issues
+    # 形式 A〜D の記号は今のまま
+    ok = gates.g1_chapter(chapter(narr(f"{{{{stat:{key}}}}}を見る。")), data, [])
+    assert not any("形式 S だけの記号" in x for x in ok)

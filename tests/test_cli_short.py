@@ -14,9 +14,12 @@ from tests.short_fixture import FINDING_ROW, make_sconf, owner_row, write_short
 
 PLAN = {"chapters": [{"role": "study", "finding_ids": ["FN-x"]},
                      {"role": "coping", "finding_ids": [], "senjin_id": "SJ-x"}]}  # fmt: skip
+# 先人の章の無い企画。short todo は台本と同じに、先人の行を先人の台帳（欄のそろった行）とオーナーの
+# 印で選ぶ（M8）。ここの台帳の先人の行は欄が足りないので、先人の行の試しは tests/test_script_s.py
+STUDY_ONLY = {"chapters": [{"role": "study", "finding_ids": ["FN-x"]}]}
 
 
-def _setup(tmp_path, settings_file):
+def _setup(tmp_path, settings_file, plan=PLAN):
     make_sconf(tmp_path)
     shutil.copy(DEFAULT_CONFIG_DIR / "sources.yaml", tmp_path / "sources.yaml")
     conn = connect(tmp_path / "ssd")
@@ -24,7 +27,7 @@ def _setup(tmp_path, settings_file):
         conn.execute(
             "INSERT INTO episodes(episode_id, format, worry_ids, state, plan_json) "
             "VALUES ('E20261209-01', 'S', '[]', 'planned', ?)",
-            (json.dumps(PLAN, ensure_ascii=False),),
+            (json.dumps(plan, ensure_ascii=False),),
         )
 
 
@@ -34,23 +37,21 @@ def _run(settings_file, out):
 
 
 def test_cli_short_todo_writes_file(tmp_path, settings_file):
-    _setup(tmp_path, settings_file)
-    write_short(tmp_path, [owner_row(FINDING_ROW)])
+    _setup(tmp_path, settings_file, STUDY_ONLY)
+    write_short(tmp_path, [])
     out = tmp_path / "x.json"
     res = _run(settings_file, out)
     assert res.exit_code == 0, res.output
     todo = json.loads(out.read_text("utf-8"))
     assert list(todo) == ["episode_id", "made", "short"]
     assert todo["episode_id"] == "E20261209-01"
-    assert [(x["short_id"], x["state"]) for x in todo["short"]] == [("senjin:SJ-x", "missing")]
+    assert [(x["short_id"], x["state"]) for x in todo["short"]] == [("finding:FN-x", "missing")]
     assert "短い言い方を下書きして" in res.output
 
 
 def test_cli_short_todo_all_ok_writes_nothing(tmp_path, settings_file):
-    _setup(tmp_path, settings_file)
-    from tests.short_fixture import SENJIN_ROW
-
-    write_short(tmp_path, [owner_row(FINDING_ROW), owner_row(SENJIN_ROW)])
+    _setup(tmp_path, settings_file, STUDY_ONLY)
+    write_short(tmp_path, [owner_row(FINDING_ROW)])
     out = tmp_path / "x.json"
     res = _run(settings_file, out)
     assert res.exit_code == 0, res.output

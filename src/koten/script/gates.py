@@ -43,7 +43,14 @@ from koten.llm import ChatLLM, fill, load_prompt, parse_json_object
 from koten.number_words import KANJI_DIGIT, KANJI_NUM, NUM, NUMBER_CLAIM
 from koten.ref.store import ref_source_label, ref_text
 from koten.script.data import EpisodeData
-from koten.script.placeholders import FINDING_FIELDS, PLACEHOLDER, Resolver, stat_keys
+from koten.script.placeholders import (
+    FINDING_FIELDS,
+    PLACEHOLDER,
+    S_ONLY_KINDS,
+    Resolver,
+    marks,
+    stat_keys,
+)
 from koten.stats.keys import stat_numbers
 from koten.textnorm import normalize_for_match
 
@@ -857,6 +864,16 @@ def ref_issues(text: str, data: EpisodeData, offered: set[str], kind: str) -> li
 STAT_IN_TITLE = "章タイトル・つなぎの文に統計の記号を使わない（数が目次と説明欄に出る）"
 
 
+def s_only_marks(text: str) -> list[str]:
+    """A〜D の台本に書いた、形式 S だけの記号（S_ONLY_KINDS）。{{stat_value:…}} などは A〜D の
+    Resolver でも差し込めてしまい、渡した統計の確かめ（{{stat:…}} だけを見る R2-42）を通らない。"""
+    return [
+        f"形式 S だけの記号 {{{{{kind}:{key}}}}} は使えない（形式 A〜D の記号で書く）"
+        for kind, key in marks(text)
+        if kind in S_ONLY_KINDS
+    ]
+
+
 def g1_chapter(
     chapter: dict[str, Any],
     data: EpisodeData,
@@ -906,8 +923,10 @@ def g1_chapter(
         ]
         if stat_keys(title):
             issues.append(f"{chapter['chapter_id']}：{STAT_IN_TITLE}")
+        issues += [f"{chapter['chapter_id']}：{x}" for x in s_only_marks(title)]
     for i, seg in enumerate(segments):
         sid, text = seg["seg_id"], seg["text"]
+        issues += [f"{sid}：{x}" for x in s_only_marks(text)]
         issues += [f"{sid}：{x}" for x in finding_issues(seg, data, allowed_fn)]
         neighbors = segments[max(i - 1, 0) : i] + segments[i + 1 : i + 2]
         near_stat = [
@@ -1098,6 +1117,7 @@ def g6_review(data: EpisodeData, script: dict[str, Any]) -> dict[str, Any]:
     reasons += [f"語釈・解釈 {x}" for x in data.ref_issues]
     reasons += [f"研究の一文 {x}" for x in data.finding_issues]
     reasons += [f"統計 {x}" for x in data.stat_issues]
+    reasons += [f"的 {x}" for x in data.target_issues]  # 形式 S の的（A〜D は無い）
     from koten.shiyaku.store import reading_drift
 
     reasons += [f"一節の日本語 {x}" for x in reading_drift(script, data.readings)]

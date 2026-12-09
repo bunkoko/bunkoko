@@ -2034,6 +2034,7 @@ def script(
             + [f"語釈・解釈 {x}" for x in data.ref_issues]
             + [f"研究の一文 {x}" for x in data.finding_issues]
             + [f"統計 {x}" for x in data.stat_issues]
+            + [f"的 {x}" for x in data.target_issues]
         )
         for x in changed:
             # 企画のあとで台帳が変わった（台本は前の文で確かめた。作り直すなら --force）
@@ -2113,7 +2114,11 @@ def script(
     for issue in (r.verification.get("viewing") or {}).get("issues", []):
         typer.secho(f"視聴の注意：{issue}", fg="yellow")
     if r.review_required:
-        typer.secho("人の確認が要ります（確認画面で見る）", fg="yellow")
+        # 形式 S の確認画面は段3-3 で作る。それまでは --show で台本を読む
+        where = "確認画面で見る"
+        if s_episode:
+            where = "uv run koten script --episode latest --show で台本を読む"
+        typer.secho(f"人の確認が要ります（{where}）", fg="yellow")
     if r.state != "script_done":
         raise typer.Exit(1)
     typer.echo(f"台本を見る：uv run koten script --episode {episode} --show")
@@ -3126,6 +3131,8 @@ def short_todo_cmd(
 
     from koten.config import REPO_ROOT
     from koten.db import connect
+    from koten.script.data import load_plan_senjin
+    from koten.script.s_run import used_short
     from koten.shortlines import short_todo
 
     s = _settings(settings)
@@ -3141,14 +3148,30 @@ def short_todo_cmd(
         raise typer.Exit(2)
     try:
         lines = short_todo(plan, s.config_dir)
+        checked, _ = load_plan_senjin(plan, s.config_dir)
     except (OSError, ValueError) as e:
-        # 短い言い方・元の台帳・除外カテゴリの言葉（blocked_keywords.yaml）が読めない
-        # （ShortLinesError・FindingsError はどれも ValueError の仲間）
+        # 短い言い方・元の台帳・除外カテゴリの言葉（blocked_keywords.yaml）・先人の台帳・的の一覧が
+        # 読めない（ShortLinesError・FindingsError・SenjinError・TargetsError はどれも ValueError の
+        # 仲間）
         typer.secho(f"短い言い方を調べられません：{e}", fg="red", err=True)
         raise typer.Exit(2) from e
-    # 先人の台帳から消えた行は、台本で読まない（koten script はその章を先人なしで書く。Ruling R17）
-    # ので確かめに出さず、元の行が無いことで止めもしない
-    lines = [x for x in lines if not (x["kind"] == "senjin" and x["state"] == "no_base")]
+    # 台本は、オーナーが確かめた先人の行だけを読む（koten script はほかの行の章を先人なしで書く。
+    # Ruling R5・R17）。ほかの行の短い言い方は確かめに出さず、元の行が無いことで止めもしない。
+    # 台帳にあってオーナーがまだ確かめていない行は、外したことを言う
+    unchecked = sorted(
+        {
+            x["ref_id"]
+            for x in lines
+            if x["kind"] == "senjin" and x["ref_id"] not in checked and x["state"] != "no_base"
+        }
+    )
+    lines = used_short(lines, checked)
+    if unchecked:
+        typer.secho(
+            f"先人の行 {'・'.join(unchecked)} は、オーナーがまだ確かめていないので外しました"
+            "（台本でも読みません。確かめるなら uv run koten senjin list）",
+            fg="yellow",
+        )
     if gone := [x["short_id"] for x in lines if x["state"] == "no_base"]:
         typer.secho(
             f"元の行が見つかりません（{'・'.join(gone)}）。"

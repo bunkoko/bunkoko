@@ -14,6 +14,7 @@ from __future__ import annotations
 import csv
 import json
 import re
+import shutil
 from collections import Counter
 
 import pytest
@@ -39,6 +40,7 @@ from tests.test_placeholders_s import (  # noqa: F401
     load,
     planned,
     s_env,
+    write_shorts,
 )
 from tests.test_plan_s import ROLES
 from tests.test_s_checks import BAD
@@ -571,3 +573,218 @@ def test_estat_credit_check_sees_s_stats(s_env, eid, tmp_path):
     assert estat_credit_blocker(ep, desc) and "e-Stat" in estat_credit_blocker(ep, desc)
     desc.write_text(f"説明欄\n{ESTAT_API_CREDIT}\n", "utf-8")
     assert estat_credit_blocker(ep, desc) is None
+
+
+def test_changed_target_does_not_stop_but_needs_review(s_env, eid):  # M5
+    from tests.s_fixture import T_AFTER, T_LONELY, T_OTHER, write_targets
+
+    edited = {**T_AFTER, "answer": T_AFTER["answer"] + "（直した）"}
+    write_targets(s_env.config_dir, [edited, T_OTHER, T_LONELY], owner=["t_after"])
+    r, _ = run(s_env, eid)
+    assert r.state == "script_done", r.state_msg
+    assert r.review_required
+    assert (
+        "的 t_after：企画のあとで的の文が変わった（企画のときの文を使う）"
+        in (r.verification["G6"]["reasons"])
+    )
+    st = ["--settings", str(s_env.path)]
+    out = CliRunner().invoke(app, ["script", "--episode", "latest", "--show", *st]).output
+    assert "※的 t_after：企画のあとで的の文が変わった" in out
+
+
+def test_cli_review_hint_for_s_points_to_show(s_env, eid, monkeypatch):  # M9
+    """形式 S には段3-3 まで確認画面が無いので、人の確認は --show で台本を読むように言う。"""
+    sql(s_env, "UPDATE findings SET text_sha = 'old' WHERE finding_id = ?", "FN-s-why")
+    monkeypatch.setattr("koten.llm.make_llm", lambda conf, model=None: BothLLM())
+    st = ["--settings", str(s_env.path)]
+    r = CliRunner().invoke(app, ["script", "--episode", "latest", *st])
+    assert r.exit_code == 0, r.output
+    assert "確認画面" not in r.output
+    assert "人の確認が要ります（uv run koten script --episode latest --show で台本を読む）" in (
+        r.output
+    )
+
+
+def test_short_todo_skips_senjin_rows_the_owner_has_not_checked(s_env, tmp_path):  # M8
+    """台本は、オーナーが確かめていない先人の行を読まない（R5・R17）。short todo もその行の短い
+    言い方を出さず、外したことを 1 行で言う。"""
+    eid = planned(s_env, skip=("senjin:SJ-m", "finding:FN-s-why"))
+    st = ["--settings", str(s_env.path)]
+    dest = tmp_path / "short.json"
+    # オーナーが確かめた先人の行（planned の SJ-m）は、今までどおり確かめに出す
+    r = CliRunner().invoke(app, ["short", "todo", "--episode", eid, "--out", str(dest), *st])
+    assert r.exit_code == 0, r.output
+    assert {x["short_id"] for x in json.loads(dest.read_text("utf-8"))["short"]} == {
+        "finding:FN-s-why",
+        "senjin:SJ-m",
+    }
+    assert "外しました" not in r.output
+    write_senjin(s_env.config_dir, {"senjin_id": "SJ-m", "targets": "t_after"})  # 印の無い行
+    assert "senjin:SJ-m" in {m["short_id"] for m in load(s_env, eid).short_missing}
+    r = CliRunner().invoke(app, ["short", "todo", "--episode", eid, "--out", str(dest), *st])
+    assert r.exit_code == 0, r.output
+    assert [x["short_id"] for x in json.loads(dest.read_text("utf-8"))["short"]] == [
+        "finding:FN-s-why"
+    ]
+    assert (
+        "先人の行 SJ-m は、オーナーがまだ確かめていないので外しました"
+        "（台本でも読みません。確かめるなら uv run koten senjin list）"
+    ) in r.output
+    # その行だけが足りないときも、確かめ済みと言う（外したことも言う）
+    write_shorts(s_env.config_dir, skip=("senjin:SJ-m",))
+    r = CliRunner().invoke(app, ["short", "todo", "--episode", eid, "--out", str(dest), *st])
+    assert r.exit_code == 0, r.output
+    assert "先人の行 SJ-m は、オーナーがまだ確かめていないので外しました" in r.output
+    assert "どれも確かめ済みです" in r.output
+
+
+# --- 最後の見直しの直し（M6）：仕事面＋気持ちの面＋3 つ目の対処法の回を、本当の企画で ------
+
+COPING = ("coping_work", "coping", "coping_extra")
+PROPOSAL_FORMS = {  # 対処法の章ごとに、押しつけない言い方を変える
+    "coping_work": "これは私の考えだが、{{{{proposal:{t}}}}}のがいいのではないだろうか。",
+    "coping": "私なら、{{{{proposal:{t}}}}}ようにしてみたい。",
+    "coping_extra": "{{{{proposal:{t}}}}}のは、どうだろうか。",
+}
+
+
+def say(fid):
+    return f"{{{{finding_src:{fid}}}}}の研究によると、{{{{finding_say:{fid}}}}}"
+
+
+def plan_paragraphs(ch, prompt):
+    """企画の章（鍵）から、その章の要る記号をそろえた段落（GOOD と同じ形。統計・物語・おわりの章は
+    GOOD のまま）。"""
+    from tests.test_s_checks import GOOD
+
+    role = ch["role"]
+    if role in COPING:
+        t, basis = ch["target_id"], ch.get("basis") or {}
+        why, tested = basis.get("why"), basis.get("tested")
+        rest = [f for f in ch.get("finding_ids") or [] if f not in (why, tested)]
+        paras = [f"{{{{question:{t}}}}}。{{{{question2:{t}}}}}。"]
+        paras += [say(f) for f in (why, *rest) if f]
+        paras.append(f"私の答えはこうだ。{{{{answer:{t}}}}}。")
+        sid = ch.get("senjin_id")
+        if sid and "昔の人の話は無い" not in prompt:
+            paras.append(
+                f"ここで、{{{{senjin_name:{sid}}}}}という人の話をしよう。{{{{senjin_who:{sid}}}}}"
+                f"{{{{senjin_name:{sid}}}}}は、{{{{senjin:{sid}}}}}。"
+            )
+        paras += [say(tested)] if tested else []
+        return [*paras, PROPOSAL_FORMS[role].format(t=t)]
+    if role == "study":
+        return [say(f) for f in ch["finding_ids"]]
+    if role == "recap":
+        first, *more = ch["target_ids"]
+        line = (
+            f"この回の問いは、「{{{{question:{first}}}}}」だった。"
+            f"私の答えは、{{{{answer:{first}}}}}。"
+        )
+        return [
+            "ここまでを、まとめておく。",
+            line + "".join(f"そして、{{{{answer:{x}}}}}。" for x in more),
+        ]
+    return [p for p in GOOD[role].split("\n") if p.strip()]
+
+
+class PlanWriter:
+    """企画の章の鍵から段落を作る偽の書き手（対処法・研究・まとめの章の鍵が s_data と違う企画）。
+    見出し・題・問いかけは FakeSLLM と同じ（coping_work は coping の見出し）。"""
+
+    name = "fake-plan-writer"
+
+    def __init__(self, plan):
+        self.chapters = {c["chapter_id"]: c for c in plan["chapters"]}
+        self.calls: Counter[str] = Counter()
+
+    def complete(self, system, user, schema=None):
+        from tests.test_s_writer import COMMENT, EPISODE_TITLE, TITLES
+
+        cid, role = CHAPTER.search(user).groups()
+        self.calls[cid] += 1
+        out = {
+            "title": TITLES.get(role, TITLES["coping"]),
+            "paragraphs": plan_paragraphs(self.chapters[cid], user),
+            "episode_title": EPISODE_TITLE if role == "opening" else "",
+            "comment_prompt": COMMENT if role == "ending" else "",
+        }
+        return json.dumps(out, ensure_ascii=False)
+
+
+def test_work_mind_and_extra_coping_reach_script_done(s_env):
+    """W0007 の形（仕事面の型 work_a ＋ 気持ちの面の型 mind_a ＋ 3 つ目の t_other）の企画を本当の
+    企画づくりで作り、台本が script_done になる（M6）。"""
+    from koten.shortlines import base_rows
+    from tests.s_fixture import T_OTHER
+    from tests.short_fixture import write_short
+    from tests.test_placeholders_s import SERIES_SAY, WHO, short_row
+    from tests.test_plan import NOW, make_planner
+    from tests.test_plan_s import MIND_A, PAIR_FINDINGS, S_CFG, WORK_A, owned, use_pair
+
+    use_pair(s_env, targets=(MIND_A, WORK_A, T_OTHER), owner=("mind_a", "work_a"))
+    series = s_env.config_dir.parent.parent / "series" / "config" / "stat_series.csv"
+    shutil.copy(series, s_env.config_dir / "stat_series.csv")
+    write_senjin(
+        s_env.config_dir,
+        owned(senjin_id="SJ-w", targets="work_a"),
+        owned(senjin_id="SJ-m", targets="mind_a"),
+    )
+    bases = base_rows(s_env.config_dir)
+    rows = [short_row("series", sid, bases, say_ja=text) for sid, text in SERIES_SAY.items()]
+    rows += [  # 試した研究（*-try）は FN-s-try、ほかは FN-s-why と同じ行の写し
+        short_row(
+            "finding",
+            f["finding_id"],
+            bases,
+            **FINDING_SHORT["FN-s-try" if f["finding_id"].endswith("-try") else "FN-s-why"],
+        )
+        for f in PAIR_FINDINGS
+    ]
+    rows += [
+        short_row(
+            "senjin",
+            sid,
+            bases,
+            who_ja=WHO,
+            source_url="https://www.gutenberg.org/ebooks/148",
+            source_where="第9章",
+            evidence="Gutenberg 版 第9章の本文",
+        )
+        for sid in ("SJ-w", "SJ-m")
+    ]
+    write_short(s_env.config_dir, rows)
+    p = make_planner(s_env, cfg=S_CFG)
+    eid = p.save(p.plan("S", worry_id="W0007", now=NOW), now=NOW)
+    plan = load(s_env, eid).plan
+    roles = [c["role"] for c in plan["chapters"]]
+    assert [r for r in roles if r in COPING] == list(COPING)
+    targets = {c["role"]: c.get("target_id") for c in plan["chapters"]}
+    assert (targets["coping_work"], targets["coping"], targets["coping_extra"]) == (
+        "work_a",
+        "mind_a",
+        "t_other",
+    )
+    assert {c.get("senjin_id") for c in plan["chapters"]} >= {"SJ-w", "SJ-m"}
+    w = PlanWriter(plan)
+    r, _ = run(s_env, eid, writer=w)
+    assert r.state == "script_done", r.state_msg
+    assert roles == [
+        "opening",
+        "stats_past",
+        "stats_now",
+        "study",
+        "coping_work",
+        "coping",
+        "coping_extra",
+        "recap",
+        "story",
+        "ending",
+    ]
+    assert [c["role"] for c in r.script["chapters"]] == roles
+    assert set(w.calls) == {c["chapter_id"] for c in plan["chapters"]}  # どの章も書かせた
+    texts = "\n".join(s["text"] for c in r.script["chapters"] for s in c["segments"])
+    for t in ("work_a", "mind_a", "t_other"):
+        assert f"{{{{proposal:{t}}}}}" in texts and f"{{{{answer:{t}}}}}" in texts
+    assert "{{senjin_name:SJ-w}}" in texts and "{{senjin_name:SJ-m}}" in texts
+    assert r.verification["G1"]["ok"] and r.verification["G3"]["ok"]

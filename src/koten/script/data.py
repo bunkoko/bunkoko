@@ -69,6 +69,27 @@ def plan_targets(plan: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return out
 
 
+def plan_target_issues(plan: dict[str, Any], config_dir: Path) -> list[str]:
+    """企画の的（thesis・work・extra）が、企画のあとで的の一覧（coping_targets.yaml）で変わった
+    （企画の sha と今の target_sha が違う）か、一覧から無くなったか。台本は企画のときの文
+    （plan_targets）で書くので止めずに、統計・研究・事実と同じ「企画のあとで…」の注にして、人の
+    確かめ（G6）に回す。"""
+    from koten.plan.targets import read_targets, target_sha
+
+    planned = plan_targets(plan)
+    if not planned:
+        return []
+    now = read_targets(config_dir)
+    issues = []
+    for tid, t in planned.items():
+        cur = now.get(tid)
+        if cur is None:
+            issues.append(f"{tid}：企画のあとで的の一覧から無くなった（企画のときの文を使う）")
+        elif t.get("sha") not in (None, target_sha(cur, now.howto_forms)):
+            issues.append(f"{tid}：企画のあとで的の文が変わった（企画のときの文を使う）")
+    return issues
+
+
 def load_plan_senjin(plan: dict[str, Any], config_dir: Path) -> tuple[dict[str, Senjin], list[str]]:
     """企画の章の senjin_id の先人の行（今の台帳の行）と問題。企画のあとで行が変わっていれば
     （企画の senjin の指紋と今の senjin_sha が違う）「今の行を使う」と、台帳に無ければ知らせる。"""
@@ -126,12 +147,14 @@ class EpisodeData:
     readings: dict[str, Reading] = field(default_factory=dict)
     reading_issues: list[str] = field(default_factory=list)
     # 形式 S（load に config_dir を渡したとき）：確かめた短い言い方（short_id → 行）・回に要るのに
-    # 無い・確かめ直しが要る行（short_todo の答え）・企画の章の先人の行・的（的の鍵 → thesis の形）
+    # 無い・確かめ直しが要る行（short_todo の答え）・企画の章の先人の行・的（的の鍵 → thesis の形。
+    # 企画のときの文）と、企画のあとで的の一覧で変わった的
     short: dict[str, ShortLine] = field(default_factory=dict)
     short_missing: list[dict[str, str]] = field(default_factory=list)
     senjin: dict[str, Senjin] = field(default_factory=dict)
     senjin_issues: list[str] = field(default_factory=list)
     targets: dict[str, dict[str, Any]] = field(default_factory=dict)
+    target_issues: list[str] = field(default_factory=list)  # 企画のあとで変わった・無くなった的
 
     @classmethod
     def load(
@@ -258,11 +281,13 @@ class EpisodeData:
             else:
                 readings[cid] = r
         short, short_missing, senjin, senjin_issues, targets = {}, [], {}, [], {}
+        target_issues: list[str] = []
         if config_dir is not None and plan.get("format") == "S":
             short = usable_lines(config_dir)
             short_missing = short_todo(plan, config_dir)
             senjin, senjin_issues = load_plan_senjin(plan, config_dir)
             targets = plan_targets(plan)
+            target_issues = plan_target_issues(plan, config_dir)
         return cls(
             episode_id,
             plan,
@@ -287,4 +312,5 @@ class EpisodeData:
             senjin=senjin,
             senjin_issues=senjin_issues,
             targets=targets,
+            target_issues=target_issues,
         )

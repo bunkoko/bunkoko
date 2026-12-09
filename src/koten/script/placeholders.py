@@ -58,6 +58,13 @@ FINDING_SAY_KINDS = ("finding_say", "finding_pop_point", "finding_limits_point")
 FINDING_KINDS = ("finding", "finding_src", "finding_pop", "finding_limits", *FINDING_SAY_KINDS)
 SENJIN_KINDS = ("senjin", "senjin_name", "senjin_who", "senjin_src")
 THESIS_KINDS = ("question", "question2", "answer", "proposal")
+# 形式 S の台本だけで使う記号（A〜D の台本では使えない。{{stat:…}} は A〜D の記号）
+S_ONLY_KINDS = (
+    *(k for k in STAT_KINDS if k != "stat"),
+    *FINDING_SAY_KINDS,
+    *SENJIN_KINDS,
+    *THESIS_KINDS,
+)
 # 短い言い方の欄（kind → 台帳 short_lines.csv の列）
 SHORT_FIELDS = {
     "finding_say": "say_ja",
@@ -125,6 +132,9 @@ def format_stat(s: dict[str, Any]) -> str:
 
 
 UNCHANGED = "変わらなかった"  # 2 つの数が同じときの動きの言葉
+# 形式 S の {{stat_move:…}} は、比べる文の形「…{{stat_value:年2}}に{{stat_move:…}}。」の「に」の
+# あとに入る。2 つの数が同じときは「…253万人になり、変わらなかった。」と読む
+UNCHANGED_AFTER_NI = f"なり、{UNCHANGED}"
 
 
 def format_compare(s: dict[str, Any]) -> str:
@@ -415,7 +425,8 @@ class Resolver:
         if kind == "stat_move":
             if not compare:
                 raise UnresolvedPlaceholder(f"{here}：比べる記号（系列@年1~年2）でない")
-            return str(s["move"])
+            move = str(s["move"])
+            return UNCHANGED_AFTER_NI if move == UNCHANGED else move
         if kind == "stat_src":
             survey, publisher = s.get("survey") or "", s.get("publisher") or ""
             if not survey:

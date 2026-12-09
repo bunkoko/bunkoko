@@ -287,3 +287,50 @@ def test_marks_do_not_overlap_and_ignore_unknown():
 def test_short_lines_file_is_read_from_the_config(s_env):
     planned(s_env)
     assert (s_env.config_dir / SHORT_FILE).exists() and REPO_ROOT.exists()
+
+
+def test_equal_values_read_naturally_in_the_compare_template(s_data):
+    """M7：2 つの数が同じとき、プロンプトの比べる文の形（…{{stat_value:年2}}に{{stat_move}}。）が
+    「…に変わらなかった。」にならない。"""
+    from dataclasses import replace
+
+    from koten.script.placeholders import UNCHANGED
+
+    stats = {k: dict(v) for k, v in s_data.stats.items()}
+    stats["s_long@2018"]["value"] = stats["s_long@2025"]["value"]
+    stats["s_long@2018~2025"]["move"] = UNCHANGED
+    r = resolver_for(replace(s_data, stats=stats))
+    template = (
+        "{{stat_name:s_long@2018~2025}}は、{{stat_year:s_long@2018}}の{{stat_value:s_long@2018}}"
+        "から、{{stat_year:s_long@2025}}には{{stat_value:s_long@2025}}に"
+        "{{stat_move:s_long@2018~2025}}。"
+    )
+    assert r.resolve(template) == (
+        "週60時間以上働いた人の数は、2018年の253万人から、2025年には253万人になり、変わらなかった。"
+    )
+    assert "に変わらなかった" not in r.resolve(template)
+    assert r.resolve("{{stat_move:s_long@2018~2025}}") == "なり、変わらなかった"
+    # 動きのある組は今のまま
+    assert resolver_for(s_data).resolve("{{stat_move:s_long@2018~2025}}") == "減った"
+
+
+def test_target_changed_after_planning_is_a_g6_note(s_env):
+    """M5：企画のあとで的の一覧（coping_targets.yaml）の的が変わった・無くなったら、統計・研究・
+    先人と同じに「企画のあとで…」の注にし、人の確かめ（G6）に回す。台本は企画のときの文で書く。"""
+    from koten.script import gates
+    from tests.s_fixture import T_LONELY, write_targets
+
+    eid = planned(s_env)
+    assert load(s_env, eid).target_issues == []
+    edited = {**T_AFTER, "answer": T_AFTER["answer"] + "（直した）"}
+    write_targets(s_env.config_dir, [edited, T_OTHER, T_LONELY], owner=["t_after"])
+    data = load(s_env, eid)
+    assert data.target_issues == ["t_after：企画のあとで的の文が変わった（企画のときの文を使う）"]
+    assert resolver_for(data).resolve("{{answer:t_after}}") == T_AFTER["answer"]
+    g6 = gates.g6_review(data, {"chapters": []})
+    assert g6["review_required"]
+    assert "的 t_after：企画のあとで的の文が変わった（企画のときの文を使う）" in g6["reasons"]
+    write_targets(s_env.config_dir, [T_AFTER, T_LONELY], owner=["t_after"])
+    assert load(s_env, eid).target_issues == [
+        "t_other：企画のあとで的の一覧から無くなった（企画のときの文を使う）"
+    ]

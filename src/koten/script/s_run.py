@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -85,10 +85,17 @@ def _changed(issue: str) -> bool:
     return issue.partition("：")[2].startswith("企画のあとで")
 
 
+def used_short(lines: list[dict[str, str]], senjin: Collection[str]) -> list[dict[str, str]]:
+    """短い言い方の行（short_todo の答え）のうち、台本が読むもの。先人の行は、台本で読む先人
+    （senjin：オーナーの確かめ済みで台帳にある行の ID。Ruling R5・R6・R17）のものだけ。koten script
+    の止めと koten short todo が同じに分ける。"""
+    return [m for m in lines if m["kind"] != "senjin" or m["ref_id"] in senjin]
+
+
 def _needed_short(data: EpisodeData) -> list[dict[str, str]]:
     """回に要るのに確かめ済みでない短い言い方。台本で使わない先人の行（オーナーの確かめ済みでない・
     台帳に無い。Ruling R6・R17）の短い言い方は要らない。"""
-    return [m for m in data.short_missing if m["kind"] != "senjin" or m["ref_id"] in data.senjin]
+    return used_short(data.short_missing, data.senjin)
 
 
 def short_problems(data: EpisodeData) -> list[str]:
