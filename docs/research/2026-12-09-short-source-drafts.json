@@ -10,25 +10,25 @@
    "kind": "finding",
    "ref_id": "FN-task-accomplishment-2025",
    "say_ja": "同じ人でも、その日の仕事をうまくやり終えたと思えなかった日ほど、その晩、仕事から気持ちを切り離しにくい傾向があった。",
-   "pop_point_ja": "オランダの働く人86人（多くは大学などを出た人）",
-   "limits_point_ja": "5日間の自己申告・仕事の量は測らず・どちらが先か不明・ほかの人は不明",
-   "check_note": ""
+   "pop_point_ja": "研究者の知人のつてで集めた、オランダの働く人86人（多くは大学などを出た人）",
+   "limits_point_ja": "5日間、毎晩その日のことをまとめて尋ねたので関係が大きめに出たかもしれない・仕事の量は測っていない・どちらが先かも、ほかの働く人に当てはまるかも不明",
+   "check_note": "一文は claim の一部（いらだち・張りつめは省いた）で足した所なし。「同じ人でも」は日ごとの比べ方を残す。調べた人に population の「研究者の知人のつて」（集め方の断り）を戻した。限界は40字で落ちていた「まとめて尋ねたので関係が大きめに出たかも」を戻し、「ほかの人は不明」を「ほかの働く人に当てはまるかも不明」と元の言い方に近づけた（限界の断り4つを確かめた）。"
   },
   {
    "kind": "finding",
    "ref_id": "FN-self-coldness-stress-2018",
-   "say_ja": "スウェーデンの心理士では、つらいときに自分を厳しく裁くなど自分に冷たく当たることが多い人ほど、ここ1か月のストレスや燃え尽きが強い傾向があった。",
+   "say_ja": "スウェーデンの心理士では、つらいときに自分を厳しく裁くなど、自分に冷たく当たることが多いと答えた人ほど、ここ1か月のストレスや燃え尽きが強い傾向があった。",
    "pop_point_ja": "スウェーデンの心理士101人（ほとんどが女性）",
-   "limits_point_ja": "練習の研究に申し込んだ人・どちらが先か不明・ほかの仕事は不明",
-   "check_note": ""
+   "limits_point_ja": "自分への思いやりの練習の研究に申し込んだ人に一度尋ねた・どちらが先かは不明・仕事の量や仕事が終わらない日のことは調べていない・ほかの仕事の人に当てはまるかは不明",
+   "check_note": "一文：claim の「多いと答えた」に合わせて「答えた人ほど」にし、読点を足した。「など」で孤立・のみこまれるを含めた（元の測り方が3つの合計なので、裁く側だけと言わない形のまま）。スウェーデンは population にある。限界：40字で落ちていた「仕事の量や終わらない日は調べていない」（仕事の量の回なので大事）と「一度尋ねた」を戻し、「練習」を「自分への思いやりの練習」にした。ほとんどが女性は調べた人の欄にある。"
   },
   {
    "kind": "finding",
    "ref_id": "FN-detachment-experiment-2020",
-   "say_ja": "一日の終わりに、楽しんでいる趣味や仕事から離れた別のことを10分ほど考えた人は、その日うまくいかなかったことを思い出した人より、直後の嫌な気分が下がっていた。",
-   "pop_point_ja": "ドイツの大学生122人と、働く人159人の2つの実験",
-   "limits_point_ja": "一度だけ10〜12分・何もしない組と比べず・翌日まで続くか不明",
-   "check_note": ""
+   "say_ja": "一日の終わりに、楽しんでいる趣味か、その日のことから離れた別のことを10分ほど考えた人は、うまくいかなかったことや一日の流れを思い出した人より、直後の嫌な気分が下がっていた。",
+   "pop_point_ja": "ドイツの大学生122人と、地域で募った働く人159人の2つの実験",
+   "limits_point_ja": "研究室で一度だけ・何も言われない組と比べていない・働く人ではよい気分も下がった・うまくいったことを思い出しても嫌な気分は下がった・その晩や翌日まで続くかは不明",
+   "check_note": "一文：「趣味や仕事から離れた別のこと」は「趣味や仕事」から離れる、と聞き違えるので「趣味か、…別のこと」に分けた。大学生もいるので「仕事から」を「その日のことから」にした。比べた相手に claim の「一日の流れ」を戻した（うまくいかなかったことだけと比べたように聞こえないように）。調べた人に「地域で募った」を戻した。限界：40字で落ちていた「働く人ではよい気分も下がった」「うまくいったことを思い出しても嫌な気分は下がった」と「研究室で」「その晩」を戻した。「何もしない組」は元の「何も言われない組」に直した。"
   },
   {
    "kind": "finding",
@@ -36,116 +36,116 @@
    "say_ja": "仕事の量が多いと感じている人ほど、仕事が終わったあとも、仕事のことから気持ちを切り離しにくい傾向があった。",
    "pop_point_ja": "働く人16,687人（33の調査・多くはヨーロッパ）",
    "limits_point_ja": "多くが一度に尋ねた調査・関係の強さは小さい・どちらが先かは分からない",
-   "check_note": ""
+   "check_note": "claim と同じ中身で足した所なし。調べた人は population どおり（33の調査・16,687人・多くはヨーロッパ）。限界の断り3つ（多くが一度に尋ねた調査・関係は小さい・どちらが先か不明）がそろっている。直していない。"
   },
   {
    "kind": "finding",
    "ref_id": "FN-detachment-offhours-2017",
    "say_ja": "仕事から心理的に切り離せている人ほど疲労感や消耗感が少なく、時間外に仕事関連の活動をする人ほど切り離しにくい傾向があった。",
-   "pop_point_ja": "働く人（疲労感は12,510人・消耗感は7,007人）",
-   "limits_point_ja": "本人の答えを同じ時期に集めた・どちらが先か不明",
-   "check_note": ""
+   "pop_point_ja": "働く人（疲労感12,510人・消耗感7,007人・時間外の仕事4,736人）",
+   "limits_point_ja": "ほとんどが本人の答えを同じ時期に集めたもの・研究ごとに関係の強さのばらつきが大きい・切り離せないことと疲れのどちらが先かは不明",
+   "check_note": "一文は claim どおりで足した所なし（直していない）。調べた人：一文の後半（時間外の仕事）を支える4,736人が抜けていたので足した。限界：メモに書かれずに落ちていた「研究ごとの関係の強さのばらつきが大きい」を戻し、何と何のどちらが先かを元の言い方で書いた。"
   },
   {
    "kind": "finding",
    "ref_id": "FN-unfinished-tasks-2017",
    "say_ja": "同じ人の中で比べると、その週に予定していた仕事が多く残っていると金曜に答えた週ほど、その週末に仕事のことから気持ちを切り離しにくい傾向があった。",
    "pop_point_ja": "通信教育のドイツの大学で心理学を学ぶ働く人83人",
-   "limits_point_ja": "14週の自己申告・週末の仕事を考えに入れるとはっきりせず",
-   "check_note": ""
+   "limits_point_ja": "学歴の高い人たちが14週のあいだ自分で答えた・週末に仕事をしたかを考えに入れると関係ははっきりしない・原因かどうかも、ほかの人に当てはまるかも不明",
+   "check_note": "一文は claim どおり（同じ人の中で比べる・金曜に答えた週）で足した所なし。調べた人は population どおり。限界：40字で落ちていた「学歴の高い人たち」「原因かどうかも、ほかの人に当てはまるかも不明」を戻し、「はっきりせず」が何のことか分かるよう「関係は」を足した。"
   },
   {
    "kind": "series",
    "ref_id": "lfs_long_hours",
-   "say_ja": "実際に週60時間以上仕事をした雇用者の人数",
-   "check_note": ""
+   "say_ja": "実際に週60時間以上仕事をした、雇われて働く人の数",
+   "check_note": "「雇用者」は耳では雇う側と聞き違えやすいので、label の言い換え「雇われて働く人」にした（範囲は同じ）。「実際に」「週60時間以上」「人の数（万人）」は label どおり。増え方の言葉なし。"
   },
   {
    "kind": "series",
    "ref_id": "lfs_long_hours_share",
-   "say_ja": "週60時間以上仕事をした雇用者の割合",
-   "check_note": ""
+   "say_ja": "雇われて働く人のうち、実際に週60時間以上仕事をした人の割合",
+   "check_note": "「雇用者」を label の言い換え「雇われて働く人」にし、何のうちの割合かが分かるよう「のうち」の形にした。分母の細かい範囲（休業者を除く）は説明欄に出る。割合のまま。"
   },
   {
    "kind": "series",
    "ref_id": "shuro_paid_leave",
-   "say_ja": "付与された年次有給休暇のうち取った日数の割合",
-   "check_note": ""
+   "say_ja": "与えられた年次有給休暇の日数のうち、実際に取った日数の割合",
+   "check_note": "label の取得率の定義（与えた日数のうち実際に取った日数）どおり。「付与された」を耳で分かる「与えられた」にし、label の「実際に」を足した。対象（期間を定めない労働者・パートを除く）は説明欄に出る。"
   },
   {
    "kind": "series",
    "ref_id": "lfs_weekly_hours",
-   "say_ja": "雇用者が1週間に実際に仕事をした平均の時間",
-   "check_note": ""
+   "say_ja": "雇われて働く人が1週間に実際に仕事をした時間の平均",
+   "check_note": "「雇用者」を label の言い換え「雇われて働く人」にし、「平均の時間」を「時間の平均」にした。label どおり平均の時間で、足した意味なし。"
   },
   {
    "kind": "series",
    "ref_id": "anzen_strong_stress",
    "say_ja": "仕事で強い不安・悩み・ストレスがある労働者の割合",
-   "check_note": ""
+   "check_note": "label どおり（仕事のことで「強い」不安・悩み・ストレスがある労働者の割合）。「強い」「労働者」「割合」を残している。直していない。"
   },
   {
    "kind": "series",
    "ref_id": "anzen_stress_workload",
-   "say_ja": "強い不安・悩み・ストレスがある人のうち、仕事の量を挙げた人の割合",
-   "check_note": ""
+   "say_ja": "仕事で強い不安・悩み・ストレスがある労働者のうち、仕事の量を挙げた人の割合",
+   "check_note": "「ある人のうち」だと仕事に限らない人全体のストレスと聞こえるので、label どおり「仕事で」「労働者」を足した。強いストレスがある人を100とした割合（のうち）は下書きどおり。"
   },
   {
    "kind": "stat",
    "ref_id": "anzen_r7_amount",
-   "say_ja": "強い不安・悩み・ストレスがある人のうち、仕事の量を挙げた人の割合",
-   "check_note": ""
+   "say_ja": "仕事で強い不安・悩み・ストレスがある労働者のうち、仕事の量を挙げた人の割合",
+   "check_note": "系列 anzen_stress_workload と同じ直し（label の「仕事や職業生活で」「労働者」を「仕事で」「労働者」で残した）。強いストレスがあると答えた労働者のうちの割合。"
   },
   {
    "kind": "stat",
    "ref_id": "anzen_r7_amount_20s",
-   "say_ja": "20代で強い不安・悩み・ストレスがある人のうち、仕事の量を挙げた人の割合",
-   "check_note": ""
+   "say_ja": "仕事で強い不安・悩み・ストレスがある20代の労働者のうち、仕事の量を挙げた割合",
+   "check_note": "ほかの2行と同じく「仕事で」「労働者」を足した。40字に収めるため「挙げた人の割合」を「挙げた割合」にした。20代の労働者のうちの割合で、20代全体の割合ではない。"
   },
   {
    "kind": "senjin",
    "ref_id": "SJ-marcus-meditations-4-p26",
    "who_ja": "ローマの皇帝だった人である。",
-   "source_url": "https://standardebooks.org/ebooks/marcus-aurelius/meditations/george-long/text/endnotes",
-   "source_where": "巻末の注（Endnotes）：マルクスの前の皇帝がアントニヌス・ピウスと書かれた注と、皇帝（the emperor）に兄弟がいないと書かれた注",
-   "evidence": "endnotes.xhtml: 'his adoptive father, his predecessor, the Emperor Antoninus Pius' and 'The emperor had no brother, except L. Verus' (notes on Marcus's Meditations)",
-   "check_note": ""
+   "source_url": "https://standardebooks.org/ebooks/marcus-aurelius/meditations/george-long/text/book-10",
+   "source_where": "第10巻の第34段落（この版の段落の順）：自分を見たら、ほかのカエサル（皇帝の呼び名）を思え、と書いた所（同じ段落への訳者の注98も書き手を the emperor と呼ぶ）。ローマは第6巻の第44段落（アントニヌスとしての自分の町と国はローマ）",
+   "evidence": "book-10.xhtml 第34段落 'when thou hast looked on thyself, think of any other Caesar'（同じ段落の訳者の注98 'When the emperor says'）／book-6.xhtml 第44段落 'so far as I am Antoninus, is Rome'",
+   "check_note": "本文で確かめ直した：第10巻の第34段落に自分のことを any other Caesar と比べる所があり（同じ段落の訳者の注98は書き手を the emperor と呼ぶ）、第6巻の第44段落に so far as I am Antoninus, is Rome がある。出典を巻末の注から本文の第10巻に替えた。第6巻の第30段落の made into a Caesar は戒めの言葉で、皇帝だったとは読み切れないので使わない。文は直していない。"
   },
   {
    "kind": "senjin",
    "ref_id": "SJ-marcus-meditations-5-p9",
    "who_ja": "ローマの皇帝だった人である。",
-   "source_url": "https://standardebooks.org/ebooks/marcus-aurelius/meditations/george-long/text/endnotes",
-   "source_where": "巻末の注（Endnotes）：マルクスの前の皇帝がアントニヌス・ピウスと書かれた注と、皇帝（the emperor）に兄弟がいないと書かれた注",
-   "evidence": "endnotes.xhtml: 'his adoptive father, his predecessor, the Emperor Antoninus Pius' and 'The emperor had no brother, except L. Verus' (notes on Marcus's Meditations)",
-   "check_note": ""
+   "source_url": "https://standardebooks.org/ebooks/marcus-aurelius/meditations/george-long/text/book-10",
+   "source_where": "第10巻の第34段落（この版の段落の順）：自分を見たら、ほかのカエサル（皇帝の呼び名）を思え、と書いた所（同じ段落への訳者の注98も書き手を the emperor と呼ぶ）。ローマは第6巻の第44段落（アントニヌスとしての自分の町と国はローマ）",
+   "evidence": "book-10.xhtml 第34段落 'when thou hast looked on thyself, think of any other Caesar'（同じ段落の訳者の注98 'When the emperor says'）／book-6.xhtml 第44段落 'so far as I am Antoninus, is Rome'",
+   "check_note": "本文で確かめ直した：第10巻の第34段落に自分のことを any other Caesar と比べる所があり（同じ段落の訳者の注98は書き手を the emperor と呼ぶ）、第6巻の第44段落に so far as I am Antoninus, is Rome がある。出典を巻末の注から本文の第10巻に替えた。第6巻の第30段落の made into a Caesar は戒めの言葉で、皇帝だったとは読み切れないので使わない。文は直していない。"
   },
   {
    "kind": "senjin",
    "ref_id": "SJ-franklin-errata",
    "who_ja": "若いころ印刷の仕事を身につけ、自分の人生を書き残した人である。",
    "source_url": "https://standardebooks.org/ebooks/benjamin-franklin/the-autobiography-of-benjamin-franklin/text/chapter-2",
-   "source_where": "第2章（Chapter II）の前半：父が自分を印刷屋にすると決めた段落",
-   "evidence": "chapter-2.xhtml: 'This bookish inclination at length determined my father to make me a printer' / 'my brother James returned from England with a press'",
-   "check_note": ""
+   "source_where": "第2章（Beginning Life as a Printer）の This bookish inclination で始まる段落：父が印刷屋にすると決め、兄の徒弟になって仕事に上達した所。人生を書き残したことは第1章の書き出し（Dear Son で始まる息子への手紙）",
+   "evidence": "chapter-2.xhtml（This bookish inclination の段落）'to make me a printer'・'I made great proficiency in the business'／chapter-1.xhtml（Dear Son の段落）'the circumstances of my life'・'I sit down to write them'",
+   "check_note": "本文で確かめた：第2章で父が印刷屋にすると決め、兄の徒弟になって made great proficiency in the business（身につけた）。第1章の息子への手紙で自分の人生のいきさつを書くと言う（書き残した）。「身につけ」の根拠に上達の語句を、「書き残した」の根拠に第1章を evidence に足した。文は直していない。行いの文が自伝の話なので、語りで「自伝」が重ならないようつなぎで気をつける。"
   },
   {
    "kind": "senjin",
    "ref_id": "SJ-franklin-daily-scheme",
    "who_ja": "若いころ印刷の仕事を身につけ、自分の人生を書き残した人である。",
    "source_url": "https://standardebooks.org/ebooks/benjamin-franklin/the-autobiography-of-benjamin-franklin/text/chapter-2",
-   "source_where": "第2章（Chapter II）の前半：父が自分を印刷屋にすると決めた段落",
-   "evidence": "chapter-2.xhtml: 'This bookish inclination at length determined my father to make me a printer' / 'my brother James returned from England with a press'",
-   "check_note": ""
+   "source_where": "第2章（Beginning Life as a Printer）の This bookish inclination で始まる段落：父が印刷屋にすると決め、兄の徒弟になって仕事に上達した所。人生を書き残したことは第1章の書き出し（Dear Son で始まる息子への手紙）",
+   "evidence": "chapter-2.xhtml（This bookish inclination の段落）'to make me a printer'・'I made great proficiency in the business'／chapter-1.xhtml（Dear Son の段落）'the circumstances of my life'・'I sit down to write them'",
+   "check_note": "本文で確かめた：第2章で父が印刷屋にすると決め、兄の徒弟になって made great proficiency in the business（身につけた）。第1章の息子への手紙で自分の人生のいきさつを書くと言う（書き残した）。「身につけ」の根拠に上達の語句を、「書き残した」の根拠に第1章を evidence に足した。文は直していない。行いの文が自伝の話なので、語りで「自伝」が重ならないようつなぎで気をつける。"
   },
   {
    "kind": "senjin",
    "ref_id": "SJ-seneca-pollio-tenth-hour",
    "who_ja": "弁論家だった人である。",
    "source_url": "https://standardebooks.org/ebooks/seneca/dialogues/aubrey-stewart/text/on-peace-of-mind#on-peace-of-mind-chapter-17",
-   "source_where": "『心の平静について』第17節：'that great orator Asinius Pollio'",
+   "source_where": "『心の平静について』第17章（XVII）：'that great orator Asinius Pollio'",
    "evidence": "on-peace-of-mind.xhtml: 'I remember that great orator Asinius Pollio would not attend to any business after the tenth hour'",
-   "check_note": ""
+   "check_note": "本文の第17章に I remember that great orator Asinius Pollio とあるのを確かめた（great は評価なので訳さない形のまま）。確かめた場所の「第17節」を元の行どおり「第17章」にした。行いの文にも「弁論家の」が入るので、語りで重ねて言わないようつなぎで気をつける。"
   }
  ]
 }
