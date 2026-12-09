@@ -2863,6 +2863,8 @@ def sources_merge(
             typer.echo(f"  {name}：{'、'.join(ids)}")
     if res.senjin_added:
         typer.echo(f"先人の行：{len(res.senjin_added)}（{'、'.join(res.senjin_added)}）")
+    if res.short_added:
+        typer.echo(f"短い言い方：{len(res.short_added)}（{'、'.join(res.short_added)}）")
     for why in res.skipped:
         typer.secho(f"  入れなかった：{why}", fg="yellow")
     if res.unchecked and not accept_rest:

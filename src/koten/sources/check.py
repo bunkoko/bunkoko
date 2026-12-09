@@ -37,7 +37,7 @@ import re
 import shutil
 import tempfile
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any
@@ -77,7 +77,20 @@ from koten.senjin import (
     read_senjin,
     senjin_sha,
 )
-from koten.shortlines import KIND_JA, TEXT_FIELDS, base_rows, ref_sha_of, short_id, short_problems
+from koten.shortlines import (
+    KIND_JA,
+    SHORT_COLUMNS,
+    SHORT_FILE,
+    TEXT_FIELDS,
+    ShortLine,
+    ShortLinesError,
+    base_rows,
+    read_short_lines,
+    ref_sha_of,
+    short_id,
+    short_problems,
+    short_sha,
+)
 from koten.stats.estat import OFFICIAL_LABELS
 from koten.stats.files import FILE_URL, cell_pos, read_grid
 from koten.stats.keys import KeyFormatError, StatKey, parse_key, series_entry
@@ -1183,6 +1196,8 @@ class MergeResult:
     series_trend_dropped: list[str] = field(default_factory=list)
     # 人が「合っている」を押して senjin.csv に書いた先人の行
     senjin_added: list[str] = field(default_factory=list)
+    # 人が「合っている」を押して short_lines.csv に書いた短い言い方の行（short_id）
+    short_added: list[str] = field(default_factory=list)
 
 
 def _day(at: Any) -> str:
@@ -1319,6 +1334,51 @@ def _senjin_text(config_dir: Path, new_rows: list[dict[str, str]]) -> str:
     except (SenjinError, TargetsError) as e:
         raise SourcesError(f"{SENJIN_FILE} に問題が出るので書きません：{e}") from e
     return text
+
+
+def _short_row(
+    d: dict[str, Any], c: dict[str, Any], base: dict[str, str], *, day: str
+) -> dict[str, str]:
+    """short_lines.csv の1行：人が「合っている」を押した行。直した文（fix）があればそれ。
+    ref_sha は今の元の行から、checked_sha は直したあとの文から作る。"""
+    kind = str(d.get("kind", "")).strip()
+    v = {col: _text(d.get(col, "")) for col in SHORT_COLUMNS}
+    fix = c.get("fix") or {}
+    for col in TEXT_FIELDS.get(kind, ()):
+        if col in fix and _text(fix[col]):
+            v[col] = _text(fix[col])
+    v.update(
+        short_id=short_id(kind, v["ref_id"]),
+        ref_sha=ref_sha_of(kind, base),
+        status="verified",
+        checked_by=CHECKER,
+        checked_at=day,
+        note=_text(c.get("note", ""))[:200],
+    )
+    return {**v, "checked_sha": short_sha(ShortLine(**{**v, "checked_sha": ""}))}
+
+
+def _short_text(config_dir: Path, new_rows: list[dict[str, str]]) -> str:
+    """今の short_lines.csv に新しい行を足した（同じ short_id は置き換え）全部を、台帳と同じ決まりで
+    確かめてから CSV の文字にする。足す行は今の元の行に対して確かめる。
+    1行でも決まりに合わなければ SourcesError（どの台帳も書かない）。"""
+    try:
+        old = read_short_lines(config_dir)
+    except ShortLinesError as e:
+        raise SourcesError(f"{SHORT_FILE} に問題があるので書きません：{e}") from e
+    bases = base_rows(config_dir)
+    blocked = read_blocked(config_dir)
+    by_new = {r["short_id"]: r for r in new_rows}
+    rows = [by_new.pop(s.short_id, asdict(s)) for s in old] + list(by_new.values())
+    problems = []
+    for r in new_rows:
+        problems += [
+            f"{r['short_id']}：{p}"
+            for p in short_problems(r, base=bases.get(r["short_id"]), blocked=blocked)
+        ]
+    if problems:
+        raise SourcesError(f"{SHORT_FILE} に問題が出るので書きません：" + "、".join(problems))
+    return _csv_text(list(SHORT_COLUMNS), rows)
 
 
 def _series_cell(col: str, v: Any) -> str:
@@ -1546,6 +1606,8 @@ def merge_checks(
         by_key[series_key(d)] = ("series", d)
     for d in drafts.get("senjin") or []:
         by_key[senjin_key(d)] = ("senjin", d)
+    for d in drafts.get("short") or []:
+        by_key[short_key(d)] = ("short", d)
     res.unknown = [k for k in checks if k not in by_key]
     res.unchecked = sum(1 for k in by_key if k not in checks)
 
@@ -1569,6 +1631,8 @@ def merge_checks(
     new_stats: list[dict[str, str]] = []
     new_findings: list[dict[str, str]] = []
     new_senjin: list[dict[str, str]] = []
+    new_short: list[dict[str, str]] = []
+    short_bases = base_rows(config_dir) if drafts.get("short") else {}
     removes: set[str] = set()
     ledger_series = {r["series_id"]: r for r in old_series}
     for key, (kind, d) in by_key.items():
@@ -1579,6 +1643,11 @@ def merge_checks(
             or d.get("lead_id")
             or d.get("series_id")
             or d.get("senjin_id")
+            or (
+                short_id(str(d.get("kind", "")).strip(), str(d.get("ref_id", "")).strip())
+                if kind == "short"
+                else None
+            )
             or key
         )
         if kind == "series" and (leak := app_id_note(d)):
@@ -1697,6 +1766,17 @@ def merge_checks(
                     day=day,
                 )
             )
+        elif kind == "short":
+            sk = str(d.get("kind", "")).strip()
+            if not c.get("cmp"):
+                res.skipped.append(f"{name}：元の文と比べて確かめた印が要る")
+                continue
+            if sk == "senjin" and not c.get("read"):
+                res.skipped.append(f"{name}：出典の本文で確かめた印が要る")
+                continue
+            if (base := short_bases.get(name)) is None:
+                raise SourcesError(f"{name}：元の行が今の台帳に無いので書きません")
+            new_short.append(_short_row(d, c, base, day=day))
         elif kind == "senjin":
             if not c.get("read"):
                 res.skipped.append(f"{name}：出典の本文で確かめた印が要る")
@@ -1731,14 +1811,17 @@ def merge_checks(
             continue
         kept.append(r)
     stats_rows = kept + new_stats
-    if problems := stats_problems(stats_rows):
+    # 書かない台帳は確かめない（短い言い方だけの取り込みが、ほかの台帳の古い問題で止まらないように）
+    if (new_stats or res.stats_removed) and (problems := stats_problems(stats_rows)):
         raise SourcesError("stats.csv に問題が出るので書きません：" + "、".join(problems))
 
     # 同じ series_id の行は同じ場所で入れ替える（並びを変えない）
     by_new = {r["series_id"]: r for r in new_series}
     series_rows = [by_new.pop(r.get("series_id"), r) for r in old_series]
     series_rows += list(by_new.values())
-    if series_rows:  # stats だけの取り込みでも、stat_id と series_id がぶつかるのを見る
+    if series_rows and (
+        new_series or new_stats
+    ):  # stats だけの取り込みでも、stat_id と series_id がぶつかるのを見る
         _series_check(config_dir, series_rows, point_rows, stats_rows, themes)
 
     fadded = {r["finding_id"] for r in new_findings}
@@ -1761,7 +1844,11 @@ def merge_checks(
 
     senjin_text = _senjin_text(config_dir, new_senjin) if new_senjin else ""
 
+    short_text = _short_text(config_dir, new_short) if new_short else ""
+
     writes: list[tuple[Path, str]] = []
+    if new_short:
+        writes.append((config_dir / SHORT_FILE, short_text))
     if new_senjin:
         writes.append((config_dir / SENJIN_FILE, senjin_text))
     if new_stats or res.stats_removed:
@@ -1776,6 +1863,7 @@ def merge_checks(
         r["series_id"] for r in new_series if r["series_id"] not in ai_series | held
     ]
     res.senjin_added = [r["senjin_id"] for r in new_senjin]
+    res.short_added = [r["short_id"] for r in new_short]
     ai_stats, ai_findings = set(res.stats_ai), set(res.findings_ai)
     res.stats_added = [r["stat_id"] for r in new_stats if r["stat_id"] not in ai_stats]
     res.findings_added = [

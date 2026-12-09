@@ -3089,6 +3089,8 @@ def test_interp_texts_reads_renderings(tmp_path):
 
 # --- 短い言い方のカード（段3-1。tests/short_fixture.py） ----------------------------------
 
+from koten.findings import COLUMNS as FINDING_COLUMNS  # noqa: E402
+from koten.shortlines import base_rows  # noqa: E402
 from koten.shortlines import short_id as _short_id  # noqa: E402
 from koten.shortlines import short_problems as _short_problems  # noqa: E402
 from tests.short_fixture import FINDING_ROW, SENJIN_ROW  # noqa: E402
@@ -3112,7 +3114,10 @@ SHORT_SENJIN = {c: SENJIN_ROW[c] for c in _SHORT_DRAFT_COLS if SENJIN_ROW[c]}
 def shconf(tmp_path):
     from tests.short_fixture import make_sconf
 
-    return make_sconf(tmp_path)
+    d = make_sconf(tmp_path)
+    for name in ("themes.yaml", "blocked_keywords.yaml"):  # merge は両方を読む
+        shutil.copy(DEFAULT_CONFIG_DIR / name, d / name)
+    return d
 
 
 def _sh_drafts(*rows):
@@ -3224,3 +3229,153 @@ def test_sources_page_cli_writes_short_cards(shconf, tmp_path):
     assert r.exit_code == 0, r.output
     assert "短い言い方 1" in r.output and "あなたが読む資料 0" in r.output
     assert "finding:FN-x" in out.read_text("utf-8")
+
+
+# --- 短い言い方の押した結果を台帳に書く（段3-1 Task 3） -------------------------------------
+
+
+from koten.sources.check import short_key  # noqa: E402
+
+
+def _sh_tap(**over):
+    """「合っている」＋元の文と比べた印（先人は出典の本文の印も）の押した結果。"""
+    return {
+        "v": "ok",
+        "at": 1796774400000,
+        "cmp": True,
+        "read": True,
+        "fix": {},
+        **over,
+    }  # 2026-12-09 JST
+
+
+def _sh_merge(shconf, draft, tap, **kw):
+    return merge_checks(_sh_drafts(draft), {short_key(draft): tap}, shconf, **kw)
+
+
+def test_short_ok_becomes_owner_row(shconf):
+    from koten.shortlines import read_short_lines, ref_sha_of, short_sha, usable_lines
+
+    res = _sh_merge(shconf, SHORT_FINDING, _sh_tap())
+    row = read_short_lines(shconf)[0]
+    assert res.short_added == ["finding:FN-x"] and row.owner_ok()
+    assert "finding:FN-x" in usable_lines(shconf)
+    assert row.checked_by == HUMAN_CHECKER and row.status == "verified"
+    assert row.checked_at == "2026-12-09" and row.checked_sha == short_sha(row)
+    assert row.ref_sha == ref_sha_of("finding", base_rows(shconf)["finding:FN-x"])
+
+
+def test_short_note_is_kept(shconf):
+    from koten.shortlines import read_short_lines
+
+    _sh_merge(shconf, SHORT_FINDING, _sh_tap(note="読みやすい"))
+    assert read_short_lines(shconf)[0].note == "読みやすい"
+
+
+def test_short_fix_text_is_written_and_hashed(shconf):
+    from koten.shortlines import read_short_lines, short_sha
+
+    fixed = "やり終えたと思えなかった日ほど、その晩に仕事の気持ちを切り離しにくい傾向があった。"
+    res = _sh_merge(shconf, SHORT_FINDING, _sh_tap(fix={"say_ja": fixed}))
+    row = read_short_lines(shconf)[0]
+    assert res.short_added == ["finding:FN-x"]
+    assert row.say_ja == fixed and row.pop_point_ja == SHORT_FINDING["pop_point_ja"]
+    assert row.checked_sha == short_sha(row) and row.owner_ok()
+
+
+def test_short_needs_the_compare_tick(shconf):
+    res = _sh_merge(shconf, SHORT_FINDING, _sh_tap(cmp=False))
+    assert res.short_added == [] and len(res.skipped) == 1 and "比べ" in res.skipped[0]
+    assert not (shconf / "short_lines.csv").exists()
+
+
+def test_short_senjin_needs_the_source_tick_too(shconf):
+    res = _sh_merge(shconf, SHORT_SENJIN, _sh_tap(read=False))
+    assert res.short_added == [] and "出典" in res.skipped[0]
+    assert not (shconf / "short_lines.csv").exists()
+    res = _sh_merge(shconf, SHORT_SENJIN, _sh_tap())
+    assert res.short_added == ["senjin:SJ-x"]
+
+
+def test_short_finding_does_not_need_the_source_tick(shconf):
+    res = _sh_merge(shconf, SHORT_FINDING, _sh_tap(read=False))
+    assert res.short_added == ["finding:FN-x"]
+
+
+def test_merge_only_tapped_ok(shconf):
+    res = merge_checks(
+        _sh_drafts(SHORT_FINDING), {short_key(SHORT_FINDING): {"v": "ng", "at": 1}}, shconf
+    )
+    assert res.rejected == ["finding:FN-x"] and not (shconf / "short_lines.csv").exists()
+
+
+def test_accept_rest_skips_short(shconf):
+    res = merge_checks(_sh_drafts(SHORT_FINDING), {}, shconf, accept_rest=True)
+    assert res.short_added == [] and res.unchecked == 1
+    assert not (shconf / "short_lines.csv").exists()
+
+
+def test_short_replaces_same_id_and_keeps_others(shconf):
+    from koten.shortlines import read_short_lines
+    from tests.short_fixture import SENJIN_ROW as SR
+    from tests.short_fixture import owner_row, write_short
+
+    write_short(shconf, [owner_row(FINDING_ROW), owner_row(SR)])
+    fixed = "やり終えたと思えなかった日ほど、その晩に仕事から気持ちを切り離しにくかった。"
+    _sh_merge(shconf, SHORT_FINDING, _sh_tap(fix={"say_ja": fixed}))
+    rows = read_short_lines(shconf)
+    assert [r.short_id for r in rows] == ["finding:FN-x", rows[1].short_id]
+    assert rows[0].say_ja == fixed and rows[1].short_id.startswith("senjin:")
+    assert rows[1].owner_ok() and len(rows) == 2
+
+
+def test_bad_short_writes_no_ledger(shconf):
+    bad = {"say_ja": "切り離しにくい傾向があった。必ず効く。"}  # 短すぎ・効き目の言葉
+    res_err = None
+    try:
+        _sh_merge(shconf, SHORT_FINDING, _sh_tap(fix=bad))
+    except SourcesError as e:
+        res_err = e
+    assert res_err is not None and "say_ja" in str(res_err)
+    assert not (shconf / "short_lines.csv").exists()
+
+
+def test_short_refuses_when_base_row_is_gone(shconf):
+    from tests.short_fixture import write_csv
+
+    write_csv(shconf / "findings.csv", FINDING_COLUMNS, [])
+    with pytest.raises(SourcesError, match="元の行"):
+        _sh_merge(shconf, SHORT_FINDING, _sh_tap())
+    assert not (shconf / "short_lines.csv").exists()
+
+
+def test_short_uses_the_current_base_for_ref_sha(shconf):
+    from koten.shortlines import read_short_lines, ref_sha_of, usable_lines
+    from tests.short_fixture import edit_finding
+
+    edit_finding(shconf, "FN-x", limits_ja="5日間だけの調査")
+    _sh_merge(shconf, SHORT_FINDING, _sh_tap())
+    row = read_short_lines(shconf)[0]
+    assert row.ref_sha == ref_sha_of("finding", base_rows(shconf)["finding:FN-x"])
+    assert "finding:FN-x" in usable_lines(shconf)
+
+
+def test_bad_short_blocks_other_ledgers_too(shconf):
+    d = {**SHORT_FINDING}
+    with pytest.raises(SourcesError):
+        _sh_merge(shconf, d, _sh_tap(fix={"say_ja": "短い。"}))
+    assert not (shconf / "short_lines.csv").exists()
+
+
+def test_sources_merge_cli_reports_short(shconf, tmp_path):
+    p = tmp_path / "d.json"
+    p.write_text(json.dumps(_sh_drafts(SHORT_FINDING), ensure_ascii=False), "utf-8")
+    t = tmp_path / "t.json"
+    t.write_text(json.dumps({short_key(SHORT_FINDING): _sh_tap()}), "utf-8")
+    shutil.copy(DEFAULT_CONFIG_DIR / "sources.yaml", shconf / "sources.yaml")
+    settings = shconf / "s.toml"
+    settings.write_text("[paths]\n", "utf-8")
+    r = CliRunner().invoke(app, ["sources", "merge", "--from", str(t), "--drafts", str(p),
+                                 "--settings", str(settings)])  # fmt: skip
+    assert r.exit_code == 0, r.output
+    assert "短い言い方：1" in r.output and "finding:FN-x" in r.output
