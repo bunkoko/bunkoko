@@ -1,0 +1,172 @@
+"""形式 S の章ごとに使える記号と要る記号（koten.script.s_marks）。
+
+企画と鍵は tests/test_placeholders_s.py の s_data（t_after の coping に先人 SJ-m と研究 2 つ、
+t_other の coping_extra、研究の章 study、比べる記号 s_long@2018~2025 と s_leave@2015~2025）。"""
+
+# ruff: noqa: F811
+from __future__ import annotations
+
+import copy
+from dataclasses import replace
+
+from koten.script.gates import resolver_for
+from koten.script.s_marks import Need, allowed_marks, needs, sentences, stat_keys_for
+from tests.test_placeholders_s import _targets_by_tier, load, planned, s_data, s_env  # noqa: F401
+
+
+def chapter(data, role):
+    return next(c for c in data.plan["chapters"] if c["role"] == role)
+
+
+def test_coping_extra_allows_its_target_only(s_data):
+    allowed = allowed_marks(chapter(s_data, "coping_extra"), s_data)
+    assert "{{answer:t_other}}" in allowed and "{{answer:t_after}}" not in allowed
+    assert "{{proposal:t_other}}" in allowed and "{{question2:t_other}}" in allowed
+    assert not [m for m in allowed if "SJ-m" in m or "finding" in m]  # 先人・研究は章の持つものだけ
+    first = allowed_marks(chapter(s_data, "coping"), s_data)
+    assert "{{answer:t_after}}" in first and "{{answer:t_other}}" not in first
+    assert allowed["{{answer:t_other}}"] == s_data.targets["t_other"]["answer"]
+
+
+def test_endpoint_only_from_plan_keys(s_data):
+    allowed = allowed_marks(chapter(s_data, "stats_past"), s_data)
+    assert "{{stat_value:s_long@2018}}" in allowed and "{{stat_value:s_long@2025}}" in allowed
+    assert "{{stat_value:s_long@2019}}" not in allowed
+    assert "{{stat_year:s_long@2018}}" in allowed
+    assert "{{stat_move:s_long@2018~2025}}" in allowed
+    # 比べる記号の数・年は差し込めない
+    assert "{{stat_value:s_long@2018~2025}}" not in allowed
+    assert "{{stat_name:s_stress@2025}}" not in allowed  # 今の値は stats_now の鍵
+    assert allowed["{{stat_value:s_long@2018}}"] == "398万人"
+
+
+def test_stat_keys_for(s_data):
+    plan = s_data.plan
+    assert stat_keys_for(chapter(s_data, "stats_past"), plan) == [
+        "s_long@2018~2025",
+        "s_long@2018",
+        "s_long@2025",
+        "s_leave@2015~2025",
+        "s_leave@2015",
+        "s_leave@2025",
+    ]
+    now = stat_keys_for(chapter(s_data, "stats_now"), plan)
+    assert now == ["s_stress@2025", "s_week@2025", "s_over@2025"]
+    opening = stat_keys_for(chapter(s_data, "opening"), plan)
+    assert set(opening) == set(stat_keys_for(chapter(s_data, "stats_past"), plan)) | set(now)
+    assert stat_keys_for(chapter(s_data, "recap"), plan) == []
+
+
+def test_stats_now_may_name_past_keys_only_by_name(s_data):
+    allowed = allowed_marks(chapter(s_data, "stats_now"), s_data)
+    assert "{{stat_name:s_long@2018~2025}}" in allowed
+    assert "{{stat_value:s_long@2018}}" not in allowed
+    assert "{{stat_value:s_week@2025}}" in allowed
+
+
+def test_stat_needs(s_data):
+    past = needs(chapter(s_data, "stats_past"), s_data)
+    assert Need(("stat_name",), "s_long@2018~2025", past[0].why) == past[0]
+    got = {(n.kinds, n.key) for n in past}
+    assert (("stat_value",), "s_long@2018") in got and (("stat_year",), "s_long@2025") in got
+    assert (("stat_value",), "s_long@2018~2025") not in got
+    now = {(n.kinds, n.key) for n in needs(chapter(s_data, "stats_now"), s_data)}
+    assert now >= {(("stat_name",), "s_week@2025"), (("stat_value",), "s_week@2025")}
+    assert needs(chapter(s_data, "ending"), s_data) == []
+    op = needs(chapter(s_data, "opening"), s_data)
+    assert len(op) == 1 and "stat_value" in op[0].kinds
+
+
+def test_recap_needs_follow_chapters(s_data):
+    ns = needs(chapter(s_data, "recap"), s_data)
+    assert {n.key for n in ns if n.kinds == ("answer",)} == {"t_after", "t_other"}
+    assert [n.kinds for n in ns if n.key == ""] == [("question",)]
+    allowed = allowed_marks(chapter(s_data, "recap"), s_data)
+    assert "{{question2:t_other}}" in allowed and "{{proposal:t_other}}" not in allowed
+
+
+def test_coping_needs_and_why(s_data):
+    ns = needs(chapter(s_data, "coping"), s_data)
+    got = {(n.kinds, n.key) for n in ns}
+    assert {
+        (("question",), "t_after"),
+        (("answer",), "t_after"),
+        (("proposal",), "t_after"),
+        (("finding_say",), "FN-s-why"),
+        (("finding_src",), "FN-s-try"),
+        (("senjin",), "SJ-m"),
+        (("senjin_name",), "SJ-m"),
+    } <= got
+    answer = next(n for n in ns if n.kinds == ("answer",))
+    assert answer.why == "答え（{{answer:t_after}}）をこの章の語りに入れる"
+    assert "{{finding_say:FN-s-why}}" in allowed_marks(chapter(s_data, "coping"), s_data)
+    extra = needs(chapter(s_data, "coping_extra"), s_data)
+    assert {n.key for n in extra} == {"t_other"}  # 先人も研究も無い章は、的の 3 つだけ
+
+
+def test_unchecked_senjin_is_not_offered_or_needed(s_data):
+    """オーナーが確かめていない先人の行は data.senjin に無い（Task 2）。章は先人の無い章と同じ。"""
+    dropped = replace(s_data, senjin={})
+    ch = chapter(dropped, "coping")
+    assert ch["senjin_id"] == "SJ-m"
+    assert not [m for m in allowed_marks(ch, dropped) if "SJ-m" in m]
+    assert not [n for n in needs(ch, dropped) if n.key == "SJ-m"]
+    kept = allowed_marks(chapter(s_data, "coping"), s_data)
+    assert "{{senjin_who:SJ-m}}" in kept
+
+
+def test_study_needs_each_finding_said_and_sourced(s_data):
+    ch = copy.deepcopy(chapter(s_data, "coping_extra"))
+    ch.update(role="study", finding_ids=["FN-s-why"])
+    got = {(n.kinds, n.key) for n in needs(ch, s_data)}
+    assert got == {(("finding_say",), "FN-s-why"), (("finding_src",), "FN-s-why")}
+    assert set(allowed_marks(ch, s_data)) == {
+        "{{finding_say:FN-s-why}}",
+        "{{finding_src:FN-s-why}}",
+    }
+
+
+def test_story_marks(s_data):
+    ch = copy.deepcopy(chapter(s_data, "story"))
+    cid = ch["candidate_ids"][0]
+    allowed = allowed_marks(ch, s_data)
+    assert f"{{{{quote:{cid}}}}}" in allowed and f"{{{{title:{cid}}}}}" in allowed
+    assert not any(m.startswith(("{{stat", "{{answer", "{{finding")) for m in allowed)
+    assert [n.kinds for n in needs(ch, s_data)] == [("quote",)]
+    assert allowed_marks(chapter(s_data, "ending"), s_data) == {}
+
+
+def test_sentences_split_after_finding_say(s_data):
+    text = "{{finding_src:FN-s-why}}の研究によると、{{finding_say:FN-s-why}}だから答えはこうだ。"
+    ss = sentences(text, resolver_for(s_data))
+    assert [s.marks for s in ss] == [
+        [("finding_src", "FN-s-why"), ("finding_say", "FN-s-why")],
+        [],
+    ]
+    assert ss[0].ai == "の研究によると、"
+    assert ss[1].ai == "だから答えはこうだ。"
+    assert ss[0].raw.endswith("{{finding_say:FN-s-why}}")
+
+
+def test_sentences_punctuation_and_edges(s_data):
+    r = resolver_for(s_data)
+    ss = sentences("はい。本当？そうだ！\n  ", r)
+    assert [s.raw for s in ss] == ["はい。", "本当？", "そうだ！"]
+    # 記号の答えが「。」で終わるとき、続く「。」は前の文に付く。閉じ括弧も
+    ss = sentences("{{finding_say:FN-s-why}}。「{{senjin_who:SJ-m}}」次へ。", r)
+    assert [s.raw for s in ss] == [
+        "{{finding_say:FN-s-why}}。",
+        "「{{senjin_who:SJ-m}}」",
+        "次へ。",
+    ]
+    assert sentences("", r) == []
+
+
+def test_sentences_never_split_inside_a_mark(s_data):
+    r = resolver_for(s_data)
+    # 答えが「。」で終わらない記号（stat_value）のあとでは切らない。解けない記号でも壊れない
+    ss = sentences("{{stat_value:s_long@2018}}だった。{{finding_say:FN-nothing}}続く。", r)
+    assert [s.raw for s in ss] == [
+        "{{stat_value:s_long@2018}}だった。",
+        "{{finding_say:FN-nothing}}続く。",
+    ]

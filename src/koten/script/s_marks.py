@@ -1,0 +1,284 @@
+"""形式 S の章ごとに、使ってよい記号と、語りに入れなければならない記号（段3 の台本の書き手）。
+
+- allowed_marks：その章で使ってよい記号の文（``{{answer:t_after}}``）→ 差し込まれる文の見本
+  （差し込めない記号は文のまま空にせず、``Resolver`` が答えるものだけ値を入れる）
+- needs：その章の語りに必ず入れる記号（Need）。満たしているかはプログラムの検査（Task 4）が見る
+- stat_keys_for：章で使える統計の鍵
+- sentences：語りを 1 文ずつに切る（「同じ文に研究の記号が 2 つある」などの検査の単位）
+
+記号の種類は koten.script.placeholders。研究・先人・的・統計の鍵はこの章の企画が持つものだけ。
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any
+
+from koten.plan.planner import COPING_ROLES
+from koten.script.placeholders import (
+    PLACEHOLDER,
+    STAT_KINDS,
+    UnresolvedPlaceholder,
+    marks,
+)
+from koten.stats.keys import KeyFormatError, parse_key
+
+if TYPE_CHECKING:
+    from koten.script.data import EpisodeData
+    from koten.script.placeholders import Resolver
+
+# 答えが「。」で終わる記号（そのあとで文が終わる）
+SENTENCE_MARKS = ("finding_say", "senjin", "senjin_who")
+TERMINATORS = "。！？"
+CLOSERS = "」』）)"  # 文の終わりの「。」のあとに付く閉じ括弧は、前の文に付ける
+SENJIN_KINDS_ALLOWED = ("senjin", "senjin_name", "senjin_who", "senjin_src")
+
+
+@dataclass(frozen=True)
+class Need:
+    """kinds のどれかの記号が、その鍵で章の語りにあれば満たす。
+
+    統計は、鍵が比べる記号（系列@年1~年2）なら、その 2 つの年の 1 点の記号（系列@年1・系列@年2）でも
+    満たす。鍵が空文字なら「どの鍵でもよい」（opening の統計・recap の問い）。why は書き直しの指示に
+    出す日本語。"""
+
+    kinds: tuple[str, ...]
+    key: str
+    why: str
+
+
+@dataclass
+class Sentence:
+    raw: str  # 記号のままの文
+    ai: str  # 記号を除いた、AI が書いた文
+    marks: list[tuple[str, str]] = field(default_factory=list)
+
+
+def mark(kind: str, key: str) -> str:
+    return f"{{{{{kind}:{key}}}}}"
+
+
+def endpoints(key: str) -> list[str]:
+    """比べる記号なら、その 2 つの年の 1 点の記号。そうでなければ空。"""
+    try:
+        k = parse_key(key)
+    except KeyFormatError:
+        return []
+    if k.kind != "compare":
+        return []
+    return [f"{k.ident}@{k.year1}", f"{k.ident}@{k.year2}"]
+
+
+def _with_endpoints(keys: list[str]) -> list[str]:
+    out: list[str] = []
+    for key in keys:
+        out += [key, *endpoints(key)]
+    return list(dict.fromkeys(out))
+
+
+def _chapter_keys(chapter: dict[str, Any]) -> list[str]:
+    return list(chapter.get("stat_ids") or [])
+
+
+def stat_keys_for(chapter: dict[str, Any], plan: dict[str, Any]) -> list[str]:
+    """章で使える統計の鍵（章の stat_ids と、比べる記号の 2 つの年の 1 点の記号）。
+    opening は stats_past・stats_now の章の鍵すべて。ほかの章は空。"""
+    role = chapter.get("role")
+    if role == "opening":
+        keys: list[str] = []
+        for c in plan.get("chapters", []):
+            if c.get("role") in ("stats_past", "stats_now"):
+                keys += _chapter_keys(c)
+        return _with_endpoints(keys)
+    if role in ("stats_past", "stats_now"):
+        return _with_endpoints(_chapter_keys(chapter))
+    return []
+
+
+def _past_keys(plan: dict[str, Any]) -> list[str]:
+    keys: list[str] = []
+    for c in plan.get("chapters", []):
+        if c.get("role") == "stats_past":
+            keys += _chapter_keys(c)
+    return keys
+
+
+def _stat_marks(keys: list[str]) -> list[tuple[str, str]]:
+    """統計の鍵ごとに使える記号。数・年は 1 点の記号だけ（比べる記号の数・年は差し込めない）、
+    動きは比べる記号だけ。"""
+    out: list[tuple[str, str]] = []
+    for key in keys:
+        compare = False
+        try:
+            compare = parse_key(key).kind == "compare"
+        except KeyFormatError:
+            pass
+        for kind in STAT_KINDS:
+            if kind == "stat":
+                continue
+            if kind in ("stat_value", "stat_year") and compare:
+                continue
+            if kind == "stat_move" and not compare:
+                continue
+            out.append((kind, key))
+    return out
+
+
+def _senjin_id(chapter: dict[str, Any], data: EpisodeData) -> str | None:
+    """章の先人。オーナーが確かめていない行は data.senjin に無い（先人の無い章と同じ）。"""
+    sid = chapter.get("senjin_id")
+    return sid if sid and sid in data.senjin else None
+
+
+def _allowed_pairs(chapter: dict[str, Any], data: EpisodeData) -> list[tuple[str, str]]:
+    role = chapter.get("role")
+    plan = data.plan
+    pairs: list[tuple[str, str]] = []
+    if role in ("opening", "stats_past", "stats_now"):
+        pairs += _stat_marks(stat_keys_for(chapter, plan))
+        if role == "stats_now":
+            pairs += [("stat_name", k) for k in _with_endpoints(_past_keys(plan))]
+    elif role == "study":
+        for fid in chapter.get("finding_ids") or []:
+            pairs += [("finding_say", fid), ("finding_src", fid)]
+    elif role in COPING_ROLES:
+        tid = chapter.get("target_id")
+        if tid:
+            pairs += [(k, tid) for k in ("question", "question2", "answer", "proposal")]
+        for fid in chapter.get("finding_ids") or []:
+            pairs += [("finding_say", fid), ("finding_src", fid)]
+        sid = _senjin_id(chapter, data)
+        if sid:
+            pairs += [(k, sid) for k in SENJIN_KINDS_ALLOWED]
+    elif role == "recap":
+        for tid in chapter.get("target_ids") or []:
+            pairs += [(k, tid) for k in ("question", "question2", "answer")]
+    elif role == "story":
+        for cid in chapter.get("candidate_ids") or []:
+            pairs += [(k, cid) for k in ("quote", "title", "author")]
+        for fid in chapter.get("fact_ids") or []:
+            pairs.append(("fact", fid))
+            fact = data.facts.get(fid)
+            for slot in getattr(fact, "slots", None) or {}:
+                pairs.append(("fact", f"{fid}.{slot}"))
+    return list(dict.fromkeys(pairs))
+
+
+def allowed_marks(chapter: dict[str, Any], data: EpisodeData) -> dict[str, str]:
+    """その章で使ってよい記号の文 → 差し込まれる文（差し込めないものは空文字）。"""
+    from koten.script.gates import resolver_for
+
+    resolver = resolver_for(data)
+    out: dict[str, str] = {}
+    for kind, key in _allowed_pairs(chapter, data):
+        text = mark(kind, key)
+        try:
+            out[text] = resolver.resolve(text)
+        except UnresolvedPlaceholder:
+            out[text] = ""
+    return out
+
+
+def needs(chapter: dict[str, Any], data: EpisodeData) -> list[Need]:
+    """その章の語りに入れる記号。"""
+    role = chapter.get("role")
+    out: list[Need] = []
+    if role == "opening":
+        out.append(
+            Need(
+                tuple(k for k in STAT_KINDS if k != "stat"),
+                "",
+                "冒頭に、統計の記号（{{stat_value:鍵}}・{{stat_move:鍵}}など）を 1 つ以上入れる",
+            )
+        )
+    elif role == "stats_past":
+        for key in _chapter_keys(chapter):
+            out.append(Need(("stat_name",), key, f"統計の名前（{{{{stat_name:{key}}}}}）を入れる"))
+            for end in endpoints(key) or [key]:
+                out.append(Need(("stat_value",), end, f"数（{{{{stat_value:{end}}}}}）を入れる"))
+            for end in endpoints(key):
+                out.append(Need(("stat_year",), end, f"年（{{{{stat_year:{end}}}}}）を入れる"))
+    elif role == "stats_now":
+        for key in _chapter_keys(chapter):
+            out.append(Need(("stat_name",), key, f"統計の名前（{{{{stat_name:{key}}}}}）を入れる"))
+            out.append(Need(("stat_value",), key, f"数（{{{{stat_value:{key}}}}}）を入れる"))
+    elif role == "study":
+        out += _finding_needs(chapter)
+    elif role in COPING_ROLES:
+        tid = chapter.get("target_id")
+        if tid:
+            out += [
+                Need(("question",), tid, f"この章の問い（{{{{question:{tid}}}}}）を語りに入れる"),
+                Need(("answer",), tid, f"答え（{{{{answer:{tid}}}}}）をこの章の語りに入れる"),
+                Need(("proposal",), tid, f"提案（{{{{proposal:{tid}}}}}）を語りに入れる"),
+            ]
+        out += _finding_needs(chapter)
+        sid = _senjin_id(chapter, data)
+        if sid:
+            out.append(Need(("senjin",), sid, f"先人のしたこと（{{{{senjin:{sid}}}}}）を入れる"))
+            out.append(
+                Need(("senjin_name",), sid, f"先人の名前（{{{{senjin_name:{sid}}}}}）を入れる")
+            )
+    elif role == "recap":
+        for tid in chapter.get("target_ids") or []:
+            out.append(Need(("answer",), tid, f"答え（{{{{answer:{tid}}}}}）をまとめに入れる"))
+        out.append(Need(("question",), "", "まとめに、問い（{{question:鍵}}）を 1 つ以上入れる"))
+    elif role == "story":
+        out.append(Need(("quote",), "", "物語の一節（{{quote:候補の鍵}}）を入れる"))
+    return out
+
+
+def _finding_needs(chapter: dict[str, Any]) -> list[Need]:
+    out: list[Need] = []
+    for fid in chapter.get("finding_ids") or []:
+        out.append(
+            Need(("finding_say",), fid, f"研究の短い一文（{{{{finding_say:{fid}}}}}）を入れる")
+        )
+        out.append(
+            Need(
+                ("finding_src",),
+                fid,
+                f"研究の出典（{{{{finding_src:{fid}}}}}）を、短い一文と同じ文に入れる",
+            )
+        )
+    return out
+
+
+def sentences(text: str, resolver: Resolver) -> list[Sentence]:
+    """語りを文に切る。「。！？」と、答えが「。」で終わる記号（finding_say・senjin・senjin_who）の
+    あとで切る。記号の中では切らない。空の切れ端は文にしない。"""
+    pieces: list[str] = []
+    cur = ""
+    pending = False  # 切る場所に来た（続く「。」や閉じ括弧は前の文に付ける）
+
+    def flush() -> None:
+        nonlocal cur, pending
+        if cur.strip():
+            pieces.append(cur.strip())
+        cur, pending = "", False
+
+    def plain(seg: str) -> None:
+        nonlocal cur, pending
+        for ch in seg:
+            if pending and ch not in TERMINATORS + CLOSERS:
+                flush()
+            cur += ch
+            if ch in TERMINATORS:
+                pending = True  # 次の文字（または記号）が来るまで持ち越す
+
+    pos = 0
+    for m in PLACEHOLDER.finditer(text):
+        plain(text[pos : m.start()])
+        if pending:
+            flush()
+        cur += m.group(0)
+        if m.group(1) in SENTENCE_MARKS:
+            try:
+                ends = resolver.resolve(m.group(0)).endswith("。")
+            except UnresolvedPlaceholder:
+                ends = False
+            pending = ends
+        pos = m.end()
+    plain(text[pos:])
+    flush()
+    return [Sentence(raw=p, ai=PLACEHOLDER.sub("", p).strip(), marks=marks(p)) for p in pieces]
