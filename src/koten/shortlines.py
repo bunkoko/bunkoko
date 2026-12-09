@@ -1,0 +1,359 @@
+"""短い言い方の台帳：語りで読む短い言い方（config/short_lines.csv）。
+
+研究（findings.csv）・数字の系列（stat_series.csv）・数字（stats.csv）・先人（senjin.csv）の元の行を、
+語りでそのまま読める短さに言い直した文と、オーナーが確かめた印の一覧（Claude が下書きし、
+オーナーが確かめる）。
+
+- 研究：say_ja（20〜90字・「。」で終える・である調）、
+  pop_point_ja・limits_point_ja（40字まで・名詞の形）
+- 数字（series・stat）：say_ja（40字まで・名詞の形。増え方の言葉は書かない）
+- 先人：who_ja（60字まで・「。」で終える）と、出典・確かめた場所（evidence。
+  ウィキペディアは使えない）
+- 文に出る数字は、元の行にある数字だけ。効き目の約束・「」・除外カテゴリの言葉は書かない
+- オーナーの印（checked_by・checked_sha）は、短い言い方の文が変わると外れる。
+  元の行が変わったときは、印は付いたままでも使えない（ref_sha が今の元の行と違う）
+- 決まりに合わない行が 1 つでもあれば、全部を止める（read_senjin と同じ形）
+"""
+
+from __future__ import annotations
+
+import csv
+import json
+import re
+import unicodedata
+from collections.abc import Mapping
+from dataclasses import dataclass, fields
+from datetime import date
+from pathlib import Path
+
+from koten.db import HUMAN_CHECKER
+from koten.facts.store import text_sha
+from koten.findings import FINDINGS_FILE, read_blocked
+from koten.plan.targets import EFFECT_WORDS, POLITE_END, RESEARCH_WORDS
+from koten.senjin import SENJIN_FILE, wikipedia_problems
+from koten.stats.series import SERIES_FILE, read_series_rows
+from koten.worries.master import keyword_block
+
+SHORT_FILE = "short_lines.csv"
+STATS_FILE = "stats.csv"
+SHORT_COLUMNS = (
+    "short_id",
+    "kind",
+    "ref_id",
+    "say_ja",
+    "pop_point_ja",
+    "limits_point_ja",
+    "who_ja",
+    "source_url",
+    "source_where",
+    "evidence",
+    "ref_sha",
+    "status",
+    "checked_by",
+    "checked_at",
+    "checked_sha",
+    "note",
+)
+KINDS = ("finding", "series", "stat", "senjin")
+KIND_JA = {
+    "finding": "研究の短い言い方",
+    "series": "数字の短い言い方",
+    "stat": "数字の短い言い方",
+    "senjin": "昔の人の「どんな人か」",
+}
+# その種類で書く欄。ほかの欄は空でなければ問題
+TEXT_FIELDS = {
+    "finding": ("say_ja", "pop_point_ja", "limits_point_ja"),
+    "series": ("say_ja",),
+    "stat": ("say_ja",),
+    "senjin": ("who_ja", "source_url", "source_where", "evidence"),
+}
+# sha に入れない欄（オーナーの印と状態・メモ）
+SHORT_SHA_SKIP = ("status", "checked_by", "checked_at", "checked_sha", "note")
+STATUSES = ("verified", "draft")
+SAY_MIN, SAY_MAX = 20, 90  # 研究の say_ja
+POINT_MAX = 40  # 研究の pop_point_ja・limits_point_ja、数字の say_ja
+WHO_MAX = 60
+EVIDENCE_MAX = 200
+CHANGE_WORDS = ("増え", "減っ", "減り", "上が", "下が", "高ま", "低下", "上昇", "減少", "増加")
+DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+NUMBER = re.compile(r"[0-9]+(?:\.[0-9]+)?")
+QUOTES = re.compile(r"[「」『』]")
+END_MARKS = "。．. ？?！!"
+
+
+class ShortLinesError(ValueError):
+    pass
+
+
+@dataclass(frozen=True)
+class ShortLine:
+    short_id: str
+    kind: str
+    ref_id: str
+    say_ja: str
+    pop_point_ja: str
+    limits_point_ja: str
+    who_ja: str
+    source_url: str
+    source_where: str
+    evidence: str
+    ref_sha: str
+    status: str
+    checked_by: str
+    checked_at: str
+    checked_sha: str
+    note: str
+
+    def owner_ok(self) -> bool:
+        """status が verified で、オーナーの印があり、確かめたあとで文が変わっていない。"""
+        return (
+            self.status == "verified"
+            and self.checked_by == HUMAN_CHECKER
+            and self.checked_sha == short_sha(self)
+        )
+
+
+def short_id(kind: str, ref_id: str) -> str:
+    return f"{kind}:{ref_id}"
+
+
+def short_sha(s: ShortLine) -> str:
+    """オーナーが確かめた文の指紋（印・状態・メモを除いた欄）。"""
+    body = {f.name: getattr(s, f.name) for f in fields(s) if f.name not in SHORT_SHA_SKIP}
+    return text_sha(json.dumps(body, ensure_ascii=False, sort_keys=True))
+
+
+# 元の行：kind → (ファイル, ID の列)。series は stat_series.csv を読む
+_BASE_SOURCES = {
+    "finding": (FINDINGS_FILE, "finding_id"),
+    "series": (SERIES_FILE, "series_id"),
+    "stat": (STATS_FILE, "stat_id"),
+    "senjin": (SENJIN_FILE, "senjin_id"),
+}
+_BASE_COLUMNS = {
+    "finding": ("claim_ja", "population_ja", "limits_ja"),
+    "series": ("label", "unit"),
+    "stat": ("label", "unit"),
+    "senjin": ("person_ja", "text_ja", "source_url"),
+}
+
+
+def _csv_rows(path: Path) -> list[dict[str, str]]:
+    if not path.exists():
+        return []
+    with path.open(encoding="utf-8-sig", newline="") as f:
+        return [{k: (v or "").strip() for k, v in r.items() if k} for r in csv.DictReader(f)]
+
+
+def base_rows(config_dir: Path) -> dict[str, dict[str, str]]:
+    """short_id → 元の行（4 つの台帳を CSV のまま読む。無いファイルは空）。"""
+    out: dict[str, dict[str, str]] = {}
+    for kind, (name, id_col) in _BASE_SOURCES.items():
+        rows = read_series_rows(config_dir) if kind == "series" else _csv_rows(config_dir / name)
+        for r in rows:
+            if r.get(id_col):
+                out[short_id(kind, r[id_col])] = r
+    return out
+
+
+def base_text(kind: str, row: Mapping[str, str]) -> str:
+    """元の行のうち、短い言い方が言い直す文（JSON の配列）。"""
+    return json.dumps([row.get(c, "") for c in _BASE_COLUMNS[kind]], ensure_ascii=False)
+
+
+def ref_sha_of(kind: str, row: Mapping[str, str]) -> str:
+    return text_sha(base_text(kind, row))
+
+
+def _numbers(text: str) -> list[str]:
+    return NUMBER.findall(unicodedata.normalize("NFKC", text))
+
+
+def _day_ok(text: str) -> bool:
+    if not DATE.match(text):
+        return False
+    try:
+        date.fromisoformat(text)
+    except ValueError:
+        return False
+    return True
+
+
+def _common_problems(
+    col: str, text: str, *, allowed: list[str], blocked: dict[str, list[str]]
+) -> list[str]:
+    """どの欄にも共通の決まり：効き目の約束・「」・除外カテゴリの言葉・元の行に無い数字。"""
+    out = []
+    if hit := next((w for w in EFFECT_WORDS if w in text), None):
+        out.append(f"{col} に効き目の言葉（「{hit}」）を書かない")
+    if QUOTES.search(text):
+        out.append(f"{col} に引用（「」）を書かない")
+    if found := keyword_block(text, blocked):
+        out.append(f"{col} に除外カテゴリの言葉（「{found[1]}」。{found[0]}）を書かない")
+    if extra := sorted({n for n in _numbers(text) if n not in allowed}):
+        out.append(f"{col} に元の行に無い数字（{'・'.join(extra)}）がある")
+    return out
+
+
+def _sentence_problems(col: str, text: str, lo: int, hi: int) -> list[str]:
+    """「。」で終える・である調・字数。"""
+    out = []
+    if not lo <= len(text) <= hi:
+        out.append(f"{col} は {lo}〜{hi}字（今は{len(text)}字）")
+    if not text.endswith("。"):
+        out.append(f"{col} は「。」で終える")
+    if POLITE_END.search(text.rstrip(END_MARKS)):
+        out.append(f"{col} は です・ます で終えない（である調の形で書く）")
+    return out
+
+
+def _noun_problems(col: str, text: str, hi: int) -> list[str]:
+    """名詞の形（「。」で終えない）・である調・字数。"""
+    out = []
+    if len(text) > hi:
+        out.append(f"{col} が長い（{len(text)}字。{hi}字まで）")
+    if text.endswith(tuple(END_MARKS)):
+        out.append(f"{col} は名詞の形で、「。」で終えない")
+    if POLITE_END.search(text.rstrip(END_MARKS)):
+        out.append(f"{col} は です・ます で終えない（名詞の形で書く）")
+    return out
+
+
+def short_problems(
+    v: Mapping[str, str], *, base: Mapping[str, str] | None, blocked: dict[str, list[str]]
+) -> list[str]:
+    """1 行の問題（下書きにも台帳にも使う）。base は元の行で、無ければ「元の行が無い」。"""
+    kind = v.get("kind", "")
+    out: list[str] = []
+    if kind not in KINDS:
+        return [f"kind は {'・'.join(KINDS)} のどれか（{kind}）"]
+    if v.get("short_id") != short_id(kind, v.get("ref_id", "")):
+        out.append(f"short_id は kind:ref_id の形（{v.get('short_id', '')}）")
+    if not v.get("ref_id"):
+        out.append("ref_id が空")
+    if v.get("status") not in STATUSES:
+        out.append(f"status は verified か draft（{v.get('status', '')}）")
+    if not v.get("ref_sha"):
+        out.append("ref_sha が空（元の行の指紋を入れる）")
+    if v.get("checked_at") and not _day_ok(v["checked_at"]):
+        out.append(f"checked_at は YYYY-MM-DD の形（{v['checked_at']}）")
+    # ほかの種類の欄は空にする
+    for col in (c for c in SHORT_COLUMNS if any(c in f for f in TEXT_FIELDS.values())):
+        if col not in TEXT_FIELDS[kind] and v.get(col):
+            kinds = "・".join(k for k in KINDS if col in TEXT_FIELDS[k])
+            out.append(f"{col} は {kinds} の行だけ（{kind} の行では空にする）")
+    for col in TEXT_FIELDS[kind]:
+        if not v.get(col):
+            out.append(f"{col} が空")
+    if base is None:
+        return [*out, f"元の行が無い（{v.get('short_id', '')}）"]
+    allowed = _numbers(base_text(kind, base))
+    if kind == "finding":
+        out += _finding_problems(v, allowed, blocked)
+    elif kind == "senjin":
+        out += _senjin_problems(v, allowed, blocked)
+    else:
+        out += _stat_problems(v, allowed, blocked)
+    return out
+
+
+def _finding_problems(
+    v: Mapping[str, str], allowed: list[str], blocked: dict[str, list[str]]
+) -> list[str]:
+    out = []
+    for col in TEXT_FIELDS["finding"]:
+        if text := v.get(col, ""):
+            out += _common_problems(col, text, allowed=allowed, blocked=blocked)
+    if v.get("say_ja"):
+        out += _sentence_problems("say_ja", v["say_ja"], SAY_MIN, SAY_MAX)
+    for col in ("pop_point_ja", "limits_point_ja"):
+        if v.get(col):
+            out += _noun_problems(col, v[col], POINT_MAX)
+    return out
+
+
+def _stat_problems(
+    v: Mapping[str, str], allowed: list[str], blocked: dict[str, list[str]]
+) -> list[str]:
+    text = v.get("say_ja", "")
+    if not text:
+        return []
+    out = _common_problems("say_ja", text, allowed=allowed, blocked=blocked)
+    out += _noun_problems("say_ja", text, POINT_MAX)
+    if hit := next((w for w in CHANGE_WORDS if w in text), None):
+        out.append(
+            f"say_ja に増え方の言葉（「{hit}」）を書かない（増え方は人が確かめた統計の欄で言う）"
+        )
+    return out
+
+
+def _senjin_problems(
+    v: Mapping[str, str], allowed: list[str], blocked: dict[str, list[str]]
+) -> list[str]:
+    out = []
+    if text := v.get("who_ja", ""):
+        out += _common_problems("who_ja", text, allowed=allowed, blocked=blocked)
+        out += _sentence_problems("who_ja", text, 1, WHO_MAX)
+        if hit := next((w for w in RESEARCH_WORDS if w in text), None):
+            out.append(f"who_ja に研究と調査の言葉（「{hit}」）を書かない")
+    out += wikipedia_problems(v.get("source_url", ""), v.get("evidence", ""))
+    if len(v.get("evidence", "")) > EVIDENCE_MAX:
+        out.append(f"evidence が長い（{len(v['evidence'])}字。{EVIDENCE_MAX}字まで）")
+    return out
+
+
+def read_short_lines(config_dir: Path) -> list[ShortLine]:
+    """config/short_lines.csv を読む。決まりに合わない行が1つでもあれば、全部を止める。"""
+    path = config_dir / SHORT_FILE
+    if not path.exists():
+        return []
+    with path.open(encoding="utf-8-sig", newline="") as f:
+        reader = csv.DictReader(f)
+        if tuple(reader.fieldnames or ()) != SHORT_COLUMNS:
+            raise ShortLinesError(f"{path.name} の列は {','.join(SHORT_COLUMNS)} にしてください")
+        rows = list(reader)
+    blocked = read_blocked(config_dir)
+    bases = base_rows(config_dir)
+    out: list[ShortLine] = []
+    problems: list[str] = []
+    seen: set[str] = set()
+    for line, r in enumerate(rows, start=2):
+        v = {c: (r.get(c) or "").strip() for c in SHORT_COLUMNS}
+        if not any(v.values()):
+            continue
+        where = f"{line}行目"
+        if v["short_id"] in seen:
+            problems.append(f"{where}：{v['short_id']} が重なっている")
+        seen.add(v["short_id"])
+        problems += [
+            f"{where}：{p}"
+            for p in short_problems(v, base=bases.get(v["short_id"]), blocked=blocked)
+        ]
+        out.append(ShortLine(**v))
+    if problems:
+        raise ShortLinesError(f"{path.name} に問題があります：\n" + "\n".join(problems))
+    return out
+
+
+def usable_lines(config_dir: Path) -> dict[str, ShortLine]:
+    """語りで使える行：オーナーの印があり、ref_sha が今の元の行と同じ行だけ（short_id → 行）。"""
+    bases = base_rows(config_dir)
+    out = {}
+    for s in read_short_lines(config_dir):
+        base = bases.get(s.short_id)
+        if s.owner_ok() and base is not None and s.ref_sha == ref_sha_of(s.kind, base):
+            out[s.short_id] = s
+    return out
+
+
+def line_state(s: ShortLine | None, base: Mapping[str, str] | None) -> str:
+    """ "ok"・"missing"（行が無い）・"stale"（元の行が変わった・印が外れた）・
+    "no_base"（元の行が無い）。"""
+    if s is None:
+        return "missing"
+    if base is None:
+        return "no_base"
+    if s.owner_ok() and s.ref_sha == ref_sha_of(s.kind, base):
+        return "ok"
+    return "stale"

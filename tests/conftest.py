@@ -247,3 +247,11 @@ def hdd_with_chunks(settings_file):
     normalize(hdd)
     chunk_source(hdd, "aozora", 20, 80)
     return s, hdd
+
+
+@pytest.fixture
+def sconf(tmp_path: Path) -> Path:
+    """短い言い方の台帳のテスト用 config（tests/short_fixture.py）。"""
+    from tests.short_fixture import make_sconf
+
+    return make_sconf(tmp_path)
