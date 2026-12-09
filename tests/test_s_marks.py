@@ -153,13 +153,25 @@ def test_sentences_punctuation_and_edges(s_data):
     ss = sentences("はい。本当？そうだ！\n  ", r)
     assert [s.raw for s in ss] == ["はい。", "本当？", "そうだ！"]
     # 記号の答えが「。」で終わるとき、続く「。」は前の文に付く。閉じ括弧も
-    ss = sentences("{{finding_say:FN-s-why}}。「{{senjin_who:SJ-m}}」次へ。", r)
+    ss = sentences("{{finding_say:FN-s-why}}。（{{senjin_who:SJ-m}}）次へ。", r)
     assert [s.raw for s in ss] == [
         "{{finding_say:FN-s-why}}。",
-        "「{{senjin_who:SJ-m}}」",
+        "（{{senjin_who:SJ-m}}）",
         "次へ。",
     ]
     assert sentences("", r) == []
+
+
+def test_sentences_never_split_inside_brackets(s_data):
+    """例え話の会話の「」『』の中では切らない（Ruling R8）。記号の答えが「。」で終わっても同じ。"""
+    r = resolver_for(s_data)
+    ss = sentences("Aさんは「お先に失礼します。」と言った。次だ。", r)
+    assert [s.raw for s in ss] == ["Aさんは「お先に失礼します。」と言った。", "次だ。"]
+    ss = sentences("そうだ。「{{senjin_who:SJ-m}}」と『本に。』書いた。", r)
+    assert [s.raw for s in ss] == ["そうだ。", "「{{senjin_who:SJ-m}}」と『本に。』書いた。"]
+    # 括弧が閉じていない段落は、括弧を見ずに切る（閉じ忘れで文を隠さない）
+    ss = sentences("「あの。もう帰ります。", r)
+    assert [s.raw for s in ss] == ["「あの。", "もう帰ります。"]
 
 
 def test_sentences_never_split_inside_a_mark(s_data):

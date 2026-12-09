@@ -1,0 +1,453 @@
+"""形式 S の台本のプログラムの検査（段3 の台本。問題があれば Task 8 の流れが書き直させる）。
+
+AI が書くのは、語りのつなぎの文・例え話・章の見出しだけ。数・研究・問い・答え・提案・昔の人の
+行いは記号（{{種類:鍵}}）でプログラムが入れる。ここでは、AI の文（記号の外。s_marks.sentences の
+Sentence.ai）がそれを持ち込んでいないか、要る記号がそろい、決まった順と場所にあるかを見る。
+
+- s_chapter_issues：1 章の問題（見出し・語りの段落・物語の一節の段落）
+- s_script_issues：回をまたぐ決まり（「試してみてほしい」の呼びかけは、回で一度だけ、おわりの章で）
+
+問題は 1 つにつき直し方の分かる 1 行で、頭は CHECK と決まりの名前（「検査：数字：…」）。決まりは
+docs/superpowers/plans/2026-12-09-stage3-script-v6.md の Task 4 の 1〜15 と、見出し（Ruling R2）。
+段落は台本の段落（segments の 1 つ）。見出しの段落（kind transition）は見出しの決まりだけで見る。
+"""
+
+from __future__ import annotations
+
+import re
+from typing import TYPE_CHECKING, Any
+
+from koten.number_words import NUMBER_CLAIM
+from koten.plan.planner import COPING_ROLES
+from koten.plan.targets import EFFECT_WORDS, POLITE_END
+from koten.script.gates import (
+    FINDING_ATTR,
+    HEADLINE_EVIDENCE,
+    HEARSAY,
+    NEVER_EVIDENCE,
+    NEVER_RESEARCH,
+    PERSONAL_TREND,
+    QUANT_CLAIM,
+    RESEARCH_CLAIM,
+    SURVEY_CLAIM,
+    TOLD_BY,
+    TRENDS,
+    resolver_for,
+)
+from koten.script.placeholders import (
+    FINDING_KINDS,
+    PLACEHOLDER,
+    STAT_KINDS,
+    THESIS_KINDS,
+    Resolver,
+    marks,
+)
+from koten.script.s_marks import (
+    BRACKETS,
+    Sentence,
+    allowed_marks,
+    balanced,
+    endpoints,
+    mark,
+    needs,
+    sentences,
+)
+from koten.shortlines import CHANGE_WORDS
+from koten.textnorm import normalize_for_match
+
+if TYPE_CHECKING:
+    from koten.script.data import EpisodeData
+
+CHECK = "検査："  # 問題の頭
+CALL_TO_TRY = re.compile(r"試して(?:みて)?ほしい")  # おわりの章で一度だけの呼びかけ
+
+DIGIT = re.compile(r"[0-9０-９]")
+RESEARCH_WORD = re.compile(r"研究|実験|論文")  # 研究の記号の文でだけ言える言葉
+SURVEY_WORD = re.compile(r"調査")  # 統計か研究の記号の文でだけ言える言葉
+# 続いていることを言う言葉（統計の段落で止める）。「なおさら」「直す」は除く
+STILL = re.compile(r"今も|相変わらず|変わらず|依然|なお(?![さしすせそ])")
+SLEEP_WORDS = ("眠り", "睡眠", "寝つき", "体調", "健康")
+NARRATOR = re.compile(r"私は|私には|私の考えでは|私の見方では|これは私の考え")
+NAMED_BACKREF = re.compile(r"(?:部分|章)で(?:話|言|見|触れ|述べ)|前の章|さっきの部分")
+HOWTO = re.compile(r"比べて(?:みて)?ほしい")  # 「比べてほしい」「見比べてほしい」
+# 研究の短い一文のすぐあとの続き（「、」「と」「という」）。新しい文の頭の「ところが」などは除く
+SAY_CONTINUES = re.compile(
+    r"[\s」』）)]*(?:[、，,]|と(?!ころ|はいえ|にかく|もかく|ても|りあえず|くに|きどき|うとう|たんに"
+    r"|りわけ))"
+)
+COPY_RUN = 12  # この字数だけ続けて記号の文と同じなら、書き写しとみなす
+COPY_PUNCT = re.compile(r"[、。，．,.！？!?・…―—「」『』（）()〔〕\s]")
+COPY_KINDS = {  # 書き写しを見る記号の文
+    "question": "問い",
+    "question2": "問い",
+    "answer": "答え",
+    "proposal": "提案",
+    "finding_say": "研究の短い一文",
+    "senjin": "昔の人の行い",
+    "senjin_who": "昔の人の「どんな人か」",
+}
+STORY_BANNED = frozenset((*FINDING_KINDS, *STAT_KINDS, *THESIS_KINDS))  # 物語の章に置かない
+NO_PROPOSAL = {"recap": "答えをまとめる章", "ending": "おわりの章"}
+QUOTE_MAX = 40
+END_TRIM = "。．. ？?！!」』）) 　"
+
+
+def _q(text: str) -> str:
+    """問題の文を、40 字ほどで切って括弧に入れる。"""
+    t = text.strip()
+    return f"（「{t[:QUOTE_MAX]}{'…' if len(t) > QUOTE_MAX else ''}」）"
+
+
+def _planned(chapter: dict[str, Any], data: EpisodeData) -> dict[str, Any]:
+    """台本の章に、企画の同じ章（target_id・finding_ids・basis など）を重ねたもの。"""
+    cid = chapter.get("chapter_id")
+    plan_ch = next((c for c in data.plan.get("chapters", []) if c.get("chapter_id") == cid), {})
+    return {**plan_ch, **chapter}
+
+
+def _outside_brackets(text: str) -> str:
+    """「」『』の外の文字だけ（会話の中の言い方は文末として見ない）。閉じていなければそのまま。"""
+    if not balanced(text):
+        return text
+    out, depth = [], 0
+    for ch in text:
+        if ch in BRACKETS:
+            depth += 1
+        elif ch in BRACKETS.values():
+            depth -= 1
+        elif depth == 0:
+            out.append(ch)
+    return "".join(out)
+
+
+def _plain(text: str) -> str:
+    return COPY_PUNCT.sub("", normalize_for_match(text))
+
+
+def _copy_sources(allowed: dict[str, str]) -> list[tuple[str, str, str]]:
+    """章で使える記号のうち、書き写しを見る文（記号, 何の文か, 句読点を除いた文）。"""
+    out = []
+    for name, text in allowed.items():
+        m = PLACEHOLDER.fullmatch(name)
+        if m and m.group(1) in COPY_KINDS and len(_plain(text)) >= COPY_RUN:
+            out.append((name, COPY_KINDS[m.group(1)], _plain(text)))
+    return out
+
+
+def _copied(raw: str, sources: list[tuple[str, str, str]]) -> list[tuple[str, str]]:
+    """記号の外の AI の文に、記号の文の 12 字続きが出ていれば、その記号と何の文か。"""
+    pieces = [_plain(p) for p in PLACEHOLDER.sub("\x00", raw).split("\x00")]
+    return [
+        (name, what)
+        for name, what, src in sources
+        if any(p[i : i + COPY_RUN] in src for p in pieces for i in range(len(p) - COPY_RUN + 1))
+    ]
+
+
+def _title_issues(chapter: dict[str, Any]) -> list[str]:
+    """見出し（章の title と見出しの段落）。記号・数字・研究と調査と数の言葉・効き目を入れない。"""
+    titles = [chapter.get("title") or ""] + [
+        s.get("text") or "" for s in chapter.get("segments") or [] if s.get("kind") == "transition"
+    ]
+    out = []
+    for title in dict.fromkeys(t for t in titles if t.strip()):
+        bare = PLACEHOLDER.sub("", title)
+        if "{{" in title or "}}" in title:
+            out.append(f"{CHECK}見出し：見出しに記号を使わない{_q(title)}")
+        if DIGIT.search(bare):
+            out.append(f"{CHECK}見出し：見出しに数字を書かない{_q(title)}")
+        hits = (
+            p.search(bare) for p in (HEADLINE_EVIDENCE, RESEARCH_CLAIM, SURVEY_CLAIM, NUMBER_CLAIM)
+        )
+        if m := next((h for h in hits if h), None):
+            out.append(
+                f"{CHECK}見出し：見出しに研究・調査・数・移り変わりの言葉「{m.group(0)}」を"
+                f"入れない{_q(title)}"
+            )
+        if w := next((w for w in EFFECT_WORDS if w in bare), None):
+            out.append(f"{CHECK}見出し：見出しで効き目を約束しない（「{w}」）{_q(title)}")
+    return out
+
+
+def _mark_issues(text: str, role: str, allowed: dict[str, str], resolver: Resolver) -> list[str]:
+    """1 記号・14 物語（置かない記号と一節の置き方）・15 提案の場所。"""
+    out = []
+    for m in PLACEHOLDER.finditer(text):
+        kind, name = m.group(1), mark(m.group(1), m.group(2).strip())
+        if role == "story" and kind in STORY_BANNED:
+            out.append(
+                f"{CHECK}物語：物語の章に研究・統計・問い・答え・提案の記号 {name} を置かない"
+            )
+        elif role in NO_PROPOSAL and kind == "proposal":
+            out.append(
+                f"{CHECK}提案の場所：{NO_PROPOSAL[role]}に提案の記号 {name} を置かない"
+                "（提案は対処法の章で言う）"
+            )
+        elif name not in allowed:
+            out.append(
+                f"{CHECK}記号：この章で使えない記号 {name} を外す（使える記号の一覧にある記号だけを"
+                "使う）"
+            )
+        else:
+            out += [
+                f"{CHECK}記号：解けない記号 {name} がある（{p}）" for p in resolver.problems(name)
+            ]
+    # 種類の無い記号（{{howto:…}}）と、閉じていない記号
+    rest = PLACEHOLDER.sub("", text)
+    out += [f"{CHECK}記号：使えない記号を外す（{p}）" for p in resolver.problems(rest)]
+    quotes = [m.group(0) for m in PLACEHOLDER.finditer(text) if m.group(1) == "quote"]
+    if role == "story" and quotes and (len(quotes) > 1 or text.strip() != quotes[0]):
+        out.append(
+            f"{CHECK}物語：物語の一節の記号 {quotes[0]} は、その記号だけの段落に 1 つだけ置く"
+            + _q(text)
+        )
+    return out
+
+
+def _sentence_issues(
+    s: Sentence,
+    role: str,
+    *,
+    stat_para: bool,
+    proposal_para: bool,
+    research_para: bool,
+    sources: list[tuple[str, str, str]],
+) -> list[str]:
+    """1 文の AI の文の問題（決まり 3〜9・11〜13）。"""
+    ai, q, out = s.ai, _q(s.raw), []
+    kinds = {k for k, _ in s.marks}
+    say = {key for k, key in s.marks if k == "finding_say"}
+    src = {key for k, key in s.marks if k == "finding_src"}
+    pair = bool(say & src)
+    has_stat = bool(kinds & set(STAT_KINDS))
+    # 3 研究：出典と短い一文は同じ鍵で同じ文に。研究の言葉はその文でだけ
+    for key in sorted(say - src):
+        out.append(
+            f"{CHECK}研究：研究の短い一文 {{{{finding_say:{key}}}}} と同じ文に、出典 "
+            f"{{{{finding_src:{key}}}}} を置く（「{{{{finding_src:{key}}}}}の研究によると、"
+            f"{{{{finding_say:{key}}}}}」の形）{q}"
+        )
+    for key in sorted(src - say):
+        out.append(
+            f"{CHECK}研究：出典 {{{{finding_src:{key}}}}} は、研究の短い一文 "
+            f"{{{{finding_say:{key}}}}} と同じ文でだけ言う{q}"
+        )
+    if not pair and (m := RESEARCH_WORD.search(ai) or RESEARCH_CLAIM.search(ai)):
+        out.append(
+            f"{CHECK}研究：研究・実験の話（「{m.group(0)}」）は、「{{{{finding_src:ID}}}}の研究に"
+            f"よると、{{{{finding_say:ID}}}}」の文でだけ言う（つなぎの文で研究を出さない）{q}"
+        )
+    if m := NEVER_RESEARCH.search(ai):
+        out.append(f"{CHECK}研究：「{m.group(0)}」は言わない（1 つの研究で言えることを越える）{q}")
+    # 4 調査：調査と量の言い方は、統計の記号のある文でだけ。時期・ほかの調査・言い伝えは言わない
+    body = PLACEHOLDER.sub("", FINDING_ATTR.sub("", s.raw)) if pair else ai
+    if not has_stat:
+        for pattern in (SURVEY_CLAIM, QUANT_CLAIM) + (() if pair else (SURVEY_WORD,)):
+            if m := pattern.search(body):
+                out.append(
+                    f"{CHECK}調査：「{m.group(0)}」のような調査・量の言い方は、統計の記号"
+                    f"（{{{{stat_value:鍵}}}}など）と同じ文でだけ使う{q}"
+                )
+                break
+    if m := NEVER_EVIDENCE.search(ai):
+        out.append(
+            f"{CHECK}調査：「{m.group(0)}」は言わない（調べた時期は記号で入る。ほかの調査や国どうしの"
+            f"順位は無い）{q}"
+        )
+    for m in HEARSAY.finditer(ai):
+        if not TOLD_BY.search(ai[: m.start()]):
+            out.append(
+                f"{CHECK}調査：「{m.group(0)}」のような言い伝えの言い方をしない（誰が言ったかを"
+                f"示せない）{q}"
+            )
+            break
+    # 5 数字
+    if DIGIT.search(ai):
+        out.append(f"{CHECK}数字：AI の文に数字を書かない{q}")
+    elif m := NUMBER_CLAIM.search(ai):
+        out.append(
+            f"{CHECK}数字：「{m.group(0)}」のような割合・人数の言い方を書かない（数は統計の記号で"
+            f"入る）{q}"
+        )
+    # 6 動き：移り変わりはいつも。統計の段落では動きの言葉と「今も」の類も
+    for pattern in TRENDS.values():
+        trend = (m for m in pattern.finditer(ai) if not PERSONAL_TREND.search(ai[: m.start()]))
+        if m := next(trend, None):
+            out.append(
+                f"{CHECK}動き：「{m.group(0)}」のような移り変わりを言わない（動きは "
+                f"{{{{stat_move:鍵}}}} だけで入る）{q}"
+            )
+    if stat_para:
+        if w := next((w for w in CHANGE_WORDS if w in ai), None):
+            out.append(
+                f"{CHECK}動き：統計の記号のある段落に、動きの言葉「{w}」を書かない（動きは "
+                f"{{{{stat_move:鍵}}}} で入る）{q}"
+            )
+        if m := STILL.search(ai):
+            out.append(
+                f"{CHECK}動き：統計の記号のある段落に「{m.group(0)}」を書かない（続いていることは"
+                f"数で言えない。くらべるだけなら「それでも」）{q}"
+            )
+    # 7 効き目
+    if w := next((w for w in EFFECT_WORDS if w in ai), None):
+        out.append(f"{CHECK}効き目：効き目を約束しない（「{w}」）{q}")
+    if proposal_para and (w := next((w for w in SLEEP_WORDS if w in ai), None)):
+        out.append(
+            f"{CHECK}効き目：提案の記号のある段落に「{w}」を書かない（眠りや体への効き目を"
+            f"約束しない）{q}"
+        )
+    # 8 である調（会話の「」『』の中は見ない）
+    if POLITE_END.search(_outside_brackets(ai).rstrip(END_TRIM)):
+        out.append(f"{CHECK}である調：です・ますで終えず、である調で書く{q}")
+    # 9 書き写し
+    for name, what in _copied(s.raw, sources):
+        out.append(f"{CHECK}書き写し：{what}の文を書き写さない。記号 {name} を使う{q}")
+    # 11 研究の所
+    if research_para and (m := NARRATOR.search(ai)):
+        out.append(
+            f"{CHECK}研究の所：研究のある段落に「{m.group(0)}」を書かない（語り手の考えは、"
+            f"研究の無い段落で言う）{q}"
+        )
+    # 12 名前で指さない
+    if m := NAMED_BACKREF.search(ai):
+        out.append(
+            f"{CHECK}名前で指さない：前の章を名前で指さない（「{m.group(0)}」）。例え話の人物の"
+            f"場面を思い出せる文で言う{q}"
+        )
+    # 13 確かめ方・呼びかけ
+    if m := HOWTO.search(ai):
+        out.append(f"{CHECK}確かめ方：確かめ方の文（「{m.group(0)}」）を語りに入れない{q}")
+    if role != "ending" and CALL_TO_TRY.search(ai):
+        out.append(
+            f"{CHECK}呼びかけ：「試してみてほしい」の呼びかけは、おわりの章で一度だけ言う{q}"
+        )
+    return out
+
+
+def _say_issues(text: str) -> list[str]:
+    """3 研究：短い一文のすぐあとは、段落の終わりか次の文（「、」「と」「という」で続けない）。
+    「」『』で括らない（括弧の中では文が切れず、あとの研究の言葉まで研究の文になる）。"""
+    out = []
+    for m in PLACEHOLDER.finditer(text):
+        if m.group(1) != "finding_say":
+            continue
+        if SAY_CONTINUES.match(text, m.end()):
+            out.append(
+                f"{CHECK}研究：{m.group(0)} のあとに「、」「と」「という」を続けない（短い一文で"
+                f"文を終え、段落を変えるか次の文にする）{_q(text[m.start() :])}"
+            )
+        if _inside_brackets(text, m.start()):
+            out.append(f"{CHECK}研究：{m.group(0)} を「」『』で括らない{_q(text[m.start() :])}")
+    return out
+
+
+def _inside_brackets(text: str, pos: int) -> bool:
+    """text の pos が「」『』の中か（括弧が閉じていない段落は中と見ない）。"""
+    if not balanced(text):
+        return False
+    before = text[:pos]
+    return sum(before.count(c) for c in BRACKETS) > sum(before.count(c) for c in BRACKETS.values())
+
+
+def _need_issues(ch: dict[str, Any], data: EpisodeData, body: list[dict[str, Any]]) -> list[str]:
+    """2 要る記号。比べる記号の鍵は、その 2 つの年の 1 点の記号でも満たす。鍵が空ならどれでも。"""
+    present = [m for seg in body for m in marks(seg.get("text") or "")]
+    return [
+        f"{CHECK}要る記号：{n.why}"
+        for n in needs(ch, data)
+        if not any(
+            kind in n.kinds and (not n.key or key == n.key or key in endpoints(n.key))
+            for kind, key in present
+        )
+    ]
+
+
+def _order_issues(ch: dict[str, Any], body: list[dict[str, Any]]) -> list[str]:
+    """10 順：問い → 答え → 提案。試した研究の短い一文は提案より前。"""
+    tid = ch.get("target_id")
+    if not tid:
+        return []
+    seq = [m for seg in body for m in marks(seg.get("text") or "")]
+
+    def first(kind: str, key: str) -> int | None:
+        return next((i for i, m in enumerate(seq) if m == (kind, key)), None)
+
+    out = []
+    q, a, p = first("question", tid), first("answer", tid), first("proposal", tid)
+    found = [i for i in (q, a, p) if i is not None]
+    if found != sorted(found):
+        out.append(
+            f"{CHECK}順：問い（{{{{question:{tid}}}}}）→ 答え（{{{{answer:{tid}}}}}）→ 提案"
+            f"（{{{{proposal:{tid}}}}}）の順に置く"
+        )
+    tested = (ch.get("basis") or {}).get("tested")
+    t = first("finding_say", tested) if tested else None
+    if t is not None and p is not None and t > p:
+        out.append(
+            f"{CHECK}順：試した研究の短い一文 {{{{finding_say:{tested}}}}} は、提案 "
+            f"{{{{proposal:{tid}}}}} より前に置く"
+        )
+    return out
+
+
+def _call_count(chapter: dict[str, Any]) -> int:
+    return sum(
+        len(CALL_TO_TRY.findall(PLACEHOLDER.sub("", s.get("text") or "")))
+        for s in chapter.get("segments") or []
+        if s.get("kind") != "transition"
+    )
+
+
+def s_chapter_issues(chapter: dict[str, Any], data: EpisodeData) -> list[str]:
+    """1 章の語りの問題（空なら通る）。chapter は台本の章（segments の narration と quote）。"""
+    ch = _planned(chapter, data)
+    role = ch.get("role") or ""
+    resolver = resolver_for(data)
+    allowed = allowed_marks(ch, data)
+    sources = _copy_sources(allowed)
+    body = [s for s in chapter.get("segments") or [] if s.get("kind") != "transition"]
+    issues = _title_issues(chapter)
+    for seg in body:
+        text = seg.get("text") or ""
+        here = {k for k, _ in marks(text)}
+        issues += _mark_issues(text, role, allowed, resolver)
+        for s in sentences(text, resolver):
+            issues += _sentence_issues(
+                s,
+                role,
+                stat_para=bool(here & set(STAT_KINDS)),
+                proposal_para="proposal" in here,
+                research_para=role == "study"
+                or (role in COPING_ROLES and bool(here & set(FINDING_KINDS))),
+                sources=sources,
+            )
+        issues += _say_issues(text)
+    issues += _need_issues(ch, data, body)
+    if role in COPING_ROLES:
+        issues += _order_issues(ch, body)
+    if role == "ending":
+        n = _call_count(chapter)
+        if n == 0:
+            issues.append(
+                f"{CHECK}呼びかけ：おわりの章で一度だけ「明日、この中のどれか一つを試してみてほしい」"
+                "と呼びかける"
+            )
+        elif n > 1:
+            issues.append(
+                f"{CHECK}呼びかけ：「試してみてほしい」の呼びかけは一度だけにする（今は {n} 回）"
+            )
+    return list(dict.fromkeys(issues))
+
+
+def s_script_issues(chapters: list[dict[str, Any]]) -> list[str]:
+    """回をまたぐ決まり：「試してみてほしい」の呼びかけは、回で一度だけ、おわりの章で。"""
+    calls = [
+        (ch.get("chapter_id"), ch.get("role")) for ch in chapters for _ in range(_call_count(ch))
+    ]
+    if len(calls) == 1 and calls[0][1] == "ending":
+        return []
+    where = "、".join(f"{cid}（{role}）" for cid, role in calls) or "無い"
+    return [
+        f"{CHECK}呼びかけ：「試してみてほしい」の呼びかけは、回で一度だけ、おわりの章で言う"
+        f"（今は {where}）"
+    ]

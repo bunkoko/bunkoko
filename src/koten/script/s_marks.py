@@ -4,7 +4,8 @@
   （差し込めない記号は文のまま空にせず、``Resolver`` が答えるものだけ値を入れる）
 - needs：その章の語りに必ず入れる記号（Need）。満たしているかはプログラムの検査（Task 4）が見る
 - stat_keys_for：章で使える統計の鍵
-- sentences：語りを 1 文ずつに切る（「同じ文に研究の記号が 2 つある」などの検査の単位）
+- sentences：語りを 1 文ずつに切る（「同じ文に研究の記号が 2 つある」などの検査の単位）。
+  例え話の会話の「」『』の中では切らない
 
 記号の種類は koten.script.placeholders。研究・先人・的・統計の鍵はこの章の企画が持つものだけ。
 """
@@ -31,6 +32,7 @@ if TYPE_CHECKING:
 SENTENCE_MARKS = ("finding_say", "senjin", "senjin_who")
 TERMINATORS = "。！？"
 CLOSERS = "」』）)"  # 文の終わりの「。」のあとに付く閉じ括弧は、前の文に付ける
+BRACKETS = {"「": "」", "『": "』"}  # この括弧の中では文を切らない（例え話の会話）
 SENJIN_KINDS_ALLOWED = ("senjin", "senjin_name", "senjin_who", "senjin_src")
 
 
@@ -244,12 +246,27 @@ def _finding_needs(chapter: dict[str, Any]) -> list[Need]:
     return out
 
 
+def balanced(text: str) -> bool:
+    """「」『』がどれも閉じていて、入れ子の順も合っているか。"""
+    stack: list[str] = []
+    for ch in text:
+        if ch in BRACKETS:
+            stack.append(BRACKETS[ch])
+        elif ch in BRACKETS.values() and (not stack or stack.pop() != ch):
+            return False
+    return not stack
+
+
 def sentences(text: str, resolver: Resolver) -> list[Sentence]:
     """語りを文に切る。「。！？」と、答えが「。」で終わる記号（finding_say・senjin・senjin_who）の
-    あとで切る。記号の中では切らない。空の切れ端は文にしない。"""
+    あとで切る。記号の中と、「」『』の中では切らない（例え話の会話「お先に失礼します。」と言った。
+    は 1 文）。括弧が閉じていない段落は、括弧を見ずに切る（閉じ忘れで文を隠さない）。空の切れ端は
+    文にしない。"""
     pieces: list[str] = []
     cur = ""
     pending = False  # 切る場所に来た（続く「。」や閉じ括弧は前の文に付ける）
+    track = balanced(text)
+    depth = 0  # 「」『』の深さ（track のときだけ数える）
 
     def flush() -> None:
         nonlocal cur, pending
@@ -258,12 +275,16 @@ def sentences(text: str, resolver: Resolver) -> list[Sentence]:
         cur, pending = "", False
 
     def plain(seg: str) -> None:
-        nonlocal cur, pending
+        nonlocal cur, pending, depth
         for ch in seg:
             if pending and ch not in TERMINATORS + CLOSERS:
                 flush()
             cur += ch
-            if ch in TERMINATORS:
+            if track and ch in BRACKETS:
+                depth += 1
+            elif track and ch in BRACKETS.values():
+                depth -= 1
+            elif ch in TERMINATORS and depth == 0:
                 pending = True  # 次の文字（または記号）が来るまで持ち越す
 
     pos = 0
@@ -272,7 +293,7 @@ def sentences(text: str, resolver: Resolver) -> list[Sentence]:
         if pending:
             flush()
         cur += m.group(0)
-        if m.group(1) in SENTENCE_MARKS:
+        if m.group(1) in SENTENCE_MARKS and depth == 0:
             try:
                 ends = resolver.resolve(m.group(0)).endswith("。")
             except UnresolvedPlaceholder:

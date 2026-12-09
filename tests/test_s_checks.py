@@ -1,0 +1,379 @@
+"""形式 S の台本のプログラムの検査（koten.script.s_checks）。
+
+企画と鍵は tests/test_placeholders_s.py の s_data（ch3 study：FN-s-study1・FN-s-study2、
+ch4 coping：t_after・研究 FN-s-why と試した研究 FN-s-try・先人 SJ-m、ch5 coping_extra：t_other、
+ch6 recap、ch7 story：aozora:101#1/q1、統計 s_long@2018~2025 など）。計画の見本の鍵（FN-a・
+t_after・lfs_x@2025・anzen_y・c1）は、fixture の鍵に置き換えた（文と、問題に含まれる言葉は
+そのまま）。GOOD の段落は、その章の要る記号（研究・先人の記号も）をすべて含む。BAD の「…」は
+GOOD の要る記号で、問題がその決まりの 1 つだけになるようにした。
+"""
+
+# ruff: noqa: F811
+from __future__ import annotations
+
+import re
+from dataclasses import replace
+
+import pytest
+
+from koten.script.s_checks import CALL_TO_TRY, CHECK, s_chapter_issues, s_script_issues
+from tests.s_fixture import T_AFTER
+from tests.test_placeholders_s import _targets_by_tier, load, planned, s_data, s_env  # noqa: F401
+
+QUOTE = "{{quote:aozora:101#1/q1}}"
+QUOTE_ONLY = re.compile(r"\{\{quote:[^{}]+\}\}")
+
+
+def chapter_with(data, role, text, title="見出し"):
+    """台本の章（Task 5 の build と同じ形：頭に見出しの段落、1 行が 1 段落、記号だけの段落は
+    quote）。"""
+    plan_ch = next(c for c in data.plan["chapters"] if c["role"] == role)
+    cid = plan_ch["chapter_id"]
+    segs = [
+        {
+            "seg_id": f"{cid}-s1",
+            "kind": "transition",
+            "text": title,
+            "visual": {"type": "title_card", "ref": None},
+        }
+    ]
+    for i, p in enumerate((p.strip() for p in text.split("\n") if p.strip()), start=2):
+        kind = "quote" if QUOTE_ONLY.fullmatch(p) else "narration"
+        segs.append(
+            {
+                "seg_id": f"{cid}-s{i}",
+                "kind": kind,
+                "text": p,
+                "visual": {"type": "photo", "ref": None},
+            }
+        )
+    return {
+        "chapter_id": cid,
+        "role": role,
+        "title": title,
+        "target_sec": plan_ch["target_sec"],
+        "segments": segs,
+    }
+
+
+def heads(issues):
+    """問題の行の、決まりの頭（「検査：数字：…」の「数字」）。"""
+    assert all(i.startswith(CHECK) for i in issues), issues
+    return {i.removeprefix(CHECK).split("：")[0] for i in issues}
+
+
+STUDY2 = "\n{{finding_src:FN-s-study2}}の研究によると、{{finding_say:FN-s-study2}}"
+# 対処法の章の、提案より前の段落（問い・研究・答え・先人・試した研究）
+COPING_PRE = (
+    "{{question:t_after}}。{{question2:t_after}}。\n"
+    "{{finding_src:FN-s-why}}の研究によると、{{finding_say:FN-s-why}}\n"
+    "私の答えはこうだ。{{answer:t_after}}。\n"
+    "ここで、{{senjin_name:SJ-m}}という人の話をしよう。{{senjin_who:SJ-m}}"
+    "{{senjin_name:SJ-m}}は、{{senjin:SJ-m}}。\n"
+    "{{finding_src:FN-s-try}}の研究によると、{{finding_say:FN-s-try}}"
+)
+PROPOSAL = "これは私の考えだが、{{proposal:t_after}}のがいいのではないだろうか。"
+PAST_LEAVE = (
+    "{{stat_name:s_leave@2015~2025}}は、{{stat_year:s_leave@2015}}の{{stat_value:s_leave@2015}}"
+    "から、{{stat_year:s_leave@2025}}には{{stat_value:s_leave@2025}}に"
+    "{{stat_move:s_leave@2015~2025}}。"
+)
+NOW_REST = (
+    "\n{{stat_name:s_week@2025}}は{{stat_value:s_week@2025}}、"
+    "{{stat_name:s_over@2025}}は{{stat_value:s_over@2025}}だ。"
+)
+
+GOOD = {  # 役 → 段落（通すべき文は見本 5 版の語りから）
+    "opening": (
+        "{{stat_name:s_long@2018~2025}}は、{{stat_year:s_long@2018}}には"
+        "{{stat_value:s_long@2018}}だった。{{stat_year:s_long@2025}}には{{stat_value:s_long@2025}}だ。\n"
+        "それなのに、なぜ仕事が終わらないと感じるのか。今回は、ある会社員の一日を思い浮かべながら"
+        "考える。"
+    ),
+    "stats_past": (
+        "まず、時間の数字から見る。{{stat_name:s_long@2018~2025}}は、{{stat_year:s_long@2018}}の"
+        "{{stat_value:s_long@2018}}から、{{stat_year:s_long@2025}}には{{stat_value:s_long@2025}}に"
+        "{{stat_move:s_long@2018~2025}}。\n休みのほうも見てみる。" + PAST_LEAVE + "\n"
+        "数字の上では、働き方は昔と同じではない。"
+    ),
+    "stats_now": (
+        "では、仕事の重さはどうか。{{stat_name:s_stress@2025}}は、{{stat_year:s_stress@2025}}で"
+        "{{stat_value:s_stress@2025}}だ。" + NOW_REST + "\n"
+        "ここで、ある一日を思い浮かべてみてほしい。たとえば、Aさんという会社員がいるとしよう。"
+        "夕方、紙の下のほうは、まだ手つかずのまま残っている。"
+    ),
+    "study": "{{finding_src:FN-s-study1}}の研究によると、{{finding_say:FN-s-study1}}" + STUDY2,
+    "coping": COPING_PRE + "\n" + PROPOSAL,
+    "coping_extra": (
+        "{{question:t_other}}。{{question2:t_other}}。\n答えはこうだ。{{answer:t_other}}。\n"
+        "私なら、{{proposal:t_other}}ようにしてみたい。"
+    ),
+    "recap": (
+        "ここまでを、まとめておく。\n"
+        "この回の問いは、「{{question:t_after}}」だった。私の答えは、{{answer:t_after}}。"
+        "そして、{{answer:t_other}}。"
+    ),
+    "story": (
+        "最後に、小説の一場面を読む。{{title:aozora:101#1/q1}}という短い小説だ。\n"
+        + QUOTE
+        + "\n夜の机に残した仕事を考えてしまう、あの夜のAさんと同じ向きの話だと私は思う。\n"
+        "もちろん、これは小説で、何かを確かめたものではない。"
+    ),
+    "ending": (
+        "Aさんの次の月曜日は、紙に書き出すところから始まる。\n"
+        "あなたも、明日、この中のどれか一つを試してみてほしい。"
+    ),
+}
+BAD = [  # (役, 段落, 問題に含まれる言葉)。止めるべき文は 1〜4 版で出た文から
+    (
+        "study",
+        "Aさんの帰り道と重なる研究がある。{{finding_src:FN-s-study1}}の研究によると、"
+        "{{finding_say:FN-s-study1}}" + STUDY2,
+        "研究",
+    ),
+    (
+        "stats_now",
+        "ある一日を思い浮かべてみてほしい。入社3年目のAさんの、月曜日だ。"
+        "{{stat_name:s_stress@2025}}は{{stat_value:s_stress@2025}}だ。" + NOW_REST,
+        "数字",
+    ),
+    (
+        "stats_past",
+        "{{stat_year:s_long@2018}}には{{stat_value:s_long@2018}}だった。"
+        "{{stat_name:s_long@2025}}は、{{stat_year:s_long@2025}}には{{stat_value:s_long@2025}}だ。"
+        "長く働く人は、はっきり減っている。\n" + PAST_LEAVE,
+        "動き",
+    ),
+    (
+        "story",
+        "家に帰ってからの部分で話した、仕事でないことに頭を向けることと同じだ。\n" + QUOTE,
+        "名前で指さない",
+    ),
+    (
+        "coping",
+        COPING_PRE + "\n{{proposal:t_after}}。提案を試した日と、試さない日で、時間を一言ずつ"
+        "書いて比べてほしい。",
+        "確かめ方",
+    ),
+    ("coping", COPING_PRE + "\n{{proposal:t_after}}。こうすれば、気持ちが楽になる。", "効き目"),
+    (
+        "coping",
+        "{{finding_src:FN-s-why}}の研究によると、{{finding_say:FN-s-why}}\n{{answer:t_after}}。\n"
+        "{{senjin_name:SJ-m}}は、{{senjin:SJ-m}}。\n"
+        "{{finding_src:FN-s-try}}の研究によると、{{finding_say:FN-s-try}}\n"
+        "{{proposal:t_after}}。\n{{question:t_after}}。",
+        "順",
+    ),
+    (
+        "coping",
+        GOOD["coping"]
+        + "\n私の答えは、仕事は終わらなくても、仕事の終わりは決められる、ということだ。",
+        "書き写し",
+    ),
+    (
+        "study",
+        "{{finding_src:FN-s-study1}}の研究によると、{{finding_say:FN-s-study1}}と分かっている。"
+        + STUDY2,
+        "研究",
+    ),
+    ("recap", "{{answer:t_after}}。", "t_other"),
+    ("ending", "Aさんは、次の月曜日も働く。", "呼びかけ"),
+]
+HEAD = {"t_other": "要る記号"}  # 問題に含まれる言葉が決まりの頭でない行
+
+
+@pytest.mark.parametrize("role", GOOD)
+def test_good_paragraphs_pass(s_data, role):
+    assert s_chapter_issues(chapter_with(s_data, role, GOOD[role]), s_data) == []
+
+
+@pytest.mark.parametrize("role,text,word", BAD)
+def test_bad_paragraphs_fail(s_data, role, text, word):
+    issues = s_chapter_issues(chapter_with(s_data, role, text), s_data)
+    assert any(word in i for i in issues)
+    assert heads(issues) == {HEAD.get(word, word)}  # ほかの決まりには当たらない
+
+
+def test_issue_quotes_the_sentence(s_data):
+    issues = s_chapter_issues(chapter_with(s_data, "stats_now", BAD[1][1]), s_data)
+    assert issues == ["検査：数字：AI の文に数字を書かない（「入社3年目のAさんの、月曜日だ。」）"]
+
+
+def test_copied_thesis_text_is_an_issue(s_data):
+    row = next(text for _, text, word in BAD if word == "書き写し")
+    issues = s_chapter_issues(chapter_with(s_data, "coping", row), s_data)
+    assert any("{{answer:t_after}}" in i for i in issues)
+    # 答えの 12 字の一部（句読点を除いて比べる）
+    assert T_AFTER["answer"].endswith("仕事の終わりは決められる")
+    part = GOOD["coping"] + "\nだから、仕事の終わりは、決められるのだと思う。"
+    assert heads(s_chapter_issues(chapter_with(s_data, "coping", part), s_data)) == {"書き写し"}
+    # 提案の一部も
+    prop = GOOD["coping"] + "\nAさんは、仕事の作業ややりとりをしない時間を作る。"
+    issues = s_chapter_issues(chapter_with(s_data, "coping", prop), s_data)
+    assert heads(issues) == {"書き写し"} and "{{proposal:t_after}}" in issues[0]
+    # 11 字までの重なりは通す
+    short = GOOD["coping"] + "\n仕事の終わりは決めてよい。"
+    assert s_chapter_issues(chapter_with(s_data, "coping", short), s_data) == []
+    # 先人の「どんな人か」も（その章で使える記号の文）
+    who = GOOD["coping"] + "\n彼は、その日の行いを振り返って書き留めた。"
+    issues = s_chapter_issues(chapter_with(s_data, "coping", who), s_data)
+    assert heads(issues) == {"書き写し"} and "{{senjin_who:SJ-m}}" in issues[0]
+
+
+def test_call_to_try_only_once(s_data):
+    call = "あなたも、明日、これを試してみてほしい。"
+    coping_with_call = chapter_with(s_data, "coping", GOOD["coping"] + "\n" + call)
+    ending_with_call = chapter_with(s_data, "ending", GOOD["ending"])
+    issues = s_script_issues([coping_with_call, ending_with_call])
+    assert issues and heads(issues) == {"呼びかけ"} and "ch4（coping）" in issues[0]
+    assert s_script_issues([chapter_with(s_data, "coping", GOOD["coping"]), ending_with_call]) == []
+    assert s_script_issues([chapter_with(s_data, "ending", "Aさんは働く。")])  # 1 回も無い
+    # 章の検査も、おわりの章のほかの呼びかけを止める
+    assert heads(s_chapter_issues(coping_with_call, s_data)) == {"呼びかけ"}
+    twice = chapter_with(s_data, "ending", GOOD["ending"] + "\n" + call)
+    assert heads(s_chapter_issues(twice, s_data)) == {"呼びかけ"}
+    assert CALL_TO_TRY.search("試してほしい") and not CALL_TO_TRY.search("思い浮かべてみてほしい")
+
+
+EXTRA = [  # (役, 段落, 決まりの頭)。どれも GOOD に 1 つだけ足すか変えたもの
+    # 1 記号：その章で使えない記号・解けない記号
+    ("study", GOOD["study"] + "\n{{answer:t_after}}。", "記号"),
+    ("stats_past", GOOD["stats_past"] + "\n{{stat_value:s_long@2019}}だった。", "記号"),
+    ("coping_extra", GOOD["coping_extra"] + "\n{{howto:t_other}}。", "記号"),
+    # 3 研究
+    ("study", GOOD["study"] + "\nここで、研究を二つ紹介した。", "研究"),
+    (
+        "study",
+        "{{finding_src:FN-s-study1}}の研究によると、科学的に{{finding_say:FN-s-study1}}" + STUDY2,
+        "研究",
+    ),
+    (
+        "study",
+        "{{finding_say:FN-s-study1}}\n{{finding_src:FN-s-study1}}の話だ。" + STUDY2,
+        "研究",
+    ),
+    (
+        "study",
+        "{{finding_src:FN-s-study1}}の研究によると、{{finding_say:FN-s-study1}}、だから夜も続く。"
+        + STUDY2,
+        "研究",
+    ),
+    (
+        "study",
+        "{{finding_src:FN-s-study1}}の研究によると、「{{finding_say:FN-s-study1}}」" + STUDY2,
+        "研究",
+    ),
+    # 4 調査
+    ("stats_now", GOOD["stats_now"] + "\n調査によると、Aさんのような人は少なくない。", "調査"),
+    ("stats_now", GOOD["stats_now"] + "\n多くの会社員が、同じ夜を過ごす。", "調査"),
+    (
+        "stats_now",
+        GOOD["stats_now"].replace("では、仕事の重さはどうか。", "最新の調査を見る。"),
+        "調査",
+    ),
+    ("ending", GOOD["ending"] + "\n仕事は持ち帰るなと、よく言われる。", "調査"),
+    # 5 数字
+    ("stats_now", GOOD["stats_now"] + "\nAさんの同期の半数は、もう帰った。", "数字"),
+    ("ending", GOOD["ending"].replace("次の", "３日後の"), "数字"),
+    # 6 動き
+    ("story", GOOD["story"] + "\n夜まで仕事を考える人は、増え続けている。", "動き"),
+    (
+        "stats_past",
+        GOOD["stats_past"].replace("休みのほうも見てみる。", "休みは今も足りない。"),
+        "動き",
+    ),
+    # 7 効き目
+    ("coping", COPING_PRE + "\n" + PROPOSAL + "夜の眠りも深くなる。", "効き目"),
+    ("ending", GOOD["ending"] + "\nそれで、仕事が頭から離れる。", "効き目"),
+    # 8 である調
+    ("ending", GOOD["ending"] + "\nAさんは、席を立ちます。", "である調"),
+    ("story", GOOD["story"] + "\n「あの。Aさんは、もう帰りました。", "である調"),
+    # 10 順：試した研究は提案より前
+    (
+        "coping",
+        "{{question:t_after}}。\n{{finding_src:FN-s-why}}の研究によると、{{finding_say:FN-s-why}}\n"
+        "{{answer:t_after}}。\n{{senjin_name:SJ-m}}は、{{senjin:SJ-m}}。\n" + PROPOSAL + "\n"
+        "{{finding_src:FN-s-try}}の研究によると、{{finding_say:FN-s-try}}",
+        "順",
+    ),
+    # 11 研究の所
+    ("study", GOOD["study"] + "\n私は、これを大事な話だと思う。", "研究の所"),
+    (
+        "coping",
+        GOOD["coping"].replace(
+            "の研究によると、{{finding_say:FN-s-why}}",
+            "の研究によると、{{finding_say:FN-s-why}}私の考えでは、ここが要だ。",
+        ),
+        "研究の所",
+    ),
+    # 12 名前で指さない
+    ("ending", "前の章で見たAさんの、次の月曜日だ。\n" + GOOD["ending"], "名前で指さない"),
+    # 13 確かめ方
+    ("ending", GOOD["ending"] + "\n試した日と試さない日を見比べてほしい。", "確かめ方"),
+    # 14 物語
+    ("story", GOOD["story"].replace("\n" + QUOTE, "ここで読む。" + QUOTE), "物語"),
+    ("story", GOOD["story"] + "\n{{answer:t_after}}。", "物語"),
+    ("story", GOOD["story"] + "\n{{stat_value:s_long@2018}}だった。", "物語"),
+    # 15 提案の場所
+    ("recap", GOOD["recap"] + "\n{{proposal:t_after}}。", "提案の場所"),
+    ("ending", GOOD["ending"] + "\n{{proposal:t_other}}。", "提案の場所"),
+]
+
+
+@pytest.mark.parametrize("role,text,head", EXTRA)
+def test_each_rule_fails_alone(s_data, role, text, head):
+    assert heads(s_chapter_issues(chapter_with(s_data, role, text), s_data)) == {head}
+
+
+def test_unresolvable_mark_is_an_issue(s_data):
+    """章で使える記号でも、差し込めなければ問題（確かめた短い言い方が無い研究）。"""
+    issues = s_chapter_issues(
+        chapter_with(s_data, "study", GOOD["study"]), replace(s_data, short={})
+    )
+    assert heads(issues) == {"記号"}
+    assert any("{{finding_say:FN-s-study1}}" in i and "short todo" in i for i in issues)
+
+
+@pytest.mark.parametrize(
+    "role,text",
+    [
+        # 会話の「」の中の丁寧な言い方は通す（文末は括弧の外で見る）
+        ("ending", GOOD["ending"] + "\nAさんは「お先に失礼します。」と言って、席を立った。"),
+        ("story", GOOD["story"] + "\n「私」は、「もう帰ります。」とだけ言った。"),
+        # 自分のことの増え方（PERSONAL_TREND）と、言った人がいる「言われる」（TOLD_BY）
+        ("ending", GOOD["ending"] + "\nあなたの仕事が増えてきて、夜も考えてしまう。"),
+        ("ending", GOOD["ending"] + "\nAさんは、上司によく言われる。"),
+        # 統計の記号の無い段落の「今も」・提案の記号の無い段落の「眠り」
+        ("stats_now", GOOD["stats_now"] + "\nAさんは、今も机に向かっている。"),
+        ("coping", GOOD["coping"] + "\nAさんは、その夜はよく眠りについた。"),
+        # 対処法の章の研究の無い段落の「私は」
+        ("coping", GOOD["coping"] + "\n私は、この方法がいいと思う。"),
+    ],
+)
+def test_allowed_exceptions_pass(s_data, role, text):
+    assert s_chapter_issues(chapter_with(s_data, role, text), s_data) == []
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "{{stat_value:s_long@2018}}の重さ",
+        "3つの答え",
+        "研究が示す夜",
+        "調査によると",
+        "半数が持ち帰る",
+        "仕事が頭から離れる夜",
+    ],
+)
+def test_title_is_checked(s_data, title):
+    """見出しは AI が書く。記号・数字・研究と調査の言葉・効き目を入れない（Ruling R2）。"""
+    issues = s_chapter_issues(chapter_with(s_data, "study", GOOD["study"], title=title), s_data)
+    assert issues and heads(issues) == {"見出し"}
+    ok = chapter_with(s_data, "stats_now", GOOD["stats_now"], title="それでも「量」は重い")
+    assert s_chapter_issues(ok, s_data) == []
+
+
+def test_chapter_title_field_is_checked_too(s_data):
+    ch = chapter_with(s_data, "study", GOOD["study"])
+    ch["title"] = "研究で分かったこと"
+    assert heads(s_chapter_issues(ch, s_data)) == {"見出し"}
