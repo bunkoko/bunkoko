@@ -1,0 +1,204 @@
+"""形式 S の台本の、画面の文字（章の screen）と説明欄（台本の description）。
+
+どちらも AI は書かない。語りが使った記号から、プログラムが組む。記号は差し込まずに残す
+（``{{kind:鍵}}``。差し込みは動画・公開用キットの段で行う）。
+
+- 研究：調べた人・限界の要点（``finding_pop_point``・``finding_limits_point``）は画面、全文
+  （``finding``・``finding_pop``・``finding_limits``）は説明欄に必ず出す。
+- 統計：出典は画面、正確な文（``stat``）と区切りの断り（企画の storyline の breaks の文）は
+  説明欄。区切りの年の断り（答えの screen_year_notes）は画面のカードにも添える。
+- 例え話の人物の断りは画面に出さない。
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
+
+from koten.script.placeholders import SENJIN_KINDS, STAT_KINDS, marks
+from koten.script.s_marks import endpoints, mark
+from koten.stats.keys import KeyFormatError, parse_key
+
+if TYPE_CHECKING:
+    from koten.script.data import EpisodeData
+
+SCREEN_KINDS = ("stat", "finding", "senjin", "thesis", "story", "fact", "source")
+SOURCE_HEAD = "出典："
+POP_HEAD = "調べた人："
+LIMITS_HEAD = "限界："
+QUESTION_HEAD = "問い："
+SPACE = "　"  # 名前と数のあいだ（全角の空白）
+
+
+def _kind_of(key: str) -> str:
+    try:
+        return parse_key(key).kind
+    except KeyFormatError:
+        return "stat"
+
+
+def _plan_chapter(chapter: dict[str, Any], data: EpisodeData) -> dict[str, Any]:
+    cid = chapter.get("chapter_id")
+    return next((c for c in data.plan.get("chapters", []) if c.get("chapter_id") == cid), {})
+
+
+def _compare_keys(chapter: dict[str, Any], text: str, data: EpisodeData) -> list[str]:
+    """段落で使えそうな比べる記号：段落の記号にあるものと、企画の章・回の統計の鍵にあるもの。"""
+    keys = [k for kind, k in marks(text) if kind in STAT_KINDS]
+    pc = _plan_chapter(chapter, data)
+    keys += list(pc.get("stat_ids") or []) + list(data.stats)
+    return list(dict.fromkeys(k for k in keys if _kind_of(k) == "compare"))
+
+
+def stat_units(chapter: dict[str, Any], text: str, data: EpisodeData) -> list[tuple[str, str, str]]:
+    """段落の統計の行：(種類, 画面の行の鍵, 説明欄の鍵)。種類は compare（比べる記号の 2 つの年を
+    どちらも使った）か point（1 点・stats.csv の行）。比べる行の画面の鍵は年2の鍵（名前用）、
+    説明欄の鍵は比べる記号。出てきた順。"""
+    used = [
+        k
+        for kind, k in marks(text)
+        if kind in ("stat_value", "stat_year") and _kind_of(k) != "compare"
+    ]
+    used_set = set(used)
+    pairs: dict[str, str] = {}  # 年1の鍵 → 比べる記号
+    for ck in _compare_keys(chapter, text, data):
+        e1, e2 = endpoints(ck)
+        if e1 in used_set and e2 in used_set:
+            pairs.setdefault(e1, ck)
+    out: list[tuple[str, str, str]] = []
+    covered: set[str] = set()
+    for k in used:
+        if k in covered:
+            continue
+        ck = pairs.get(k)
+        if ck:
+            e1, e2 = endpoints(ck)
+            covered |= {e1, e2}
+            out.append(("compare", e2, ck))
+        elif not any(k == endpoints(c)[1] for c in pairs.values()):
+            out.append(("point", k, k))
+    return list(dict.fromkeys(out))
+
+
+def _stat_lines(kind: str, key: str, ck: str, data: EpisodeData) -> list[str]:
+    if kind == "compare":
+        e1 = endpoints(ck)[0]
+        line = (
+            f"{mark('stat_name', key)}{SPACE}{mark('stat_value', e1)}（{mark('stat_year', e1)}）"
+            f"→ {mark('stat_value', key)}（{mark('stat_year', key)}）"
+        )
+    else:
+        line = (
+            f"{mark('stat_name', key)}{SPACE}{mark('stat_value', key)}（{mark('stat_year', key)}）"
+        )
+    notes = (data.stats.get(ck) or {}).get("screen_year_notes") or []
+    return [line, *notes]
+
+
+def _segments(chapter: dict[str, Any]) -> list[dict[str, Any]]:
+    return [s for s in chapter.get("segments", []) if s.get("kind") != "transition"]
+
+
+def screen_items(chapter: dict[str, Any], data: EpisodeData) -> list[dict[str, str]]:
+    """章の画面の文字。{"seg_id", "kind", "text"}（text は記号のまま）。章の中で同じものは
+    1 度だけ、その記号が初めて出た段落の seg_id で、段落の出てきた順に並べる。"""
+    items: list[dict[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    role = chapter.get("role")
+
+    def add(seg_id: str, kind: str, text: str, once: str | None = None) -> None:
+        sig = (kind, once or text)
+        if sig in seen:
+            return
+        seen.add(sig)
+        items.append({"seg_id": seg_id, "kind": kind, "text": text})
+
+    stat_src: list[str] = []
+    last_stat_seg = ""
+    quote_seg = ""
+    for seg in _segments(chapter):
+        sid, text = seg["seg_id"], seg["text"]
+        found = marks(text)
+        for kind, key, ck in stat_units(chapter, text, data):
+            if (kind, ck) in seen:
+                continue
+            seen.add((kind, ck))
+            for line in _stat_lines(kind, key, ck, data):
+                items.append({"seg_id": sid, "kind": "stat", "text": line})
+            stat_src.append(mark("stat_src", ck))
+            last_stat_seg = sid
+        for fid in dict.fromkeys(k for kind, k in found if kind in ("finding_say", "finding_src")):
+            if ("finding", fid) in seen:
+                continue
+            seen.add(("finding", fid))
+            for line in (
+                f"{mark('finding_src', fid)}の研究",
+                mark("finding_pop_point", fid),
+                mark("finding_limits_point", fid),
+            ):
+                items.append({"seg_id": sid, "kind": "finding", "text": line})
+        for jid in dict.fromkeys(k for kind, k in found if kind in SENJIN_KINDS):
+            if ("senjin", jid) in seen:
+                continue
+            seen.add(("senjin", jid))
+            items.append(
+                {
+                    "seg_id": sid,
+                    "kind": "senjin",
+                    "text": f"{mark('senjin_name', jid)}：{mark('senjin_who', jid)}",
+                }
+            )
+            items.append(
+                {"seg_id": sid, "kind": "senjin", "text": f"{SOURCE_HEAD}{mark('senjin_src', jid)}"}
+            )
+        for kind, k in found:
+            if kind == "answer":
+                add(sid, "thesis", mark("answer", k))
+            elif kind == "question" and role == "recap":
+                add(sid, "thesis", f"{QUESTION_HEAD}{mark('question', k)}")
+        if seg.get("kind") == "quote":
+            quote_seg = quote_seg or sid
+            for kind, k in found:
+                if kind == "quote":
+                    add(sid, "story", mark("title", k))
+                    add(sid, "source", f"{SOURCE_HEAD}{mark('source', k)}")
+    if stat_src:
+        src = "・".join(dict.fromkeys(stat_src))
+        items.append({"seg_id": last_stat_seg, "kind": "source", "text": f"{SOURCE_HEAD}{src}"})
+    if role == "story" and quote_seg:
+        used = {
+            k.partition(".")[0].strip()
+            for seg in _segments(chapter)
+            for kind, k in marks(seg["text"])
+            if kind == "fact"
+        }
+        for fid in _plan_chapter(chapter, data).get("fact_ids") or []:
+            if fid in data.facts and fid not in used:
+                add(quote_seg, "fact", mark("fact", fid))
+    return items
+
+
+def description_lines(script: dict[str, Any], data: EpisodeData) -> list[str]:
+    """説明欄の行（記号のまま）。章の順に、統計の正確な文とその鍵の区切りの断り、研究の一文・
+    調べた人・限界の全文、先人のしたこと、物語の出典。同じ行は 1 度だけ。"""
+    breaks = (data.plan.get("storyline") or {}).get("breaks") or []
+    lines: list[str] = []
+    for chapter in script.get("chapters", []):
+        for seg in _segments(chapter):
+            found = marks(seg["text"])
+            for _kind, _key, ck in stat_units(chapter, seg["text"], data):
+                lines.append(mark("stat", ck))
+                lines += [b["text"] for b in breaks if ck in (b.get("keys") or [])]
+            for fid in dict.fromkeys(
+                k for kind, k in found if kind in ("finding_say", "finding_src")
+            ):
+                lines += [
+                    f"{mark('finding_src', fid)}：{mark('finding', fid)}",
+                    f"{POP_HEAD}{mark('finding_pop', fid)}",
+                    f"{LIMITS_HEAD}{mark('finding_limits', fid)}",
+                ]
+            for jid in dict.fromkeys(k for kind, k in found if kind in SENJIN_KINDS):
+                name, did, src = (mark(k, jid) for k in ("senjin_name", "senjin", "senjin_src"))
+                lines.append(f"{name}：{did}（{src}）")
+            if seg.get("kind") == "quote":
+                lines += [mark("source", k) for kind, k in found if kind == "quote"]
+    return list(dict.fromkeys(lines))
