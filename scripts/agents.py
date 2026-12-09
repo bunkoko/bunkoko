@@ -2263,7 +2263,8 @@ def raw_prices(data: Path, index: pd.DatetimeIndex, tickers: list[str]) -> tuple
 def cmd_buyback(args):
     """自社株買いの「残り」J14（docs/buyback.md。事前登録の案 2026-12-01）。--check は計算の前の点検（読めた開示の数と、月ごとの会社の数だけ。成績は出さない）。
 
-    --fetch は、出来高の表を取り直して、点検までする（計算はしない）。何も付けなければ、点検のあと 1 回だけ計算する（⚠ があれば計算しない。印 B.MARKER・B.RESULT があれば動かない）。
+    --fetch は、出来高の表を取り直して、点検までする（計算はしない）。何も付けなければ、指令役の合図（B.GO）があるときだけ、点検のあと 1 回だけ計算する
+    （⚠ があれば計算しない。印 B.MARKER・B.RESULT があれば動かない。合図が無ければ、何も読まずに止まる: 点検は --check）。
     """
     import json
 
@@ -2275,6 +2276,8 @@ def cmd_buyback(args):
     only_check = bool(getattr(args, "check", False)) or fetch   # 取り直した回は、点検まで（計算は、--fetch を付けずにもう一度）
     if not only_check and (B.RESULT or B.MARKER.exists()):
         sys.exit("自社株買いの検証: もう計算した（1 回だけ。結果は docs/buyback.md の記録）。動かし直さない")
+    if not only_check and B.waiting():                          # ⚠ が無くても、指令役が点検の数を見るまでは計算しない（--warnings-seen でも越えられない）
+        sys.exit("自社株買いの検証: " + B.waiting())
     disc = C.load_disclosures(p["disclosures"])
     if disc.empty:
         sys.exit("開示の一覧が無い（先に ./cfd agents collect）")
@@ -2309,12 +2312,19 @@ def cmd_buyback(args):
     for line in lines + warns:
         print(line, flush=True)
     shown = B.examples(prep)
+    head = "読めなかった開示の例"                                # 文書に書き写すのは、この見出しの前まで（下の「点検だけ」の行が、同じ言葉で言う）
     if shown:
-        print("\n読めなかった開示の例（本文の、数字のありそうな所。読み取り方を直す材料。画面で見せるだけで、文書に書き写さない・コミットしない）:", flush=True)
+        print(f"\n{head}（本文の、数字のありそうな所。読み取り方を直す材料。利用者には、画面のまま見せる。文書には書き写さない・コミットしない）:", flush=True)
         for line in shown:
             print(f"- {line}", flush=True)
-    if only_check:
-        print("点検だけ。成績は出していない・何も計算していない。" + ("⚠ の行を、そのまま指令役に見せる（計算しない）" if warns else "⚠ は無い。計算は ./cfd agents buyback（1 回だけ）"), flush=True)
+    if only_check:                                              # 最後の 1 行は、いつも新しい伝え道（Mac の Claude が、古い手順を覚えたまま動かしても届く）
+        row = "CLAUDE.md の「自社株買いの検証をして」の行"
+        copy = (f"「値段:」の行から、「{head}」の見出しの前まで（見出しが無ければ、この行の前まで）を docs/buyback.md 7 章に書き写して push し、指令役に見せる"
+                f"（例の文は、文書に書き写さない）。「{head}」は、画面のまま利用者に見せる（⚠ が無くても。利用者が、指令役に貼る）。手順は {row}（2026-12-09 に変わった。読み直す）")
+        print("\n点検だけ。成績は出していない・何も計算していない。" + (
+            f"⚠ の行を、そのまま指令役に見せる（計算しない）。{copy}" if warns else
+            f"⚠ は無い。計算は ./cfd agents buyback（1 回だけ）。その前に、{row}の ⑤ を読む（決算を選んでまたぐ検証が済んでいるか・利用者への確かめ）" if not B.waiting() else
+            f"⚠ は無い。まだ計算しない: {copy}。計算は、指令役の合図が道具に入った後だけ"), flush=True)
         return None
     if warns and not getattr(args, "warnings_seen", False):
         sys.exit("自社株買いの検証: 点検に ⚠ があるので、計算しない。\n" + "\n".join(warns)
@@ -2326,7 +2336,7 @@ def cmd_buyback(args):
     text = B.report(result)
     out.write_text(text, encoding="utf-8")
     B.MARKER.parent.mkdir(parents=True, exist_ok=True)
-    B.MARKER.write_text(json.dumps({"date": f"{datetime.now():%Y-%m-%d %H:%M}", "report": str(out), "trials": B.TRIALS,
+    B.MARKER.write_text(json.dumps({"date": f"{datetime.now():%Y-%m-%d %H:%M}", "report": str(out), "trials": B.TRIALS, "go": B.GO,
                                     "verdict": result[B.KEY]["verdict"]}, ensure_ascii=False), encoding="utf-8")
     print(text.split("## 2. ")[0].rstrip(), flush=True)
     print(f"\n保存先: {out}（判定は 1 章。2 章は参考）。1 回だけの計算は済んだ（印 {B.MARKER}。消さない・動かし直さない）", flush=True)

@@ -30,6 +30,9 @@ KEY = "J14"
 NAME = "J14 自社株買いの残りが、ふだんの売買に対して大きい会社の上位 20% を、月に 1 回入れ替えて持つ"
 DECIDED, STATUS = "自己株式の取得（決定）", "自己株式の取得状況・終了"      # 題名の分類（evaluator.keyword_of）
 START = "2017-01-01"                 # 本文は 2016-10 から。状態を作る助走に 3 か月
+TEXT_FROM = "2016-10-01"             # 本文を取ってあるのは、この日からの開示（scripts/agents.py の HISTORY_FROM と同じ。docs/agents.md 10.1）。開示の一覧は 2009-10 からある。
+#                                      点検の「読めた数・つじつま・年ごとの表・例」は、この日からの開示だけで数える（それより前は、本文がもともと無い。本文が無ければ、状態にも効かない。
+#                                      もし本文のあるものが混じっていたら、状態に効くので、点検が ⚠ で知らせる）
 TOP, MIN_NAMES = E.IR_TOP, E.IR_MIN  # 上位 20%・点数のある会社が 5 社以上の月だけ
 MIN_LEFT = 20                        # 取得期間の残りが、これより少ない営業日の会社は、途中とみなさない（残りを買い切らないことが多く、割り算の値も暴れる）
 ADV_DAYS, ADV_MIN = 20, 10           # 直近 20 営業日の売買代金の平均（10 日以上そろうとき）
@@ -43,11 +46,23 @@ ODD_MAX = 0.05                       # 点検: つじつまの合わない開示
 WILD_MAX = 0.02                      # 点検: ありえない値（点数が 1 を超える・残りが 1 年を超える）が、点数のある会社のこの割合を超えたら ⚠
 YEAR = 260                           # 1 年の営業日（取得期間は、法律で 1 年まで）
 SLACK = 1.01                         # つじつまを見るときの、端数のゆとり
-SHOWN = 10                           # 点検: 読めなかった開示を、いくつまで見せるか
+SHOWN = 10                           # 点検: 読めなかった開示を、決議・取得状況・ほか、それぞれ、いくつまで見せるか（期間の始めから終わりまで、散らばるように）
+_ENGLISH = re.compile(r"英語|英文|English", re.IGNORECASE)   # 題名: 英語の版（日本語の開示と同じ中身。読み取りは日本語だけ）
+_WHY = ("本文が無い", "英語の版", "枠を読めない", "期間を読めない", "枠も期間も読めない", "買った分も累計も読めない", "枠と期間も、買った分も読めない")   # 読めなかった理由（内わけを、この順に見せる）
 EXCERPT = 160                        # 読めなかった開示の本文を、何字まで見せるか（画面だけ。文書に書き写さない）
 MARKER = Path("data") / "agents" / "J14_DONE.json"   # 1 回だけの印（リポジトリの根から）
 RESULT: dict = {}                    # 1 回計算して docs/buyback.md に書いたら、ここにも書く（{"date":…, "verdict": …, "trials": …}）。
 #                                      書いてあれば、印のファイルが無い別の機械でも動かさない
+GO: str | None = None                # 指令役の合図（docs/buyback.md 7 章）: Mac の点検の数と内わけを見て「点検を見た。計算に進んでよい」と書いた日付（"YYYY-MM-DD"）。
+#                                      None ＝ まだ（動かしても、計算しない。点検はできる。Mac では書かない）。数字の読み取り方を直せるのは、値動きを見る前だけなので、計算の前に指令役が数を見る
+
+
+def waiting() -> str | None:
+    """計算に進めない理由（指令役の合図が、まだ道具に書かれていない）。進めるなら None。点検（--check・--fetch）は、いつでもできる。"""
+    if isinstance(GO, str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", GO):
+        return None
+    return ("指令役の「点検を見た。計算に進んでよい」が、まだ道具に書かれていない（docs/buyback.md 7 章）。計算しない。"
+            "Mac では道具を書き換えない・待つ。今できるのは点検だけ: ./cfd agents buyback --check")
 
 # --------------------------------------------------------------------------- 本文 → 数字
 _UNIT = {"兆": 1e12, "億": 1e8, "千万": 1e7, "百万": 1e6, "万": 1e4, "千": 1e3, None: 1.0, "": 1.0}
@@ -282,10 +297,28 @@ def _documents(disc: pd.DataFrame, read_text: Callable[[str], str | None], index
     d["checked"] = [f.cum_yen is not None and f.cap_yen is not None for f in facts]   # つじつまを見られる開示
     d["odd"] = [bool(c and (f.cum_yen > f.cap_yen * SLACK or (f.got_yen is not None and f.got_yen > f.cum_yen * SLACK)))
                 for c, f in zip(d["checked"], facts)]                           # その月の分 > 累計、または 累計 > 枠
-    missed = (d["resolution"] & ~d["read_frame"]) | ((d["kind"] == STATUS) & ~d["read_got"])
-    d["excerpt"] = [_excerpt(x) if miss else "" for x, miss in zip(texts, missed)]
-    d["missed"] = missed
+    d["inside"] = (d["time"].astype(str) >= TEXT_FROM).to_numpy()                # 本文を取ってある期間の開示（点検で数えるのは、これだけ）
+    missed = d["inside"] & ((d["resolution"] & ~d["read_frame"]) | ((d["kind"] == STATUS) & ~d["read_got"]))
+    d["other"] = (d["kind"] == DECIDED) & ~d["resolution"]                       # ほか: 立会外の買い付けの知らせ・公開買付けなど（題名に「決定」「係る事項」が無い）
+    loose = d["inside"] & d["other"] & ~d["read_frame"] & ~d["read_got"]         # ほかのうち、枠と期間も、買った分も読めなかったもの（⚠ にはしない。数と例を見せる）
+    d["excerpt"] = [_excerpt(x) if miss else "" for x, miss in zip(texts, missed | loose)]
+    d["missed"], d["loose"] = missed, loose
+    d["why"] = [_why(f, bool(x), res, other, title) if miss else ""
+                for f, x, res, other, title, miss in zip(facts, texts, d["resolution"], d["other"], d["title"], missed | loose)]
     return d
+
+
+def _why(f: Facts, has_text: bool, resolution: bool, other: bool, title: str | None) -> str:
+    """読めなかった理由（点検の内わけ。数だけを見せる）。"""
+    if not has_text:
+        return "本文が無い"
+    if _ENGLISH.search(unicodedata.normalize("NFKC", str(title or ""))):
+        return "英語の版"
+    if other:
+        return "枠と期間も、買った分も読めない"
+    if not resolution:
+        return "買った分も累計も読めない"
+    return "枠も期間も読めない" if not f.has_cap and f.end is None else "枠を読めない" if not f.has_cap else "期間を読めない"
 
 
 def price_then(rawclose: pd.DataFrame, splits: pd.DataFrame | None) -> np.ndarray:
@@ -409,26 +442,48 @@ def study(disc: pd.DataFrame, read_text: Callable[[str], str | None], close: pd.
 # --------------------------------------------------------------------------- 計算の前の点検（成績は出さない。5 章）
 def reading(prep: Prepared) -> dict:
     """読めた開示の数と、読んだ数字のつじつま（値動きは使わない）。決議 ＝ 題名に「決定」「係る事項」のある開示。取得状況 ＝ 取得状況・終了の開示。"""
-    d = prep.docs
-    res, status = d[d["resolution"]], d[d["kind"] == STATUS]
+    early, d = prep.docs[~prep.docs["inside"]], prep.docs[prep.docs["inside"]]    # 数えるのは、本文を取ってある期間（TEXT_FROM から）の開示だけ
+    res, status, rest = d[d["resolution"]], d[d["kind"] == STATUS], d[d["other"]]
     scored = prep.score[np.isfinite(prep.score)]
-    return {"decided": len(res), "decided_read": int(res["read_frame"].sum()), "status": len(status), "status_read": int(status["read_got"].sum()),
-            "others": int(((d["kind"] == DECIDED) & ~d["resolution"]).sum()), "no_text": int((~d["has_text"]).sum()),
+    why = {name: {k: int(n) for k in _WHY if (n := (g["why"] == k).sum())} for name, g in (("決議", res), ("取得状況", status), ("ほか", rest))}
+    year = d["time"].astype(str).str[:4]
+    by_year = {name: {y: (int(g.loc[year[g.index] == y, "missed"].sum()), int((year[g.index] == y).sum())) for y in sorted(year[g.index].unique())}
+               for name, g in (("決議", res), ("取得状況", status))}          # 年ごとの（読めなかった数, 開示の数）
+    return {"inside": len(d), "before": len(early), "before_text": int(early["has_text"].sum()),
+            "decided": len(res), "decided_read": int(res["read_frame"].sum()), "status": len(status), "status_read": int(status["read_got"].sum()),
+            "others": len(rest), "others_frame": int(rest["read_frame"].sum()), "others_got": int(rest["read_got"].sum()),
+            "others_none": int((rest["loose"] & rest["has_text"]).sum()), "others_blank": int((~rest["has_text"]).sum()),
+            "by_year": by_year, "no_text": int((~d["has_text"]).sum()),
             "checked": int(d["checked"].sum()), "odd": int(d["odd"].sum()), "scored": len(scored),
             "mid": float(np.median(scored)) if len(scored) else np.nan, "edge": float(np.quantile(scored, 1 - TOP)) if len(scored) else np.nan,
-            "huge": int((scored > 1).sum()), "long": int((prep.days_left > YEAR).sum()),
-            "missed": [f"{r.id}「{r.title}」" for r in d[d["missed"]].head(SHOWN).itertuples(index=False)]}
+            "huge": int((scored > 1).sum()), "long": int((prep.days_left > YEAR).sum()), "why": why}
 
 
 def examples(prep: Prepared, shown: int = SHOWN) -> list[str]:
-    """読めなかった開示の例（題名と、本文の数字のありそうな所）。読み取り方を直すための材料で、画面に見せるだけ（文書に書き写さない）。"""
-    d = prep.docs
-    return [f"{r.id}「{r.title}」: {r.excerpt or '（本文が無い）'}" for r in d[d["missed"]].head(shown).itertuples(index=False)]
+    """読めなかった開示の例（題名と、本文の数字のありそうな所）。読み取り方を直すための材料で、画面に見せるだけ（文書に書き写さない）。
+
+    本文を取ってある期間の、本文があるのに読めなかった開示を、決議・取得状況・ほか、それぞれ shown 件まで（古い順に並べて、始めから終わりまで等しい間で選ぶ）。
+    本文の無い開示は、数と id を 3 つまで。英語の版は、内わけの数に入れて、例には出さない。
+    """
+    d = prep.docs[prep.docs["missed"] | prep.docs["loose"]]
+    out = []
+    for name, group in (("決議", d[d["resolution"]]), ("取得状況", d[d["kind"] == STATUS]), ("ほか", d[d["other"]])):
+        g = group[group["has_text"] & (group["why"] != "英語の版")]                # 本文があるのに読めなかったもの（直す材料になる）
+        pick = np.unique(np.linspace(0, len(g) - 1, min(len(g), shown)).round().astype(int)) if len(g) else []
+        out += [f"{name}（{r.why}）: {r.id}「{r.title}」: {r.excerpt or '（本文が空白だけ）'}" for r in g.iloc[pick].itertuples(index=False)]
+    blank = d[~d["has_text"]]
+    if len(blank):
+        out.append(f"読めなかった開示のうち、本文の無いもの {len(blank):,} 件（読みようがない。例: {'・'.join(blank['id'].head(3))}）")
+    return out
 
 
 def _reading_lines(got: dict) -> list[str]:
-    return [(f"決議の開示（題名に「決定」「係る事項」）{got['decided']:,} 件のうち、枠と期間を読めた {got['decided_read']:,} 件。取得状況の開示 {got['status']:,} 件のうち、"
+    return [(f"数えるのは、本文を取ってある {TEXT_FROM[:7]} からの開示 {got['inside']:,} 件。それより前の {got['before']:,} 件は、本文がもともと無いので、数に入れない"
+             f"（そのうち、本文のあるもの {got['before_text']:,} 件）"),
+            (f"決議の開示（題名に「決定」「係る事項」）{got['decided']:,} 件のうち、枠と期間を読めた {got['decided_read']:,} 件。取得状況の開示 {got['status']:,} 件のうち、"
              f"買った分か累計を読めた {got['status_read']:,} 件。ほか（立会外の買い付けの知らせ・公開買付けなど）{got['others']:,} 件。本文の無い開示 {got['no_text']:,} 件"),
+            (f"ほか {got['others']:,} 件の読め方（⚠ にはしない。状態には効く）: 枠と期間を読めた {got['others_frame']:,}・買った分か累計を読めた {got['others_got']:,}・"
+             f"どちらも読めない {got['others_none']:,}・本文が無い {got['others_blank']:,}"),
             (f"枠と累計の両方を読めた開示 {got['checked']:,} 件のうち、つじつまが合わない（その月の分が累計より大きい・累計が枠より大きい）もの {got['odd']:,} 件"),
             (f"点数（会社が毎日、ふだんの売買の何倍を買う見込みか）: 延べ {got['scored']:,} 社。まん中 {_num(got['mid'], 3)}・上位 2 割の境 {_num(got['edge'], 3)}。"
              f"1 を超える（ふだんの売買より多く買うことになる）延べ {got['huge']:,} 社・取得期間の残りが 1 年を超える 延べ {got['long']:,} 社")]
@@ -436,7 +491,7 @@ def _reading_lines(got: dict) -> list[str]:
 
 def counts(prep: Prepared) -> pd.DataFrame:
     """年ごとの数: 開示の数と、月ごとの「途中の会社・点数のある会社・持つ会社」（月のまん中）。"""
-    d = prep.docs
+    d = prep.docs[prep.docs["inside"]]                             # 開示の数は、本文を取ってある期間だけ
     year = pd.to_datetime(d["time"]).dt.year if len(d) else pd.Series([], dtype=int)
     by_doc = pd.DataFrame({"year": year, "decided": (d["kind"] == DECIDED).astype(int), "status": (d["kind"] == STATUS).astype(int),
                            "frame": d["read_frame"].astype(int), "got": d["read_got"].astype(int)}).groupby("year").sum()
@@ -460,9 +515,13 @@ def check(disc: pd.DataFrame, read_text: Callable[[str], str | None], close: pd.
              f"{KEY}: {span[0]}〜{span[1]} の {span[2]} か月。持つ会社は、毎月の最後の営業日に、途中で点数のある会社の上位 2 割（5 社以上の月だけ）。延べ {int(prep.chosen.sum()):,} 社",
              "", "| 年 | 決定の開示 | 取得状況の開示 | 枠と期間を読めた | 買った分か累計を読めた | 途中の会社（月のまん中） | 点数のある会社（月のまん中） | 持つ会社（延べ） |", "|---|---|---|---|---|---|---|---|"]
     lines += [f"| {r.year} | {r.decided:,} | {r.status:,} | {r.frame:,} | {r.got:,} | {r.active:,} | {r.scored:,} | {r.chosen:,} |" for r in table.itertuples(index=False)]
-    if got["missed"]:
-        lines += ["", "読めなかった開示の例（題名だけ）: " + "／".join(got["missed"])]
+    told = [f"{name} {sum(w.values()):,} 件（{'・'.join(f'{k} {v:,}' for k, v in w.items())}）" for name, w in got["why"].items() if w]
+    if told:
+        lines += ["", "読めなかった開示の内わけ（数だけ）: " + "／".join(told)]
+    lines += [f"読めなかった数／開示の数（年ごと）・{name}: " + "・".join(f"{y} 年 {a:,}/{b:,}" for y, (a, b) in rows.items()) for name, rows in got["by_year"].items() if rows]
     warns = []
+    if got["before_text"]:
+        warns.append(f"⚠ {TEXT_FROM[:7]} より前の開示に、本文のあるものが {got['before_text']:,} 件ある（見込みは 0 件。点検の数には入っていないが、状態には効く。指令役が見る）")
     if span[2] < MIN_MONTHS:
         warns.append(f"⚠ {KEY} の月が {span[2]} か月で、{MIN_MONTHS} か月に届かない（判定しないことになる）")
     if got["decided_read"] < READ_MIN * got["decided"] or not got["decided"]:
