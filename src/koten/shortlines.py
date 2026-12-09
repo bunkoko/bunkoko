@@ -5,7 +5,7 @@
 オーナーが確かめる）。
 
 - 研究：say_ja（20〜90字・「。」で終える・である調）、
-  pop_point_ja・limits_point_ja（40字まで・名詞の形）
+  pop_point_ja（40字まで・名詞の形）・limits_point_ja（80字まで・名詞の形。「・」でつないでよい）
 - 数字（series・stat）：say_ja（40字まで・名詞の形。増え方の言葉は書かない）
 - 先人：who_ja（60字まで・「。」で終える）と、出典・確かめた場所（evidence。
   ウィキペディアは使えない）
@@ -73,7 +73,8 @@ TEXT_FIELDS = {
 SHORT_SHA_SKIP = ("status", "checked_by", "checked_at", "checked_sha", "note")
 STATUSES = ("verified", "draft")
 SAY_MIN, SAY_MAX = 20, 90  # 研究の say_ja
-POINT_MAX = 40  # 研究の pop_point_ja・limits_point_ja、数字の say_ja
+POINT_MAX = 40  # 研究の pop_point_ja、数字の say_ja
+LIMITS_POINT_MAX = 80  # 研究の limits_point_ja（「・」でつないでよい）
 WHO_MAX = 60
 EVIDENCE_MAX = 200
 CHANGE_WORDS = ("増え", "減っ", "減り", "上が", "下が", "高ま", "低下", "上昇", "減少", "増加")
@@ -270,7 +271,8 @@ def _finding_problems(
         out += _sentence_problems("say_ja", v["say_ja"], SAY_MIN, SAY_MAX)
     for col in ("pop_point_ja", "limits_point_ja"):
         if v.get(col):
-            out += _noun_problems(col, v[col], POINT_MAX)
+            mx = LIMITS_POINT_MAX if col == "limits_point_ja" else POINT_MAX
+            out += _noun_problems(col, v[col], mx)
     return out
 
 

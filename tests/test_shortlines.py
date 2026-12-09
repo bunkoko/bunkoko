@@ -280,3 +280,18 @@ def test_todo_is_empty_when_all_ok_and_unknown_ref_is_missing(sconf):
     assert short_todo({"chapters": [{"finding_ids": ["FN-x"]}]}, sconf) == []
     got = short_todo({"chapters": [{"finding_ids": ["FN-none"]}]}, sconf)
     assert [(g["short_id"], g["state"]) for g in got] == [("finding:FN-none", "no_base")]
+
+
+def test_limits_point_allows_up_to_80_chars(sconf):
+    ok = "5日間だけの調べで、どちらが先かは分からない・86人だけで、広く当てはまるかは分からない"
+    assert 40 < len(ok) <= 80
+    write_short(sconf, [{**owner_row(FINDING_ROW), "limits_point_ja": ok}])
+    assert read_short_lines(sconf)[0].limits_point_ja == ok
+
+
+def test_limits_point_over_80_chars_fails(sconf):
+    long = "5日間だけの調べで、どちらが先かは分からない・" * 4
+    assert len(long) > 80
+    write_short(sconf, [{**owner_row(FINDING_ROW), "limits_point_ja": long}])
+    with pytest.raises(ShortLinesError, match="80字まで"):
+        read_short_lines(sconf)
