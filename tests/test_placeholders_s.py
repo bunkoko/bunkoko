@@ -1,0 +1,271 @@
+"""形式 S の記号（統計の名前・数・年・動き、研究の短い一文、先人、問い・答え・提案）。
+
+SSD は tests/s_fixture.py の s_env（系列・研究・的）。短い言い方と先人の行は、その config に
+オーナーが確かめた行として書く。鍵・ID は S の企画が実際に持つもの（s_long@2018~2025 など）。
+"""
+
+from __future__ import annotations
+
+import csv
+import shutil
+
+import pytest
+
+import koten.plan.planner as planner_mod
+from koten.config import REPO_ROOT
+from koten.db import connect
+from koten.script.data import EpisodeData
+from koten.script.gates import resolver_for
+from koten.script.placeholders import (
+    STAT_KINDS,
+    UnresolvedPlaceholder,
+    marks,
+    stat_keys,
+    stat_refs,
+)
+from koten.senjin import SENJIN_COLUMNS, SENJIN_FILE
+from koten.shortlines import SHORT_COLUMNS, SHORT_FILE, base_rows, ref_sha_of
+from tests.s_fixture import T_AFTER, T_OTHER
+from tests.s_fixture import s_env as make_s_env
+from tests.short_fixture import owner_row, write_short
+from tests.test_plan import NOW, make_planner
+from tests.test_plan_s import S_CFG, owned
+from tests.test_senjin import write_senjin
+
+SERIES_SAY = {
+    "s_long": "週60時間以上働いた人の数",
+    "s_leave": "年次有給休暇を取った日数の割合",
+    "s_stress": "強いストレスの内容に仕事の量を挙げた人の割合",
+    "s_week": "働く人が週に働いた時間の平均",
+    "s_over": "1か月の残業時間の平均",
+}
+FINDING_SHORT = {
+    "FN-s-why": dict(
+        say_ja="仕事の量が多いと感じている人ほど、仕事の気がかりを家に持ち帰りやすい傾向があった。",
+        pop_point_ja="ヨーロッパの会社員300人に尋ねたもの",
+        limits_point_ja="ヨーロッパの働く人だけで、日本の働く人に当てはまるかは分からない",
+    ),
+    "FN-s-try": dict(
+        say_ja="仕事のあとに仕事以外へ頭を向けるよう伝えた組は、夜に仕事を考える時間がやや短かった。",
+        pop_point_ja="ドイツの会社員120人に試してもらったもの",
+        limits_point_ja="ヨーロッパの働く人だけで、日本の働く人に当てはまるかは分からない",
+    ),
+}
+for _fid, _claim in (
+    (
+        "FN-s-study1",
+        "仕事のあとに仕事のメールを読む人ほど、仕事から気持ちを離しにくい傾向があった。",
+    ),
+    (
+        "FN-s-study2",
+        "終わっていない仕事が多い週ほど、週末に仕事から気持ちを離しにくい傾向があった。",
+    ),
+):
+    FINDING_SHORT[_fid] = {**FINDING_SHORT["FN-s-why"], "say_ja": _claim}
+WHO = "毎晩、その日の行いを振り返って書き留めた人だ。"
+
+
+@pytest.fixture(autouse=True)
+def _targets_by_tier(monkeypatch):
+    """的は「研究の段・鍵の順」で選ばれる前提（t_after が先。tests/test_plan_s.py と同じ）。"""
+    real = planner_mod.choose_target
+    monkeypatch.setattr(
+        planner_mod, "choose_target", lambda *a, **k: real(*a, **{**k, "encoder": None})
+    )
+
+
+@pytest.fixture
+def s_env(settings_file, tmp_path):
+    return make_s_env(settings_file, tmp_path)
+
+
+def short_row(kind, ref, bases, **vals):
+    row = {c: "" for c in SHORT_COLUMNS}
+    sid = f"{kind}:{ref}"
+    row.update(short_id=sid, kind=kind, ref_id=ref, ref_sha=ref_sha_of(kind, bases[sid]), **vals)
+    return owner_row(row)
+
+
+def write_shorts(config_dir, *, skip=()):
+    bases = base_rows(config_dir)
+    rows = [short_row("series", sid, bases, say_ja=say) for sid, say in SERIES_SAY.items()]
+    rows += [short_row("finding", fid, bases, **v) for fid, v in FINDING_SHORT.items()]
+    rows.append(
+        short_row(
+            "senjin",
+            "SJ-m",
+            bases,
+            who_ja=WHO,
+            source_url="https://www.gutenberg.org/ebooks/148",
+            source_where="第9章",
+            evidence="Gutenberg 版 第9章の本文",
+        )
+    )
+    write_short(config_dir, [r for r in rows if r["short_id"] not in skip])
+
+
+def planned(s_env, *, skip=()):
+    """t_after と t_other の形式 S の企画を保存し、先人 SJ-m と短い言い方を台帳に書く。"""
+    # 系列の元の行（短い言い方の ref_sha の元）は、s_fixture.load_s が書いた台帳から写す
+    series = s_env.config_dir.parent.parent / "series" / "config" / "stat_series.csv"
+    shutil.copy(series, s_env.config_dir / "stat_series.csv")
+    write_senjin(s_env.config_dir, owned(senjin_id="SJ-m", targets="t_after"))
+    write_shorts(s_env.config_dir, skip=skip)
+    p = make_planner(s_env, cfg=S_CFG)
+    return p.save(p.plan("S", worry_id="W0007", now=NOW), now=NOW)
+
+
+def load(s_env, eid):
+    return EpisodeData.load(connect(s_env.ssd_root), s_env.ssd_root, eid, s_env.config_dir)
+
+
+@pytest.fixture
+def s_data(s_env):
+    return load(s_env, planned(s_env))
+
+
+def test_stat_marks(s_data):
+    r = resolver_for(s_data)
+    assert r.resolve("{{stat_year:s_long@2025}}") == "2025年"
+    assert r.resolve("{{stat_year:s_long@2018}}") == "2018年"
+    assert r.resolve("{{stat_move:s_long@2018~2025}}") == "減った"
+    assert r.resolve("{{stat_name:s_long@2025}}") == SERIES_SAY["s_long"]
+    assert r.speak("{{stat_name:s_long@2018~2025}}") == SERIES_SAY["s_long"]
+    assert r.resolve("{{stat_value:s_long@2018}}") == "398万人"
+    assert r.resolve("{{stat_value:s_long@2025}}") == "253万人"
+    assert r.resolve("{{stat_src:s_long@2018~2025}}") == "労働力調査（総務省統計局）"
+    with pytest.raises(UnresolvedPlaceholder, match="年の記号"):
+        r.resolve("{{stat_value:s_long@2018~2025}}")
+    with pytest.raises(UnresolvedPlaceholder, match="年の記号"):
+        r.resolve("{{stat_year:s_long@2018~2025}}")
+    with pytest.raises(UnresolvedPlaceholder, match="比べる記号"):
+        r.resolve("{{stat_move:s_long@2025}}")
+
+
+def test_stat_value_of_an_index_has_no_unit():
+    from koten.script.placeholders import Resolver
+
+    point = {"kind": "point", "value": "101.5", "unit": "指数（2020年＝100）"}
+    row = {"value": "5", "unit": "%", "year": "2024", "survey": "調査"}
+    r = Resolver({}, {"x@2025": point, "st": row}, {})
+    assert r.resolve("{{stat_value:x@2025}}") == "101.5"
+    assert r.resolve("{{stat_value:st}}") == "5%"
+    assert r.resolve("{{stat_year:st}}") == "2024年"
+    assert r.resolve("{{stat_src:st}}") == "調査"
+    with pytest.raises(UnresolvedPlaceholder, match="年が無い"):
+        Resolver({}, {"st": {"value": "5", "unit": "%"}}, {}).resolve("{{stat_year:st}}")
+
+
+def test_endpoint_keys_loaded(s_data):
+    assert {"s_long@2018", "s_long@2025", "s_leave@2015", "s_leave@2025"} <= set(s_data.stats)
+    assert set(s_data.plan["stats"]) <= set(s_data.stats) and s_data.stat_issues == []
+
+
+def test_missing_short_line(s_env):
+    data = load(s_env, planned(s_env, skip=("finding:FN-s-why",)))
+    want = {"short_id": "finding:FN-s-why", "kind": "finding", "ref_id": "FN-s-why"}
+    assert {**want, "state": "missing"} in data.short_missing
+    r = resolver_for(data)
+    with pytest.raises(UnresolvedPlaceholder, match="短い言い方"):
+        r.resolve("{{finding_say:FN-s-why}}")
+    with pytest.raises(UnresolvedPlaceholder, match="短い言い方"):
+        r.resolve("{{finding_pop_point:FN-s-why}}")
+    assert r.resolve("{{finding_say:FN-s-try}}") == FINDING_SHORT["FN-s-try"]["say_ja"]
+
+
+def test_missing_series_short_line_stops_the_name(s_env):
+    data = load(s_env, planned(s_env, skip=("series:s_long",)))
+    assert "series:s_long" in {m["short_id"] for m in data.short_missing}
+    with pytest.raises(UnresolvedPlaceholder, match="短い言い方"):
+        resolver_for(data).resolve("{{stat_name:s_long@2025}}")
+
+
+def test_all_short_lines_present(s_data):
+    assert s_data.short_missing == []
+    r = resolver_for(s_data)
+    for kind, col in (
+        ("finding_say", "say_ja"),
+        ("finding_pop_point", "pop_point_ja"),
+        ("finding_limits_point", "limits_point_ja"),
+    ):
+        assert r.resolve(f"{{{{{kind}:FN-s-why}}}}") == FINDING_SHORT["FN-s-why"][col]
+    assert r.resolve("{{senjin_who:SJ-m}}") == WHO
+
+
+def test_thesis_and_senjin_marks(s_data):
+    r = resolver_for(s_data)
+    plan = s_data.plan
+    assert set(s_data.targets) == {"t_after", "t_other"}
+    assert r.resolve("{{answer:t_other}}") == T_OTHER["answer"]
+    assert r.resolve("{{answer:t_after}}") == T_AFTER["answer"]
+    assert plan["thesis"]["target_id"] == "t_after"  # 回の的（気持ちの面）。t_other は 2 つ目
+    assert r.resolve("{{proposal:t_after}}") == plan["thesis"]["proposal"]["text"]
+    assert r.resolve("{{proposal:t_other}}") == plan["thesis"]["extra"]["proposal"]["text"]
+    assert r.resolve("{{question:t_after}}") == T_AFTER["questions"][0]["first"]
+    assert r.resolve("{{question2:t_after}}") == T_AFTER["questions"][0]["second"]
+    s = s_data.senjin["SJ-m"]
+    assert r.resolve("{{senjin_name:SJ-m}}") == s.person_ja
+    assert r.resolve("{{senjin:SJ-m}}") == s.text_ja
+    assert r.speak("{{senjin_src:SJ-m}}") == s.source_ja
+    for text in ("{{answer:t_lonely}}", "{{senjin:SJ-none}}", "{{senjin_who:SJ-none}}"):
+        with pytest.raises(UnresolvedPlaceholder):
+            r.resolve(text)
+    with pytest.raises(UnresolvedPlaceholder, match="企画に無い的"):
+        r.resolve("{{question:t_lonely}}")
+    with pytest.raises(UnresolvedPlaceholder, match="企画に無い先人"):
+        r.resolve("{{senjin_name:SJ-none}}")
+
+
+def test_changed_senjin_is_an_issue(s_env):
+    eid = planned(s_env)
+    assert load(s_env, eid).senjin_issues == []
+    write_senjin(
+        s_env.config_dir, owned(senjin_id="SJ-m", targets="t_after", text_ja="別のしたこと")
+    )
+    data = load(s_env, eid)
+    assert any("先人の行が変わった" in x for x in data.senjin_issues)
+    assert data.senjin["SJ-m"].text_ja == "別のしたこと"  # 今の行を使う
+
+
+def test_senjin_missing_from_the_ledger_is_an_issue(s_env):
+    eid = planned(s_env)
+    with (s_env.config_dir / SENJIN_FILE).open("w", encoding="utf-8", newline="") as f:
+        csv.DictWriter(f, fieldnames=list(SENJIN_COLUMNS)).writeheader()
+    data = load(s_env, eid)
+    assert any("先人の台帳に無い" in x for x in data.senjin_issues) and data.senjin == {}
+
+
+def test_load_without_config_dir_has_no_s_extras(s_env):
+    eid = planned(s_env)
+    data = EpisodeData.load(connect(s_env.ssd_root), s_env.ssd_root, eid)
+    assert (data.short, data.short_missing, data.senjin, data.senjin_issues, data.targets) == (
+        {},
+        [],
+        {},
+        [],
+        {},
+    )
+    assert "s_long@2018" in data.stats  # 比べる記号の 2 点は config_dir が無くても入る
+
+
+def test_marks_order_and_dedup():
+    assert marks("{{answer:a}}と{{stat_value:x@2020}}、{{answer: a }}") == [
+        ("answer", "a"),
+        ("stat_value", "x@2020"),
+    ]
+    text = "{{stat:a}}{{stat_name: b@2020 }}{{finding_say:FN-1}}{{stat_year:b@2020}}{{stat_src:a}}"
+    assert stat_refs(text) == ["a", "b@2020"]
+    assert stat_keys(text) == ["a"]  # 今の stat_keys は {{stat:}} だけ
+    assert set(STAT_KINDS) >= {"stat", "stat_value"}
+
+
+def test_marks_do_not_overlap_and_ignore_unknown():
+    assert marks("{{question2:t}}{{question:t}}{{nothing:t}}") == [
+        ("question2", "t"),
+        ("question", "t"),
+    ]
+
+
+def test_short_lines_file_is_read_from_the_config(s_env):
+    planned(s_env)
+    assert (s_env.config_dir / SHORT_FILE).exists() and REPO_ROOT.exists()

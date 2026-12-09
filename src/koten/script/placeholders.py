@@ -20,22 +20,52 @@
 - {{finding_src:<FN-…>}}      その研究（例：ミシガン大学の調査（2019年））
 - {{finding_pop:<FN-…>}}      その研究で調べた人（台帳の population_ja。例：アメリカの大学生300人）
 - {{finding_limits:<FN-…>}}   その研究の限界（台帳の limits_ja）
+
+形式 S（段3）で足す記号（語りで使う名前・数・年・動きは、確かめた短い言い方か、DB の値）：
+- {{stat_name:<鍵>}}・{{stat_value:<鍵>}}・{{stat_year:<鍵>}}・{{stat_move:<鍵>}}・{{stat_src:<鍵>}}
+  統計の名前（短い言い方）・数と単位・年（期）・動きの言葉・出典。鍵は stat と同じ
+- {{finding_say:<FN-…>}}・{{finding_pop_point:<FN-…>}}・{{finding_limits_point:<FN-…>}}
+  研究の短い一文・調べた人（名詞の形）・限界（名詞の形）。確かめた短い言い方だけ
+- {{senjin:<SJ-…>}}・{{senjin_name:<SJ-…>}}・{{senjin_who:<SJ-…>}}・{{senjin_src:<SJ-…>}}
+  先人のしたこと・名前・どんな人か（短い言い方）・出典
+- {{question:<的>}}・{{question2:<的>}}・{{answer:<的>}}・{{proposal:<的>}}
+  的の一覧（回の企画の thesis）の問い（前半・後半）・答え・提案
 """
 
 from __future__ import annotations
 
 import re
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from koten.authors import author_label, translator_label
 from koten.ref.store import ref_source_label, ref_text
 from koten.stats.series import norm_unit, to_decimal
 
+if TYPE_CHECKING:
+    from koten.senjin import Senjin
+    from koten.shortlines import ShortLine
+
 PLACEHOLDER = re.compile(
-    r"\{\{(quote|quote_ja|source|author|title|stat|worry|fact|def|def_src|interp|interp_src"
-    r"|finding|finding_src|finding_pop|finding_limits)"
+    r"\{\{(quote|quote_ja|source|author|title|stat|stat_name|stat_value|stat_year|stat_move"
+    r"|stat_src|worry|fact|def|def_src|interp|interp_src"
+    r"|finding|finding_src|finding_pop|finding_limits|finding_say|finding_pop_point"
+    r"|finding_limits_point|senjin|senjin_name|senjin_who|senjin_src"
+    r"|question|question2|answer|proposal)"
     r":([^{}]+?)\}\}"
 )
+STAT_KINDS = ("stat", "stat_name", "stat_value", "stat_year", "stat_move", "stat_src")
+FINDING_SAY_KINDS = ("finding_say", "finding_pop_point", "finding_limits_point")
+FINDING_KINDS = ("finding", "finding_src", "finding_pop", "finding_limits", *FINDING_SAY_KINDS)
+SENJIN_KINDS = ("senjin", "senjin_name", "senjin_who", "senjin_src")
+THESIS_KINDS = ("question", "question2", "answer", "proposal")
+# 短い言い方の欄（kind → 台帳 short_lines.csv の列）
+SHORT_FIELDS = {
+    "finding_say": "say_ja",
+    "finding_pop_point": "pop_point_ja",
+    "finding_limits_point": "limits_point_ja",
+    "senjin_who": "who_ja",
+}
+NO_SHORT = "確かめた短い言い方が無い（uv run koten short todo --episode latest）"
 REF_KINDS = {"def": "J-", "def_src": "J-", "interp": "I-", "interp_src": "I-"}
 # 研究の記号と、差し込む台帳の欄（D-034。調べた人と限界も人が論文の本文で確かめた値）
 FINDING_FIELDS = {
@@ -51,6 +81,17 @@ def stat_keys(text: str) -> list[str]:
     """文の中の統計の記号（{{stat:…}}）。差し込みと同じに前後の空白を取り、出てきた順・重ねない。"""
     keys = (m.group(2).strip() for m in PLACEHOLDER.finditer(text) if m.group(1) == "stat")
     return list(dict.fromkeys(keys))
+
+
+def marks(text: str) -> list[tuple[str, str]]:
+    """文の中の記号（種類, 鍵）。差し込みと同じに前後の空白を取り、出てきた順・重ねない。"""
+    found = ((m.group(1), m.group(2).strip()) for m in PLACEHOLDER.finditer(text))
+    return list(dict.fromkeys(found))
+
+
+def stat_refs(text: str) -> list[str]:
+    """文の中の統計の記号（STAT_KINDS のどれか）の鍵。出てきた順・重ねない。"""
+    return list(dict.fromkeys(key for kind, key in marks(text) if kind in STAT_KINDS))
 
 
 class UnresolvedPlaceholder(KeyError):
@@ -230,6 +271,9 @@ class Resolver:
         findings: dict[str, dict[str, Any]] | None = None,
         readings: dict[str, Any] | None = None,
         expected: dict[str, dict[str, Any]] | None = None,
+        short: dict[str, ShortLine] | None = None,
+        senjin: dict[str, Senjin] | None = None,
+        targets: dict[str, dict[str, Any]] | None = None,
     ):
         self.candidates = candidates
         self.stats = stats
@@ -241,6 +285,10 @@ class Resolver:
         self.readings = readings or {}
         # 書いた台本を読むときの、書いたときの訳（候補ID → translation）。違えば差し込まない
         self.expected = expected or {}
+        # 形式 S：確かめた短い言い方（short_id → 行）・企画の先人の行・企画の的（鍵 → thesis の形）
+        self.short = short or {}
+        self.senjin = senjin or {}
+        self.targets = targets or {}
 
     def value(self, kind: str, key: str) -> str:
         return self._value(kind, key, speech=False)
@@ -283,6 +331,24 @@ class Resolver:
             if s is None:
                 raise UnresolvedPlaceholder(f"{{{{stat:{key}}}}}：この回の統計にない")
             return format_stat(s)
+        if kind in STAT_KINDS:
+            return self._stat_part(kind, key)
+        if kind in SHORT_FIELDS:
+            return self._short_text(kind, key)
+        if kind in SENJIN_KINDS:
+            s = self.senjin.get(key)
+            if s is None:
+                raise UnresolvedPlaceholder(f"{{{{{kind}:{key}}}}}：この回の企画に無い先人の行")
+            return {"senjin": s.text_ja, "senjin_name": s.person_ja, "senjin_src": s.source_ja}[
+                kind
+            ]
+        if kind in THESIS_KINDS:
+            t = self.targets.get(key)
+            if t is None:
+                raise UnresolvedPlaceholder(f"{{{{{kind}:{key}}}}}：この回の企画に無い的")
+            if kind == "proposal":
+                return t["proposal"]["text"]
+            return t[{"question": "question_first", "question2": "question_second"}.get(kind, kind)]
         if kind == "worry":
             w = self.worries.get(key)
             if w is None:
@@ -316,6 +382,58 @@ class Resolver:
                 raise UnresolvedPlaceholder(f"{{{{{kind}:{key}}}}}：台帳のこの欄が空")
             return value
         raise UnresolvedPlaceholder(f"{{{{{kind}:{key}}}}}")
+
+    def _short_text(self, kind: str, key: str) -> str:
+        """確かめた短い言い方の欄（SHORT_FIELDS）。研究は finding:ID、先人は senjin:ID の行。"""
+        sid = f"{'senjin' if kind == 'senjin_who' else 'finding'}:{key}"
+        line = self.short.get(sid)
+        if line is None:
+            raise UnresolvedPlaceholder(f"{{{{{kind}:{key}}}}}：{NO_SHORT}")
+        value = getattr(line, SHORT_FIELDS[kind])
+        if not value:
+            raise UnresolvedPlaceholder(f"{{{{{kind}:{key}}}}}：短い言い方のこの欄が空")
+        return value
+
+    def _stat_part(self, kind: str, key: str) -> str:
+        """統計の記号の部分（名前・数・年・動き・出典）。数・年・動きはコードが DB の値から書く。"""
+        from koten.stats.keys import KeyFormatError, parse_key
+
+        here = f"{{{{{kind}:{key}}}}}"
+        if kind == "stat_name":
+            try:
+                k = parse_key(key)
+            except KeyFormatError as e:
+                raise UnresolvedPlaceholder(f"{here}：{e}") from e
+            line = self.short.get(f"{'stat' if k.kind == 'stat' else 'series'}:{k.ident}")
+            if line is None or not line.say_ja:
+                raise UnresolvedPlaceholder(f"{here}：{NO_SHORT}")
+            return line.say_ja
+        s = self.stats.get(key)
+        if s is None:
+            raise UnresolvedPlaceholder(f"{here}：この回の統計にない")
+        compare = s.get("kind") == "compare"
+        if kind == "stat_move":
+            if not compare:
+                raise UnresolvedPlaceholder(f"{here}：比べる記号（系列@年1~年2）でない")
+            return str(s["move"])
+        if kind == "stat_src":
+            survey, publisher = s.get("survey") or "", s.get("publisher") or ""
+            if not survey:
+                raise UnresolvedPlaceholder(f"{here}：調査名が無い")
+            return f"{survey}（{publisher}）" if publisher else survey
+        if compare:
+            what = "数" if kind == "stat_value" else "年"
+            raise UnresolvedPlaceholder(
+                f"{here}：比べる記号の{what}は、年の記号（系列@年）で入れる"
+            )
+        if kind == "stat_year":
+            if s.get("kind") == "point":
+                return str(s["period_label"])
+            if not s.get("year"):
+                raise UnresolvedPlaceholder(f"{here}：年が無い行")
+            return f"{s['year']}年"
+        unit = s.get("unit") or ""  # stat_value：指数の単位は値に付けない（format_stat と同じ）
+        return f"{s['value']}{'' if index_base(unit) is not None else unit}"
 
     def resolve(self, text: str) -> str:
         """画面と説明欄に出す文。"""

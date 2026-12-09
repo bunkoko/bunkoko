@@ -656,6 +656,9 @@ def resolver_for(data: EpisodeData, script: dict[str, Any] | None = None) -> Res
         data.findings,
         data.readings,
         pinned(script) if script else None,
+        data.short,
+        data.senjin,
+        data.targets,
     )
 
 

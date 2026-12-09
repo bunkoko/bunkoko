@@ -492,7 +492,9 @@ def test_saved_s_plan_reads_in_episode_data(s_env):  # R2-26
     p = make_planner(s_env, cfg=S_CFG)
     plan = p.plan("S", worry_id="W0007", now=NOW)
     data = EpisodeData.load(p.conn, s_env.ssd_root, p.save(plan, now=NOW))
-    assert set(data.stats) == set(plan["stats"]) and data.stat_issues == []
+    # 比べる記号（系列@年1~年2）は、2 つの年の 1 点の記号も stats に入る（形式 S の語りの数と年）
+    assert set(plan["stats"]) <= set(data.stats) and data.stat_issues == []
+    assert {"s_long@2018", "s_long@2025"} <= set(data.stats)
     assert set(data.findings) == set(plan["findings"]) and data.finding_issues == []
 
 

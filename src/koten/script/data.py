@@ -19,8 +19,10 @@ from koten.findings import load_findings
 from koten.index.build import cache_path
 from koten.ref.store import load_refs, load_renderings
 from koten.ref.texts import USABLE_STATUS
+from koten.senjin import Senjin, read_senjin, senjin_sha
 from koten.shiyaku.store import Reading, reading_for, usable_text
-from koten.stats.keys import key_sha, resolve_key
+from koten.shortlines import ShortLine, short_todo, usable_lines
+from koten.stats.keys import KeyFormatError, key_sha, parse_key, resolve_key
 
 
 def load_candidates(ssd_root: Path, candidate_ids: list[str]) -> dict[str, dict[str, Any]]:
@@ -57,6 +59,42 @@ def canon_source_problem(
     return None
 
 
+def plan_targets(plan: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """企画の的（thesis・thesis.work・thesis.extra）を的の鍵で。どれも thesis_body の形。"""
+    thesis = plan.get("thesis") or {}
+    out = {}
+    for t in (thesis, thesis.get("work"), thesis.get("extra")):
+        if t and t.get("target_id"):
+            out[t["target_id"]] = t
+    return out
+
+
+def load_plan_senjin(plan: dict[str, Any], config_dir: Path) -> tuple[dict[str, Senjin], list[str]]:
+    """企画の章の senjin_id の先人の行（今の台帳の行）と問題。企画のあとで行が変わっていれば
+    （企画の senjin の指紋と今の senjin_sha が違う）「今の行を使う」と、台帳に無ければ知らせる。"""
+    from koten.plan.targets import read_targets
+
+    ids = list(dict.fromkeys(c["senjin_id"] for c in plan["chapters"] if c.get("senjin_id")))
+    if not ids:
+        return {}, []
+    rows = {
+        r.senjin_id: r
+        for r in read_senjin(
+            config_dir, target_ids=[t.target_id for t in read_targets(config_dir).targets]
+        )
+    }
+    found, issues = {}, []
+    for sid in ids:
+        r = rows.get(sid)
+        if r is None:
+            issues.append(f"{sid}：先人の台帳に無い")
+            continue
+        if (plan.get("senjin") or {}).get(sid) not in (None, senjin_sha(r)):
+            issues.append(f"{sid}：企画のあとで先人の行が変わった（今の行を使う）")
+        found[sid] = r
+    return found, issues
+
+
 @dataclass
 class EpisodeData:
     episode_id: str
@@ -81,9 +119,22 @@ class EpisodeData:
     # 古典の一節（passage_key のある候補）の日本語：古い日本語訳か、承認済みの自前の訳（M8b）
     readings: dict[str, Reading] = field(default_factory=dict)
     reading_issues: list[str] = field(default_factory=list)
+    # 形式 S（load に config_dir を渡したとき）：確かめた短い言い方（short_id → 行）・回に要るのに
+    # 無い・確かめ直しが要る行（short_todo の答え）・企画の章の先人の行・的（的の鍵 → thesis の形）
+    short: dict[str, ShortLine] = field(default_factory=dict)
+    short_missing: list[dict[str, str]] = field(default_factory=list)
+    senjin: dict[str, Senjin] = field(default_factory=dict)
+    senjin_issues: list[str] = field(default_factory=list)
+    targets: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     @classmethod
-    def load(cls, conn: sqlite3.Connection, ssd_root: Path, episode_id: str) -> EpisodeData:
+    def load(
+        cls,
+        conn: sqlite3.Connection,
+        ssd_root: Path,
+        episode_id: str,
+        config_dir: Path | None = None,
+    ) -> EpisodeData:
         row = conn.execute("SELECT * FROM episodes WHERE episode_id = ?", (episode_id,)).fetchone()
         if row is None:
             raise KeyError(f"{episode_id} という回はありません")
@@ -104,6 +155,25 @@ class EpisodeData:
                 stat_issues.append(f"{sid}：企画のあとで統計の文が変わった（今の文を使う）")
             stat_notes += [f"{sid}：{note}" for note in d.get("notes") or []]
             stats[sid] = d
+        # 比べる記号（系列@年1~年2）の語りは、数と年を 2 つの年の 1 点の記号（stat_value・
+        # stat_year）で入れる。その 2 点も同じ答えで読む（入らなければ問題）。形式 S だけ（A〜D は
+        # 比べる記号の文をそのまま差し込むので、2 点は要らない）
+        for sid in stat_ids if plan.get("format") == "S" else []:
+            try:
+                k = parse_key(sid)
+            except KeyFormatError:
+                continue
+            if k.kind != "compare":
+                continue
+            for year in (k.year1, k.year2):
+                end = f"{k.ident}@{year}"
+                if end in stats:
+                    continue
+                d, why = resolve_key(conn, end)
+                if d is None:
+                    stat_issues.append(f"{end}（{sid} の年）：{why}")
+                else:
+                    stats[end] = d
         worry_ids = [w["worry_id"] for w in plan["worries"]]
         marks = ",".join("?" for _ in worry_ids)
         worries = {
@@ -181,6 +251,12 @@ class EpisodeData:
                 )
             else:
                 readings[cid] = r
+        short, short_missing, senjin, senjin_issues, targets = {}, [], {}, [], {}
+        if config_dir is not None and plan.get("format") == "S":
+            short = usable_lines(config_dir)
+            short_missing = short_todo(plan, config_dir)
+            senjin, senjin_issues = load_plan_senjin(plan, config_dir)
+            targets = plan_targets(plan)
         return cls(
             episode_id,
             plan,
@@ -200,4 +276,9 @@ class EpisodeData:
             stat_notes=stat_notes,
             readings=readings,
             reading_issues=reading_issues,
+            short=short,
+            short_missing=short_missing,
+            senjin=senjin,
+            senjin_issues=senjin_issues,
+            targets=targets,
         )
