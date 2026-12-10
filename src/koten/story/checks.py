@@ -1,0 +1,103 @@
+"""あらすじ・人物の状況のコードの確かめ（判定役の前。どれかに当たれば書き直させる。設計 §7.2-4）。
+
+- 空・長さ・文の数（LIMITS）／です・ますの文末／「」『』（語りの文としてそのまま読む。§8.2）
+- 記号や注／本文に無い数字／今の本（S4）の書名／本文に無い人名（R6。2026-12-10 オーナー「はい」）
+- 死因の言葉・除外カテゴリの言葉（「安全：」で始まる問題）／本文の言い回しに近すぎる
+- 根拠のチャンク：文ごとにあるか・渡した本文の番号か・1 つの区切りの中か（判定役が区切りの
+  本文をまるごと見て 1 文を照らせるように）
+
+本文と比べるときは、区切りの［c番号］の印を除いたチャンクの本文と比べる（印の数字を本文の数に
+数えない）。
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping, Sequence
+
+from koten.check.compare import is_close, wording
+from koten.facts.model import DEATH_CAUSE
+from koten.plan.targets import POLITE_END
+from koten.script.gates import split_sentences
+from koten.story.ledger import LIMITS, SAFETY
+from koten.story.material import StoryMaterial
+from koten.textnorm import normalize_for_match
+from koten.worries.master import keyword_block
+
+QUOTES = re.compile(r"[「」『』]")
+NOT_IN_TEXT = re.compile(r"\{\{|\}\}|※|（注|\(注|AI|ＡＩ")
+DIGITS = re.compile(r"[0-9]+")
+
+
+def body_text(material: StoryMaterial) -> str:
+    """区切りの［c番号］の印を除いた、渡したチャンクの本文。"""
+    return "".join(b.text for w in material.windows for b in w.blocks)
+
+
+def story_issues(
+    text: str,
+    kind: str,
+    material: StoryMaterial,
+    *,
+    s4_titles: Sequence[str],
+    names: Sequence[str],
+    categories: Mapping[str, list[str]],
+) -> list[str]:
+    text = text.strip()
+    if not text:
+        return [] if kind == "scene" and material.canon else ["文が空"]
+    low, high, chars = LIMITS[kind]
+    out: list[str] = []
+    if len(text) > chars:
+        out.append(f"長すぎる（{len(text)}字。{chars}字まで）")
+    sentences = split_sentences(text)
+    if not low <= len(sentences) <= high:
+        out.append(f"文の数が{len(sentences)}（{low}〜{high}文にする）")
+    if any(POLITE_END.search(s.rstrip("。．. ？?！!")) for s in sentences):
+        out.append("です・ますで終わる文がある（である調で書く）")
+    if QUOTES.search(text):
+        out.append("「」『』を使わない（語りの文としてそのまま読む）")
+    if marks := list(dict.fromkeys(NOT_IN_TEXT.findall(text))):
+        out.append(f"記号や注を書かない（{'・'.join(marks)}）")
+    body = body_text(material)
+    known = normalize_for_match(body)
+    for d in dict.fromkeys(DIGITS.findall(normalize_for_match(text))):
+        if d not in known:
+            out.append(f"数「{d}」が本文に無い")
+    for title in s4_titles:
+        if title and title in text:
+            out.append(f"今の本の書名「{title}」を書かない（R8）")
+    for name in dict.fromkeys(names):
+        if name and name in text and name not in body:
+            out.append(f"人名「{name}」が本文に無い（作者や実在の人の話は事実の台帳で話す。R6）")
+    if m := DEATH_CAUSE.search(text):
+        out.append(f"{SAFETY}死因・亡くなり方の言葉（{m.group(0)}）")
+    if hit := keyword_block(text, dict(categories)):
+        out.append(f"{SAFETY}除外カテゴリ「{hit[0]}」の言葉（{hit[1]}）")
+    run, share = wording(text, body)
+    if is_close(run, share):
+        out.append(f"本文の言い回しに近すぎる（{run}字が同じ並び）")
+    return out
+
+
+def support_issues(
+    support: list[list[int]], n_sentences: int, material: StoryMaterial
+) -> list[str]:
+    if len(support) != n_sentences:
+        return [f"文の数と根拠の数が合わない（文 {n_sentences}・根拠 {len(support)}）"]
+    given = {n for w in material.windows for n in w.numbers}
+    out: list[str] = []
+    for i, nums in enumerate(support, start=1):
+        if not nums:
+            out.append(f"文 {i} に根拠のチャンクが無い")
+            continue
+        for x in dict.fromkeys(nums):
+            if x not in given:
+                out.append(f"文 {i} の根拠［c{x}］は渡した本文に無い（作品の終わりは渡していない）")
+        spans = {k for k, w in enumerate(material.windows) if w.numbers & set(nums)}
+        if len(spans) > 1:
+            out.append(
+                f"文 {i} の根拠が 2 つの区切りにまたがる"
+                "（1 つの区切りの中の出来事ごとに文を分ける）"
+            )
+    return out

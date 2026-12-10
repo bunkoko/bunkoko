@@ -236,6 +236,10 @@ def fill(template: str, **values: Any) -> str:
 
 
 CLAUDE_EFFORTS = ("low", "medium", "high", "xhigh", "max")  # claude --effort の値
+# claude に渡す引数の大きさ（UTF-8 のバイト）。1 つの引数は Linux の 128KiB の内側、
+# 引数の合計は macOS の上限の内側（設計 §7.2-7。30,000 字の本文は約 90KB）
+ARG_MAX_BYTES = 120_000
+ARGV_MAX_BYTES = 240_000
 
 
 class ClaudeCLILLM:
@@ -247,6 +251,7 @@ class ClaudeCLILLM:
     - CLAUDE.md・MCP・プラグインなどは読まない（--safe-mode。ログインはそのまま使える）
     - ANTHROPIC_API_KEY は子プロセスに渡さない（渡すと API の課金に切り替わるため）
     - 空のフォルダで動かし、作業中のリポジトリの中身を読ませない
+    - 渡す文は引数になるので、呼ぶ前に大きさを数え、OS の上限を超えるなら LLMError で止める
     """
 
     def __init__(
@@ -291,13 +296,25 @@ class ClaudeCLILLM:
         return [*argv, user]
 
     def complete(self, system: str, user: str, schema: dict[str, Any] | None = None) -> str:
+        argv = self.args(system, user, schema)
+        sizes = [len(a.encode("utf-8")) for a in argv]
+        if (n := max(sizes)) > ARG_MAX_BYTES:
+            raise LLMError(
+                f"Claude に渡す文が大きすぎる（{n:,} バイト。"
+                f"1 つの引数は {ARG_MAX_BYTES:,} バイトまで）"
+            )
+        if (n := sum(sizes)) > ARGV_MAX_BYTES:
+            raise LLMError(
+                f"Claude に渡す文が大きすぎる（{n:,} バイト。"
+                f"引数の合計は {ARGV_MAX_BYTES:,} バイトまで）"
+            )
         env = dict(os.environ)
         if not self.keep_api_key:
             env.pop("ANTHROPIC_API_KEY", None)
         with tempfile.TemporaryDirectory(prefix="koten-claude-") as cwd:
             try:
                 proc = subprocess.run(
-                    self.args(system, user, schema),
+                    argv,
                     cwd=cwd,
                     env=env,
                     capture_output=True,
@@ -310,6 +327,8 @@ class ClaudeCLILLM:
                 ) from e
             except subprocess.TimeoutExpired as e:
                 raise LLMError(f"{self.name} の応答が{self.timeout_sec:.0f}秒で終わりません") from e
+            except OSError as e:  # E2BIG（引数が長すぎる）など
+                raise LLMError(f"claude を起動できない（{e}）") from e
         if proc.returncode != 0:
             msg = (proc.stderr or proc.stdout).strip()[:300]
             raise LLMError(f"{self.name} が失敗しました（終了コード {proc.returncode}）：{msg}")
