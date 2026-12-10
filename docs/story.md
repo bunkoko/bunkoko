@@ -76,7 +76,7 @@ story/checks.py。どれかに当たれば判定役の前に書き直させる�
 - 今の本（S4）の書名
 - 本文に無い人名（人名の表の名前）。作品の本文に出てくる実在の人の名前は書いてよい（2026-12-10 オーナー「はい」）。作者の名前でも、本文に無ければ止まる。作者や実在の人の話は、確かめた事実の記号で話す（R6）
 - 死因・亡くなり方の言葉と、除外カテゴリの言葉（頭は「安全：」）
-- 本文の言い回しに近すぎる
+- 本文の言い回しに近すぎる：渡した本文のどこかと 12 字以上同じ並びが続く。または、文の 4 字の並びの 35% 以上が、その文が根拠にしたチャンクの本文にある（文ごとに比べる。長い作品の本文のまるごとと比べると、自分の言葉でまとめた文でも並びの多くがどこかにあるため）
 - 根拠：文ごとにチャンクの番号がある・渡した本文の番号である（作品の終わりは渡していない）・1 つの文の根拠が 2 つの区切りにまたがらない
 
 ## 5. 止まるとき
@@ -96,6 +96,8 @@ story/checks.py。どれかに当たれば判定役の前に書き直させる�
 
 確かめは、オーナーがスマホで押すか、オーナーが任せた独立した Opus が `sources merge --todo … --from … --delegated` で入れる（印は「Claude（オーナーが任せた）」）。統計・系列・研究・短い言い方・先人は、任せない。オーナーの印の行（「違う」のひとことも）は書き換えない。
 
+任せた確かめは、`uv run koten sources page --todo docs/checks/E….json --items カードの一覧の JSON` でページと同じカードの一覧を書き、カードの `k` を鍵にして `{k: {"v": "ok" か "ng", "note": …}}` の JSON で答える。事実のカード（`kind` が `fact`）は、資料を開いて確かめた印 `"read": true` も書く（無い「合っている」は入らない）。同じ docs/checks/E….json からオーナーのページを作り直すと、任せた確かめで決まった行は出ない（詳しくは docs/sources_check.md の「任せた確かめ」）。
+
 `uv run koten episode approve --episode latest` は、次のどれかがあると「人がまだスマホで確かめていない：…」で止まる。オーナーの印も任せた確かめも、確かめ済みに数える。
 
 - AI が確かめた事実（checked_by が「AI（調べ役と見直し役）」）
@@ -103,7 +105,9 @@ story/checks.py。どれかに当たれば判定役の前に書き直させる�
 - 確かめていない的
 - 確かめていないこの回の筋
 
-この回の筋が「違う」と押されているときは、別に「この回の筋に「違う」が押された」で止まる。
+この回の筋が「違う」と押されているときは、別に「この回の筋に「違う」が押された」で止まる。台本を作り直しても、同じ筋のままなら止まり続けるので、`sources todo` で「この回の筋」を確かめ直す。
+
+確かめたのに「人がまだスマホで確かめていない」で止まるときは、Mac で `git pull` のあと `uv run koten db init`・`findings build`・`facts build`・`story build` をしたかを見る（承認は SSD の事実・あらすじ・人物の状況を見る）。
 
 ## 7. 本文が変わったとき
 
@@ -111,9 +115,9 @@ story/checks.py。どれかに当たれば判定役の前に書き直させる�
 
 ## 8. Mac の回の流れ
 
-`git pull` → `uv run koten db init` → `uv run koten findings build` → `uv run koten facts build` → `uv run koten story build` → `uv run koten plan --worry …` → `uv run koten story draft --episode latest` → `uv run koten facts attach --episode latest` → `uv run koten script --episode latest` → `uv run koten sources todo --episode latest`（`git add docs/checks config/synopses.csv config/scenes.csv` → commit → push）→ 確かめ（スマホか任せた確かめ）→ `git pull` → `uv run koten db init`・`uv run koten story build` → `uv run koten produce --episode latest`。
+`git pull` → `uv run koten db init` → `uv run koten findings build` → `uv run koten facts build` → `uv run koten story build` → `uv run koten plan --worry …` → `uv run koten story draft --episode latest` → `uv run koten facts attach --episode latest` → `uv run koten script --episode latest` → `uv run koten sources todo --episode latest`（`git add docs/checks config/synopses.csv config/scenes.csv` → commit → push）→ 確かめ（スマホか任せた確かめ）→ `git pull` → `uv run koten db init`・`uv run koten findings build`・`uv run koten facts build`・`uv run koten story build`（確かめた印を SSD に入れる）→ `uv run koten produce --episode latest`。
 
-「違う」と押された行があれば、`story draft` で書き直してから `script --force` をやり直す。
+「違う」と押された行があれば、produce の前に：下書きに戻ったあらすじ・人物の状況は `uv run koten story draft --episode latest --force` で書き直す。台帳から外れた事実は `uv run koten facts attach --episode latest --force` で企画から外す。そのあと `uv run koten script --episode latest --force`。書き直した行は、`sources todo` からもう一度確かめる。
 
 ## 9. 背景の事実との関係
 

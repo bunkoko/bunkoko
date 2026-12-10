@@ -56,8 +56,12 @@
    git pull
    uv run koten db init
    uv run koten findings build
+   uv run koten facts build
+   uv run koten story build
    uv run koten review --episode E20261107-01
    ```
+
+   事実・あらすじ・人物の状況の確かめた印は、`facts build`・`story build` で SSD に入ります（承認は SSD の行を見るので、これを忘れると確かめたあとも「人がまだスマホで確かめていない」で止まります）。「違う」で事実が台帳から外れた・あらすじや人物の状況が下書きに戻ったときは、`review` の代わりに `uv run koten story draft --episode E20261107-01 --force`（下書きに戻った行を書き直す）→ `uv run koten facts attach --episode E20261107-01 --force`（外れた事実を企画から外す）→ `uv run koten script --episode E20261107-01 --force` → `uv run koten produce --episode E20261107-01` をします。書き直した行は、`sources todo` からもう一度確かめます。
 
 - 確かめるときに数字や一文を直したら、動画の音声が古いままになります。確認画面に「音声のあとで、台本に入る文が変わった」と出たら、`uv run koten produce --episode E20261107-01 --from voice` で作り直します。
 
@@ -70,7 +74,7 @@
 | 事実 | 事実の文・資料へのリンク・どこに書いてあるか（資料の文は、保護期間の切れた青空文庫と政府の資料のときだけ写す） | 事実が台帳から外れる |
 | あらすじ | 文ごとに、本文から写した根拠の抜き出し | 下書きに戻る。ひとことが次の下書きに渡る |
 | 人物の状況 | あらすじと同じ | 同上 |
-| 的 | 問い・答え・提案・確かめ方（的の一覧の文） | 的の一覧に rejected と書く（Claude と直す） |
+| 的 | 問い・答え・提案・確かめ方（的の一覧の文） | 取り込んだときに「違う」とひとことが出る（的の一覧は Claude と直す。一覧には書かない） |
 | この回の筋 | 問い・答え・提案・この場面が見せること（`script --show` のいちばん上と同じ行・同じ並び） | config/episode_checks.csv に「違う」を足す（台本を作り直す） |
 
 - 文は、ここでは直せません。違うと思ったら「違う」とひとことを書きます。
@@ -81,10 +85,11 @@
 
 この 5 つは、オーナーがスマホで押す代わりに、オーナーが任せた独立した Opus（下書き・判定・調べ役・見直し役に関わっていない新しいサブエージェント）が確かめてもよいことになっています（2026-12-10 オーナー「⑧なども独立したOpusが判断して良い」）。
 
-1. Opus が、あらすじ・人物の状況は台帳の文ごとの抜き出しと青空文庫の本文（net.py で開く）、事実は資料を開き直して、的とこの回の筋は企画の問い・答え・提案と研究の台帳と照らす。
-2. 結果を `{鍵: {"v": "ok" か "ng", "note": …}}` の JSON にする。迷う行は入れない。
-3. `uv run koten sources merge --todo docs/checks/E….json --from その JSON --delegated`。印は「Claude（オーナーが任せた）」。
-4. 迷う行と、統計・系列・研究の行だけを `sources page --todo` のページにして、オーナーが押す。
+1. `uv run koten sources page --todo docs/checks/E….json --items カードの一覧の JSON` で、ページと同じカードの一覧を書く。カードごとに、鍵 `k` と種類 `kind`（`fact`・`synopsis`・`scene`・`target`・`thesis` など）が入っている。
+2. Opus が、あらすじ・人物の状況は台帳の文ごとの抜き出しと青空文庫の本文（net.py で開く）、事実は資料を開き直して、的とこの回の筋は企画の問い・答え・提案と研究の台帳と照らす。
+3. 結果を、カードの `k` を鍵にした `{k: {"v": "ok" か "ng", "note": …}}` の JSON にする。事実のカード（`kind` が `fact`）は、資料を開いて確かめた印 `"read": true` も書く（無い「合っている」は「資料を開いて確かめた印が要る」で入らない）。迷う行は入れない。
+4. `uv run koten sources merge --todo docs/checks/E….json --from その JSON --delegated`。印は「Claude（オーナーが任せた）」。
+5. 迷う行と、統計・系列・研究の行だけを `sources page --todo` のページにして、オーナーが押す。同じ docs/checks/E….json からページを作り直すと、任せた確かめで決まった行（確かめた行・「違う」で下書きに戻った行や外れた事実・押した筋）は出ない。
 
 - `--delegated` は、統計・系列・研究・短い言い方・先人の押しを入れません（オーナーだけが確かめます）。
 - オーナーの印の行は書き換えません。オーナーが「違う」とひとこと書いた行も変えません。オーナーがあとから押せば、オーナーの印が上に来ます。
