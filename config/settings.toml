@@ -103,6 +103,31 @@ effort = "high"
 extra_args = ["--safe-mode"]
 timeout_sec = 1200
 
+[llm.story_draft]             # あらすじ・人物の状況の下書き（koten story draft。段3-4。llm.shiyaku と同じ）
+provider = "claude_cli"
+command = "claude"
+model = "opus"
+effort = "xhigh"
+extra_args = ["--safe-mode"]
+timeout_sec = 1200
+
+[llm.story_judge]             # あらすじ・人物の状況の判定役。下書きとは別のモデルにする（D-023）
+provider = "claude_cli"
+command = "claude"
+model = "sonnet"
+effort = "high"
+extra_args = ["--safe-mode"]
+timeout_sec = 1200
+
+[story_ledger]                # koten.story.flow.StoryFlowConfig の鍵
+draft_prompt = "story_draft_v1"
+notes_prompt = "story_notes_v1"
+judge_prompt = "story_judge_v1"
+retries = 2                   # コードの確かめと判定役で書き直す回数
+window_chars = 30000          # 長い作品の本文の区切りの字数
+scene_before = 6000           # 人物の状況：引いた一節の前に見せる字数
+scene_after = 300             # 一節のあとに見せる字数（場面を確かめるためだけ）
+
 [shiyaku]                     # docs/shiyaku.md・D-014・D-023・D-024
 draft_prompt = "shiyaku_draft_v1"
 judge_prompt = "shiyaku_judge_v1"

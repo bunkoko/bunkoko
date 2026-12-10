@@ -1,0 +1,332 @@
+"""koten story draft（段3-4）：回の物語の章のあらすじ・人物の状況を 1 行ずつ作り、台帳に書く。
+
+偽の LLM は、呼ばれた system と user を残し、下書きと判定の答えを返す（本物の AI は呼ばない）。
+"""
+
+import json
+import re
+from dataclasses import replace
+
+import pyarrow.parquet as pq
+import pytest
+from typer.testing import CliRunner
+
+from koten.cli import app
+from koten.db import connect
+from koten.llm import LLMError
+from koten.parquet import write_rows
+from koten.story.draft import (
+    reset_story,
+    rows_to_make,
+    run_story_draft,
+)
+from koten.story.flow import StoryFlowConfig
+from koten.story.ledger import (
+    StoryError,
+    read_scenes,
+    read_synopses,
+    scene_id,
+    synopsis_id,
+    write_story,
+)
+from koten.story.material import StoryMaterial, Window
+from tests.test_plan import NOW, make_planner
+from tests.test_plan_s import S_CFG
+from tests.test_story_ledger import syn
+from tests.test_story_material import put_texts
+from tests.test_story_material import s_env as s_env  # noqa: F401
+
+SYN_TEXT = (
+    "仕事を家に持ち帰った人が、夜になっても机の前で気がかりを抱えている。"
+    "その人は遅い時間まで、明日の段取りをあれこれと思い巡らせている。"
+)
+SCENE_TEXT = "主人公は勤めから戻ったあとも、机に残した仕事が頭を離れずにいる。"
+
+
+class RouterLLM:
+    """下書き役：プロンプトが人物の状況なら SCENE_TEXT、ほかは SYN_TEXT を返す。"""
+
+    def __init__(self, name="claude-cli:opus@xhigh", *, fail_scene=False, safety=""):
+        self.name = name
+        self.fail_scene = fail_scene
+        self.safety = safety
+        self.seen: list[tuple[str, str]] = []
+
+    def complete(self, system, user, schema=None):
+        self.seen.append((system, user))
+        scene = "書くもの：人物の状況" in user
+        if scene and self.fail_scene:
+            raise LLMError("利用枠が切れた")
+        text = SCENE_TEXT if scene else SYN_TEXT
+        n = text.count("。")
+        return json.dumps(
+            {"text": text, "support": [[1]] * n, "safety": "" if scene else self.safety},
+            ensure_ascii=False,
+        )
+
+
+class JudgeLLM:
+    """判定役：どの文も supported、抜き出しは材料の［c1］の頭の文字。"""
+
+    def __init__(self):
+        self.name = "claude-cli:sonnet@high"
+        self.seen: list[tuple[str, str]] = []
+
+    def complete(self, system, user, schema=None):
+        self.seen.append((system, user))
+        m = re.search(r"［c1］(.{12})", user)
+        ev = m.group(1) if m else ""
+        return json.dumps(
+            {
+                "sentences": [
+                    {"n": i, "verdict": "supported", "evidence": [ev], "problem": ""}
+                    for i in (1, 2)
+                ],
+                "problems": [],
+            },
+            ensure_ascii=False,
+        )
+
+
+@pytest.fixture
+def eid(s_env):  # noqa: F811
+    p = make_planner(s_env, cfg=S_CFG)
+    plan = p.plan("S", worry_id="W0007", now=NOW)
+    put_texts(s_env.require_hdd())
+    return p.save(plan, now=NOW)
+
+
+def plan_of(s, eid):
+    conn = connect(s.ssd_root)
+    return json.loads(
+        conn.execute("SELECT plan_json FROM episodes WHERE episode_id=?", (eid,)).fetchone()[0]
+    )
+
+
+def story_ch(plan):
+    return next(c for c in plan["chapters"] if c["role"] == "story")
+
+
+def run(s, eid, drafter=None, judge=None, **kw):
+    conn = connect(s.ssd_root)
+    d = drafter or RouterLLM()
+    return run_story_draft(
+        conn,
+        s.ssd_root,
+        s.require_hdd(),
+        s.config_dir,
+        s.config_dir.parent / "prompts",
+        eid,
+        d,
+        judge or JudgeLLM(),
+        StoryFlowConfig(),
+        **kw,
+    )
+
+
+def ledger(s):
+    return {**read_synopses(s.config_dir), **read_scenes(s.config_dir)}
+
+
+def test_draft_makes_rows_and_refreshes_plan(s_env, eid):
+    r = run(s_env, eid)
+    rows = ledger(s_env)
+    assert len(rows) == 2 and {x.state for x in rows.values()} == {"ai_checked"}
+    assert r.plan_refreshed and sorted(r.made) == sorted(rows) and not r.failed and not r.left
+    plan = plan_of(s_env, eid)
+    assert plan["synopses"] == {sid: rows[sid].text_sha for sid in plan["synopses"]}
+    assert plan["scenes"] == {sid: rows[sid].text_sha for sid in plan["scenes"]}
+    from koten.story.ledger import load_story
+
+    assert len(load_story(connect(s_env.ssd_root), list(rows))) == 2  # build_story も済む
+
+
+def test_prompt_has_the_real_title(s_env, eid):
+    plan = plan_of(s_env, eid)
+    cid = story_ch(plan)["candidate_ids"][0]
+    title = next(x["title"] for x in plan["selection"] if x["candidate_id"] == cid)
+    assert title
+    d = RouterLLM()
+    run(s_env, eid, d)
+    assert d.seen and all(title in user for _, user in d.seen)
+    assert not any("題名は渡していない" in user for _, user in d.seen)
+
+
+def test_draft_skips_good_rows_and_redoes_changed_source(s_env, eid):
+    run(s_env, eid)
+    d = RouterLLM()
+    r = run(s_env, eid, d)
+    assert d.seen == [] and r.made == [] and len(r.kept) == 2
+    # HDD の本文が変わると、作り直す
+    hdd = s_env.require_hdd()
+    path = hdd / "clean" / "aozora" / "texts.parquet"
+    table = pq.read_table(path)
+    rows = table.to_pylist()
+    for x in rows:
+        x["text_orig"] = "春" + x["text_orig"][1:]
+    write_rows(path, rows, table.schema)
+    d = RouterLLM()
+    r = run(s_env, eid, d)
+    assert len(r.made) == 2 and d.seen
+    # --redo
+    d = RouterLLM()
+    r = run(s_env, eid, d, redo=True)
+    assert len(r.made) == 2 and d.seen
+    # --id は、その行だけ
+    d = RouterLLM()
+    sid = synopsis_id(story_ch(plan_of(s_env, eid))["candidate_ids"][0].split("#")[0])
+    r = run(s_env, eid, d, redo=True, ids=[sid])
+    assert r.made == [sid]
+    with pytest.raises(StoryError, match="この回の物語の行ではない"):
+        run(s_env, eid, ids=["SY-aozora-999"])
+
+
+def test_verified_row_is_kept_even_if_later_run_has_other_state(s_env, eid):
+    run(s_env, eid)
+    from koten.shortlines import DELEGATED_CHECKER
+
+    rows = read_synopses(s_env.config_dir)
+    sid, row = next(iter(rows.items()))
+    rows[sid] = replace(
+        row,
+        status="verified",
+        checked_by=DELEGATED_CHECKER,
+        checked_at="2026-12-10",
+        checked_sha=row.text_sha,
+    )
+    write_story(s_env.config_dir, "synopsis", rows)
+    d = RouterLLM()
+    r = run(s_env, eid, d)
+    assert d.seen == [] and sid in r.kept
+    assert read_synopses(s_env.config_dir)[sid].state == "verified"
+
+
+def test_story_draft_passes_owner_note(s_env, eid):
+    run(s_env, eid)
+    rows = read_synopses(s_env.config_dir)
+    sid, row = next(iter(rows.items()))
+    rows[sid] = replace(row, status="draft", note="オーナー：主人公は作家ではない")
+    write_story(s_env.config_dir, "synopsis", rows)
+    d = RouterLLM()
+    run(s_env, eid, d)
+    assert "主人公は作家ではない" in d.seen[0][1]
+    assert read_synopses(s_env.config_dir)[sid].note == ""
+
+
+def test_old_plan_without_ids_is_drafted(s_env, eid):
+    plan = plan_of(s_env, eid)
+    ch = story_ch(plan)
+    ch["synopsis_ids"], ch["scene_ids"] = [], []
+    plan["synopses"], plan["scenes"] = {}, {}
+    conn = connect(s_env.ssd_root)
+    with conn:
+        conn.execute("UPDATE episodes SET plan_json=? WHERE episode_id=?", (json.dumps(plan), eid))
+    r = run(s_env, eid)
+    assert len(r.made) == 2
+    again = story_ch(plan_of(s_env, eid))
+    assert again["synopsis_ids"] and again["scene_ids"]
+
+
+def test_llm_failure_keeps_other_rows(s_env, eid):
+    r = run(s_env, eid, RouterLLM(fail_scene=True))
+    assert len(r.failed) == 1 and r.failed[0].startswith("SC-")
+    assert len(read_synopses(s_env.config_dir)) == 1 and not read_scenes(s_env.config_dir)
+    assert len(r.made) == 1
+
+
+def test_unsafe_work_is_reported(s_env, eid):
+    r = run(s_env, eid, RouterLLM(safety="作中で人が亡くなる"))
+    assert any(x.startswith("SY-") and "安全：" in x for x in r.left)
+    row = next(iter(read_synopses(s_env.config_dir).values()))
+    assert row.status == "draft" and row.unsafe
+    assert r.unsafe_works == [row.work_id]
+
+
+def test_not_a_format_s_plan_is_refused(s_env, eid):
+    conn = connect(s_env.ssd_root)
+    with conn:
+        conn.execute("UPDATE episodes SET format='A' WHERE episode_id=?", (eid,))
+    with pytest.raises(StoryError):
+        run(s_env, eid)
+
+
+def test_old_state_plan_is_not_refreshed(s_env, eid):
+    conn = connect(s_env.ssd_root)
+    with conn:
+        conn.execute("UPDATE episodes SET state='script_done' WHERE episode_id=?", (eid,))
+    r = run(s_env, eid)
+    assert not r.plan_refreshed and any("--force" in n for n in r.notes)
+    r = run(s_env, eid, force=True)
+    assert r.plan_refreshed
+
+
+def test_rows_to_make():
+    def mat(sha):
+        return StoryMaterial("SY-a", "synopsis", "synopsis", "w", "", "t", (Window(()),), sha, "")
+
+    base = syn("aozora:1", source_sha="s1")
+    from koten.story.ledger import _row_problems
+
+    row, probs = _row_problems("synopsis", {**base, "source_sha": "s1"})
+    assert not probs
+    ok = {"SY-aozora-1": row}
+    m = {"SY-aozora-1": mat("s1"), "SY-aozora-2": mat("s2")}
+    ids = ["SY-aozora-1", "SY-aozora-2"]
+    assert rows_to_make(ids, ok, m, redo=False) == ["SY-aozora-2"]
+    assert rows_to_make(ids, ok, m, redo=True) == ids
+    assert rows_to_make(["SY-aozora-1"], ok, {"SY-aozora-1": mat("s9")}, redo=False) == [
+        "SY-aozora-1"
+    ]
+    dr = {"SY-aozora-1": replace(row, status="draft")}
+    assert rows_to_make(["SY-aozora-1"], dr, m, redo=False) == ["SY-aozora-1"]
+
+
+def test_cli_story_draft_needs_hdd(s_env, eid, tmp_path):
+    text = s_env.path.read_text("utf-8")
+    text = text.replace(str(s_env.hdd_root), str(tmp_path / "nowhere" / "koten"))
+    bad = tmp_path / "bad.toml"
+    bad.write_text(text, "utf-8")
+    r = CliRunner().invoke(app, ["story", "draft", "--episode", eid, "--settings", str(bad)])
+    assert r.exit_code == 2 and "HDD が要る（Mac で動かす）" in r.output
+
+
+def test_forget_works_resets_story_rows(s_env, eid):
+    from koten.shortlines import DELEGATED_CHECKER
+
+    run(s_env, eid)
+    rows = read_synopses(s_env.config_dir)
+    sid, row = next(iter(rows.items()))
+    rows[sid] = replace(
+        row,
+        status="verified",
+        checked_by=DELEGATED_CHECKER,
+        checked_at="2026-12-10",
+        checked_sha=row.text_sha,
+    )
+    write_story(s_env.config_dir, "synopsis", rows)
+    back = reset_story(s_env.config_dir, {row.work_id}, day="2026-12-11")
+    assert sorted(back) == sorted(
+        [sid, scene_id(story_ch(plan_of(s_env, eid))["candidate_ids"][0])]
+    )
+    got = ledger(s_env)
+    for x in got.values():
+        assert (
+            x.status == "draft"
+            and x.checked_by == ""
+            and x.checked_at == ""
+            and x.checked_sha == ""
+        )
+        assert x.note == "本文が変わった（2026-12-11）"
+    assert reset_story(s_env.config_dir, {"aozora:nothing"}, day="2026-12-11") == []
+
+
+def test_cli_story_draft_runs_and_prints_next(s_env, eid, monkeypatch):
+    llms = iter([RouterLLM(), JudgeLLM()])
+    monkeypatch.setattr("koten.llm.make_llm", lambda conf, model=None: next(llms))
+    r = CliRunner().invoke(
+        app, ["story", "draft", "--episode", "latest", "--settings", str(s_env.path)]
+    )
+    assert r.exit_code == 0, r.output
+    assert "作った（AI が確かめた）：" in r.output
+    assert "次：uv run koten script --episode latest" in r.output
+    assert len(ledger(s_env)) == 2

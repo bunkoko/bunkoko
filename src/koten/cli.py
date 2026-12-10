@@ -921,6 +921,16 @@ def forget_works_cmd(
     if apply:
         if changed:
             changed_works_path(hdd).unlink(missing_ok=True)
+        from datetime import date
+
+        from koten.story.draft import reset_story
+
+        back = reset_story(s.config_dir, targets, day=date.today().isoformat())
+        if back:
+            typer.echo(
+                f"あらすじ・人物の状況 {len(back)} 行を draft に戻しました"
+                "（git add config/synopses.csv config/scenes.csv → commit → push）"
+            )
         typer.echo("続けて：uv run koten augment → uv run koten embed → uv run koten index build")
 
 
@@ -2633,6 +2643,90 @@ def story_build(settings: SettingsOpt = None) -> None:
         typer.secho(str(e), fg="red", err=True)
         raise typer.Exit(2) from e
     typer.echo(f"あらすじ {n}・人物の状況 {m} 行を SSD に入れました")
+
+
+@story_app.command("draft")
+def story_draft(
+    episode: Annotated[str, typer.Option(help="回の ID（latest でいちばん新しい回）")],
+    redo: Annotated[bool, typer.Option(help="確かめ済みの行も含め、作り直す")] = False,
+    id: Annotated[
+        list[str] | None, typer.Option(help="この行（SY-…・SC-…）だけ作る（くり返し指定できる）")
+    ] = None,
+    force: Annotated[bool, typer.Option(help="script_done などの回にも企画を付け直す")] = False,
+    settings: SettingsOpt = None,
+) -> None:
+    """回の物語の章のあらすじ・人物の状況を、AI が下書きし、別の AI が判定して台帳に書く。
+
+    Mac だけ（HDD の本文を読む）。確かめ（承認）はスマホでする。
+    """
+    import json
+
+    from koten.config import HddNotConnectedError
+    from koten.db import connect
+    from koten.llm import make_llm
+    from koten.story.draft import run_story_draft
+    from koten.story.flow import StoryFlowConfig
+    from koten.story.ledger import StoryError
+
+    s = _settings(settings)
+    try:
+        hdd = s.require_hdd()
+    except HddNotConnectedError as e:
+        typer.secho("HDD が要る（Mac で動かす）", fg="red", err=True)
+        raise typer.Exit(2) from e
+    conn = connect(s.ssd_root)
+    episode = _episode_id(episode, conn)
+    conf = s.section("story_ledger")
+    cfg = StoryFlowConfig(
+        **{k: v for k, v in conf.items() if k in StoryFlowConfig.__dataclass_fields__}
+    )
+    drafter = make_llm(s.section("llm.story_draft"))
+    judge = make_llm(s.section("llm.story_judge"))
+    try:
+        r = run_story_draft(
+            conn,
+            s.ssd_root,
+            hdd,
+            s.config_dir,
+            s.config_dir.parent / "prompts",
+            episode,
+            drafter,
+            judge,
+            cfg,
+            redo=redo,
+            ids=id or (),
+            force=force,
+            log=typer.echo,
+        )
+    except StoryError as e:
+        typer.secho(str(e), fg="red", err=True)
+        raise typer.Exit(2) from e
+    row = conn.execute("SELECT plan_json FROM episodes WHERE episode_id = ?", (episode,)).fetchone()
+    plan = json.loads(row[0])
+    worry = (plan.get("worries") or [{}])[0].get("worry_id", "W…")
+    titles = {x["work_id"]: x.get("title", "") for x in plan.get("selection") or []}
+    if r.made:
+        typer.echo(f"作った（AI が確かめた）：{'、'.join(r.made)}")
+    if r.kept:
+        typer.echo(f"すでにある（作り直さない）：{'、'.join(r.kept)}")
+    if r.left:
+        typer.secho(f"下書きのまま：{'、'.join(r.left)}", fg="yellow")
+    for w in r.unsafe_works:
+        typer.secho(
+            f"安全：{titles.get(w) or w}は使えない。uv run koten plan --worry {worry} --force "
+            "で作り直す（この作品は外れる）",
+            fg="yellow",
+        )
+    for n in r.notes:
+        typer.echo(n)
+    for f in r.failed:
+        typer.secho(f"失敗：{f}", fg="red", err=True)
+    typer.echo(
+        "次：uv run koten script --episode latest"
+        "（台本のあとで uv run koten sources todo --episode latest）"
+    )
+    if r.failed:
+        raise typer.Exit(1)
 
 
 @story_app.command("list")
