@@ -2133,11 +2133,20 @@ def collect_drafts(paths: list[Path]) -> dict[str, Any]:
 TREND_FIELDS = ("trend", "trend_from", "trend_to", "trend_note")
 
 
-def todo_drafts(drafts: dict[str, Any], todo: dict[str, Any], config_dir: Path) -> dict[str, Any]:
+def todo_drafts(
+    drafts: dict[str, Any],
+    todo: dict[str, Any],
+    config_dir: Path,
+    *,
+    undecided_only: bool = False,
+) -> dict[str, Any]:
     """回で使った、人がまだ確かめていない行だけのページの材料。
 
     あらすじ・人物の状況・的・この回の筋（todo の synopses・scenes・targets・thesis）は、
     story_cards.story_todo_parts が今の台帳の文で作る（部分の名前は todo と同じ）。
+    undecided_only（sources page --todo）：事実・あらすじ・人物の状況・的・この回の筋のうち、todo を
+    書いたあとで決まった行（任せた確かめのあとなど）は入れない。統計・研究・系列・短い言い方・先人は
+    今までどおり。押した結果を書くとき（merge）は既定の False（決まった行も照らす）。
 
     文と数字は今の台帳（動画で言っている形）、元の資料の場所・該当箇所は下書きから取る。
     下書きに無い行（人が台帳に直に書いた行）も、台帳の文と URL で出す。系列の項目には、todo の
@@ -2216,11 +2225,13 @@ def todo_drafts(drafts: dict[str, Any], todo: dict[str, Any], config_dir: Path) 
     draft_fact = {d["fact_id"]: d for d in drafts.get("facts") or []}
     facts = [
         {"check_note": draft_fact.get(row["fact_id"], {}).get("check_note", ""), **row}
-        for row in fact_todo_rows(todo.get("facts") or [], config_dir)
+        for row in fact_todo_rows(
+            todo.get("facts") or [], config_dir, undecided_only=undecided_only
+        )
     ]
     from koten.sources.story_cards import story_todo_parts
 
-    story = story_todo_parts(todo, config_dir)
+    story = story_todo_parts(todo, config_dir, undecided_only=undecided_only)
     if missing:
         raise SourcesError(
             f"台帳に無い行があります（{'・'.join(missing)}）：git pull してから作り直す"

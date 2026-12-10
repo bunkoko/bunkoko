@@ -2977,7 +2977,11 @@ TodoOpt = Annotated[
 ]
 
 
-def _source_drafts(drafts: list[str] | None, todo: str | None, s: Settings):
+def _source_drafts(
+    drafts: list[str] | None, todo: str | None, s: Settings, *, undecided_only: bool = False
+):
+    """下書き（と todo）の材料。undecided_only はページを作るとき（todo のあとで決まった事実・
+    あらすじ・人物の状況・的・この回の筋を出さない）。"""
     import json
     from pathlib import Path
 
@@ -2987,7 +2991,12 @@ def _source_drafts(drafts: list[str] | None, todo: str | None, s: Settings):
     paths = [Path(x) for x in drafts] if drafts else sorted(REPO_ROOT.glob(DRAFTS_GLOB))
     data = collect_drafts(paths)
     if todo:
-        data = todo_drafts(data, json.loads(Path(todo).read_text("utf-8")), s.config_dir)
+        data = todo_drafts(
+            data,
+            json.loads(Path(todo).read_text("utf-8")),
+            s.config_dir,
+            undecided_only=undecided_only,
+        )
     return data
 
 
@@ -3038,12 +3047,23 @@ def sources_page(
     drafts: DraftsOpt = None,
     todo: TodoOpt = None,
     out: Annotated[str, typer.Option(help="書き出すページ（HTML）")] = "data/sources-page.html",
+    items_out: Annotated[
+        str | None,
+        typer.Option(
+            "--items",
+            help="ページのカードの一覧（JSON）も書く。任せた確かめは、各カードの k を鍵にして"
+            "答える",
+        ),
+    ] = None,
     settings: SettingsOpt = None,
 ) -> None:
     """下書きを、スマホで「合っている／違う」を押すページ（HTML）にする。Claude が載せる。
 
     元の資料の該当ページの画像（koten sources locate が作る）は、ページの隣の img/ に置く。
+    --items：ページに入れたカードの一覧を、そのまま JSON に書く（任せた確かめが鍵 k と種類
+    kind を読む。事実のカードは "read": true も答える）。
     """
+    import json
     from pathlib import Path
 
     from koten.sources.check import (
@@ -3056,7 +3076,7 @@ def sources_page(
 
     s = _settings(settings)
     try:
-        data = with_series_data(_source_drafts(drafts, todo, s), s.config_dir)
+        data = with_series_data(_source_drafts(drafts, todo, s, undecided_only=True), s.config_dir)
         items = page_items(
             data,
             excerpt=_series_excerpt(s),
@@ -3070,6 +3090,10 @@ def sources_page(
     dest = Path(out)
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_text(html, "utf-8")
+    if items_out:
+        listed = Path(items_out)
+        listed.parent.mkdir(parents=True, exist_ok=True)
+        listed.write_text(json.dumps(items, ensure_ascii=False, indent=1) + "\n", "utf-8")
     shown = {
         "series": "統計の系列",
         "senjin": "先人の行",
@@ -3090,6 +3114,8 @@ def sources_page(
     images = [x["img"] for x in items if x.get("img")]
     if images:
         typer.echo(f"該当ページの画像 {len(images)} 枚（ページの隣の img/ に置いて載せる）")
+    if items_out:
+        typer.echo(f"{items_out} に、ページのカードの一覧（鍵 k・種類 kind）を書きました")
 
 
 @sources_app.command("merge")

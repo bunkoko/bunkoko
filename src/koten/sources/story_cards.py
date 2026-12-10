@@ -31,6 +31,7 @@ from koten.plan.targets import (
     Target,
     TargetsError,
     accept_targets,
+    checked_ok,
     read_targets,
     target_sha,
 )
@@ -142,11 +143,19 @@ def _thesis_part(episode_id: str, th: Any) -> dict[str, Any]:
     return {"kind": "thesis", "id": episode_id, "sha": sha, "lines": [list(x) for x in lines]}
 
 
-def story_todo_parts(todo: Mapping[str, Any], config_dir: Path) -> dict[str, list[dict[str, Any]]]:
+def story_todo_parts(
+    todo: Mapping[str, Any], config_dir: Path, *, undecided_only: bool = False
+) -> dict[str, list[dict[str, Any]]]:
     """todo（koten sources todo の JSON）の synopses・scenes・targets・thesis から、今の台帳
     （synopses.csv・scenes.csv・coping_targets.yaml）の文でページの材料を作る。この回の筋は todo の
     行と sha のまま（クラウドには企画が無い）。台帳に無い ID があれば SourcesError（git pull して
-    いない）。"""
+    いない）。
+
+    undecided_only（ページを作るとき）：todo を書いたあとで決まった行は入れない。確かめ済みの
+    あらすじ・人物の状況（owner_ok）と下書きに戻った行、確かめ済みの的（checked_ok）、todo の sha
+    に「合っている」か「違う」が押されたこの回の筋（任せた確かめのあとのオーナーのページに、決まった
+    行を出さない）。押した結果を書くとき（merge）は、決まった行も入れる（古いページの押しを照らす）。
+    """
     out: dict[str, list[dict[str, Any]]] = {p: [] for p in PART_OF.values()}
     missing: list[str] = []
     for kind, part, read in (
@@ -164,7 +173,7 @@ def story_todo_parts(todo: Mapping[str, Any], config_dir: Path) -> dict[str, lis
             rid = str(x.get("id") or "").strip()
             if (r := ledger.get(rid)) is None:
                 missing.append(rid)
-            else:
+            elif not (undecided_only and (r.owner_ok or r.status == "draft")):
                 out[part].append(_story_part(kind, r, x))
     tids = [str(x).strip() for x in todo.get("targets") or []]
     if tids:
@@ -175,15 +184,26 @@ def story_todo_parts(todo: Mapping[str, Any], config_dir: Path) -> dict[str, lis
         for tid in tids:
             if (t := ts.get(tid)) is None:
                 missing.append(tid)
-            else:
+            elif not (undecided_only and checked_ok(t, ts.howto_forms)):
                 out["targets"].append(_target_part(t, ts.howto_forms))
     if todo.get("thesis"):
-        out["thesis"].append(_thesis_part(str(todo.get("episode_id") or ""), todo["thesis"]))
+        th = _thesis_part(str(todo.get("episode_id") or ""), todo["thesis"])
+        if not (undecided_only and _thesis_pressed(config_dir, th["id"], th["sha"])):
+            out["thesis"].append(th)
     if missing:
         raise SourcesError(
             f"台帳に無い行があります（{'・'.join(missing)}）：git pull してから作り直す"
         )
     return out
+
+
+def _thesis_pressed(config_dir: Path, episode_id: str, sha: str) -> bool:
+    """この回の筋の今の答え（いちばん下の行）が、この sha への「合っている」か「違う」か。"""
+    try:
+        row = read_episode_checks(config_dir).get(episode_id)
+    except EpisodeChecksError as e:
+        raise SourcesError(f"この回の筋の台帳を読めない：{e}") from e
+    return row is not None and row["thesis_sha"] == sha
 
 
 def _keyed(parts: Mapping[str, Any]) -> Iterator[tuple[str, str, dict[str, Any]]]:

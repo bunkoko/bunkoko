@@ -96,12 +96,23 @@ def _json_cell(value: Any, default: Any) -> Any:
     return value if value is not None else default
 
 
-def fact_todo_rows(ids: Sequence[str], config_dir: Path) -> list[dict[str, Any]]:
+def fact_todo_rows(
+    ids: Sequence[str], config_dir: Path, *, undecided_only: bool = False
+) -> list[dict[str, Any]]:
     """回で使った AI の行を、台帳（facts.csv・fact_sources.csv）からページの材料にする。
-    台帳に無い ID があれば SourcesError（git pull していない）。"""
+    台帳に無い ID があれば SourcesError（git pull していない）。
+
+    undecided_only（ページを作るとき）：todo を書いたあとで決まった事実（もう AI の行でない＝
+    オーナーか任せた確かめの行、「違う」で台帳から外れた行）は入れない。"""
     _, frows = _read_csv(config_dir / FACTS_FILE)
     _, srows = _read_csv(config_dir / SOURCES_FILE)
     ledger = {(r.get("fact_id") or "").strip(): r for r in frows}
+    if undecided_only:
+        ids = [
+            i
+            for i in ids
+            if i in ledger and (ledger[i].get("checked_by") or "").strip() == AI_CHECKER
+        ]
     if missing := [i for i in ids if i not in ledger]:
         raise SourcesError(
             f"台帳に無い事実があります（{'・'.join(missing)}）：git pull してから作り直す"

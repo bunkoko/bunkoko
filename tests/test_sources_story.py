@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import csv
 import json
+import re
 import shutil
 import time
 
@@ -413,6 +414,116 @@ def test_page_has_story_cards(config_dir):
         assert word in html
     for rid in (SID, SCID, "t_other", EID):
         assert rid in html
+
+
+def test_page_cli_writes_the_items_for_the_delegated_check(config_dir, tmp_path):
+    # 任せた確かめは、ページと同じカードの一覧を読み、k を鍵にして答える
+    shutil.copy(DEFAULT_CONFIG_DIR / "sources.yaml", config_dir / "sources.yaml")
+    settings = config_dir / "s.toml"
+    settings.write_text("[paths]\n", "utf-8")
+    todo, drafts = tmp_path / "todo.json", tmp_path / "drafts.json"
+    todo.write_text(json.dumps(story_todo(), ensure_ascii=False), "utf-8")
+    drafts.write_text(json.dumps(EMPTY), "utf-8")
+    out, listed = tmp_path / "page.html", tmp_path / "items.json"
+    args = ["sources", "page", "--drafts", str(drafts), "--todo", str(todo), "--out", str(out)]
+    r = CliRunner().invoke(app, [*args, "--items", str(listed), "--settings", str(settings)])
+    assert r.exit_code == 0, r.output
+    assert str(listed) in r.output
+    embedded = re.search(r"^const ITEMS = (.*);$", out.read_text("utf-8"), re.M)
+    page = json.loads(embedded.group(1))
+    items = json.loads(listed.read_text("utf-8"))
+    assert [(x["kind"], x["k"]) for x in items] == [(x["kind"], x["k"]) for x in page]
+    assert {x["kind"] for x in items} == {"synopsis", "scene", "target", "thesis"}
+    assert items == page
+    assert listed.read_text("utf-8").startswith("[\n {")  # 字のまま・1 字下げ
+    # 任せた確かめのあとで作り直したページ（オーナーのページ）には、決まった行が出ない
+    key = next(x["k"] for x in items if x["kind"] == "synopsis")
+    checks = {key: {"v": "ok"}}
+    merge_checks(drafts_now(config_dir), checks, config_dir, checker=DELEGATED_CHECKER)
+    r = CliRunner().invoke(app, [*args, "--items", str(listed), "--settings", str(settings)])
+    assert r.exit_code == 0, r.output
+    assert {x["kind"] for x in json.loads(listed.read_text("utf-8"))} == {
+        "scene",
+        "target",
+        "thesis",
+    }
+
+
+# --- オーナーのページ（sources page --todo）は、今の台帳で決まった行を出さない -------------------
+
+
+def page_now(config_dir, todo=None):
+    """ページの項目の（種類, ID）。merge の材料（todo_drafts の既定）は、決まった行も残す。"""
+    drafts = todo_drafts(dict(EMPTY), todo or story_todo(), config_dir, undecided_only=True)
+    return {(it["kind"], it["id"]) for it in page_items(drafts)}
+
+
+def test_todo_page_drops_decided_synopsis(config_dir):
+    assert ("synopsis", SID) in page_now(config_dir)  # AI が確かめただけの行は出る
+    keys = keys_of(drafts_now(config_dir))
+    key = keys[("synopsis", SID)]
+    merge_checks(drafts_now(config_dir), {key: {"v": "ok"}}, config_dir, checker=DELEGATED_CHECKER)
+    shown = page_now(config_dir)
+    assert ("synopsis", SID) not in shown and ("scene", SCID) in shown
+    # merge の材料には残る（オーナーが古いページで押した結果も照らせる）
+    assert ("synopsis", SID) in keys_of(drafts_now(config_dir))
+    # 確かめたあとで文が変わった行は、確かめ直しなので出る
+    changed = "勤め人の男が、夜ふけまで帳簿を閉じられずにいる話である。男は、灯りを消せない。"
+    row = read_synopses(config_dir)[SID]
+    put_syn(config_dir, syn(WORK, changed, **verified(DELEGATED_CHECKER, text=SYN_TEXT)))
+    assert read_synopses(config_dir)[SID].state == "ai_checked" and row.owner_ok
+    assert ("synopsis", SID) in page_now(config_dir)
+
+
+def test_todo_page_drops_scene_sent_back_to_draft(config_dir):
+    assert ("scene", SCID) in page_now(config_dir)
+    keys = keys_of(drafts_now(config_dir))
+    checks = {keys[("scene", SCID)]: {"v": "ng", "note": "場所が違う"}}
+    merge_checks(drafts_now(config_dir), checks, config_dir, checker=DELEGATED_CHECKER)
+    assert read_scenes(config_dir)[SCID].status == "draft"
+    shown = page_now(config_dir)
+    assert ("scene", SCID) not in shown and ("synopsis", SID) in shown
+
+
+def test_todo_page_drops_checked_target(config_dir):
+    todo = story_todo(targets=("t_after", "t_other"))
+    shown = page_now(config_dir, todo)
+    # t_after はオーナーが確かめた的。t_other はまだ
+    assert ("target", "t_after") not in shown and ("target", "t_other") in shown
+    accept_targets(config_dir, ["t_other"], day="2026-12-10", checker=DELEGATED_CHECKER)
+    assert ("target", "t_other") not in page_now(config_dir, todo)
+
+
+def test_todo_page_drops_thesis_pressed_at_this_sha(config_dir):
+    assert ("thesis", EID) in page_now(config_dir)
+    path = config_dir / EPISODE_CHECKS_FILE
+    with path.open("a", encoding="utf-8", newline="") as f:  # 前の筋（別の sha）への押し
+        csv.writer(f, lineterminator="\n").writerow(
+            [EID, "old-sha", "ng", "前の筋", HUMAN_CHECKER, "2026-12-09"]
+        )
+    assert ("thesis", EID) in page_now(config_dir)
+    for verdict in ("ng", "ok"):
+        key = keys_of(drafts_now(config_dir))[("thesis", EID)]
+        checks = {key: {"v": verdict, "note": "答えが問いに合わない"}}
+        merge_checks(drafts_now(config_dir), checks, config_dir, checker=DELEGATED_CHECKER)
+        assert ("thesis", EID) not in page_now(config_dir)
+
+
+def test_todo_page_drops_decided_and_gone_facts(config_dir):
+    from tests.test_sources_facts import FACT
+
+    drafts = {**EMPTY, "made": "2026-12-10", "facts": [FACT]}
+    merge_checks(drafts, {}, config_dir, accept_rest=True)  # AI の行として台帳へ
+    todo = {**story_todo(), "facts": ["F-dazai-born"]}
+    assert ("fact", "F-dazai-born") in page_now(config_dir, todo)
+    ok = {fact_key(FACT): {"v": "ok", "at": _at(), "read": True}}
+    merge_checks(drafts, ok, config_dir, checker=DELEGATED_CHECKER)
+    shown = page_now(config_dir, todo)
+    assert ("fact", "F-dazai-born") not in shown and ("synopsis", SID) in shown
+    # 「違う」で台帳から外れた事実も出さない（git pull の前の「台帳に無い」で止めない）
+    merge_checks(drafts, {fact_key(FACT): {"v": "ng", "at": _at()}}, config_dir)
+    assert read_curated(config_dir, None)[0] == []
+    assert ("fact", "F-dazai-born") not in page_now(config_dir, todo)
 
 
 # --- 押した結果を台帳に書く ---------------------------------------------------------------
