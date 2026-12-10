@@ -633,8 +633,8 @@ def unchecked_sources(ep: Episode) -> list[str]:
     return parts["stats"] + parts["series"] + parts["findings"]
 
 
-def unchecked_parts(ep: Episode) -> dict[str, Any]:
-    """台本で使った統計・研究のうち、人が元の資料で確かめていないもの（どれも出てきた順）。
+def unchecked_parts(ep: Episode, config_dir: Path | None = None) -> dict[str, Any]:
+    """台本で使った行のうち、まだ確かめていないもの（どれも出てきた順）。koten sources todo が書く。
 
     - stats：stats.csv の記号で、人が確かめていない行
     - series：系列の記号（1点・比べる2点）の答えの unchecked（オーナーが確かめていない系列の ID。
@@ -644,10 +644,22 @@ def unchecked_parts(ep: Episode) -> dict[str, Any]:
     - findings：研究の ID で、人が確かめていないもの
     - facts：背景の事実の ID（語りと章の画面の文字に出てきたもの）で、AI が確かめた行（人の行と
       自動の事実 A-… は入れない）
+    - synopses・scenes：語りのあらすじ・人物の状況の記号の行（used_ids の story）のうち、空でなく、
+      オーナーもオーナーが任せた Claude も確かめていない（owner_ok でない）行。
+      [{"id", "title", "author"}]・[{"id", "title", "quote"}]（題・作者・一節は企画の候補から）。
+      台帳に無い・使えない行は入れない（承認は story_issues が止める）
+    - targets（config_dir があるとき）：企画の的（used_target_ids）のうち、checked_ok でない的
+      （オーナーか、オーナーが任せた Claude が今の文で確かめた的は入れない。Ruling R4）
+    - thesis（config_dir があり、回の筋のある企画で、今の筋が確かめ済みでないとき）：
+      {"sha", "lines"}（この回の筋のカード。thesis_card）。ほかは None
     """
     from koten.db import human_checked
     from koten.facts.store import ai_checked
+    from koten.findings import strength_label
+    from koten.plan.planner import used_target_ids
+    from koten.plan.targets import checked_ok, read_targets
     from koten.stats.keys import parse_key
+    from koten.story.thesis import has_thesis, thesis_card, thesis_checked
 
     used = used_ids(ep.script)
     stats: list[str] = []
@@ -675,7 +687,49 @@ def unchecked_parts(ep: Episode) -> dict[str, Any]:
     ]
     ledger_facts = getattr(ep.data, "facts", None) or {}
     facts = [fid for fid in used["facts"] if fid in ledger_facts and ai_checked(ledger_facts[fid])]
-    return {"stats": stats, "series": series, "keys": keys, "findings": findings, "facts": facts}
+    story = getattr(ep.data, "story", None) or {}
+    cands = getattr(ep.data, "candidates", None) or {}
+    synopses: list[dict[str, str]] = []
+    scenes: list[dict[str, str]] = []
+    for rid in used["story"]:
+        r = story.get(rid)
+        if r is None or r.empty or r.owner_ok:
+            continue
+        if r.part == "synopsis":
+            c = next((c for c in cands.values() if c.get("work_id") == r.work_id), {})
+            author = "・".join(c.get("author_names") or [])
+            synopses.append({"id": rid, "title": c.get("title") or "", "author": author})
+        else:
+            c = cands.get(r.candidate_id) or {}
+            scenes.append(
+                {"id": rid, "title": c.get("title") or "", "quote": c.get("quote_text") or ""}
+            )
+    targets: list[str] = []
+    thesis: dict[str, Any] | None = None
+    plan = getattr(ep.data, "plan", None) or {}
+    if config_dir is not None and has_thesis(plan):
+        ts = read_targets(config_dir)
+        # 一覧に無い的は確かめようがない（企画から作り直す）。確かめ済みとは数えない
+        targets = [
+            tid
+            for tid in used_target_ids(plan)
+            if (t := ts.get(tid)) is None or not checked_ok(t, ts.howto_forms)
+        ]
+        if not thesis_checked(config_dir, ep.episode_id, plan):
+            found = getattr(ep.data, "findings", None) or {}
+            card = thesis_card(plan, {fid: strength_label(f) for fid, f in found.items()})
+            thesis = {"sha": card.sha, "lines": [list(x) for x in card.lines]}
+    return {
+        "stats": stats,
+        "series": series,
+        "keys": keys,
+        "findings": findings,
+        "facts": facts,
+        "synopses": synopses,
+        "scenes": scenes,
+        "targets": targets,
+        "thesis": thesis,
+    }
 
 
 def stale_segments(s: Settings, ep: Episode, media: Path) -> list[str]:

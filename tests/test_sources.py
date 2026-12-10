@@ -502,6 +502,11 @@ def test_unchecked_sources_lists_the_series_behind_unchecked_keys():
         "keys": {"p": ["p@2025"]},
         "findings": ["FN-ai"],
         "facts": [],
+        # 企画に筋も物語も無い回は、あらすじ・人物の状況・的・この回の筋が空
+        "synopses": [],
+        "scenes": [],
+        "targets": [],
+        "thesis": None,
     }
 
 
@@ -2864,17 +2869,22 @@ def test_sources_todo_writes_series_and_the_keys_read(kdb, settings_file, tmp_pa
     res = CliRunner().invoke(app, [*args, "--out", str(out)])
     assert res.exit_code == 0, res.output
     todo = json.loads(out.read_text("utf-8"))
-    assert list(todo) == ["episode_id", "made", "stats", "series", "keys", "findings", "facts"]
+    assert list(todo) == [
+        "episode_id", "made", "stats", "series", "keys", "findings", "facts",
+        "synopses", "scenes", "targets", "thesis",
+    ]  # fmt: skip
     assert (todo["stats"], todo["series"], todo["keys"], todo["findings"]) == (
         [], ["work_rate"], {"work_rate": ["work_rate@2019~2024"]}, [],
     )  # fmt: skip
-    assert "確かめが要る統計 0・系列 1・研究 0 件" in res.output
+    said = res.output.replace("\n", "")
+    assert "確かめが要る統計 0・系列 1・研究 0・あらすじ 0・人物の状況 0・事実 0・的 0" in said
+    assert "この回の筋 0 件を書きました" in said
     # オーナーが確かめた系列だけなら、書かない
     rewrite(kdb, extra_series=[{**SERIES[0], "checked_by": HUMAN_CHECKER}])
     again = tmp_path / "again.json"
     res = CliRunner().invoke(app, [*args, "--out", str(again)])
     assert res.exit_code == 0, res.output
-    assert "この回で使った統計・研究は、どれも人が確かめ済みです" in res.output
+    assert "どれも確かめ済みです" in res.output
     assert not again.exists()
 
 

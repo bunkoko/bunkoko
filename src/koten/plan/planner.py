@@ -52,9 +52,9 @@ from koten.plan.targets import (
     Target,
     Targets,
     TargetsError,
+    checked_ok,
     choose_target,
     coping_basis,
-    owner_ok,
     pair_for,
     person_names,
     read_targets,
@@ -836,8 +836,9 @@ class Planner:
         )
         if not by_llm:
             notes.append(WEAK_STORY_NOTE)
+        # オーナーか、オーナーが任せた Claude が確かめていない的（2026-12-10 オーナー）
         for t in (target, work, extra):
-            if t is not None and not owner_ok(t, targets.howto_forms):
+            if t is not None and not checked_ok(t, targets.howto_forms):
                 notes.append(
                     f"的 {t.target_id} の文は、オーナーがまだ確かめていない"
                     "（uv run koten targets list）"

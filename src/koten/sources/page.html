@@ -73,6 +73,8 @@ figcaption { font-size: 13px; color: var(--muted); }
 .passage { margin: 0; font-size: 15px; line-height: 1.6; background: var(--soft); padding: 8px 10px; border-left: 3px solid var(--accent); border-radius: 4px; }
 .passage mark { background: #f3e2a9; color: #1f2420; padding: 0 1px; }
 .passage small { display: block; font-size: 12px; color: var(--muted); margin-bottom: 2px; }
+.sentence { display: grid; gap: 4px; padding-bottom: 8px; border-bottom: 1px solid var(--rule); }
+.sentence > p:first-child { margin: 0; font-size: 16px; }
 .ptable { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
 .ptable th, .ptable td { border-bottom: 1px solid var(--rule); padding: 3px 6px; text-align: left; }
 .ptable tr.gap td { color: var(--muted); background: var(--soft); }
@@ -143,6 +145,10 @@ const PARTS = [
   ["senjin", "先人のやり方", "出典を開き、行いの文が出典に書いてあることだけで、作り話や言い換えでないのを確かめたら「合っている」。"],
   ["short", "短い言い方", "元の行と「台本に入る形」を見比べ、言っていないことを足していない・大事な断りを落としていないなら「合っている」。直すなら「言い方を直す」。"],
   ["fact", "背景の事実", "資料を開き、文がそこに書いてあることだけなら「合っている」。違えば「違う」（その事実は台帳から外れる）。"],
+  ["synopsis", "あらすじ", "文ごとの抜き出しと見比べて、本文に書いてあることだけなら「合っている」。違えばひとことを書いて「違う」（文は直さない）。"],
+  ["scene", "人物の状況", "文ごとの抜き出しと見比べて、本文に書いてあることだけなら「合っている」。違えばひとことを書いて「違う」（文は直さない）。"],
+  ["target", "的（回の問い・答え・提案）", "問い・答え・提案が、この悩みに合っていて、事実に反せず、効き目を約束していないなら「合っている」。違えば「違う」（ひとことは任意。的の一覧を Claude と直す）。"],
+  ["thesis", "この回の筋", "問い・答え・提案と、物語の場面が見せることが、一つの回の筋として通っていれば「合っている」。違えばひとことを書いて「違う」（台本を作り直す）。"],
   ["private_survey", "民間の調査（あなたが読む）", "引用の決まりを読み、数字を1つ書いたら「入れる」。"],
   ["paid_paper", "有料の論文（あなたが読む）", "本文を読んで、あなたの言葉で一文・限界・調べた人を書いたら「入れる」。"],
 ].filter(([kind]) => ITEMS.some((it) => it.kind === kind));
@@ -613,6 +619,57 @@ function cardPaid(it) {
   ];
 }
 
+// あらすじ・人物の状況：文ごとに、本文から抜き出した所（evidence）を並べる。文は直さない
+// （「違う」はひとことを書いて、次の下書きで書き直す）
+const STORY_STATE = { draft: "下書き", ai_checked: "AI が確かめた（人の確かめはまだ）", verified: "確かめ済み" };
+function cardStory(it) {
+  const scene = it.kind === "scene";
+  const kids = [
+    el("div", { class: "kind" }, scene ? `人物の状況｜${it.title}｜${it.id}` : `あらすじ｜${it.title}${it.author ? `（${it.author}）` : ""}｜${it.id}`),
+  ];
+  if (scene && it.quote) kids.push(el("div", {}, el("span", { class: "label" }, "台本で読む一節"), el("p", { class: "passage" }, it.quote)));
+  kids.push(el("div", { class: "lines" }, el("span", { class: "label" }, scene ? "人物の状況（台本で使う文）" : "あらすじ（台本で使う文）"),
+    ...(it.sentences || []).map((s) => el("div", { class: "sentence" },
+      el("p", {}, s.text),
+      ...(s.evidence || []).map((e) => el("p", { class: "passage" }, el("small", {}, "本文："), e))))));
+  if ((it.windows || 0) >= 2) kids.push(el("p", { class: "small" }, `長い作品なので、本文を ${it.windows} つに区切って、文ごとにその区切りの本文と照らした`));
+  kids.push(
+    el("p", { class: "small" }, `今の状態：${STORY_STATE[it.state] || it.state || "（分からない）"}`),
+    input(it, "note", "違うときのひとこと（どの文の、何が本文と違うか）", { long: true }),
+  );
+  return kids;
+}
+
+// 的：回の問い（言い回しごと）・答え・提案（試した研究の ID か、試した研究なし）・なぜ・確かめ方
+function cardTarget(it) {
+  const kids = [
+    el("div", { class: "kind" }, `的（回の問い・答え・提案）｜${it.id}`),
+    el("p", { class: "line" }, it.target),
+    el("div", { class: "lines" }, el("span", { class: "label" }, "回の問い（どれか一つを読む）"), ...(it.questions || []).map((q) => el("p", {}, q))),
+    el("div", { class: "lines" }, el("span", { class: "label" }, "答え"), el("p", {}, it.answer)),
+    el("div", { class: "lines" }, el("span", { class: "label" }, "提案"),
+      ...(it.proposal || []).map((x) => el("p", {}, x.text, el("small", {}, x.tested ? `（試した研究 ${x.tested}）` : "（試した研究なし）")))),
+  ];
+  if (it.why) kids.push(el("div", {}, el("span", { class: "label" }, "なぜこの提案か"), el("p", { class: "small" }, it.why)));
+  if ((it.howto || []).length) kids.push(el("div", {}, el("span", { class: "label" }, "確かめ方（回の終わりに一度だけ呼びかける）"), ...it.howto.map((h) => el("p", { class: "small" }, h))));
+  if (it.heading) kids.push(el("p", { class: "small" }, `研究の見出し：${it.heading}`));
+  kids.push(input(it, "note", "違うときのひとこと（任意）", { long: true }));
+  return kids;
+}
+
+// この回の筋：問い・答え・提案と、物語の場面が見せること（台本の --show と同じ行・同じ並び）
+function cardThesis(it) {
+  return [
+    el("div", { class: "kind" }, `この回の筋｜${it.id}`),
+    el("div", { class: "lines" }, ...(it.lines || []).map(([label, text]) => el("p", {}, `${label}：${text}`))),
+    input(it, "note", "違うときのひとこと（どこが筋として通らないか）", { long: true }),
+  ];
+}
+
+// 「違う」にひとことが要る種類（あらすじ・人物の状況は書き直しに、この回の筋は作り直しに渡す）
+const NOTE_KINDS = ["synopsis", "scene", "thesis"];
+const ngBlocker = (it) => (NOTE_KINDS.includes(it.kind) && !(form(it).note || "").trim() ? "違うときは、ひとことを書いてから押す" : "");
+
 // 試して確かめた研究（use が intervention）にできる研究の形（findings.py の INTERVENTION_DESIGNS）
 const INTERVENTION_DESIGNS = ["experiment", "field_experiment", "meta_analysis"];
 // 「合っている」「入れる」を押せるか。押せなければ理由を出す
@@ -652,9 +709,10 @@ function updateButtons() {
   const it = ITEMS[cur];
   // 保存先が前に押した結果を返すまでは押せない（古い結果で、ほかの所の新しい結果を上書きしない。I4）
   const why = ready ? blocker(it) : "保存先に接続中…";
+  const ngWhy = ready ? ngBlocker(it) : "";
   $("yes").disabled = !!why;
-  $("no").disabled = !ready;
-  $("why").textContent = why || joinsNote(it);
+  $("no").disabled = !ready || !!ngWhy;
+  $("why").textContent = why || ngWhy || joinsNote(it);
 }
 
 // 全部押したあとも、押したものを開き直して押し直せるように、この種類の1件ずつを並べる
@@ -671,7 +729,8 @@ function reopenList() {
       const words = isLead(it) ? { ok: "入れる", ng: "使わない" } : { ok: "合っている", ng: "違う" };
       const id = String(it.id || it.k);
       // 短い言い方は、言い方（昔の人は「どんな人か」）を出す（M9）
-      let name = String(it.label || it.line || it.title || (it.lines || [])[0] || it.say || it.who || "");
+      let name = it.kind === "thesis" ? "この回の筋"
+        : String(it.label || it.line || it.target || it.title || (it.lines || [])[0] || it.say || it.who || "");
       const cut = name.lastIndexOf("のうち、");  // 系列の label は「誰のうち、何の数か」：何の数かの所を出す
       if (it.kind === "series" && cut >= 0) name = name.slice(cut + 4);
       const short = name.length > 70 ? name.slice(0, 70) + "…" : name;
@@ -699,7 +758,7 @@ function render() {
   }
   const it = ITEMS[cur];
   const v = verdict(it);
-  const kids = it.kind === "stat" ? cardStat(it) : it.kind === "series" ? cardSeries(it) : it.kind === "finding" ? cardFinding(it) : it.kind === "senjin" ? cardSenjin(it) : it.kind === "short" ? cardShort(it) : it.kind === "fact" ? cardFact(it) : it.kind === "private_survey" ? cardPrivate(it) : cardPaid(it);
+  const kids = it.kind === "stat" ? cardStat(it) : it.kind === "series" ? cardSeries(it) : it.kind === "finding" ? cardFinding(it) : it.kind === "senjin" ? cardSenjin(it) : it.kind === "short" ? cardShort(it) : it.kind === "fact" ? cardFact(it) : it.kind === "synopsis" || it.kind === "scene" ? cardStory(it) : it.kind === "target" ? cardTarget(it) : it.kind === "thesis" ? cardThesis(it) : it.kind === "private_survey" ? cardPrivate(it) : cardPaid(it);
   const lead = isLead(it);
   const card = el("div", { class: "card" }, ...kids.filter(Boolean));
   const hint = (PARTS.find(([k]) => k === it.kind) || [])[2] || "";
@@ -774,6 +833,7 @@ function answer(v) {
   if (cur < 0 || !ready) return;
   const it = ITEMS[cur];
   if (v === "ok" && blocker(it)) return;
+  if (v === "ng" && ngBlocker(it)) return;
   const f = form(it);
   const doc = { k: it.k, kind: it.kind, v, at: Date.now(), note: (f.note || "").trim() };
   const lead = isLead(it);

@@ -162,6 +162,8 @@ def merge_facts(
     - 「合っている」：資料を開いて確かめた印（read）があるときだけ、checker の行（押した日）。
       印が無ければ skipped
     - 「違う」：台帳の行と出典の行を消す（facts_removed。台帳に無ければ rejected）
+    - checker がオーナーでない（オーナーが任せた Claude。2026-12-10 オーナー）とき、台帳の
+      オーナーの行（checked_by がオーナー）は「合っている」でも「違う」でも変えない（skipped）
     - 押していない行は、accept_rest のとき AI の行（checked_by AI_CHECKER、checked_at は下書きの
       made = ai_day）。台帳の人の行は AI の行で書き換えない
     - 書く前に、一時フォルダで read_curated（書誌は見ない）に通す。問題があれば何も書かない
@@ -177,6 +179,10 @@ def merge_facts(
         fid = str(d["fact_id"]).strip()
         c = checks.get(key)
         verdict = c.get("v") if isinstance(c, dict) else None
+        owner_row = (ledger.get(fid) or {}).get("checked_by", "").strip() == HUMAN_CHECKER
+        if verdict in ("ok", "ng") and checker != HUMAN_CHECKER and owner_row:
+            res.skipped.append(f"{fid}：オーナーが確かめた行は変えない")
+            continue
         if verdict == "ng":
             if fid in ledger:
                 removed.add(fid)

@@ -2088,8 +2088,15 @@ def script(
             for x in problems:
                 typer.secho(f"※{x}", fg="yellow")
             typer.secho("※差し込めない記号は、記号のまま出す", fg="yellow")
+        # 確かめのページの「この回の筋」のカードと同じ行・同じ並び
+        # （設計 §7.3。dry-run は 4 行のまま）
+        from koten.findings import strength_label
+        from koten.story.thesis import thesis_card
+
+        strengths = {fid: strength_label(f) for fid, f in data.findings.items()}
         typer.echo("この回の筋：")
-        _echo_thesis(conn, data.plan, senjin=_plan_senjin(s.config_dir, data.plan))
+        for label, text in thesis_card(data.plan, strengths).lines:
+            typer.echo(f"  {label}：{text}")
         for line in render_s(script, data):
             typer.echo(line)
         return
@@ -2824,20 +2831,22 @@ def _target_names(s: Settings) -> list[str]:
 
 @targets_app.command("list")
 def targets_list(settings: SettingsOpt = None) -> None:
-    """的の一覧を読み、回で読む文のまま見る（○ はオーナーが確かめた行、△ はまだの行）。
+    """的の一覧を読み、回で読む文のまま見る（○ はオーナーが確かめた行、◇ はオーナーが任せた
+    Claude が確かめた行、△ はまだの行）。
 
     一覧に問題があれば、全部を赤で出して止まる（終わりの値 2）。SSD があれば、人名の表の名前が
     文に無いかも見る。
     """
-    from koten.db import HUMAN_CHECKER
     from koten.plan.targets import (
         HOWTO_SLOT,
         TARGETS_FILE,
         TargetsError,
+        checked_ok,
         owner_ok,
         read_targets,
         target_sha,
     )
+    from koten.shortlines import CHECKERS
 
     s = _settings(settings)
     try:
@@ -2853,8 +2862,9 @@ def targets_list(settings: SettingsOpt = None) -> None:
         return
     for t in ts.targets:
         ok = owner_ok(t, ts.howto_forms)
+        mark = "○" if ok else "◇" if checked_ok(t, ts.howto_forms) else "△"
         side = f"仕事面（組：{t.partner}）" if t.side == "work" else ""
-        typer.echo(f"{'○' if ok else '△'} {t.target_id}［{'・'.join(t.themes)}］{side}{t.target}")
+        typer.echo(f"{mark} {t.target_id}［{'・'.join(t.themes)}］{side}{t.target}")
         for i, q in enumerate(t.questions, start=1):
             typer.echo(f"    問い {i}：{q.first}。{q.second}。")
         typer.echo(f"    答え：{t.answer}")
@@ -2868,13 +2878,16 @@ def targets_list(settings: SettingsOpt = None) -> None:
         state = (
             f"オーナーが確かめた（{t.checked_at}）"
             if ok
+            else f"オーナーが任せた Claude が確かめた（{t.checked_at}）"
+            if mark == "◇"
             else "文が変わったので、オーナーが確かめ直す"
-            if t.checked_by == HUMAN_CHECKER
+            if t.checked_by in CHECKERS
             else "オーナーがまだ確かめていない"
         )
         typer.echo(f"    sha：{target_sha(t, ts.howto_forms)}（{state}）")
     typer.echo(
-        "○ はオーナーが確かめた行、△ はまだの行。確かめたら uv run koten targets accept --id 鍵"
+        "○ はオーナーが確かめた行、◇ はオーナーが任せた Claude が確かめた行（確かめのページの"
+        "任せた確かめ）、△ はまだの行。確かめたら uv run koten targets accept --id 鍵"
     )
 
 
@@ -3057,15 +3070,19 @@ def sources_page(
     dest = Path(out)
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_text(html, "utf-8")
-    kinds = {
-        k: sum(1 for x in items if x["kind"] == k)
-        for k in ("stat", "finding", "series", "senjin", "short", "fact")
+    shown = {
+        "series": "統計の系列",
+        "senjin": "先人の行",
+        "short": "短い言い方",
+        "fact": "背景の事実",
+        "synopsis": "あらすじ",
+        "scene": "人物の状況",
+        "target": "的",
+        "thesis": "この回の筋",
     }
+    kinds = {k: sum(1 for x in items if x["kind"] == k) for k in ("stat", "finding", *shown)}
     leads = len(items) - sum(kinds.values())
-    series = f"統計の系列 {kinds['series']}・" if kinds["series"] else ""
-    series += f"先人の行 {kinds['senjin']}・" if kinds["senjin"] else ""
-    series += f"短い言い方 {kinds['short']}・" if kinds["short"] else ""
-    series += f"背景の事実 {kinds['fact']}・" if kinds["fact"] else ""
+    series = "".join(f"{name} {kinds[k]}・" for k, name in shown.items() if kinds[k])
     typer.echo(
         f"{dest} に、統計 {kinds['stat']}・研究 {kinds['finding']}・{series}"
         f"あなたが読む資料 {leads} 件のページを書きました"
@@ -3087,10 +3104,21 @@ def sources_merge(
             "（回で使ったら、承認の前に人が確かめる）"
         ),
     ] = False,
+    delegated: Annotated[
+        bool,
+        typer.Option(
+            help="押したのはオーナーが任せた Claude（独立した Opus）。印は「Claude（オーナーが"
+            "任せた）」。事実・あらすじ・人物の状況・的・この回の筋だけを入れる（--todo と使う）"
+        ),
+    ] = False,
     settings: SettingsOpt = None,
 ) -> None:
     """ページで押した結果を、config/stats.csv・findings.csv・stat_series.csv・senjin.csv・
-    short_lines.csv（短い言い方）に書く。
+    short_lines.csv（短い言い方）・facts.csv（背景の事実）・synopses.csv・scenes.csv（あらすじ・
+    人物の状況）・coping_targets.yaml（的）・episode_checks.csv（この回の筋）に書く。
+
+    --delegated：独立した Opus がオーナーの代わりに押した結果（2026-12-10 オーナー）。オーナーの
+    印の行は書き換えず、統計・系列・研究・短い言い方・先人の押しは入れない。
 
     書いたあとは `uv run koten db init`（統計・統計の系列）と `uv run koten findings build`
     （研究）で SSD に入れる。押した結果が無いときは {} だけの JSON を --from に渡す。
@@ -3099,21 +3127,32 @@ def sources_merge(
     import json
     from pathlib import Path
 
+    from koten.db import HUMAN_CHECKER
+    from koten.shortlines import DELEGATED_CHECKER
     from koten.sources.check import SourcesError, merge_checks
 
     s = _settings(settings)
     if accept_rest and todo:
         typer.secho("--todo（回で使った行の確かめ）と --accept-rest は一緒に使えません", fg="red")
         raise typer.Exit(2)
+    if delegated and not todo:
+        typer.secho(
+            "--delegated（任せた確かめ）は、回で使った行の確かめ（--todo）と一緒に使います",
+            fg="red",
+        )
+        raise typer.Exit(2)
+    checker = DELEGATED_CHECKER if delegated else HUMAN_CHECKER
     try:
         data = _source_drafts(drafts, todo, s)
         checks = json.loads(Path(source).read_text("utf-8"))
         if not isinstance(checks, dict):
             raise SourcesError(f"{source} は {{キー: 文書}} の形ではありません")
-        res = merge_checks(data, checks, s.config_dir, accept_rest=accept_rest)
+        res = merge_checks(data, checks, s.config_dir, accept_rest=accept_rest, checker=checker)
     except (OSError, ValueError, KeyError, SourcesError) as e:
         typer.secho(str(e), fg="red", err=True)
         raise typer.Exit(2) from e
+    if delegated:
+        typer.echo(f"任せた確かめ（{DELEGATED_CHECKER}）として入れました")
     typer.echo(
         f"人が確かめた行：統計 {len(res.stats_added)}・研究 {len(res.findings_added)}"
         + (f"・統計の系列 {len(res.series_added)}" if res.series_added else "")
@@ -3140,10 +3179,17 @@ def sources_merge(
         typer.echo(f"先人の行：{len(res.senjin_added)}（{'、'.join(res.senjin_added)}）")
     if res.short_added:
         typer.echo(f"短い言い方：{len(res.short_added)}（{'、'.join(res.short_added)}）")
+    who = "任せた確かめで確かめた" if delegated else "人が確かめた"
     for name, ids in (
-        ("人が確かめた背景の事実", res.facts_added),
+        (f"{who}背景の事実", res.facts_added),
         ("AI が確かめた背景の事実", res.facts_ai),
         ("台帳から外した背景の事実", res.facts_removed),
+        (f"{who}あらすじ", res.synopses_verified),
+        ("「違う」で下書きに戻したあらすじ", res.synopses_back),
+        (f"{who}人物の状況", res.scenes_verified),
+        ("「違う」で下書きに戻した人物の状況", res.scenes_back),
+        (f"{who}的", res.targets_accepted),
+        ("この回の筋を押した回", res.thesis_checked),
     ):
         if ids:
             typer.echo(f"  {name}：{'、'.join(ids)}")
@@ -3208,6 +3254,15 @@ def sources_merge(
         typer.echo("研究を SSD に入れる：uv run koten findings build")
     if res.facts_added or res.facts_ai or res.facts_removed:
         typer.echo("背景の事実を SSD に入れる：uv run koten facts build")
+    if res.synopses_verified or res.synopses_back or res.scenes_verified or res.scenes_back:
+        typer.echo(
+            "あらすじ・人物の状況を SSD に入れる（Mac）：uv run koten story build"
+            "（下書きに戻した行は uv run koten story draft --episode latest で書き直す）"
+        )
+    if res.targets_accepted or res.thesis_checked:
+        typer.echo(
+            "config/coping_targets.yaml・config/episode_checks.csv を git add・commit・push する"
+        )
 
 
 @sources_app.command("locate")
@@ -3287,8 +3342,9 @@ def sources_todo(
     ] = None,
     settings: SettingsOpt = None,
 ) -> None:
-    """回で使った統計・系列・研究のうち、人がまだ元の資料で確かめていない行を書き出す
-    （SSD だけを読む）。
+    """回で使った行のうち、まだ確かめていない行を書き出す（SSD と config だけを読む）：統計・系列・
+    研究（オーナーが元の資料で確かめる）、背景の事実・あらすじ・人物の状況・的・この回の筋
+    （オーナーか、オーナーが任せた Claude が確かめる）。
 
     系列は、回で読んだ記号（keys）も書く（確かめのカードに、その回で読む文を出す）。
     GitHub に入れて Claude に渡すと、その行だけの確かめのページができる。
@@ -3309,19 +3365,28 @@ def sources_todo(
     except (ProduceError, KeyError, ValueError) as e:
         typer.secho(f"回を読めません：{e}", fg="red", err=True)
         raise typer.Exit(2) from e
-    parts = unchecked_parts(ep)
+    try:
+        parts = unchecked_parts(ep, s.config_dir)
+    except ValueError as e:  # 的の一覧・この回の筋の台帳（episode_checks.csv）が読めない
+        typer.secho(f"台帳を読めません：{e}", fg="red", err=True)
+        raise typer.Exit(2) from e
     todo = {"episode_id": episode, "made": date.today().isoformat(), **parts}
-    if not (todo["stats"] or todo["series"] or todo["findings"] or todo["facts"]):
-        typer.echo("この回で使った統計・研究は、どれも人が確かめ済みです")
+    if not any(parts[k] for k in parts if k != "keys"):
+        typer.echo(
+            "この回で使った統計・研究・事実・あらすじ・人物の状況・的・この回の筋は、"
+            "どれも確かめ済みです"
+        )
         return
     dest = Path(out) if out else REPO_ROOT / "docs" / "checks" / f"{episode}.json"
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_text(json.dumps(todo, ensure_ascii=False, indent=1) + "\n", "utf-8")
     typer.echo(
         f"{dest} に、確かめが要る統計 {len(todo['stats'])}・系列 {len(todo['series'])}・"
-        f"研究 {len(todo['findings'])}"
-        + (f"・背景の事実 {len(todo['facts'])}" if todo["facts"] else "")
-        + " 件を書きました。GitHub に入れて、Claude に「この回の確かめのページを作って」と伝える"
+        f"研究 {len(todo['findings'])}・あらすじ {len(todo['synopses'])}・"
+        f"人物の状況 {len(todo['scenes'])}・事実 {len(todo['facts'])}・"
+        f"的 {len(todo['targets'])}・この回の筋 {1 if todo['thesis'] else 0} 件を書きました。"
+        "git add docs/checks config/synopses.csv config/scenes.csv → commit → push して、"
+        "Claude に「この回の確かめのページを作って」と伝える"
     )
 
 

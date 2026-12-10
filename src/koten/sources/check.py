@@ -68,7 +68,7 @@ from koten.findings import (
     strength_label,
 )
 from koten.findings import COLUMNS as FINDING_COLUMNS
-from koten.plan.targets import TargetsError, read_targets
+from koten.plan.targets import TargetsError, accept_targets, read_targets
 from koten.ref.registry import read_registry
 from koten.ref.texts import load_canon, read_renderings
 from koten.script.placeholders import format_stat, is_ratio_unit
@@ -1094,6 +1094,9 @@ def page_items(
     from koten.sources.fact_cards import fact_items  # fact_cards が check を読むので、使うときに
 
     out += fact_items(drafts.get("facts") or [])
+    from koten.sources.story_cards import story_page_items  # story_cards も check を読む
+
+    out += story_page_items(drafts)
     # appId の入った下書きの系列はページに出さない（値は文に出さない。S3）。全部を一度に出す
     if leaks := [n for d in drafts.get("series") or [] if (n := app_id_note(d))]:
         raise SourcesError("、".join(leaks))
@@ -1247,6 +1250,15 @@ class MergeResult:
     facts_added: list[str] = field(default_factory=list)
     facts_ai: list[str] = field(default_factory=list)
     facts_removed: list[str] = field(default_factory=list)
+    # あらすじ・人物の状況（story_cards.merge_story）：「合っている」で verified にした行・
+    # 「違う」で draft に戻した行
+    synopses_verified: list[str] = field(default_factory=list)
+    synopses_back: list[str] = field(default_factory=list)
+    scenes_verified: list[str] = field(default_factory=list)
+    scenes_back: list[str] = field(default_factory=list)
+    # 確かめた印を付けた的・押した結果を episode_checks.csv に足した回（この回の筋）
+    targets_accepted: list[str] = field(default_factory=list)
+    thesis_checked: list[str] = field(default_factory=list)
 
 
 def _day(at: Any) -> str:
@@ -1704,9 +1716,16 @@ def merge_checks(
     config_dir: Path,
     *,
     accept_rest: bool = False,
+    checker: str = HUMAN_CHECKER,
 ) -> MergeResult:
     """押した結果を、stats.csv・findings.csv・stat_series.csv（統計の系列）・senjin.csv（先人）・
-    short_lines.csv（短い言い方）に書く。
+    short_lines.csv（短い言い方）・facts.csv（背景の事実）・synopses.csv・scenes.csv（あらすじ・
+    人物の状況）・coping_targets.yaml（的）・episode_checks.csv（この回の筋）に書く。
+
+    checker は押した人：オーナー（HUMAN_CHECKER）か、オーナーが任せた Claude（DELEGATED_CHECKER。
+    2026-12-10 オーナー。独立した Opus の確かめ）。任せた確かめで入れるのは、事実・あらすじ・
+    人物の状況・的・この回の筋だけ（オーナーの印の行は書き換えない）。統計・系列・研究・短い言い方・
+    先人・民間の調査・有料の論文の押しは入れない（skipped「{ID}：統計・研究はオーナーが確かめる」）。
 
     - 人が「合っている」「入れる」を押した行：人が確かめた行（checked_by オーナー・verified）
     - accept_rest のとき、統計と CC BY の研究と統計の系列で押していない行：AI が確かめた行
@@ -1746,7 +1765,13 @@ def merge_checks(
       下書きは AI の行（checked_by AI。台帳の人の行は書き換えない）。「違う」は台帳から外す
     - ID と種類（series_id・stat_id・finding_id・lead_id・source_kind・period_kind）は、
       下書きでも台帳でも、前後の空白を取った値で照らし、書く（R26）
+    - あらすじ・人物の状況・的・この回の筋（story_cards.merge_story）は、押した行だけを書く。的の
+      印は、ほかの台帳を書いたあとで accept_targets が付ける（付けられるかは先に試す）
     """
+    if checker not in (HUMAN_CHECKER, DELEGATED_CHECKER):
+        raise SourcesError(f"確かめた人は {HUMAN_CHECKER} か {DELEGATED_CHECKER}（{checker}）")
+    from koten.sources.story_cards import STORY_KINDS, merge_story, story_by_key
+
     res = MergeResult()
     drafts = with_series_data(normalize_drafts(drafts), config_dir)
     themes = _themes(config_dir)
@@ -1767,6 +1792,7 @@ def merge_checks(
         by_key[short_key(d, _short_base_sha(d, short_bases))] = ("short", d)
     for d in drafts.get("facts") or []:
         by_key[fact_key(d)] = ("fact", d)
+    by_key.update(story_by_key(drafts))
     res.unknown = [k for k in checks if k not in by_key]
     res.unchecked = sum(1 for k in by_key if k not in checks)
     _short_rebased(by_key, checks, short_bases, res)
@@ -1810,7 +1836,11 @@ def merge_checks(
             )
             or key
         )
-        if kind == "fact":  # 背景の事実は、下の merge_facts がまとめて決める
+        if kind == "fact" or kind in STORY_KINDS:  # 下の merge_facts・merge_story がまとめて決める
+            continue
+        if checker != HUMAN_CHECKER and isinstance(c, dict) and c.get("v") in ("ok", "ng"):
+            # 任せた確かめ（独立した Opus）は、統計・系列・研究・短い言い方・先人を入れない
+            res.skipped.append(f"{name}：統計・研究はオーナーが確かめる")
             continue
         if kind == "series" and (leak := app_id_note(d)):
             # 下書きの欄に appId：押した結果があっても、その系列は何も書かない（値は出さない。S3）
@@ -2011,15 +2041,26 @@ def merge_checks(
 
     from koten.sources.fact_cards import merge_facts
 
+    today = date.today().isoformat()
     writes: list[tuple[Path, str]] = merge_facts(
         {k: d for k, (kind, d) in by_key.items() if kind == "fact"},
         checks,
         config_dir,
         accept_rest=accept_rest,
-        day=date.today().isoformat(),
+        day=today,
         ai_day=ai_day,
         res=res,
+        checker=checker,
     )
+    story_writes, target_ids = merge_story(
+        {k: v for k, v in by_key.items() if v[0] in STORY_KINDS},
+        checks,
+        config_dir,
+        day=today,
+        res=res,
+        checker=checker,
+    )
+    writes += story_writes
     if new_short:
         writes.append((config_dir / SHORT_FILE, short_text))
     if new_senjin:
@@ -2031,6 +2072,12 @@ def merge_checks(
     if new_series:
         writes.append((config_dir / SERIES_FILE, _csv_text(SERIES_COLUMNS, series_rows)))
     _replace_all(writes)
+    if target_ids:  # 付けられるかは merge_story が一時フォルダで試した
+        try:
+            accept_targets(config_dir, target_ids, day=today, checker=checker)
+        except TargetsError as e:
+            raise SourcesError(f"的の印を付けられない（ほかの台帳は書いた）：{e}") from e
+        res.targets_accepted = target_ids
     ai_series, held = set(res.series_ai), set(res.series_held)
     res.series_added = [
         r["series_id"] for r in new_series if r["series_id"] not in ai_series | held
@@ -2089,6 +2136,9 @@ TREND_FIELDS = ("trend", "trend_from", "trend_to", "trend_note")
 def todo_drafts(drafts: dict[str, Any], todo: dict[str, Any], config_dir: Path) -> dict[str, Any]:
     """回で使った、人がまだ確かめていない行だけのページの材料。
 
+    あらすじ・人物の状況・的・この回の筋（todo の synopses・scenes・targets・thesis）は、
+    story_cards.story_todo_parts が今の台帳の文で作る（部分の名前は todo と同じ）。
+
     文と数字は今の台帳（動画で言っている形）、元の資料の場所・該当箇所は下書きから取る。
     下書きに無い行（人が台帳に直に書いた行）も、台帳の文と URL で出す。系列の項目には、todo の
     keys のその系列の記号（回で読んだ記号）を keys に入れる（カードに、その回で読む文を出す）。
@@ -2100,8 +2150,11 @@ def todo_drafts(drafts: dict[str, Any], todo: dict[str, Any], config_dir: Path) 
     ledger_f = {r["finding_id"]: r for r in map(_strip_ids, find_rows)}
     draft_s = {d["stat_id"]: d for d in drafts["stats"]}
     draft_f = {d["finding_id"]: d for d in drafts["findings"]}
+    # あらすじ・人物の状況の並びは {id, title, …} の形（story_cards.story_todo_parts が読む）
     todo = {
-        k: [str(x).strip() for x in v] if isinstance(v, list) and k != "short" else v
+        k: [str(x).strip() for x in v]
+        if isinstance(v, list) and k not in ("short", "synopses", "scenes")
+        else v
         for k, v in todo.items()
     }
     stats, findings, missing = [], [], []
@@ -2165,6 +2218,9 @@ def todo_drafts(drafts: dict[str, Any], todo: dict[str, Any], config_dir: Path) 
         {"check_note": draft_fact.get(row["fact_id"], {}).get("check_note", ""), **row}
         for row in fact_todo_rows(todo.get("facts") or [], config_dir)
     ]
+    from koten.sources.story_cards import story_todo_parts
+
+    story = story_todo_parts(todo, config_dir)
     if missing:
         raise SourcesError(
             f"台帳に無い行があります（{'・'.join(missing)}）：git pull してから作り直す"
@@ -2183,6 +2239,7 @@ def todo_drafts(drafts: dict[str, Any], todo: dict[str, Any], config_dir: Path) 
             "series": series,
             "short": short,
             "facts": facts,
+            **story,
         },
         config_dir,
     )

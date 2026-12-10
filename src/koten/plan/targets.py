@@ -7,7 +7,9 @@
 
 - read_targets：一覧を読む。全部か何もしないか（問題は全部を 1 つの TargetsError に）
 - target_sha・owner_ok：オーナーが確かめた印（鍵・文・確かめ方の形が変われば外れる）
-- accept_targets：オーナーの印を書く（3 行だけを書き換え、コメントと並びは残す）
+- checked_ok：オーナーか、オーナーが任せた Claude が確かめた印（2026-12-10 オーナー。企画の注と
+  承認の止め・sources todo はこちら）
+- accept_targets：確かめた印を書く（3 行だけを書き換え、コメントと並びは残す）
 - coping_basis・study_findings：SSD の研究の表から、対処法の組と「今の働く人では」の研究を選ぶ
 - choose_target：悩みのテーマから、回の的を選ぶ
 - shows_problem：物語の選び役が返す「この場面が見せること」の確かめ（R2-35）
@@ -275,6 +277,20 @@ def target_sha(t: Target, forms: tuple[str, ...]) -> str:
 def owner_ok(t: Target, forms: tuple[str, ...]) -> bool:
     """オーナーが確かめた文のままか（checked_by がオーナーで、checked_sha が今の sha）。"""
     return t.checked_by == HUMAN_CHECKER and t.checked_sha == target_sha(t, forms)
+
+
+def _checkers() -> tuple[str, ...]:
+    # shortlines は targets を読むので、使うときに読む（輪を避ける）
+    from koten.shortlines import CHECKERS
+
+    return CHECKERS
+
+
+def checked_ok(t: Target, forms: tuple[str, ...]) -> bool:
+    """確かめた文のままか：checked_by がオーナーか、オーナーが任せた Claude（「Claude（オーナーが
+    任せた）」。確かめのページの任せた確かめ。2026-12-10 オーナー）で、checked_sha が今の sha。
+    企画の注・承認の止め・sources todo はこちらで見る（owner_ok はオーナーの印だけ）。"""
+    return t.checked_by in _checkers() and t.checked_sha == target_sha(t, forms)
 
 
 def person_names(conn: sqlite3.Connection) -> list[str]:
@@ -559,16 +575,25 @@ def _quoted(value: str) -> str:
 
 
 def accept_targets(
-    config_dir: Path, ids: list[str], *, day: str, names: Iterable[str] = ()
+    config_dir: Path,
+    ids: list[str],
+    *,
+    day: str,
+    names: Iterable[str] = (),
+    checker: str = HUMAN_CHECKER,
 ) -> dict[str, str]:
-    """オーナーが確かめた的に印を付ける（id → 書いた sha）。何度でも書ける。
+    """確かめた的に印を付ける（id → 書いた sha）。何度でも書ける。
 
-    名前の的の checked_by（オーナー）・checked_at・checked_sha の 3 行だけを書き換え、コメントと
-    並びは残す（YAML を作り直さない）。checked_at・checked_sha の行が無い的は、無い行を
-    checked_by の行のすぐ後に同じ字下げで足す。値は '…' で囲む（日付・数に読まないように）。
-    一覧が読めない（names は targets list と同じ人名の表の名前）・一覧に無い id・checked_by の
-    行も無い的（入れる場所が決まらない）なら、何も書かずに TargetsError。
+    名前の的の checked_by（checker：オーナーか、オーナーが任せた Claude）・checked_at・checked_sha
+    の 3 行だけを書き換え、コメントと並びは残す（YAML を作り直さない）。checked_at・checked_sha の
+    行が無い的は、無い行を checked_by の行のすぐ後に同じ字下げで足す。値は '…' で囲む（日付・数に
+    読まないように）。一覧が読めない（names は targets list と同じ人名の表の名前）・一覧に無い id・
+    checked_by の行も無い的（入れる場所が決まらない）・checker がその 2 つでないなら、何も書かずに
+    TargetsError。オーナーの印を任せた確かめで書き換えないのは、呼ぶ側が決める
+    （sources merge --delegated。story_cards.merge_story）。
     """
+    if checker not in _checkers():
+        raise TargetsError(f"確かめた人は {'か'.join(_checkers())}（{checker}）")
     if not DAY.match(day):
         raise TargetsError(f"日付は 2026-11-30 の形（{day}）")
     targets = read_targets(config_dir, names=names)
@@ -588,7 +613,7 @@ def accept_targets(
     replace_at: dict[int, str] = {}
     insert_after: dict[int, list[str]] = {}
     for tid in want:
-        values = {"checked_by": HUMAN_CHECKER, "checked_at": day, "checked_sha": shas[tid]}
+        values = {"checked_by": checker, "checked_at": day, "checked_sha": shas[tid]}
         item = items.get(tid)
         pairs = {
             k.value: (k, v)
@@ -631,7 +656,7 @@ def accept_targets(
     for d in expected["targets"]:
         if isinstance(d, dict) and _s(d.get("id")) in shas:
             tid = _s(d.get("id"))
-            d.update(checked_by=HUMAN_CHECKER, checked_at=day, checked_sha=shas[tid])
+            d.update(checked_by=checker, checked_at=day, checked_sha=shas[tid])
     if yaml.safe_load(new_text) != expected:
         raise TargetsError(f"{TARGETS_FILE} の書き換えを確かめられない（何も書いていない）")
     tmp = path.with_name(path.name + ".tmp")

@@ -276,8 +276,11 @@ def read_curated(
     """config/facts.csv と fact_sources.csv を読み、全部を確かめる。1つでも問題があれば止める。
 
     known_subjects が None なら、subject_id が書誌に有るかは見ない（クラウドの取り込みの試し読み）。
-    AI が確かめた行（ai_checked）の出典は、BANNED_FACT_HOSTS のホストを使えず、出典の文
-    （excerpt）は保護期間の切れた青空文庫か政府の資料だけが写せる。"""
+    AI が確かめた行（ai_checked）と、オーナーが任せた Claude が確かめた行（DELEGATED_CHECKER。
+    確かめのページの任せた確かめ。2026-12-10 オーナー）の出典は、BANNED_FACT_HOSTS のホストを
+    使えず、出典の文（excerpt）は保護期間の切れた青空文庫か政府の資料だけが写せる。"""
+    from koten.shortlines import DELEGATED_CHECKER  # shortlines は store を読むので、使うときに
+
     fpath, spath = config_dir / "facts.csv", config_dir / "fact_sources.csv"
     rows = _read_csv(fpath)
     srows = _read_csv(spath)
@@ -335,7 +338,7 @@ def read_curated(
         if hit := blocked(f.text_ja):
             problems.append(f"{where}：除外カテゴリ「{hit[0]}」の語（{hit[1]}）")
         facts.append(f)
-    ai_ids = {f.fact_id for f in facts if ai_checked(f)}
+    ai_ids = {f.fact_id for f in facts if ai_checked(f) or f.checked_by == DELEGATED_CHECKER}
     sources: list[Source] = []
     seen_src: set[tuple[str, int]] = set()
     for i, r in enumerate(srows, start=2):

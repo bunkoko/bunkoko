@@ -736,3 +736,71 @@ def test_fact_card_needs_the_read_tick_and_ng_needs_none(browser, tmp_path):
     doc = _stored(page, k)
     assert doc["v"] == "ok" and doc["read"] is True and doc["kind"] == "fact"
     assert not page.errors
+
+
+# --- あらすじ・人物の状況・的・この回の筋（段3-4 作業 8） ---------------------------------------
+
+
+def _story_page(browser, tmp_path, **todo):
+    from tests.test_sources_story import EMPTY, story_conf, story_todo
+
+    conf_dir = story_conf(tmp_path)
+    drafts = todo_drafts(dict(EMPTY), story_todo(**todo), conf_dir)
+    items = page_items(drafts)
+    html = tmp_path / "story.html"
+    html.write_text(build_page(drafts, items=items), "utf-8")
+    page = _open(browser, html)
+    page.wait_for_function("() => document.getElementById('save').textContent === '保存できます'")
+    return page, {it["kind"]: it for it in items}
+
+
+def test_story_card_shows_sentences_and_ng_needs_a_note(browser, tmp_path):
+    from tests.test_sources_story import SENTENCES, SID, SYN_EVIDENCE
+
+    page, items = _story_page(browser, tmp_path)
+    text = page.inner_text("#main .card")
+    assert f"あらすじ｜夜の机（午）｜{SID}" in text
+    for sentence, evidence in zip(SENTENCES, SYN_EVIDENCE, strict=True):
+        assert sentence in text and all(e in text for e in evidence)
+    assert "長い作品なので、本文を 2 つに区切って、文ごとにその区切りの本文と照らした" in text
+    # 「合っている」はそのまま押せる。「違う」はひとことを書くまで押せない
+    assert not page.is_disabled("#yes") and page.is_disabled("#no")
+    assert page.inner_text("#why") == "違うときは、ひとことを書いてから押す"
+    page.fill("#in-note", "主人公は作家ではない")
+    assert not page.is_disabled("#no") and page.inner_text("#why") == ""
+    page.click("#no")
+    k = items["synopsis"]["k"]
+    page.wait_for_function(f"() => !!window.__fake.store[{k!r}]")
+    doc = _stored(page, k)
+    assert (doc["v"], doc["note"], doc["kind"]) == ("ng", "主人公は作家ではない", "synopsis")
+    assert not page.errors
+
+
+def test_scene_target_and_thesis_cards(browser, tmp_path):
+    from tests.test_sources_story import EID, QUOTE, SCENE_TEXT, SCID, T_OTHER
+
+    page, items = _story_page(browser, tmp_path)
+    page.click("#yes")  # あらすじ
+    text = page.inner_text("#main .card")
+    assert f"人物の状況｜夜の机｜{SCID}" in text and QUOTE in text and SCENE_TEXT in text
+    assert "長い作品なので" not in text
+    page.click("#yes")
+    text = page.inner_text("#main .card")
+    assert "的（回の問い・答え・提案）｜t_other" in text
+    assert T_OTHER["answer"] in text and T_OTHER["proposal"]["untested"] in text
+    assert "試した研究なし" in text
+    assert all(q["first"] in text for q in T_OTHER["questions"])
+    # 的の「違う」は、ひとことが無くても押せる（的の一覧を直す）
+    assert not page.is_disabled("#no")
+    page.click("#yes")
+    text = page.inner_text("#main .card")
+    assert f"この回の筋｜{EID}" in text
+    for label, line in items["thesis"]["lines"]:
+        assert f"{label}：{line}" in text
+    assert page.is_disabled("#no") and not page.is_disabled("#yes")
+    page.click("#yes")
+    page.wait_for_selector(".reopen button")
+    names = page.locator(".reopen button").all_inner_texts()
+    assert f"合っている｜{EID}｜この回の筋" in names
+    assert any(n.startswith("合っている｜t_other｜") for n in names)
+    assert not page.errors

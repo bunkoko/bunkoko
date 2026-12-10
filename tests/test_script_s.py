@@ -434,7 +434,18 @@ def test_cli_script_and_show(s_env, eid, monkeypatch):
     assert "画面：" in out and "説明欄：" in out
     assert out.index("この回の筋") < out.index("## ch0") < out.index("## ch8")
     assert out.index("## ch8") < out.index("説明欄：")
-    assert "  問い：" in out  # 企画の 4 行
+    # この回の筋：確かめのページの「この回の筋」のカードと同じ行（thesis_card）・同じ並び
+    from koten.findings import strength_label
+    from koten.story.thesis import thesis_card
+
+    data = load(s_env, eid)
+    strengths = {fid: strength_label(f) for fid, f in data.findings.items()}
+    card = thesis_card(data.plan, strengths)
+    head = out[out.index("この回の筋：") : out.index("## ch0")]
+    shown = [x for x in head.splitlines()[1:] if x.startswith("  ")]
+    assert shown == [f"  {label}：{text}" for label, text in card.lines]
+    assert shown[0].startswith("  問い") and shown[-1].startswith("  この場面が見せること：")
+    assert any(x.startswith("  答え") for x in shown) and any("試した研究" in x for x in shown)
     assert FINDING_SHORT["FN-s-why"]["say_ja"] in out  # 語りは記号を差し込んだ文
     assert f"画面：{FINDING_SHORT['FN-s-why']['pop_point_ja']}" in out
     assert "{{" not in out
