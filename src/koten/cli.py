@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import time
+from collections.abc import Collection
 from pathlib import Path
 from typing import Annotated
 
@@ -2978,10 +2979,16 @@ TodoOpt = Annotated[
 
 
 def _source_drafts(
-    drafts: list[str] | None, todo: str | None, s: Settings, *, undecided_only: bool = False
+    drafts: list[str] | None,
+    todo: str | None,
+    s: Settings,
+    *,
+    undecided_only: bool = False,
+    pressed: Collection[str] | None = None,
 ):
     """下書き（と todo）の材料。undecided_only はページを作るとき（todo のあとで決まった事実・
-    あらすじ・人物の状況・的・この回の筋を出さない）。"""
+    あらすじ・人物の状況・的・この回の筋を出さない）。pressed は押した結果を書くときの鍵（台帳から
+    外れた事実は、押していなければ入れずに進む）。"""
     import json
     from pathlib import Path
 
@@ -2996,6 +3003,7 @@ def _source_drafts(
             json.loads(Path(todo).read_text("utf-8")),
             s.config_dir,
             undecided_only=undecided_only,
+            pressed=pressed,
         )
     return data
 
@@ -3169,10 +3177,10 @@ def sources_merge(
         raise typer.Exit(2)
     checker = DELEGATED_CHECKER if delegated else HUMAN_CHECKER
     try:
-        data = _source_drafts(drafts, todo, s)
         checks = json.loads(Path(source).read_text("utf-8"))
         if not isinstance(checks, dict):
             raise SourcesError(f"{source} は {{キー: 文書}} の形ではありません")
+        data = _source_drafts(drafts, todo, s, pressed=checks)
         res = merge_checks(data, checks, s.config_dir, accept_rest=accept_rest, checker=checker)
     except (OSError, ValueError, KeyError, SourcesError) as e:
         typer.secho(str(e), fg="red", err=True)

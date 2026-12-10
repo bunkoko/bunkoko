@@ -17,7 +17,7 @@ from __future__ import annotations
 import json
 import shutil
 import tempfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -40,6 +40,7 @@ from koten.sources.check import (
 from koten.worries.master import keyword_block, load_blocked_keywords
 
 FACTS_FILE = "facts.csv"
+FACT_KEY_HEAD = "fact-"  # 事実の鍵の頭（check.fact_key）
 SOURCES_FILE = "fact_sources.csv"
 SUBJECT_JA = {"person": "人物", "work": "作品", "era": "時代"}
 # 何の事実かを言う項目（人物は person、作品は title）
@@ -97,13 +98,24 @@ def _json_cell(value: Any, default: Any) -> Any:
 
 
 def fact_todo_rows(
-    ids: Sequence[str], config_dir: Path, *, undecided_only: bool = False
+    ids: Sequence[str],
+    config_dir: Path,
+    *,
+    undecided_only: bool = False,
+    pressed: Collection[str] | None = None,
+    drafted: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """回で使った AI の行を、台帳（facts.csv・fact_sources.csv）からページの材料にする。
     台帳に無い ID があれば SourcesError（git pull していない）。
 
     undecided_only（ページを作るとき）：todo を書いたあとで決まった事実（もう AI の行でない＝
-    オーナーか任せた確かめの行、「違う」で台帳から外れた行）は入れない。"""
+    オーナーか任せた確かめの行、「違う」で台帳から外れた行）は入れない。
+
+    pressed（押した結果を書くとき。押した結果の鍵）：台帳に無い事実のうち、押していないものは
+    入れずに進む（任せた確かめの「違う」で外れた事実。オーナーのページには出ないので押しも無い）。
+    押していれば今までどおり止める（git pull していない台帳に押しを書かない）。事実の鍵は文の
+    指紋を含むので、drafted（下書きの事実。fact_id → 行）の文から作る。下書きにも無い事実は鍵が
+    分からないので、どの事実にも当たらない事実の鍵の押しがあれば、押したものとして止める。"""
     _, frows = _read_csv(config_dir / FACTS_FILE)
     _, srows = _read_csv(config_dir / SOURCES_FILE)
     ledger = {(r.get("fact_id") or "").strip(): r for r in frows}
@@ -113,6 +125,8 @@ def fact_todo_rows(
             for i in ids
             if i in ledger and (ledger[i].get("checked_by") or "").strip() == AI_CHECKER
         ]
+    if pressed is not None:
+        ids = [i for i in ids if i in ledger or _gone_pressed(i, pressed, ledger, drafted or {})]
     if missing := [i for i in ids if i not in ledger]:
         raise SourcesError(
             f"台帳に無い事実があります（{'・'.join(missing)}）：git pull してから作り直す"
@@ -133,6 +147,19 @@ def fact_todo_rows(
         ]
         out.append(d)
     return out
+
+
+def _gone_pressed(
+    fid: str,
+    pressed: Collection[str],
+    ledger: Mapping[str, Mapping[str, Any]],
+    drafted: Mapping[str, Mapping[str, Any]],
+) -> bool:
+    """台帳に無い事実 fid に、押した結果があるか（あるかもしれないか）。"""
+    if fid in drafted:
+        return fact_key(drafted[fid]) in pressed
+    known = {fact_key({**r, "fact_id": i}) for i, r in ledger.items()}
+    return any(k.startswith(FACT_KEY_HEAD) and k not in known for k in pressed)
 
 
 def _fact_row(d: Mapping[str, Any], *, by: str, day: str) -> dict[str, str]:

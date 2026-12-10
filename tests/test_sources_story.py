@@ -526,6 +526,103 @@ def test_todo_page_drops_decided_and_gone_facts(config_dir):
     assert ("fact", "F-dazai-born") not in page_now(config_dir, todo)
 
 
+def _cli_env(config_dir, tmp_path, todo, drafts):
+    shutil.copy(DEFAULT_CONFIG_DIR / "sources.yaml", config_dir / "sources.yaml")
+    settings = config_dir / "s.toml"
+    settings.write_text("[paths]\n", "utf-8")
+    t, d = tmp_path / "todo.json", tmp_path / "drafts.json"
+    t.write_text(json.dumps(todo, ensure_ascii=False), "utf-8")
+    d.write_text(json.dumps(drafts, ensure_ascii=False), "utf-8")
+    return ["--drafts", str(d), "--todo", str(t), "--settings", str(settings)]
+
+
+def _page_cli(opts, tmp_path):
+    listed = tmp_path / "items.json"
+    out = tmp_path / "page.html"
+    r = CliRunner().invoke(
+        app, ["sources", "page", *opts, "--out", str(out), "--items", str(listed)]
+    )
+    assert r.exit_code == 0, r.output
+    return {(x["kind"], x["id"]): x["k"] for x in json.loads(listed.read_text("utf-8"))}
+
+
+def _merge_cli(opts, tmp_path, checks, *extra):
+    path = tmp_path / "checks.json"
+    path.write_text(json.dumps(checks, ensure_ascii=False), "utf-8")
+    return CliRunner().invoke(app, ["sources", "merge", *opts, "--from", str(path), *extra])
+
+
+def test_owner_merge_after_delegated_ng_on_fact_and_synopsis(config_dir, tmp_path):
+    from tests.test_sources_facts import FACT
+
+    # 回で使った AI の事実（下書きは docs/research にある形）と、あらすじ・人物の状況・的・筋
+    drafts = {**EMPTY, "made": "2026-12-10", "facts": [FACT]}
+    merge_checks(drafts, {}, config_dir, accept_rest=True)
+    todo = {**story_todo(), "facts": ["F-dazai-born"]}
+    opts = _cli_env(config_dir, tmp_path, todo, drafts)
+    # ア 任せた確かめ：事実とあらすじは「違う」、人物の状況は「合っている」、的と筋は迷って残す
+    keys = _page_cli(opts, tmp_path)
+    assert set(keys) == {
+        ("fact", "F-dazai-born"),
+        ("synopsis", SID),
+        ("scene", SCID),
+        ("target", "t_other"),
+        ("thesis", EID),
+    }
+    delegated = {
+        keys[("fact", "F-dazai-born")]: {"v": "ng", "note": "生まれた年が資料と違う", "read": True},
+        keys[("synopsis", SID)]: {"v": "ng", "note": "結末を書いている"},
+        keys[("scene", SCID)]: {"v": "ok"},
+    }
+    r = _merge_cli(opts, tmp_path, delegated, "--delegated")
+    assert r.exit_code == 0, r.output
+    assert read_curated(config_dir, None)[0] == []  # 事実は台帳から外れた
+    assert read_synopses(config_dir)[SID].status == "draft"
+    assert read_scenes(config_dir)[SCID].checked_by == DELEGATED_CHECKER
+    # イ 同じ todo から作り直したオーナーのページ：決まった行は出ない
+    keys = _page_cli(opts, tmp_path)
+    assert set(keys) == {("target", "t_other"), ("thesis", EID)}
+    # ウ オーナーが残りを押して、--delegated なしで取り込む（外れた事実で止まらない）
+    owner = {k: {"v": "ok", "at": _at()} for k in keys.values()}
+    r = _merge_cli(opts, tmp_path, owner)
+    assert r.exit_code == 0, r.output
+    t, forms = _target(config_dir, "t_other")
+    assert t.checked_by == HUMAN_CHECKER and owner_ok(t, forms)
+    assert read_episode_checks(config_dir)[EID]["checked_by"] == HUMAN_CHECKER
+    assert thesis_checked(config_dir, EID, PLAN_ONE)
+    # 任せた確かめの行はそのまま
+    assert read_synopses(config_dir)[SID].note == "Claude（オーナーが任せた）：結末を書いている"
+    assert read_scenes(config_dir)[SCID].checked_by == DELEGATED_CHECKER
+
+
+def test_pressed_fact_gone_from_the_ledger_still_stops(config_dir):
+    from tests.test_sources_facts import FACT
+
+    drafts = {**EMPTY, "made": "2026-12-10", "facts": [FACT]}
+    merge_checks(drafts, {}, config_dir, accept_rest=True)
+    todo = {**story_todo(), "facts": ["F-dazai-born"]}
+    key = fact_key(FACT)
+    # 事実が台帳から外れた（任せた確かめの「違う」か、git pull していない台帳）
+    merge_checks(drafts, {key: {"v": "ng", "at": _at()}}, config_dir, checker=DELEGATED_CHECKER)
+    gone = "台帳に無い事実があります（F-dazai-born）：git pull してから作り直す"
+    # 古いページで、その事実を押していた：今までどおり止める
+    pressed = {key: {"v": "ok", "at": _at(), "read": True}}
+    with pytest.raises(SourcesError) as e:
+        todo_drafts(dict(drafts), todo, config_dir, pressed=pressed)
+    assert str(e.value) == gone
+    # 押していなければ、外れた事実は入れずに進む
+    other = {keys_of(drafts_now(config_dir))[("synopsis", SID)]: {"v": "ok"}}
+    got = todo_drafts(dict(drafts), todo, config_dir, pressed=other)
+    assert got["facts"] == [] and [x["id"] for x in got["synopses"]] == [SID]
+    # 下書きにも無い事実（鍵が分からない）：知らない事実の鍵の押しがあれば止める
+    with pytest.raises(SourcesError, match="git pull"):
+        todo_drafts(dict(EMPTY), todo, config_dir, pressed=pressed)
+    assert todo_drafts(dict(EMPTY), todo, config_dir, pressed=other)["facts"] == []
+    # 押した結果を渡さない呼び方は、今までどおり止める
+    with pytest.raises(SourcesError, match="git pull"):
+        todo_drafts(dict(drafts), todo, config_dir)
+
+
 # --- 押した結果を台帳に書く ---------------------------------------------------------------
 
 

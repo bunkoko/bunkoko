@@ -39,7 +39,7 @@ import os
 import re
 import shutil
 import tempfile
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import asdict, dataclass, field, replace
 from datetime import date, datetime
 from pathlib import Path
@@ -2139,6 +2139,7 @@ def todo_drafts(
     config_dir: Path,
     *,
     undecided_only: bool = False,
+    pressed: Collection[str] | None = None,
 ) -> dict[str, Any]:
     """回で使った、人がまだ確かめていない行だけのページの材料。
 
@@ -2147,6 +2148,8 @@ def todo_drafts(
     undecided_only（sources page --todo）：事実・あらすじ・人物の状況・的・この回の筋のうち、todo を
     書いたあとで決まった行（任せた確かめのあとなど）は入れない。統計・研究・系列・短い言い方・先人は
     今までどおり。押した結果を書くとき（merge）は既定の False（決まった行も照らす）。
+    pressed（merge のとき。押した結果の鍵）：台帳から外れた事実（任せた確かめの「違う」）は、
+    押していなければ入れずに進む。押していれば「台帳に無い事実」で止める（fact_todo_rows）。
 
     文と数字は今の台帳（動画で言っている形）、元の資料の場所・該当箇所は下書きから取る。
     下書きに無い行（人が台帳に直に書いた行）も、台帳の文と URL で出す。系列の項目には、todo の
@@ -2226,7 +2229,11 @@ def todo_drafts(
     facts = [
         {"check_note": draft_fact.get(row["fact_id"], {}).get("check_note", ""), **row}
         for row in fact_todo_rows(
-            todo.get("facts") or [], config_dir, undecided_only=undecided_only
+            todo.get("facts") or [],
+            config_dir,
+            undecided_only=undecided_only,
+            pressed=pressed,
+            drafted=draft_fact,
         )
     ]
     from koten.sources.story_cards import story_todo_parts
