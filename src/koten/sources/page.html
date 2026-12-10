@@ -142,6 +142,7 @@ const PARTS = [
   ["finding", "研究（誰でも読める論文）", "論文の該当の文で、一文・限界・調べた人を確かめ、取り下げが無いのを見たら「合っている」。"],
   ["senjin", "先人のやり方", "出典を開き、行いの文が出典に書いてあることだけで、作り話や言い換えでないのを確かめたら「合っている」。"],
   ["short", "短い言い方", "元の行と「台本に入る形」を見比べ、言っていないことを足していない・大事な断りを落としていないなら「合っている」。直すなら「言い方を直す」。"],
+  ["fact", "背景の事実", "資料を開き、文がそこに書いてあることだけなら「合っている」。違えば「違う」（その事実は台帳から外れる）。"],
   ["private_survey", "民間の調査（あなたが読む）", "引用の決まりを読み、数字を1つ書いたら「入れる」。"],
   ["paid_paper", "有料の論文（あなたが読む）", "本文を読んで、あなたの言葉で一文・限界・調べた人を書いたら「入れる」。"],
 ].filter(([kind]) => ITEMS.some((it) => it.kind === kind));
@@ -515,6 +516,28 @@ function cardSenjin(it) {
   return kids;
 }
 
+// 背景の事実：文・何の事実か・資料ごとの「資料を開く」とどこに書いてあるか。資料の文は写さない
+// （写してよい青空文庫・政府の資料だけ、it.sources[].excerpt に入っている）
+function cardFact(it) {
+  const kids = [
+    el("div", { class: "kind" }, `背景の事実｜${it.subject}｜${it.id}`),
+    el("div", { class: "lines" }, el("span", { class: "label" }, "台本に入る文"), el("p", {}, it.text)),
+  ];
+  (it.sources || []).forEach((s, i) => {
+    kids.push(el("div", {},
+      el("span", { class: "label" }, `資料 ${i + 1}：${s.title || s.kind}`),
+      opener(s.url, "資料を開く"),
+      s.locator ? el("p", { class: "small" }, `どこに書いてあるか：${s.locator}`) : null,
+      s.excerpt ? el("p", { class: "passage" }, s.excerpt) : null));
+  });
+  if (it.check_note) kids.push(el("p", { class: "note" }, `見直し役のメモ：${it.check_note}`));
+  kids.push(
+    tick(it, "read", "資料を開いて、文がそこに書いてあることだけだと、どこに書いてあるかを見て確かめた"),
+    input(it, "note", "メモ（任意）"),
+  );
+  return kids;
+}
+
 // 短い言い方の欄の名前（その種類で書く欄だけ it.f にある）
 const SHORT_LABELS = {
   say_ja: "短い言い方", pop_point_ja: "調べた人（名詞の形）", limits_point_ja: "限界（名詞の形）",
@@ -602,6 +625,7 @@ function blocker(it) {
     if (it.short_kind === "senjin" && !f.read) return "出典の本文で確かめたチェックを入れると押せます";
   }
   if (it.kind === "senjin" && !f.read) return "出典の本文で確かめたチェックを入れると押せます";
+  if (it.kind === "fact" && !f.read) return "資料を開いて確かめたチェックを入れると押せます";
   if (it.kind === "finding" && !(f.read && f.retr)) return "本文の結果と、取り下げ・訂正の2つにチェックを入れると押せます";
   if (it.kind === "private_survey") {
     if (!f.terms) return "引用の決まりを読んだチェックを入れると押せます";
@@ -675,7 +699,7 @@ function render() {
   }
   const it = ITEMS[cur];
   const v = verdict(it);
-  const kids = it.kind === "stat" ? cardStat(it) : it.kind === "series" ? cardSeries(it) : it.kind === "finding" ? cardFinding(it) : it.kind === "senjin" ? cardSenjin(it) : it.kind === "short" ? cardShort(it) : it.kind === "private_survey" ? cardPrivate(it) : cardPaid(it);
+  const kids = it.kind === "stat" ? cardStat(it) : it.kind === "series" ? cardSeries(it) : it.kind === "finding" ? cardFinding(it) : it.kind === "senjin" ? cardSenjin(it) : it.kind === "short" ? cardShort(it) : it.kind === "fact" ? cardFact(it) : it.kind === "private_survey" ? cardPrivate(it) : cardPaid(it);
   const lead = isLead(it);
   const card = el("div", { class: "card" }, ...kids.filter(Boolean));
   const hint = (PARTS.find(([k]) => k === it.kind) || [])[2] || "";
@@ -761,7 +785,7 @@ function answer(v) {
   if (lead) doc.entry = changed; else doc.fix = changed;
   if (it.kind === "stat" || it.kind === "series") doc.trend = !!f.trend;
   if (it.kind === "series") doc.joins = !!f.joins;
-  if (it.kind === "senjin") doc.read = !!f.read;
+  if (it.kind === "senjin" || it.kind === "fact") doc.read = !!f.read;
   if (it.kind === "short") { doc.cmp = !!f.cmp; doc.read = !!f.read; }
   if (it.kind === "finding" || it.kind === "paid_paper") { doc.read = !!f.read; doc.retr = !!f.retr; }
   if (it.kind === "private_survey") doc.terms = !!f.terms;

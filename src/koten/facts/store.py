@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
+from koten.db import AI_CHECKER
 from koten.facts.dates import years_since
 from koten.facts.model import Fact
 from koten.license import is_usable
@@ -56,8 +57,24 @@ SOURCE_COLUMNS = [
     "credit",
 ]
 # 確かめた出典（role=confirm）に使える種類。ウィキペディアは手がかり（lead）だけ（R2・D-013）
-CONFIRM_KINDS = ("aozora_csv", "aozora_text", "ndl", "wikidata_ref", "book", "web", "museum")
-LEAD_KINDS = ("wikipedia", "wikidata", "aozora_card")
+# aozora_card は青空文庫の図書カード（底本・初出。SPEC §7.5）。確かめた出典に使える
+CONFIRM_KINDS = (
+    "aozora_csv",
+    "aozora_text",
+    "aozora_card",
+    "ndl",
+    "wikidata_ref",
+    "book",
+    "web",
+    "museum",
+)
+LEAD_KINDS = ("wikipedia", "wikidata")
+# AI が確かめた行（checked_by が AI_CHECKER）の出典に使えないホスト（ウィキペディアとその写し・
+# 今の辞書。手がかりにしてよいが、確かめた出典にしない。SPEC R2）
+BANNED_FACT_HOSTS = ("wikipedia.org", "wikiwand.com", "weblio.jp", "kotobank.jp")
+# AI の行で、出典の文（excerpt）を写してよい資料の種類（保護期間の切れた青空文庫の本文・カード）
+EXCERPT_KINDS = ("aozora_text", "aozora_csv", "aozora_card")
+EXCERPT_LICENSES = ("政府標準利用規約", "PDL")
 AOZORA_CREDIT = "青空文庫 作家別作品一覧（CC BY 4.0）"
 AOZORA_LICENSE = "CC BY 4.0"
 AOZORA_SITE = "https://www.aozora.gr.jp/"
@@ -91,6 +108,12 @@ def text_sha(text: str) -> str:
 
 def _pid_num(person_id: str) -> str:
     return person_id.rsplit(":", 1)[-1]
+
+
+def person_card_url(person_id: str) -> str:
+    """青空文庫の作家別作品一覧のページ（人物 ID から）。"""
+    num = _pid_num(person_id)
+    return f"{AOZORA_SITE}index_pages/person{int(num) if num.isdigit() else num}.html"
 
 
 # --- 自動の事実（青空文庫の書誌から） ---------------------------------------
@@ -139,7 +162,7 @@ def derive_auto(
                 status="auto",
                 interest=1,
             ),
-            f"{AOZORA_SITE}index_pages/person{int(num) if num.isdigit() else num}.html",
+            person_card_url(p["person_id"]),
         )
 
     for w in works:
@@ -239,12 +262,22 @@ def _year(d: str | None) -> str | None:
 # --- 人が確かめた事実（config の CSV） --------------------------------------
 
 
+def ai_checked(f: Fact) -> bool:
+    """AI（調べ役と見直し役）が確かめた行か。人の行は、checked_by が AI_CHECKER でないすべて。
+    自動の事実（A-…）は人の確かめを待たない（承認を止めない）。"""
+    return f.origin == "curated" and f.checked_by == AI_CHECKER
+
+
 def read_curated(
     config_dir: Path,
-    known_subjects: set[str],
+    known_subjects: set[str] | None,
     blocked: Callable[[str], tuple[str, str] | None] = lambda _: None,
 ) -> tuple[list[Fact], list[Source]]:
-    """config/facts.csv と fact_sources.csv を読み、全部を確かめる。1つでも問題があれば止める。"""
+    """config/facts.csv と fact_sources.csv を読み、全部を確かめる。1つでも問題があれば止める。
+
+    known_subjects が None なら、subject_id が書誌に有るかは見ない（クラウドの取り込みの試し読み）。
+    AI が確かめた行（ai_checked）の出典は、BANNED_FACT_HOSTS のホストを使えず、出典の文
+    （excerpt）は保護期間の切れた青空文庫か政府の資料だけが写せる。"""
     fpath, spath = config_dir / "facts.csv", config_dir / "fact_sources.csv"
     rows = _read_csv(fpath)
     srows = _read_csv(spath)
@@ -290,7 +323,11 @@ def read_curated(
         seen.add(f.fact_id)
         if f.subject_type not in ("person", "work", "era"):
             problems.append(f"{where}：subject_type は person・work・era")
-        elif f.subject_type != "era" and f.subject_id not in known_subjects:
+        elif (
+            f.subject_type != "era"
+            and known_subjects is not None
+            and f.subject_id not in known_subjects
+        ):
             problems.append(f"{where}：subject_id {f.subject_id} が書誌に無い")
         if not f.slots:
             problems.append(f"{where}：項目（slots）が1つも無い（名前か年を項目にする）")
@@ -298,6 +335,7 @@ def read_curated(
         if hit := blocked(f.text_ja):
             problems.append(f"{where}：除外カテゴリ「{hit[0]}」の語（{hit[1]}）")
         facts.append(f)
+    ai_ids = {f.fact_id for f in facts if ai_checked(f)}
     sources: list[Source] = []
     seen_src: set[tuple[str, int]] = set()
     for i, r in enumerate(srows, start=2):
@@ -335,6 +373,8 @@ def read_curated(
             )
         if s.role == "lead" and s.kind not in CONFIRM_KINDS + LEAD_KINDS:
             problems.append(f"{where}：kind {s.kind} は使えない")
+        if s.fact_id in ai_ids:
+            problems += [f"{where}：{p}" for p in _ai_source_problems(s)]
         if not (s.url or s.locator):
             problems.append(f"{where}：url か locator（本の題とページなど）が要る")
         if not s.license:
@@ -355,6 +395,22 @@ def read_curated(
     if problems:
         raise FactsError("背景の事実に問題があります：\n" + "\n".join(f"- {p}" for p in problems))
     return facts, sources
+
+
+def excerpt_allowed(kind: str, license_: str) -> bool:
+    """出典の文（excerpt）を写してよい資料か。"""
+    return kind in EXCERPT_KINDS or any(k in license_ for k in EXCERPT_LICENSES)
+
+
+def _ai_source_problems(s: Source) -> list[str]:
+    """AI が確かめた行の出典の決まり（確かめた出典のホスト・写した文）。"""
+    out = []
+    host = (urlparse(s.url).hostname or "").lower() if s.url else ""
+    if s.role == "confirm" and host.endswith(BANNED_FACT_HOSTS):
+        out.append(f"確かめた出典に {host} は使えない（ウィキペディアとその写し・今の辞書）")
+    if s.excerpt and not excerpt_allowed(s.kind, s.license):
+        out.append("資料の文は写さない（保護期間の切れた本文と政府の資料だけ）")
+    return out
 
 
 def _is_wikipedia(s: Source) -> bool:

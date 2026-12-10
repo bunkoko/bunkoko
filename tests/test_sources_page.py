@@ -708,3 +708,31 @@ def test_reopen_list_shows_what_each_short_card_says(browser, tmp_path):  # M9
     assert f"合っている｜finding:FN-x｜{SHORT_FINDING['say_ja']}" in names
     assert f"合っている｜senjin:SJ-x｜{SHORT_SENJIN['who_ja']}" in names
     assert not page.errors
+
+
+def test_fact_card_needs_the_read_tick_and_ng_needs_none(browser, tmp_path):
+    from tests.test_sources_facts import BOOK, FACT
+
+    web = {**BOOK, "kind": "web", "url": "https://www.city.example.jp/x", "title": "市の資料",
+           "locator": "生誕の項", "license": "事実のみ"}  # fmt: skip
+    drafts = {**_sdrafts(), "facts": [{**FACT, "sources": [BOOK, web]}]}
+    items = page_items(drafts)
+    html = tmp_path / "fact.html"
+    html.write_text(build_page(drafts, items=items), "utf-8")
+    page = _open(browser, html)
+    page.wait_for_function("() => !document.getElementById('no').disabled")
+    text = page.inner_text("#main .card")
+    assert "背景の事実｜人物：太宰治｜F-dazai-born" in text
+    assert FACT["text_ja"] in text and "どこに書いてあるか：架空書房、12ページ" in text
+    assert FACT["check_note"] in text
+    assert page.get_attribute("#main a.open", "href") == "https://www.city.example.jp/x"
+    assert page.is_disabled("#yes") and not page.is_disabled("#no")
+    assert page.inner_text("#why") == "資料を開いて確かめたチェックを入れると押せます"
+    page.check("#ck-read")
+    assert not page.is_disabled("#yes")
+    page.click("#yes")
+    k = items[0]["k"]
+    page.wait_for_function(f"() => !!window.__fake.store[{k!r}]")
+    doc = _stored(page, k)
+    assert doc["v"] == "ok" and doc["read"] is True and doc["kind"] == "fact"
+    assert not page.errors

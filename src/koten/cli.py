@@ -2260,14 +2260,22 @@ def facts_coverage(settings: SettingsOpt = None) -> None:
 @facts_app.command("todo")
 def facts_todo(
     episode: Annotated[str, typer.Option(help="回の ID（latest でいちばん新しい回）")],
+    out: Annotated[
+        str | None, typer.Option(help="書き出す先（省くと docs/checks/<回>-facts.json）")
+    ] = None,
     settings: SettingsOpt = None,
 ) -> None:
-    """回で読む作品・作者について、事実の数と、調べるときの手がかり（URL）を出す。"""
+    """回で読む作品・作者について、事実の数と、調べるときの手がかり（URL）を出し、
+    調べる人・作品の一覧を docs/checks/<回>-facts.json に書く（Claude が事実を調べる入り口）。"""
     import json
+    from datetime import date
+    from pathlib import Path
     from urllib.parse import quote
 
+    from koten.config import REPO_ROOT
     from koten.db import connect
     from koten.facts.select import canonical
+    from koten.facts.store import person_card_url
 
     conn = connect(_settings(settings).ssd_root)
     episode = _episode_id(episode, conn)
@@ -2277,13 +2285,18 @@ def facts_todo(
         raise typer.Exit(2)
     plan = json.loads(row["plan_json"])
 
-    def count(subject: str) -> str:
+    def counts(subject: str) -> tuple[int, int]:
         r = conn.execute(
             "SELECT SUM(origin = 'curated'), SUM(origin = 'auto') FROM facts WHERE subject_id = ?",
             (subject,),
         ).fetchone()
-        return f"確かめた事実 {r[0] or 0}・自動 {r[1] or 0}"
+        return r[0] or 0, r[1] or 0
 
+    def count(subject: str) -> str:
+        curated, auto = counts(subject)
+        return f"確かめた事実 {curated}・自動 {auto}"
+
+    subjects: list[dict] = []
     seen: set[str] = set()
     for sel in plan["selection"]:
         if sel["work_id"] in seen:
@@ -2293,6 +2306,17 @@ def facts_todo(
             "SELECT * FROM works_meta WHERE work_id = ?", (sel["work_id"],)
         ).fetchone()
         typer.echo(f"『{sel['title']}』（{sel['work_id']}）：{count(sel['work_id'])}")
+        curated, auto = counts(sel["work_id"])
+        subjects.append(
+            {
+                "subject_id": sel["work_id"],
+                "subject_type": "work",
+                "name": sel["title"],
+                "card_url": (meta["url"] if meta and meta["url"] else ""),
+                "curated": curated,
+                "auto": auto,
+            }
+        )
         if meta and meta["url"]:
             typer.echo(f"    図書カード：{meta['url']}")
         for pid in canonical(conn, sel.get("author_ids") or []):
@@ -2302,7 +2326,26 @@ def facts_todo(
             typer.echo(
                 f"      手がかり：https://ja.wikipedia.org/wiki/Special:Search?search={quote(name)}"
             )
+            if pid not in seen:
+                seen.add(pid)
+                curated, auto = counts(pid)
+                subjects.append(
+                    {
+                        "subject_id": pid,
+                        "subject_type": "person",
+                        "name": name,
+                        "card_url": person_card_url(pid),
+                        "curated": curated,
+                        "auto": auto,
+                    }
+                )
     typer.echo(f"下書きを作る：uv run koten facts draft --episode {episode}")
+    todo = {"episode_id": episode, "made": date.today().isoformat(), "subjects": subjects}
+    dest = Path(out) if out else REPO_ROOT / "docs" / "checks" / f"{episode}-facts.json"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_text(json.dumps(todo, ensure_ascii=False, indent=1) + "\n", "utf-8")
+    typer.echo(f"{dest} に、調べる人・作品 {len(subjects)} 件を書きました")
+    typer.echo("GitHub に入れて、Claude に「この回の事実を調べて」と伝える")
 
 
 @facts_app.command("attach")
@@ -3016,12 +3059,13 @@ def sources_page(
     dest.write_text(html, "utf-8")
     kinds = {
         k: sum(1 for x in items if x["kind"] == k)
-        for k in ("stat", "finding", "series", "senjin", "short")
+        for k in ("stat", "finding", "series", "senjin", "short", "fact")
     }
     leads = len(items) - sum(kinds.values())
     series = f"統計の系列 {kinds['series']}・" if kinds["series"] else ""
     series += f"先人の行 {kinds['senjin']}・" if kinds["senjin"] else ""
     series += f"短い言い方 {kinds['short']}・" if kinds["short"] else ""
+    series += f"背景の事実 {kinds['fact']}・" if kinds["fact"] else ""
     typer.echo(
         f"{dest} に、統計 {kinds['stat']}・研究 {kinds['finding']}・{series}"
         f"あなたが読む資料 {leads} 件のページを書きました"
@@ -3096,6 +3140,13 @@ def sources_merge(
         typer.echo(f"先人の行：{len(res.senjin_added)}（{'、'.join(res.senjin_added)}）")
     if res.short_added:
         typer.echo(f"短い言い方：{len(res.short_added)}（{'、'.join(res.short_added)}）")
+    for name, ids in (
+        ("人が確かめた背景の事実", res.facts_added),
+        ("AI が確かめた背景の事実", res.facts_ai),
+        ("台帳から外した背景の事実", res.facts_removed),
+    ):
+        if ids:
+            typer.echo(f"  {name}：{'、'.join(ids)}")
     if res.short_orphaned:
         typer.secho(
             f"元の行が無くなった短い言い方：{'、'.join(res.short_orphaned)}（使えなくなりました）",
@@ -3155,6 +3206,8 @@ def sources_merge(
         typer.echo("統計の系列を SSD に入れる：uv run koten db init")
     if res.findings_added or res.findings_ai:
         typer.echo("研究を SSD に入れる：uv run koten findings build")
+    if res.facts_added or res.facts_ai or res.facts_removed:
+        typer.echo("背景の事実を SSD に入れる：uv run koten facts build")
 
 
 @sources_app.command("locate")
@@ -3258,7 +3311,7 @@ def sources_todo(
         raise typer.Exit(2) from e
     parts = unchecked_parts(ep)
     todo = {"episode_id": episode, "made": date.today().isoformat(), **parts}
-    if not (todo["stats"] or todo["series"] or todo["findings"]):
+    if not (todo["stats"] or todo["series"] or todo["findings"] or todo["facts"]):
         typer.echo("この回で使った統計・研究は、どれも人が確かめ済みです")
         return
     dest = Path(out) if out else REPO_ROOT / "docs" / "checks" / f"{episode}.json"
@@ -3266,8 +3319,9 @@ def sources_todo(
     dest.write_text(json.dumps(todo, ensure_ascii=False, indent=1) + "\n", "utf-8")
     typer.echo(
         f"{dest} に、確かめが要る統計 {len(todo['stats'])}・系列 {len(todo['series'])}・"
-        f"研究 {len(todo['findings'])} 件を"
-        "書きました。GitHub に入れて、Claude に「この回の確かめのページを作って」と伝える"
+        f"研究 {len(todo['findings'])}"
+        + (f"・背景の事実 {len(todo['facts'])}" if todo["facts"] else "")
+        + " 件を書きました。GitHub に入れて、Claude に「この回の確かめのページを作って」と伝える"
     )
 
 

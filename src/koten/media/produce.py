@@ -577,7 +577,7 @@ def blockers_for(
     unchecked = unchecked_sources(ep)
     if unchecked:
         blockers.append(
-            f"人が元の資料で確かめていない統計・研究：{'・'.join(unchecked)}"
+            f"人が元の資料で確かめていない統計・研究・事実：{'・'.join(unchecked)}"
             f"（koten sources todo --episode {eid} で GitHub に入れ、"
             "Claude に確かめのページを頼む）"
         )
@@ -627,10 +627,10 @@ def estat_credit_blocker(ep: Episode, desc: Path) -> str | None:
 
 
 def unchecked_sources(ep: Episode) -> list[str]:
-    """台本で使った統計・系列・研究のうち、人が元の資料で確かめていないもの（unchecked_parts の
-    stats・series・findings をこの順に）。"""
+    """台本で使った統計・系列・研究・背景の事実のうち、人が元の資料で確かめていないもの
+    （unchecked_parts の stats・series・findings・facts をこの順に）。"""
     parts = unchecked_parts(ep)
-    return parts["stats"] + parts["series"] + parts["findings"]
+    return parts["stats"] + parts["series"] + parts["findings"] + parts["facts"]
 
 
 def unchecked_parts(ep: Episode) -> dict[str, Any]:
@@ -642,8 +642,11 @@ def unchecked_parts(ep: Episode) -> dict[str, Any]:
     - keys：その系列ごとの、台本で読む記号（確かめのカードに、その回で読む文を出す）。記号の
       系列（StatKey.ident）が確かめていない系列のときだけ並べる
     - findings：研究の ID で、人が確かめていないもの
+    - facts：背景の事実の ID（語りと章の画面の文字に出てきたもの）で、AI が確かめた行（人の行と
+      自動の事実 A-… は入れない）
     """
     from koten.db import human_checked
+    from koten.facts.store import ai_checked
     from koten.stats.keys import parse_key
 
     used = used_ids(ep.script)
@@ -670,7 +673,9 @@ def unchecked_parts(ep: Episode) -> dict[str, Any]:
         for fid in used["findings"]
         if fid in ep.data.findings and ep.data.findings[fid].get("status") != "verified"
     ]
-    return {"stats": stats, "series": series, "keys": keys, "findings": findings}
+    ledger_facts = getattr(ep.data, "facts", None) or {}
+    facts = [fid for fid in used["facts"] if fid in ledger_facts and ai_checked(ledger_facts[fid])]
+    return {"stats": stats, "series": series, "keys": keys, "findings": findings, "facts": facts}
 
 
 def stale_segments(s: Settings, ep: Episode, media: Path) -> list[str]:

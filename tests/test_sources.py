@@ -501,6 +501,7 @@ def test_unchecked_sources_lists_the_series_behind_unchecked_keys():
         "series": ["p"],
         "keys": {"p": ["p@2025"]},
         "findings": ["FN-ai"],
+        "facts": [],
     }
 
 
@@ -2863,7 +2864,7 @@ def test_sources_todo_writes_series_and_the_keys_read(kdb, settings_file, tmp_pa
     res = CliRunner().invoke(app, [*args, "--out", str(out)])
     assert res.exit_code == 0, res.output
     todo = json.loads(out.read_text("utf-8"))
-    assert list(todo) == ["episode_id", "made", "stats", "series", "keys", "findings"]
+    assert list(todo) == ["episode_id", "made", "stats", "series", "keys", "findings", "facts"]
     assert (todo["stats"], todo["series"], todo["keys"], todo["findings"]) == (
         [], ["work_rate"], {"work_rate": ["work_rate@2019~2024"]}, [],
     )  # fmt: skip

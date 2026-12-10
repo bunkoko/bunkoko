@@ -11,7 +11,10 @@
                 terms_url, doi, authors, year, journal, volume, issue, pages, why,
                 target（有料の論文の的の鍵。任意）}],
      "series": [{stat_series.csv の列（status・checked_* を除く）, selector_names, stats_data_id,
-                 evidence, check_note}]}
+                 evidence, check_note}],
+     "facts": [{facts.csv の列（checked_by・checked_at を除く。slots は JSON のオブジェクト、
+                links は並び）, sources: [{kind, role, title, url, locator, excerpt, license,
+                credit}], check_note}]}
 
 ページのデータベースの文書（checks/<キー>）の形：
 
@@ -46,6 +49,7 @@ from zoneinfo import ZoneInfo
 import yaml
 
 from koten.db import AI_CHECKER, HUMAN_CHECKER, STATS_COLUMNS, TRENDS, stats_problems
+from koten.facts.store import text_sha
 from koten.findings import (
     APPROACH_JA,
     APPROACHES,
@@ -231,6 +235,11 @@ def _short_base_sha(d: dict[str, Any], bases: Mapping[str, dict[str, str]]) -> s
     return ref_sha_of(kind, base) if base is not None and kind in KINDS else ""
 
 
+def fact_key(d: Mapping[str, Any]) -> str:
+    """背景の事実の鍵：ID と文の指紋。文を直したら、確かめ直してもらう（出典・メモは入れない）。"""
+    return _key("fact", str(d.get("fact_id", "")), text_sha(str(d.get("text_ja", ""))))
+
+
 def interp_texts(config_dir: Path) -> dict[str, str]:
     """renderings.csv の rendering_id -> 文（display_text、空なら text）。先人のカードに出す。
 
@@ -247,7 +256,7 @@ def read_drafts(path: Path) -> dict[str, Any]:
     data = json.loads(path.read_text("utf-8"))
     if not isinstance(data, dict):
         raise SourcesError(f"{path} は下書きの形ではありません")
-    for part in ("stats", "findings", "leads", "series", "senjin", "short"):
+    for part in ("stats", "findings", "leads", "series", "senjin", "short", "facts"):
         data.setdefault(part, [])
         if not isinstance(data[part], list):
             raise SourcesError(f"{path} の {part} が並びではありません")
@@ -261,6 +270,7 @@ _ID_FIELDS = (
     "finding_id",
     "lead_id",
     "senjin_id",
+    "fact_id",
     "ref_id",
     "kind",
     "source_kind",
@@ -280,7 +290,7 @@ def normalize_drafts(drafts: dict[str, Any]) -> dict[str, Any]:
     ページの鍵と取り込みの鍵・台帳との照らし合わせ・書く行が、同じ値になるように。何度でも同じ。
     """
     out = dict(drafts)
-    for part in ("stats", "findings", "leads", "series", "senjin", "short"):
+    for part in ("stats", "findings", "leads", "series", "senjin", "short", "facts"):
         if isinstance(drafts.get(part), list):
             out[part] = [_strip_ids(d) for d in drafts[part]]
     return out
@@ -1081,6 +1091,9 @@ def page_items(
             }
         )
     out += _short_items(drafts.get("short") or [], config_dir)
+    from koten.sources.fact_cards import fact_items  # fact_cards が check を読むので、使うときに
+
+    out += fact_items(drafts.get("facts") or [])
     # appId の入った下書きの系列はページに出さない（値は文に出さない。S3）。全部を一度に出す
     if leaks := [n for d in drafts.get("series") or [] if (n := app_id_note(d))]:
         raise SourcesError("、".join(leaks))
@@ -1230,6 +1243,10 @@ class MergeResult:
     short_added: list[str] = field(default_factory=list)
     # 統計の replaces で元の行を外したので、使えなくなった短い言い方（short_id。行は消さない）
     short_orphaned: list[str] = field(default_factory=list)
+    # 背景の事実（facts.csv）：「合っている」を押した行・押していない AI の行・「違う」で外した行
+    facts_added: list[str] = field(default_factory=list)
+    facts_ai: list[str] = field(default_factory=list)
+    facts_removed: list[str] = field(default_factory=list)
 
 
 def _day(at: Any) -> str:
@@ -1724,6 +1741,9 @@ def merge_checks(
       （昔の人は出典の本文の印も）がある行だけを入れる（accept_rest でも入れない）。押した結果の
       鍵はページを作ったときの元の行の指紋を含むので、そのあとで元の行が変わった・無くなった行は
       入れず、確かめ直しとして skipped に書く（R10）
+    - 背景の事実（facts.csv・fact_sources.csv。fact_cards.merge_facts）は、「合っている」に資料を
+      開いて確かめた印（read）があるときだけオーナーの行にする。accept_rest のとき押していない
+      下書きは AI の行（checked_by AI。台帳の人の行は書き換えない）。「違う」は台帳から外す
     - ID と種類（series_id・stat_id・finding_id・lead_id・source_kind・period_kind）は、
       下書きでも台帳でも、前後の空白を取った値で照らし、書く（R26）
     """
@@ -1745,6 +1765,8 @@ def merge_checks(
     short_bases = base_rows(config_dir) if drafts.get("short") else {}
     for d in drafts.get("short") or []:
         by_key[short_key(d, _short_base_sha(d, short_bases))] = ("short", d)
+    for d in drafts.get("facts") or []:
+        by_key[fact_key(d)] = ("fact", d)
     res.unknown = [k for k in checks if k not in by_key]
     res.unchecked = sum(1 for k in by_key if k not in checks)
     _short_rebased(by_key, checks, short_bases, res)
@@ -1780,6 +1802,7 @@ def merge_checks(
             or d.get("lead_id")
             or d.get("series_id")
             or d.get("senjin_id")
+            or d.get("fact_id")
             or (
                 short_id(str(d.get("kind", "")).strip(), str(d.get("ref_id", "")).strip())
                 if kind == "short"
@@ -1787,6 +1810,8 @@ def merge_checks(
             )
             or key
         )
+        if kind == "fact":  # 背景の事実は、下の merge_facts がまとめて決める
+            continue
         if kind == "series" and (leak := app_id_note(d)):
             # 下書きの欄に appId：押した結果があっても、その系列は何も書かない（値は出さない。S3）
             res.skipped.append(leak)
@@ -1984,7 +2009,17 @@ def merge_checks(
     short_text = _short_text(config_dir, new_short) if new_short else ""
     res.short_orphaned = _short_orphaned(config_dir, res.stats_removed, new_short)
 
-    writes: list[tuple[Path, str]] = []
+    from koten.sources.fact_cards import merge_facts
+
+    writes: list[tuple[Path, str]] = merge_facts(
+        {k: d for k, (kind, d) in by_key.items() if kind == "fact"},
+        checks,
+        config_dir,
+        accept_rest=accept_rest,
+        day=date.today().isoformat(),
+        ai_day=ai_day,
+        res=res,
+    )
     if new_short:
         writes.append((config_dir / SHORT_FILE, short_text))
     if new_senjin:
@@ -2025,6 +2060,7 @@ def collect_drafts(paths: list[Path]) -> dict[str, Any]:
         "series": {},
         "senjin": {},
         "short": {},
+        "facts": {},
     }
     for path in paths:
         d = read_drafts(path)
@@ -2036,6 +2072,7 @@ def collect_drafts(paths: list[Path]) -> dict[str, Any]:
             ("series", "series_id"),
             ("senjin", "senjin_id"),
             ("short", ""),
+            ("facts", "fact_id"),
         ):
             for x in d[part]:
                 x = _strip_ids(x)
@@ -2121,6 +2158,13 @@ def todo_drafts(drafts: dict[str, Any], todo: dict[str, Any], config_dir: Path) 
             short.append(draft_short[sid])
         else:
             undrafted.append(sid)
+    from koten.sources.fact_cards import fact_todo_rows
+
+    draft_fact = {d["fact_id"]: d for d in drafts.get("facts") or []}
+    facts = [
+        {"check_note": draft_fact.get(row["fact_id"], {}).get("check_note", ""), **row}
+        for row in fact_todo_rows(todo.get("facts") or [], config_dir)
+    ]
     if missing:
         raise SourcesError(
             f"台帳に無い行があります（{'・'.join(missing)}）：git pull してから作り直す"
@@ -2138,6 +2182,7 @@ def todo_drafts(drafts: dict[str, Any], todo: dict[str, Any], config_dir: Path) 
             "leads": [],
             "series": series,
             "short": short,
+            "facts": facts,
         },
         config_dir,
     )

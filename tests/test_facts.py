@@ -242,7 +242,7 @@ def test_cli_facts_commands(settings_file, tmp_path):
     assert "自動の事実 1 件（lifespan 1）" in r.output
     p = make_planner(s)
     eid = p.save(p.plan("A", worry_id="W0001"))
-    r = run(app, ["facts", "todo", "--episode", eid, *st])
+    r = run(app, ["facts", "todo", "--episode", eid, "--out", str(tmp_path / "f.json"), *st])
     assert r.exit_code == 0 and "甲野一郎（aozora:person:p1）：確かめた事実 0・自動 1" in r.output
     assert f"koten facts draft --episode {eid}" in r.output
 
@@ -325,3 +325,67 @@ def test_translator_lifespan_is_not_attached(env):
     assert "A-pt1-lifespan" not in select_facts(conn, **kw, translator_ids=["aozora:person:t1"])
     # 作者としてなら付く
     assert "A-pt1-lifespan" in select_facts(conn, **{**kw, "person_ids": ["aozora:person:t1"]})
+
+
+def test_aozora_card_is_a_confirm_kind(tmp_path):
+    """図書カード（底本・初出。SPEC §7.5）は確かめた出典に使える。read_curated は書誌を見ないこともできる。"""
+    from koten.facts.store import CONFIRM_KINDS, LEAD_KINDS
+
+    assert "aozora_card" in CONFIRM_KINDS and "aozora_card" not in LEAD_KINDS
+    card = {"fact_id": "F-w001-001", "seq": 1, "kind": "aozora_card", "role": "confirm",
+            "title": "図書カード", "url": "https://www.aozora.gr.jp/cards/000001/card1.html",
+            "locator": "", "excerpt": "", "license": "CC BY 4.0",
+            "credit": "青空文庫"}  # fmt: skip
+    write_curated(tmp_path, FACTS[:1], [card])
+    facts, _ = read_curated(tmp_path, {"aozora:001"})
+    assert [f.fact_id for f in facts] == ["F-w001-001"]
+    # None なら、書誌に有るかを見ない（クラウドの取り込みの試し読み）
+    facts, _ = read_curated(tmp_path, None)
+    assert [f.fact_id for f in facts] == ["F-w001-001"]
+    with pytest.raises(FactsError, match="書誌に無い"):
+        read_curated(tmp_path, set())
+
+
+def test_ai_checked_is_curated_rows_with_the_ai_checker():
+    from koten.db import AI_CHECKER, HUMAN_CHECKER
+    from koten.facts.store import ai_checked
+
+    base = {k: v for k, v in FACTS[0].items() if k != "interest"}
+    mk = lambda **kw: Fact(**{**base, **kw})  # noqa: E731
+    assert ai_checked(mk(checked_by=AI_CHECKER))
+    assert not ai_checked(mk(checked_by=HUMAN_CHECKER))
+    assert not ai_checked(mk(checked_by="テスト"))
+    assert not ai_checked(mk(checked_by=AI_CHECKER, origin="auto", status="auto"))
+
+
+def test_facts_todo_writes_the_subjects_file(settings_file, tmp_path):
+    import json
+
+    from typer.testing import CliRunner
+
+    from koten.cli import app
+    from koten.config import load_settings
+    from tests.test_plan import make_planner
+
+    s = load_settings(settings_file)
+    build(s.require_hdd(), s.ssd_root, DEFAULT_CONFIG_DIR)
+    write_persons(s.require_hdd())
+    st = ["--settings", str(settings_file)]
+    run = CliRunner().invoke
+    assert run(app, ["facts", "build", *st]).exit_code == 0
+    p = make_planner(s)
+    eid = p.save(p.plan("A", worry_id="W0001"))
+    out = tmp_path / "facts.json"
+    r = run(app, ["facts", "todo", "--episode", eid, "--out", str(out), *st])
+    assert r.exit_code == 0, r.output
+    assert "甲野一郎（aozora:person:p1）：確かめた事実 0・自動 1" in r.output
+    assert r.output.strip().splitlines()[-1].endswith("Claude に「この回の事実を調べて」と伝える")
+    data = json.loads(out.read_text("utf-8"))
+    assert data["episode_id"] == eid and data["made"]
+    by = {x["subject_id"]: x for x in data["subjects"]}
+    person = by["aozora:person:p1"]
+    assert person["subject_type"] == "person" and person["name"] == "甲野一郎"
+    assert person["curated"] == 0 and person["auto"] == 1
+    assert person["card_url"].startswith("https://www.aozora.gr.jp/index_pages/person")
+    works = [x for x in data["subjects"] if x["subject_type"] == "work"]
+    assert works and all(x["name"] for x in works)
