@@ -18,6 +18,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import re
 import sqlite3
@@ -75,6 +76,7 @@ from koten.retrieve.search import (
 from koten.script.placeholders import short_section
 from koten.senjin import Senjin, SenjinError, assign_senjin, read_senjin, senjin_sha
 from koten.stats.keys import KeyFormatError, key_sha, parse_key
+from koten.story.ledger import StoryRow, load_story, scene_id, synopsis_id
 from koten.worries.master import load_blocked_keywords
 
 # 1.3：章の finding_ids（研究の一文。D-034）と、回の findings（一文の指紋の写し）
@@ -815,10 +817,12 @@ class Planner:
             exclude_work_ids=ex_works,
             exclude_author_ids=ex_people,
         )
+        story_ids = story_ids_for(self.conn, self._row(pick))
         chapters = self._chapters_s(
             [worry],
             line,
             pick,
+            story_ids=story_ids,
             themes=q.themes,
             target=target,
             basis=basis,
@@ -840,6 +844,7 @@ class Planner:
                 )
         if not self.index.has_marks:
             notes.append(OLD_INDEX_NOTE)
+        notes += story_ids.notes
         plan = self._plan_json("S", [worry], q.themes, chapters, [pick], by_llm, [q, sq], now)
         plan.update(
             schema_version=PLAN_SCHEMA_VERSION_S,
@@ -849,8 +854,8 @@ class Planner:
             # 先人の行の指紋（台本のときに変わっていれば知らせる。統計・あらすじと同じ。§6.5）
             senjin={x.senjin_id: senjin_sha(x) for x in chosen},
             notes=notes,
-            synopses={},  # あらすじ・人物の状況の台帳は段3a（R2-17）
-            scenes={},
+            synopses=story_ids.synopses,
+            scenes=story_ids.scenes,
         )
         return plan
 
@@ -1114,7 +1119,9 @@ class Planner:
             exclude_author_ids=[*flt.exclude_author_ids, *exclude_author_ids],
             exclude_ending=True,
         )
-        shortlist = self.diverse(self.search(q, flt), self.cfg.story_shortlist, key="person")
+        unsafe_scenes = unsafe_scene_candidates(self.conn)  # 人物の状況が安全の理由で使えない一節
+        found = [s for s in self.search(q, flt) if s.row["candidate_id"] not in unsafe_scenes]
+        shortlist = self.diverse(found, self.cfg.story_shortlist, key="person")
         if not shortlist:
             raise PlanError(
                 "物語の候補が見つかりません（直近の回の作品・人、先人の作品・人と注意の印で外れた）"
@@ -1301,6 +1308,7 @@ class Planner:
         extra_basis: Basis | None = None,
         study_heading: str | None = None,
         senjin_ids: Mapping[str, str | None] | None = None,
+        story_ids: StoryIds | None = None,
     ) -> list[dict[str, Any]]:
         """形式 S の章（formats.yaml の並び：opening・stats_past・stats_now・study・coping_work・
         coping・coping_extra・recap・story・ending。R2-43。版 1.6）。どの章にも stat_ids・
@@ -1362,8 +1370,8 @@ class Planner:
             elif role == "story":
                 ch.update(
                     candidate_ids=[pick["candidate_id"]],
-                    synopsis_ids=[],  # あらすじ・人物の状況は段3a（R2-17）
-                    scene_ids=[],
+                    synopsis_ids=list(story_ids.synopsis_ids) if story_ids else [],
+                    scene_ids=list(story_ids.scene_ids) if story_ids else [],
                     shows=pick.get("shows", ""),
                     kind=story_kind(self._row(pick)),
                 )
@@ -1584,6 +1592,83 @@ def unsafe_story_works(conn: sqlite3.Connection) -> set[str]:
         return set()
     rows = conn.execute("SELECT work_id FROM synopses WHERE instr(issues, '安全：') > 0")
     return {r[0] for r in rows}
+
+
+def unsafe_scene_candidates(conn: sqlite3.Connection) -> set[str]:
+    """人物の状況が安全の理由で使えない一節（SSD の scenes の表で、issues に「安全：」のある行の
+    candidate_id）。表がまだ無ければ空。"""
+    found = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'scenes'"
+    ).fetchone()
+    if found is None:
+        return set()
+    rows = conn.execute("SELECT candidate_id FROM scenes WHERE instr(issues, '安全：') > 0")
+    return {r[0] for r in rows}
+
+
+@dataclass(frozen=True)
+class StoryIds:
+    """物語の章のあらすじ・人物の状況の ID と指紋（synopses・scenes は ID → 使える行なら
+    text_sha、無い・使えない行は ""）。"""
+
+    synopsis_ids: list[str]
+    scene_ids: list[str]
+    synopses: dict[str, str]
+    scenes: dict[str, str]
+    notes: list[str]
+
+
+STORY_NOTE_PREFIXES = ("あらすじ SY-", "人物の状況 SC-")
+
+
+def _story_note(label: str, rid: str, row: StoryRow | None) -> str | None:
+    if row is None:
+        return f"{label} {rid} はまだ無い（企画のあとで uv run koten story draft --episode latest）"
+    if not row.usable:
+        why = row.issues[0] if row.issues else row.state
+        return f"{label} {rid} は下書きのまま（{why}。uv run koten story draft --episode latest）"
+    if row.empty or row.owner_ok:
+        return None
+    return f"{label} {rid} は AI が確かめただけ（台本のあとで確かめる）"
+
+
+def story_ids_for(conn: sqlite3.Connection, candidate: Mapping[str, Any]) -> StoryIds:
+    """物語の一節のあらすじ（作品ごと）と人物の状況（一節ごと）の ID・指紋・注。行が使えて空
+    （古典の空の状況）の状況は、ID にも指紋にも入れない。"""
+    sid, cid = synopsis_id(candidate["work_id"]), scene_id(candidate["candidate_id"])
+    rows = load_story(conn, [sid, cid])
+    syn, scene = rows.get(sid), rows.get(cid)
+    notes = [
+        n for n in (_story_note("あらすじ", sid, syn), _story_note("人物の状況", cid, scene)) if n
+    ]
+    drop_scene = scene is not None and scene.usable and scene.empty
+    scene_ids = [] if drop_scene else [cid]
+    return StoryIds(
+        synopsis_ids=[sid],
+        scene_ids=scene_ids,
+        synopses={sid: syn.text_sha if syn and syn.usable else ""},
+        scenes={i: scene.text_sha if scene and scene.usable else "" for i in scene_ids},
+        notes=notes,
+    )
+
+
+def refresh_story(conn: sqlite3.Connection, plan: dict[str, Any]) -> dict[str, Any]:
+    """作った企画の物語の章に、今の台帳（SSD の表）から ID・指紋・注を作り直した写しを返す
+    （一節は変えない。refresh_facts と同じ扱い）。章の 2 つの欄と企画の synopses・scenes・注の
+    あらすじ・人物の状況の行を置き換える。"""
+    out = copy.deepcopy(plan)
+    ch = next((c for c in out["chapters"] if c["role"] == "story"), None)
+    if ch is None or not ch.get("candidate_ids"):
+        return out
+    cid = ch["candidate_ids"][0]
+    pick = next(s for s in out["selection"] if s["candidate_id"] == cid)
+    ids = story_ids_for(conn, pick)
+    ch["synopsis_ids"], ch["scene_ids"] = ids.synopsis_ids, ids.scene_ids
+    out["synopses"], out["scenes"] = ids.synopses, ids.scenes
+    out["notes"] = [
+        n for n in out.get("notes") or [] if not n.startswith(STORY_NOTE_PREFIXES)
+    ] + ids.notes
+    return out
 
 
 def _group_by(picks: list[dict[str, Any]], key: str) -> list[list[dict[str, Any]]]:

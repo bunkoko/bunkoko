@@ -34,6 +34,7 @@ from koten.plan.planner import (
     PlanConfig,
     PlanError,
     refresh_facts,
+    refresh_story,
     s_range,
     spill_to_stats,
     used_target_ids,
@@ -43,6 +44,7 @@ from koten.ref.texts import load_canon
 from koten.script.data import EpisodeData
 from koten.script.run import schema_errors
 from koten.senjin import SENJIN_FILE, Senjin, read_senjin, senjin_sha
+from koten.story.ledger import build_story, scene_id, synopsis_id
 from tests.m4_corpus import MODEL, FakePlanLLM, build
 from tests.s_fixture import (
     PROPOSAL,
@@ -141,6 +143,11 @@ def planned_s(s):
     return make_planner(s, cfg=S_CFG).plan("S", worry_id="W0007", now=NOW)
 
 
+def plan_notes(plan) -> list[str]:
+    """企画の注から、あらすじ・人物の状況の注（段3-4）を除いたもの。"""
+    return [n for n in plan["notes"] if not n.startswith(("あらすじ SY-", "人物の状況 SC-"))]
+
+
 def secs(plan) -> dict[str, int]:
     return {c["role"]: c["target_sec"] for c in plan["chapters"]}
 
@@ -206,10 +213,8 @@ def test_plan_s_shape(s_env):  # R2-43：物語は最後のまとめの章（202
     lo, hi = (160, 210) if story["fact_ids"] else (150, 190)  # 事実が付けば 10〜20 秒足す
     assert lo <= sec["story"] <= hi
     assert len(story["candidate_ids"]) == 1 and story["shows"] and story["kind"]
-    assert (
-        story["synopsis_ids"] == story["scene_ids"] == []
-        and plan["synopses"] == plan["scenes"] == {}
-    )
+    assert len(story["synopsis_ids"]) == len(story["scene_ids"]) == 1  # 段3-4：中身は下の試し
+    assert set(plan["synopses"]) == set(story["synopsis_ids"])
     keys = {"stat_ids", "candidate_ids", "worry_ids", "finding_ids", "ref_ids"}
     assert all(keys <= set(c) for c in plan["chapters"])
     assert all(c["worry_ids"] == ["W0007"] for c in plan["chapters"])
@@ -224,7 +229,7 @@ def test_plan_s_shape(s_env):  # R2-43：物語は最後のまとめの章（202
     assert [c["role"] for c in plan["chapters"] if c.get("human_take")] == ["story"]
     # 研究・物語・索引の印はそろっている。注は t_other（3 つ目）の、研究が無いことと
     # オーナーの確かめが無いことだけ
-    assert plan["notes"] == [
+    assert plan_notes(plan) == [
         "もう一つの的 t_other：試した研究なし",
         "的 t_other の文は、オーナーがまだ確かめていない（uv run koten targets list）",
     ]
@@ -476,7 +481,7 @@ def test_notes_come_in_order(s_env):  # R2-31・R2-35・R2-37・R2-41
     plan = make_planner(s_env, llm=FakePlanLLM(broken_select=True), cfg=S_CFG).plan(
         "S", worry_id="W0007", now=NOW
     )
-    assert plan["notes"] == [
+    assert plan_notes(plan) == [
         "試した研究なし",
         "物語の当たりが弱い（選び役が選べず、検索の 1 位を使った。"
         "作り直すか、悩みを替えるかを決める）",
@@ -623,6 +628,8 @@ def test_cli_default_format_s_and_the_dry_run(s_env, monkeypatch):
     assert "（もう一つの対処法）：" in out and "的 t_other）" in out
     assert "  選び役の入力 100 トークン（num_ctx 4096 − 出力 1024 = 3072 まで）" in out
     notes = out.split("  この場面が見せること：")[1]  # 注は 3 つ目の的 t_other のものだけ
+    keep = [x for x in notes.splitlines() if "あらすじ" not in x and "人物の状況" not in x]
+    notes = "\n".join(keep)
     assert notes.count("※") == 2 and "※的 t_other の文は" in notes and "※物語" not in notes
 
 
@@ -908,7 +915,7 @@ def test_two_part_chapters_in_order(s_env):  # 2本立ての設計 §6.1・§6.5
         "FN-w-study1",
     }
     assert [c["role"] for c in plan["chapters"] if c.get("human_take")] == ["story"]
-    assert plan["notes"] == [] and used_target_ids(plan) == ["mind_a", "work_a"]
+    assert plan_notes(plan) == [] and used_target_ids(plan) == ["mind_a", "work_a"]
     assert (ch["coping_work"]["target_id"], ch["coping"]["target_id"]) == ("work_a", "mind_a")
     assert ch["recap"]["target_ids"] == ["work_a", "mind_a"] and "extra" not in th
     # 版 1.6 の企画は、事実を付け直しても 1.6 のまま（2本立ての章と回の筋もそのまま）
@@ -1104,7 +1111,7 @@ def test_two_part_notes(s_env):  # 仕事面の型の注（オーナーの確か
     findings = [r for r in PAIR_FINDINGS if r["finding_id"] != "FN-w-try"]
     use_pair(s_env, targets=(MIND_A, work), findings=findings, owner=("mind_a",))
     plan = make_planner(s_env, cfg=S_CFG).plan("S", worry_id="W0007", now=NOW)
-    assert plan["notes"] == [
+    assert plan_notes(plan) == [
         "仕事面の型 work_a：試した研究なし",
         "的 work_a の文は、オーナーがまだ確かめていない（uv run koten targets list）",
     ]
@@ -1217,7 +1224,7 @@ def test_senjin_ids_on_chapters(s_env):  # 2本立ての設計 §6.4・§6.5
     rows = {r.senjin_id: r for r in read_senjin(s_env.config_dir, target_ids={"mind_a", "work_a"})}
     assert plan["senjin"] == {"SJ-w": senjin_sha(rows["SJ-w"]), "SJ-m": senjin_sha(rows["SJ-m"])}
     assert plan["target_total_sec"] == 720  # 先人の秒は企画の秒に入れない（台本の G7 だけ）
-    assert plan["notes"] == []
+    assert plan_notes(plan) == []
     # 版 1.5 の企画は、事実を付け直しても先人の欄はそのまま
     after = refresh_facts(p.conn, copy.deepcopy(plan), p.formats)
     assert coping_senjin(after) == coping_senjin(plan) and after["senjin"] == plan["senjin"]
@@ -1314,14 +1321,14 @@ def test_missing_interp_is_noted(s_env):  # 2本立ての設計 §7.1：原文�
     plan = p.plan("S", worry_id="W0007", now=NOW)
     assert coping_senjin(plan)["coping"] == "SJ-m"  # 行は使う
     note = "先人 SJ-m の原文は飛ばす（時代の解釈 I-test-52 が SSD に無い。uv run koten ref build）"
-    assert plan["notes"] == [note]
+    assert plan_notes(plan) == [note]
     with p.conn:
         p.conn.execute(
             "INSERT INTO renderings(rendering_id, passage_key, ref_id, role, lang, text, locator, "
             "status, text_sha) VALUES ('I-test-52', 'tsurezure:52', 'R-test', 'original', 'ja', "
             "'本文', '第52段', 'verified', 'x')"
         )
-    assert p.plan("S", worry_id="W0007", now=NOW)["notes"] == []
+    assert plan_notes(p.plan("S", worry_id="W0007", now=NOW)) == []
 
 
 W_SENJIN = (
@@ -1559,3 +1566,141 @@ def test_old_15_plan_still_reads(s_env, capsys):
     assert out["schema_version"] == "1.5" and used_target_ids(out) == ["t_after"]
     _echo_thesis(p.conn, old)
     assert "問い" in capsys.readouterr().out
+
+
+# ---- 段3-4：物語の章のあらすじ・人物の状況の ID と指紋 ----
+
+
+def story_of(plan):
+    return next(c for c in plan["chapters"] if c["role"] == "story")
+
+
+def put_story_rows(s, plan, *, syn=None, scene=None):
+    """企画の物語の一節のあらすじ・人物の状況の行を台帳に書いて、SSD に入れる。"""
+    from tests.test_story_ledger import SCENE_COLUMNS, SYNOPSIS_COLUMNS, put
+    from tests.test_story_ledger import scene as scene_row
+    from tests.test_story_ledger import syn as syn_row
+
+    cid = story_of(plan)["candidate_ids"][0]
+    work = cid.split("#")[0]
+    cfg = s.config_dir
+    put(cfg, "synopses.csv", SYNOPSIS_COLUMNS, *([syn_row(work, **syn)] if syn is not None else []))
+    put(cfg, "scenes.csv", SCENE_COLUMNS, *([scene_row(cid, **scene)] if scene is not None else []))
+    conn = connect(s.ssd_root)
+    build_story(conn, cfg)
+    conn.close()
+    return cid, work
+
+
+def test_story_ids_filled_before_draft(s_env):
+    plan = planned_s(s_env)
+    st = story_of(plan)
+    cid = st["candidate_ids"][0]
+    assert st["synopsis_ids"] == [synopsis_id(cid.split("#")[0])]
+    assert st["scene_ids"] == [scene_id(cid)]
+    assert plan["synopses"] == {st["synopsis_ids"][0]: ""}
+    assert plan["scenes"] == {st["scene_ids"][0]: ""}
+    assert any("まだ無い" in n and "story draft" in n for n in plan["notes"])
+    assert any(n.startswith("人物の状況 SC-") and "まだ無い" in n for n in plan["notes"])
+
+
+def test_story_shas_from_usable_rows(s_env):
+    plan = planned_s(s_env)
+    cid, work = put_story_rows(s_env, plan, syn={}, scene={})
+    p = make_planner(s_env, cfg=S_CFG)
+    again = refresh_story(p.conn, plan)
+    from koten.story.ledger import load_story
+
+    rows = load_story(p.conn, [synopsis_id(work), scene_id(cid)])
+    assert again["synopses"] == {synopsis_id(work): rows[synopsis_id(work)].text_sha}
+    assert again["scenes"] == {scene_id(cid): rows[scene_id(cid)].text_sha}
+    assert again["synopses"][synopsis_id(work)] != ""
+    ai = [n for n in again["notes"] if "AI が確かめただけ" in n]
+    assert len(ai) == 2 and all(n.endswith("（台本のあとで確かめる）") for n in ai)
+
+
+def test_draft_row_sha_is_empty_and_noted(s_env):
+    plan = planned_s(s_env)
+    put_story_rows(s_env, plan, syn={"status": "draft", "issues": "長さ：長い"}, scene={})
+    p = make_planner(s_env, cfg=S_CFG)
+    again = refresh_story(p.conn, plan)
+    assert list(again["synopses"].values()) == [""]
+    assert any("下書きのまま（長さ：長い。uv run koten story draft" in n for n in again["notes"])
+
+
+def test_owner_checked_rows_have_no_note(s_env):
+    from tests.test_story_ledger import T2, verified
+
+    plan = planned_s(s_env)
+    put_story_rows(s_env, plan, syn=verified(), scene=verified(by="Claude（オーナーが任せた）"))
+    p = make_planner(s_env, cfg=S_CFG)
+    again = refresh_story(p.conn, plan)
+    assert not [n for n in again["notes"] if n.startswith(("あらすじ SY-", "人物の状況 SC-"))]
+    assert list(again["synopses"].values()) == [text_sha_of(T2)]
+
+
+def text_sha_of(t):
+    from koten.facts.store import text_sha
+
+    return text_sha(t)
+
+
+def test_unsafe_scene_candidate_is_skipped(s_env):
+    from koten.plan.planner import unsafe_scene_candidates
+
+    plan = planned_s(s_env)
+    cid, _ = put_story_rows(
+        s_env, plan, syn={}, scene={"status": "draft", "issues": "安全：死因を避けられない"}
+    )
+    p = make_planner(s_env, cfg=S_CFG)
+    assert unsafe_scene_candidates(p.conn) == {cid}
+    assert story_of(p.plan("S", worry_id="W0007", now=NOW))["candidate_ids"] != [cid]
+
+
+def test_unsafe_scene_candidates_without_table(s_env):
+    from koten.plan.planner import unsafe_scene_candidates
+
+    p = make_planner(s_env, cfg=S_CFG)
+    p.conn.execute("DROP TABLE IF EXISTS scenes")
+    assert unsafe_scene_candidates(p.conn) == set()
+
+
+def test_empty_canon_scene_is_dropped_from_plan(s_env):
+    """古典の一節の空の人物の状況（使える行）は、章の欄にも企画の scenes にも入れない。"""
+    from tests.test_story_ledger import SCENE_COLUMNS, put
+    from tests.test_story_ledger import scene as scene_row
+
+    plan = planned_s(s_env)
+    cid = "canon:lunyu:1.1"
+    st = story_of(plan)
+    st["candidate_ids"] = [cid]
+    plan["selection"][0] = {**plan["selection"][0], "candidate_id": cid, "work_id": "canon:lunyu"}
+    plan["selection"] = [plan["selection"][0]]
+    put(
+        s_env.config_dir,
+        "scenes.csv",
+        SCENE_COLUMNS,
+        scene_row(cid, text="", support="[]", evidence="[]", work_id="canon:lunyu"),
+    )
+    conn = connect(s_env.ssd_root)
+    build_story(conn, s_env.config_dir)
+    again = refresh_story(conn, plan)
+    assert story_of(again)["scene_ids"] == [] and again["scenes"] == {}
+    assert story_of(again)["synopsis_ids"] == [synopsis_id("canon:lunyu")]
+    assert not [n for n in again["notes"] if n.startswith("人物の状況")]
+
+
+def test_refresh_story_keeps_the_passage(s_env):
+    plan = planned_s(s_env)
+    put_story_rows(s_env, plan, syn={}, scene={})
+    p = make_planner(s_env, cfg=S_CFG)
+    before = copy.deepcopy(plan)
+    again = refresh_story(p.conn, plan)
+    assert plan == before  # 元の企画は変えない
+    for key in ("selection", "storyline", "stats", "thesis"):
+        assert again[key] == plan[key], key
+    assert story_of(again)["candidate_ids"] == story_of(plan)["candidate_ids"]
+    assert [c["role"] for c in again["chapters"]] == ROLES
+    # 2 度作り直しても注は重ならない
+    twice = refresh_story(p.conn, again)
+    assert twice["notes"] == again["notes"]
