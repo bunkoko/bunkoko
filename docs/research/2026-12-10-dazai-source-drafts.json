@@ -1,0 +1,109 @@
+{
+  "made": "2026-12-10",
+  "stats": [],
+  "findings": [],
+  "leads": [],
+  "series": [],
+  "senjin": [],
+  "short": [],
+  "facts": [
+    {
+      "fact_id": "F-w289-001",
+      "subject_type": "work",
+      "subject_id": "aozora:000289",
+      "scope": "work",
+      "kind": "first_pub",
+      "text_ja": "『虚構の春』は、1936年7月の「文学界」に最初に載った。",
+      "slots": {
+        "title": "虚構の春",
+        "year": "1936",
+        "month": "7",
+        "periodical": "文学界"
+      },
+      "date": "1936-07",
+      "sensitive": "none",
+      "interest": 2,
+      "links": [
+        "aozora:person:000035"
+      ],
+      "sources": [
+        {
+          "kind": "aozora_card",
+          "role": "confirm",
+          "title": "青空文庫 図書カード：虚構の春（No.289）",
+          "url": "https://www.aozora.gr.jp/cards/000035/card289.html",
+          "locator": "図書カードの「作品データ」の「初出」の行",
+          "excerpt": "初出：「文学界」1936（昭和11）年7月",
+          "license": "CC BY 4.0",
+          "credit": "青空文庫 作家別作品一覧（CC BY 4.0）"
+        }
+      ],
+      "check_note": "青空文庫の図書カード（作品データの初出の欄）を開き直し、「文学界」1936（昭和11）年7月と、雑誌名・年月が同じことを確かめた"
+    },
+    {
+      "fact_id": "F-p35-001",
+      "subject_type": "person",
+      "subject_id": "aozora:person:000035",
+      "scope": "person",
+      "kind": "lifespan",
+      "text_ja": "太宰治は、1909年6月19日に生まれた。",
+      "slots": {
+        "person": "太宰治",
+        "year": "1909",
+        "month": "6",
+        "number": "19日"
+      },
+      "date": "1909-06-19",
+      "sensitive": "none",
+      "interest": 2,
+      "links": [
+        "aozora:000289"
+      ],
+      "sources": [
+        {
+          "kind": "aozora_card",
+          "role": "confirm",
+          "title": "青空文庫 作家別作品リスト：太宰治（No.35）",
+          "url": "https://www.aozora.gr.jp/index_pages/person35.html",
+          "locator": "作家別作品リストの先頭の作家データの「生年」の行（図書カード No.289 の「作家データ」にも同じ行）",
+          "excerpt": "生年：1909-06-19",
+          "license": "CC BY 4.0",
+          "credit": "青空文庫 作家別作品一覧（CC BY 4.0）"
+        }
+      ],
+      "check_note": "青空文庫の作家別作品リスト（作家データの生年の欄）を開き直し、1909-06-19と同じことを確かめた（図書カードの作家データにも同じ行がある）"
+    },
+    {
+      "fact_id": "F-w289-002",
+      "subject_type": "work",
+      "subject_id": "aozora:000289",
+      "scope": "work",
+      "kind": "work_origin",
+      "text_ja": "青空文庫の『虚構の春』は、1988年に初版が出たちくま文庫の『太宰治全集1』を底本にしている。",
+      "slots": {
+        "title": "虚構の春",
+        "year": "1988",
+        "title2": "太宰治全集1"
+      },
+      "date": "1988",
+      "sensitive": "none",
+      "interest": 1,
+      "links": [
+        "aozora:person:000035"
+      ],
+      "sources": [
+        {
+          "kind": "aozora_card",
+          "role": "confirm",
+          "title": "青空文庫 図書カード：虚構の春（No.289）",
+          "url": "https://www.aozora.gr.jp/cards/000035/card289.html",
+          "locator": "図書カードの「底本データ」の「底本」「出版社」「初版発行日」の行",
+          "excerpt": "底本：太宰治全集1／出版社：ちくま文庫、筑摩書房／初版発行日：1988（昭和63）年8月30日",
+          "license": "CC BY 4.0",
+          "credit": "青空文庫 作家別作品一覧（CC BY 4.0）"
+        }
+      ],
+      "check_note": "青空文庫の図書カード（底本データの底本・出版社・初版発行日の欄）を開き直し、太宰治全集1・ちくま文庫・1988年8月30日初版と同じことを確かめた"
+    }
+  ]
+}

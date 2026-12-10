@@ -1,1 +1,4 @@
 fact_id,seq,kind,role,title,url,locator,excerpt,license,credit
+F-w289-001,1,aozora_card,confirm,青空文庫 図書カード：虚構の春（No.289）,https://www.aozora.gr.jp/cards/000035/card289.html,図書カードの「作品データ」の「初出」の行,初出：「文学界」1936（昭和11）年7月,CC BY 4.0,青空文庫 作家別作品一覧（CC BY 4.0）
+F-p35-001,1,aozora_card,confirm,青空文庫 作家別作品リスト：太宰治（No.35）,https://www.aozora.gr.jp/index_pages/person35.html,作家別作品リストの先頭の作家データの「生年」の行（図書カード No.289 の「作家データ」にも同じ行）,生年：1909-06-19,CC BY 4.0,青空文庫 作家別作品一覧（CC BY 4.0）
+F-w289-002,1,aozora_card,confirm,青空文庫 図書カード：虚構の春（No.289）,https://www.aozora.gr.jp/cards/000035/card289.html,図書カードの「底本データ」の「底本」「出版社」「初版発行日」の行,底本：太宰治全集1／出版社：ちくま文庫、筑摩書房／初版発行日：1988（昭和63）年8月30日,CC BY 4.0,青空文庫 作家別作品一覧（CC BY 4.0）
