@@ -2,7 +2,10 @@
 
 - 空・長さ・文の数（LIMITS）／です・ますの文末／「」『』（語りの文としてそのまま読む。§8.2）
 - 記号や注／本文に無い数字／今の本（S4）の書名／本文に無い人名（R6。2026-12-10 オーナー「はい」）
-- 死因の言葉・除外カテゴリの言葉（「安全：」で始まる問題）／本文の言い回しに近すぎる
+- 死因の言葉・除外カテゴリの言葉（「安全：」で始まる問題）
+- 本文の言い回しに近すぎる：同じ並びが 12 字以上続く（渡した本文のどこと比べても）か、文の
+  4 字の並びの 35% 以上が、その文が根拠にしたチャンクの本文にある（文ごと。本文のまるごとと
+  比べると、長い作品では自分の言葉の要約でも並びの多くがどこかにあるため）
 - 根拠のチャンク：文ごとにあるか・渡した本文の番号か・1 つの区切りの中か（判定役が区切りの
   本文をまるごと見て 1 文を照らせるように）
 
@@ -15,7 +18,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping, Sequence
 
-from koten.check.compare import is_close, wording
+from koten.check.compare import CLOSE_RUN, CLOSE_SHARE, GRAM, wording
 from koten.facts.model import DEATH_CAUSE
 from koten.plan.targets import POLITE_END
 from koten.script.gates import split_sentences
@@ -39,6 +42,7 @@ def story_issues(
     kind: str,
     material: StoryMaterial,
     *,
+    support: Sequence[Sequence[int]],
     s4_titles: Sequence[str],
     names: Sequence[str],
     categories: Mapping[str, list[str]],
@@ -74,9 +78,34 @@ def story_issues(
         out.append(f"{SAFETY}死因・亡くなり方の言葉（{m.group(0)}）")
     if hit := keyword_block(text, dict(categories)):
         out.append(f"{SAFETY}除外カテゴリ「{hit[0]}」の言葉（{hit[1]}）")
-    run, share = wording(text, body)
-    if is_close(run, share):
+    run, _ = wording(text, body)
+    if run >= CLOSE_RUN:
         out.append(f"本文の言い回しに近すぎる（{run}字が同じ並び）")
+    out += _share_issues(sentences, support, material)
+    return out
+
+
+def _share_issues(
+    sentences: Sequence[str], support: Sequence[Sequence[int]], material: StoryMaterial
+) -> list[str]:
+    """文ごとに、その文が根拠にしたチャンクの本文と、4 字の並びの重なりを数える。
+
+    根拠の数が文の数と合わない・根拠が空・渡していない番号だけの文は数えない（根拠の問題として
+    support_issues が書き直させる）。
+    """
+    if len(support) != len(sentences):
+        return []
+    blocks = {b.n: b.text for w in material.windows for b in w.blocks}
+    out: list[str] = []
+    for i, (sentence, nums) in enumerate(zip(sentences, support, strict=True), start=1):
+        cited = "".join(blocks[n] for n in dict.fromkeys(nums) if n in blocks)
+        if not cited:
+            continue
+        _, share = wording(sentence, cited)
+        if share >= CLOSE_SHARE:
+            out.append(
+                f"文 {i} が根拠の本文の言い回しに近すぎる（{GRAM}字の並びの{share:.0%}が同じ）"
+            )
     return out
 
 

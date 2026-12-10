@@ -322,7 +322,13 @@ def draft_row(
             return Drafted("", [], [], "ai_checked", [], drafter.name, "")
         sentences = split_sentences(text)
         issues = story_issues(
-            text, kind, material, s4_titles=s4_titles, names=names, categories=categories
+            text,
+            kind,
+            material,
+            support=support,
+            s4_titles=s4_titles,
+            names=names,
+            categories=categories,
         ) + support_issues(support, len(sentences), material)
         if not issues:
             groups: dict[int, list[int]] = {}

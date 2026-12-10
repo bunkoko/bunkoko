@@ -9,8 +9,10 @@ from dataclasses import replace
 
 import pytest
 
+from koten.check.compare import CLOSE_RUN, CLOSE_SHARE, wording
 from koten.config import DEFAULT_CONFIG_DIR
 from koten.llm import load_prompt
+from koten.script.gates import split_sentences
 from koten.story.checks import story_issues, support_issues
 from koten.story.flow import (
     EVIDENCE_MAX,
@@ -43,8 +45,19 @@ BLOCKED = {"医療": ["病院"]}
 S4 = ["架空心理学入門"]
 
 
-def check(text, material, kind="synopsis", names=()):
-    return story_issues(text, kind, material, s4_titles=S4, names=list(names), categories=BLOCKED)
+def check(text, material, kind="synopsis", names=(), support=None):
+    if support is None:  # 文ごとに、渡したチャンクをぜんぶ根拠にした
+        every = [b.n for w in material.windows for b in w.blocks]
+        support = [every for _ in split_sentences(text)]
+    return story_issues(
+        text,
+        kind,
+        material,
+        support=support,
+        s4_titles=S4,
+        names=list(names),
+        categories=BLOCKED,
+    )
 
 
 def synopsis(*windows, title="架空の港"):
@@ -210,6 +223,74 @@ def test_empty_canon_scene_text_is_not_an_issue(canon_scene, material):
     assert check("", canon_scene, "scene") == []
     scene = replace(material, part="scene", kind="scene")
     assert check("", scene, "scene") == ["文が空"]
+
+
+# 長い作品の本文：同じ人物・同じ場所の言葉がくり返し出てくる（自分の言葉の要約でも、本文の
+# まるごとと比べると 4 字の並びの多くがどこかにある）
+WORK_LIKE = (
+    "港町の下宿の窓から、健吉は夜の海を見ていた。",
+    "健吉は役所に勤めている兄の話をした。",
+    "毎日役所へ通う道で、男は母の手紙を読んだ。",
+    "坂の上の下宿に暮らす者は、みな港で働いた。",
+    "雨の晩、若い男は黙って酒を飲んだ。",
+    "郷里の村に暮らす若い女から、手紙が届いた。",
+    "男は、毎晩のように坂を下りて港へ行った。",
+    "ある日、母は村の店で古い着物を買った。",
+    "旧友の健吉と会うと、男はいつも昔話をする。",
+    "健吉と再会してから、男は少し変わった。",
+    "港の店で、二人は遅くまで飲んだ。",
+    "店で昔話をするのが、健吉の癖だった。",
+)
+CLOSE_WORDS = "言い回しに近すぎる"
+
+
+def long_work():
+    blocks = [Block(1, "", B1), Block(2, "", B2)]
+    n = 3
+    while sum(len(b.text) for b in blocks) < 60_000:
+        k = n % len(WORK_LIKE)
+        blocks.append(Block(n, "", "".join(WORK_LIKE[k:] + WORK_LIKE[:k])))
+        n += 1
+    return synopsis(*(blocks[i : i + 100] for i in range(0, len(blocks), 100)))
+
+
+def close_issues(issues):
+    return [x for x in issues if CLOSE_WORDS in x]
+
+
+def test_long_body_honest_summary_is_not_too_close():
+    work = long_work()
+    body = "".join(b.text for w in work.windows for b in w.blocks)
+    assert len(body) >= 60_000 and len(work.windows) > 1
+    # 本文のまるごとと比べると、4 字の並びの多くが本文のどこかにある（これでは書き直せない）
+    run, share = wording(GOOD, body)
+    assert run < CLOSE_RUN and share >= CLOSE_SHARE
+    # 文ごとに、その文の根拠のチャンクの本文と比べる
+    assert close_issues(check(GOOD, work, support=[[1], [2]])) == []
+
+
+def test_copied_run_anywhere_in_the_body_is_too_close():
+    work = long_work()
+    # 2 文目は、根拠にしていないチャンクの文を写した（12 字以上同じ並び）
+    text = "港町の下宿に暮らす若い男は、毎日役所に勤めている。" + WORK_LIKE[3]
+    assert WORK_LIKE[3] == "坂の上の下宿に暮らす者は、みな港で働いた。"
+    assert close_issues(check(text, work, support=[[1], [2]])) == [
+        "本文の言い回しに近すぎる（22字が同じ並び）"
+    ]
+
+
+def test_sentence_reusing_its_chunk_wording_is_too_close(material):
+    # 2 文目は 12 字の並びは無いが、根拠のチャンク［c2］の 4 字の並びの多くを使っている
+    second = "男は役所で旧友の健吉に会い、その晩、港の近くの店で学生のころの話をする。"
+    run, share = wording(second, B2)
+    assert run < CLOSE_RUN and share >= CLOSE_SHARE
+    text = "港町の下宿に暮らす若い男は、毎日役所に勤めている。" + second
+    assert close_issues(check(text, material, support=[[1], [2]])) == [
+        f"文 2 が根拠の本文の言い回しに近すぎる（4字の並びの{share:.0%}が同じ）"
+    ]
+    # 根拠が空・渡していない番号の文は、近さを数えない（根拠の問題として書き直させる）
+    assert close_issues(check(text, material, support=[[1], []])) == []
+    assert close_issues(check(text, material, support=[[1], [9]])) == []
 
 
 def test_support_across_windows_is_an_issue(two_windows):  # Review Focus 1
