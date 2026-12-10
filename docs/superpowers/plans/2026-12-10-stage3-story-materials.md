@@ -40,6 +40,17 @@
 | §7.6 受け入れ | 偽の LLM のテストは作業 1・4・7・9。クラウドと Mac の受け入れは作業 10 |
 | §8.2・§8.3・§8.5 記号の置き方 | 作業 6。物語の章の並びは 12-09 の形（背景 → なぜ読むか → あらすじ → 人物の状況 → 原文 → 言い直し → 似ている所 → 私の考え） |
 
+## 2026-12-10 オーナーの返事（この計画に入れた）
+
+- 「1.はい。しかし⑧なども独立したOpusが判断して良いです」：スマホのカード（事実・あらすじ・人物の状況・的・この回の筋。作業 7・8）は、オーナーの代わりに**独立した Opus** が確かめてよい。
+  - 独立した Opus は、クラウドの controller が新しく呼ぶサブエージェント（model opus）。その回の下書き・判定・調べ役・見直し役のどれにも関わっていないもの。
+  - 押した印は checked_by「Claude（オーナーが任せた）」（`koten.shortlines.DELEGATED_CHECKER` と同じ文。短い言い方の任せた確かめと同じ印）。オーナーの印（「オーナー」）とは分けて残す。
+  - 任せた確かめを通った行は、オーナーが押した行と同じく承認を止めない。
+  - 独立した Opus が迷う行は押さずに残し、オーナーのページ（`sources page --todo`）に出す。
+  - オーナーが押した印は、任せた確かめで上書きしない。オーナーが後から押せば、オーナーの印が上に来る。
+  - 統計・研究・系列・短い言い方・先人（今の `sources todo` の部分）は、この計画では変えない。今までどおりオーナー（短い言い方は今の任せた確かめ）。任せた確かめの `merge` は、これらの部分の押しを入れない（`skipped`：「{ID}：統計・研究はオーナーが確かめる」）。（Claude の判断：「⑧なども」の「など」の範囲は、オーナーに別に確かめる）
+- 「2.はい」：本文に出てくる実在の人の名前は、あらすじ・状況に書ける。本文に無い名前は、作者の名前でもコードが止める（作業 4 のとおり）。
+
 ## Global Constraints
 
 - 1 回に 1 作品（2026-11-29 オーナー：物語は 1 つ）。作るのは、回が使う作品と一節の分だけ。
@@ -48,8 +59,8 @@
 - 下書きは Opus（`[llm.story_draft]`）、見直しは Sonnet（`[llm.story_judge]`）。同じモデルなら動かさない（D-023）。判定役は、その文が根拠にしたチャンクの区切りの本文をまるごと（30,000 字まで）見る。
 - ウィキペディアは下書きにも判定にも渡さない（R2）。
 - HDD を読むのは `koten story draft` だけ（Mac だけ。企画・台本・API の途中では動かない）。クラウドでは HDD を読むコマンドを動かさない。
-- オーナーの確かめは、台本のあと・音声の前に 1 回、回で使った行だけ。文は直さない（違うなら draft に戻す）。
-- AI が確かめただけの行（あらすじ・状況・事実・統計・研究）は台本で使ってよいが、承認を止める。
+- オーナーの確かめは、台本のあと・音声の前に 1 回、回で使った行だけ。文は直さない（違うなら draft に戻す）。事実・あらすじ・人物の状況・的・この回の筋は、オーナーの代わりに独立した Opus が確かめてよい（印は「Claude（オーナーが任せた）」。2026-12-10 オーナー）。
+- AI が確かめただけの行（あらすじ・状況・事実・統計・研究）は台本で使ってよいが、承認を止める。止めが外れるのは、オーナーが押した行と、任せた確かめ（独立した Opus）を通った行（事実・あらすじ・状況・的・筋だけ）。
 - issues に「安全：」で始まる問題が 1 つでもある作品は、企画が外す。
 - 背景の事実の確かめに使ってよい資料：国・自治体・公的機関・記念館・文学館・大学・出版社の公式のページ、国立国会図書館のデータ、青空文庫の図書カード（底本・初出）、保護期間の切れた本文そのもの。使わない資料：ウィキペディアとその写し、コトバンクなど今の辞書・事典のウェブ版（S4）、今の本。カードには資料の文を写さない（写してよいのは、保護期間の切れた本文と、政府の資料だけ）。
 - 権利判定（src/koten/license.py、SPEC §3 の R1〜R8）を緩めない・迂回しない。著作権のある今の辞書・訳・注釈書（S4）の本文は保存せず、AI に渡さず、書名を出さない。
@@ -603,7 +614,7 @@ git commit -m "AI が確かめた背景の事実と、確かめのページの�
 
 **Files:**
 - Create: `src/koten/story/thesis.py`・`src/koten/sources/story_cards.py`・`config/episode_checks.csv`（見出しの行だけ）
-- Modify: `src/koten/sources/check.py`（parts・`MergeResult`・`page_items`・`merge_checks`・`todo_drafts` から呼ぶ所だけ）・`src/koten/sources/page.html`・`src/koten/media/produce.py`（`unchecked_parts`）・`src/koten/cli.py`（`sources todo`・`sources merge` の出力・`script --show` の頭）
+- Modify: `src/koten/sources/check.py`（parts・`MergeResult`・`page_items`・`merge_checks`・`todo_drafts` から呼ぶ所だけ）・`src/koten/sources/page.html`・`src/koten/media/produce.py`（`unchecked_parts`）・`src/koten/plan/targets.py`（`checked_ok`・`accept_targets` の checker）・`src/koten/plan/planner.py`（的の注を `checked_ok` に）・`src/koten/cli.py`（`sources todo`・`sources merge` の出力と `--delegated`・`targets list` の印・`script --show` の頭）
 - Test: `tests/test_sources_story.py`（新規）・`tests/test_script_s.py`（`test_cli_script_and_show` に筋の行）
 
 **Interfaces:**
@@ -626,6 +637,13 @@ git commit -m "AI が確かめた背景の事実と、確かめのページの�
       - target の「合っている」：返す ID に入れる。merge_checks が `_replace_all` のあとで `accept_targets(config_dir, ids, day=day)` を呼ぶ。「違う」は rejected（「的 {ID}：{ひとこと}」）。
       - thesis：「合っている」「違う」（ひとことが要る）とも episode_checks.csv に 1 行足す。
     - `MergeResult` に `synopses_verified`・`synopses_back`・`scenes_verified`・`scenes_back`・`targets_accepted`・`thesis_checked: list[str]`。
+    - 任せた確かめ（2026-12-10 オーナー）：`merge_story(..., checker: str = HUMAN_CHECKER)`・`merge_checks(..., checker: str = HUMAN_CHECKER)`・作業 7 の事実のカードの merge も同じ `checker`。`checker` が `DELEGATED_CHECKER` のとき：
+      - 「合っている」は、オーナーの印と同じ書き方で checked_by だけ「Claude（オーナーが任せた）」（あらすじ・状況は status verified、的は `accept_targets(config_dir, ids, day=day, checker=DELEGATED_CHECKER)`、筋は episode_checks.csv の checked_by、事実は checked_by）。
+      - 今の印がオーナーの行は書き換えない（`skipped`：「{ID}：オーナーが確かめた行は変えない」）。
+      - 統計・系列・研究・短い言い方・先人の押しは入れない（`skipped`：「{ID}：統計・研究はオーナーが確かめる」）。
+      - 「違う」は、オーナーの「違う」と同じ（draft に戻す・ひとことを note に残す）。ひとことの頭は「Claude（オーナーが任せた）：」。
+    - `koten.plan.targets`：`def checked_ok(t: Target, forms: tuple[str, ...]) -> bool`（checked_by がオーナーか「Claude（オーナーが任せた）」で、checked_sha が今の sha）。`owner_ok` はオーナーだけのまま。企画の注「的 … の文は、オーナーがまだ確かめていない」と承認の止めは `checked_ok` を使う。`accept_targets(..., checker: str = HUMAN_CHECKER)`。`targets list` は、オーナーの行に ○、任せた確かめの行に ◇、まだの行に △ を付ける（見出しの説明の文も足す）。
+    - CLI：`koten sources merge --todo … --from … --delegated`（`checker=DELEGATED_CHECKER`）。出力の頭に「任せた確かめ（Claude（オーナーが任せた））として入れました」。
   - `unchecked_parts(ep, config_dir: Path | None = None)` に足す鍵：`"synopses"`・`"scenes"`（`used_ids(ep.script)["story"]` の行のうち空でなく owner_ok でないもの。行の title・author・quote は `ep.data.candidates` から `[{"id", "title", "author"}]`・`[{"id", "title", "quote"}]`）、`"targets"`（config_dir があるとき：`used_target_ids(plan)` のうち `owner_ok` でない的）、`"thesis"`（config_dir があり `thesis_checked` でないとき `{"sha", "lines"}`、ほかは `None`）。`unchecked_sources` は今のまま（統計・系列・研究）。
   - `sources todo`：`unchecked_parts(ep, s.config_dir)` を書き、「どれも確かめ済み」の判定にすべての部分を入れる。出力は「…あらすじ {a}・人物の状況 {b}・事実 {c}・的 {d}・この回の筋 {0か1} 件を書きました。git add docs/checks config/synopses.csv config/scenes.csv → commit → push して、Claude に「この回の確かめのページを作って」と伝える」。
   - page.html：PARTS に synopsis「あらすじ」・scene「人物の状況」・target「的（回の問い・答え・提案）」・thesis「この回の筋」（ヒント：文ごとの抜き出しと見比べて、本文に書いてあることだけなら「合っている」。違えばひとことを書いて「違う」（文は直さない））。カード `cardStory`（synopsis と scene で共通）・`cardTarget`・`cardThesis`。synopsis・scene・thesis は「違う」にひとことが要る（空なら押せず「違うときは、ひとことを書いてから押す」）。
@@ -654,6 +672,13 @@ def test_stale_story_press_is_unknown(config_dir):                   # Review Fo
 def test_target_ok_accepts_the_target(config_dir): ...               # coping_targets.yaml の checked_by がオーナー
 def test_thesis_press_is_recorded_and_sha_bound(config_dir): ...     # 企画の答えを変えると thesis_checked が偽
 def test_page_has_story_cards(config_dir): ...                       # build_page の HTML に 4 つの部分の名前
+def test_delegated_press_records_claude_checker(config_dir):         # 2026-12-10 オーナー：任せた確かめ
+    res = merge_checks(drafts, {syn_key: {"v": "ok"}}, config_dir, checker=DELEGATED_CHECKER)
+    row = read_synopses(config_dir)[SID]
+    assert row.status == "verified" and row.checked_by == "Claude（オーナーが任せた）"
+def test_delegated_does_not_overwrite_owner(config_dir): ...         # オーナーの印の行は skipped
+def test_delegated_refuses_stats_and_findings(config_dir): ...       # 統計・研究の押しは skipped・台帳は変わらない
+def test_delegated_target_is_checked_but_not_owner_ok(config_dir): ...  # checked_ok は真・owner_ok は偽・targets list に ◇
 ```
 
 - [ ] **Step 2: テストを動かし、失敗を見る**
@@ -686,7 +711,7 @@ git commit -m "確かめのページにあらすじ・人物の状況・的・�
 **Interfaces:**
 - Consumes：作業 7 の `ai_checked`・`unchecked_parts(...)["facts"]`、作業 8 の `unchecked_parts(ep, config_dir)`・`thesis_ng_note`、作業 6 の `EpisodeData.story_issues`。
 - Produces（段3-3 の確認画面も使える）：
-  - `def unchecked_story(ep: Episode, config_dir: Path) -> list[str]`：「事実 {ID}」・「あらすじ {ID}」・「人物の状況 {ID}」・「的 {ID}」・「この回の筋」を、この順に。
+  - `def unchecked_story(ep: Episode, config_dir: Path) -> list[str]`：「事実 {ID}」・「あらすじ {ID}」・「人物の状況 {ID}」・「的 {ID}」・「この回の筋」を、この順に。オーナーの印と任せた確かめ（「Claude（オーナーが任せた）」）の印は、どちらも確かめ済みとして数える（的は `checked_ok`）。
   - `blockers_for` に足す止め：
     - `unchecked_story` があれば「人がまだスマホで確かめていない：{…を「・」で}（koten sources todo --episode {回} で GitHub に入れ、Claude に確かめのページを頼む）」
     - `thesis_ng_note` があれば「この回の筋に「違う」が押された（{ひとこと}）：台本を作り直す（筋そのものが違えば企画から：koten plan --question … か物語を選び直す）」
@@ -704,6 +729,7 @@ def test_unconfirmed_target_and_unpressed_thesis_block(env): ...   # 「的 t_af
 def test_thesis_ng_blocks_with_the_note(env): ...
 def test_empty_canon_scene_does_not_block(env): ...
 def test_story_row_gone_after_script_blocks(env): ...              # 台本のあとで行が draft に戻った
+def test_delegated_checks_do_not_block(env): ...                   # 任せた確かめの事実・あらすじ・状況・的・筋は止めない
 ```
 
 - [ ] **Step 2: テストを動かし、失敗を見る**
@@ -732,7 +758,7 @@ git commit -m "AI が確かめただけの事実・あらすじ・状況と、�
 **Files:**
 - Create: `docs/story.md`（台帳の列と状態・ID・材料と区切り・下書きと判定の流れ・コードの確かめの一覧・止まるとき・スマホのカード・本文が変わったとき）
 - Modify: `CLAUDE.md`：
-  - 「絶対に守ること」の背景の行を「背景（著者の経歴・作品の成り立ち・時代）は、DBの確認済みの事実だけを根拠に語らせる。確認済みの事実には、AI が下書きし別の AI がウィキペディア以外の資料と照らした事実も入る。回で使ったものは、承認の前にオーナーがスマホで確かめる。人名・地名・作品名・年・数は事実の記号（{{fact:ID.項目}}）で差し込む（SPEC R6）」に。
+  - 「絶対に守ること」の背景の行を「背景（著者の経歴・作品の成り立ち・時代）は、DBの確認済みの事実だけを根拠に語らせる。確認済みの事実には、AI が下書きし別の AI がウィキペディア以外の資料と照らした事実も入る。回で使ったものは、承認の前にオーナーがスマホで確かめるか、オーナーが任せた独立した Opus（下書き・判定に関わっていない新しいサブエージェント）が確かめる（印は「Claude（オーナーが任せた）」。迷う行はオーナーに見せる。2026-12-10 オーナー「⑧なども独立したOpusが判断して良い」）。人名・地名・作品名・年・数は事実の記号（{{fact:ID.項目}}）で差し込む（SPEC R6）」に。`sources todo` の行にも、事実・あらすじ・状況・的・この回の筋は任せた確かめ（`sources merge --todo … --from … --delegated`）で入れてよいこと、統計・研究は今までどおりオーナーが確かめることを書く。
   - よく使うコマンドに `uv run koten story build`・`uv run koten story draft --episode latest [--redo] [--id …] [--force]`（Mac だけ）・`uv run koten story list`。facts の行に「クラウドの下書き → sources merge（AI の行）」の流れと `facts todo` の書き出し。`sources todo` の行に、あらすじ・状況・事実・的・この回の筋。Mac の回の流れ（設計 §9）。
 - Modify: `docs/SPEC.md`（R6 の表の行：AI が確かめた事実と、承認の前の人の確かめ）・`docs/decisions.md`（D-012 の行の書き換えの記録・「2026-12-10 段3-4 で決めたこと」（この計画の「§7 の行と作業」の Claude の判断と、下の設計の食い違いの決め）・マイルストーンの状況に「統計から考える回（形式 S）段3-4 物語の章の材料」の行）・`docs/script_s.md`（記号の表・物語の章の要る記号と並び・検査）・`docs/sources_check.md`（5 つのカード）・`docs/background_facts_plan.md`（AI の行の流れ）・設計 §7 の頭に「段3-4 の計画：docs/superpowers/plans/2026-12-10-stage3-story-materials.md」の 1 行
 
@@ -760,7 +786,13 @@ git commit -m "物語の章の材料と AI が確かめた事実の文書"
   - ア. `git pull` → `uv run koten db init` → `uv run koten findings build` → `uv run koten facts build` → `uv run koten story build`
   - イ. `uv run koten story draft --episode latest --force`（『虚構の春』のあらすじと、選んだ一節の人物の状況）→ `uv run koten facts attach --episode latest --force` → `uv run koten script --episode latest --force` → `uv run koten script --episode latest --show`（いちばん上に「この回の筋」、物語の章にあらすじと人物の状況）
   - ウ. `uv run koten sources todo --episode latest` → `git add docs/checks config/synopses.csv config/scenes.csv` → commit → push
-  - エ. Claude が `uv run koten sources page --todo docs/checks/E20261210-02.json` でページを作り、オーナーがスマホで「あらすじ」「人物の状況」「事実」「的」「この回の筋」のカードを確かめられることを見る。押した結果は `uv run koten sources merge --todo … --from …` で入れる。
+  - エ. Claude が独立した Opus（新しいサブエージェント。下書き・判定・調べ役・見直し役に関わっていない）に、todo の「あらすじ」「人物の状況」「事実」「的」「この回の筋」の行を確かめさせる。
+    - あらすじ・状況は、台帳の文ごとの抜き出しと、青空文庫の本文（net.py で開く）と照らす。
+    - 事実は、資料を開き直して照らす。
+    - 的と筋は、企画の問い・答え・提案と研究の台帳と照らす。
+    - 結果を `{鍵: {"v": "ok"|"ng", "note": …}}` の JSON にし、迷う行は入れない。`uv run koten sources merge --todo docs/checks/E20261210-02.json --from その JSON --delegated` で入れる。
+    - 迷う行と統計・研究の行だけを `uv run koten sources page --todo …` のページにし、オーナーがスマホで押す。押した結果は `uv run koten sources merge --todo … --from …` で入れる。
+    - ページの「あらすじ」「人物の状況」「事実」「的」「この回の筋」のカードが出ることも見る。
 
 ---
 
@@ -783,7 +815,9 @@ git commit -m "物語の章の材料と AI が確かめた事実の文書"
 
 ## Owner questions
 
-- 質問1：あらすじの中に、作品の本文に出てくる実在の人の名前を書いてよいことにしますか。今回の『虚構の春』は、作家「太宰治」にあてた手紙を並べた形の小説なので、あらすじで「太宰治のもとに届いた手紙」のように書きたくなります。はい＝本文にその名前が出てくるときだけ書ける（本文に無い名前は、作者の名前でもプログラムが止める）。いいえ＝実在の人の名前はあらすじに一切書かない（『虚構の春』は「主人公の作家」のように言い換え、作者の話は今までどおり確かめた事実の記号だけで話す）。いいえのときは、作業 4 の人名の確かめから「本文にあれば通す」を外す（1 か所）。
+- （2026-12-10 答え済み：はい。下の質問1 の答えも「はい」。上の「2026-12-10 オーナーの返事」）
+- まだ：任せた確かめ（独立した Opus）を、統計・研究の確かめ（今の `sources todo` の部分）にも広げるか。この計画は広げない形で書いた。
+- 質問1（答え済み）：あらすじの中に、作品の本文に出てくる実在の人の名前を書いてよいことにしますか。今回の『虚構の春』は、作家「太宰治」にあてた手紙を並べた形の小説なので、あらすじで「太宰治のもとに届いた手紙」のように書きたくなります。はい＝本文にその名前が出てくるときだけ書ける（本文に無い名前は、作者の名前でもプログラムが止める）。いいえ＝実在の人の名前はあらすじに一切書かない（『虚構の春』は「主人公の作家」のように言い換え、作者の話は今までどおり確かめた事実の記号だけで話す）。いいえのときは、作業 4 の人名の確かめから「本文にあれば通す」を外す（1 か所）。
 
 ## 自分で確かめたこと（設計との突き合わせ）
 
