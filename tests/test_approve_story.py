@@ -11,11 +11,14 @@ from __future__ import annotations
 import csv
 from dataclasses import replace
 
+from typer.testing import CliRunner
+
+from koten.cli import app
 from koten.config import load_settings
 from koten.db import AI_CHECKER, HUMAN_CHECKER, connect
 from koten.facts.store import Fact
 from koten.media.produce import blockers_for, load_episode, unchecked_story
-from koten.plan.targets import accept_targets
+from koten.plan.targets import TARGETS_FILE, accept_targets
 from koten.shortlines import DELEGATED_CHECKER
 from koten.story.ledger import build_story
 from koten.story.thesis import (
@@ -119,7 +122,8 @@ def test_unconfirmed_target_and_unpressed_thesis_block(s_story_done, tmp_path):
     assert (
         PREFIX + "的 t_other・この回の筋"
         f"（koten sources todo --episode {st.eid} で GitHub に入れ、"
-        "Claude に確かめのページを頼む）"
+        "Claude に確かめのページを頼む。確かめ済みなら、git pull のあと koten db init・"
+        "findings build・facts build・story build で SSD に入れる）"
     ) in blockers
 
 
@@ -130,7 +134,8 @@ def test_thesis_ng_blocks_with_the_note(s_story_done, tmp_path):
     blockers, _ = check(st, tmp_path)
     assert (
         "この回の筋に「違う」が押された（答えが違う）：台本を作り直す"
-        "（筋そのものが違えば企画から：koten plan --question … か物語を選び直す）"
+        "（筋そのものが違えば企画から：koten plan --question … か物語を選び直す）。"
+        f"作り直したら koten sources todo --episode {st.eid} で「この回の筋」を確かめ直す"
     ) in blockers
     # 筋は「違う」なので確かめていない扱いにもなる
     assert "この回の筋" in story_blocker(blockers)
@@ -183,3 +188,25 @@ def test_delegated_checks_do_not_block(s_story_done, tmp_path):
     blockers, _ = check(st, tmp_path, ep)
     assert story_blocker(blockers) is None
     assert not any("「違う」が押された" in b for b in blockers)
+
+
+def test_broken_ledger_stops_approve_with_one_red_line(s_story_done):
+    st = s_story_done
+    cfg = st.env.config_dir
+    approve = ["episode", "approve", "--episode", st.eid, "--settings", str(st.env.path)]
+    # この回の筋の台帳に、決まりに合わない行が 2 つ（問題は行ごとに出る）
+    path = cfg / EPISODE_CHECKS_FILE
+    bad = [st.eid, "sha", "maybe", "", "誰か", "2026-12-10"]
+    path.write_text(",".join(EPISODE_CHECK_COLUMNS) + "\n" + (",".join(bad) + "\n") * 2, "utf-8")
+    r = CliRunner().invoke(app, approve)
+    assert r.exit_code == 2, r.output
+    (line,) = [x for x in r.output.splitlines() if x.strip()]
+    assert line.startswith(f"{path} を読めません") and "2行目" in line and "3行目" in line
+    assert "Traceback" not in r.output
+    # 的の一覧が YAML として読めない
+    path.write_text(",".join(EPISODE_CHECK_COLUMNS) + "\n", "utf-8")
+    (cfg / TARGETS_FILE).write_text("targets: [\n", "utf-8")
+    r = CliRunner().invoke(app, approve)
+    assert r.exit_code == 2, r.output
+    (line,) = [x for x in r.output.splitlines() if x.strip()]
+    assert line.startswith(f"{cfg / TARGETS_FILE} を読めません")

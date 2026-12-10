@@ -589,20 +589,26 @@ def blockers_for(
             f"（koten sources todo --episode {eid} で GitHub に入れ、"
             "Claude に確かめのページを頼む）"
         )
-    story = unchecked_story(ep, s.config_dir)
+    from koten.plan.targets import TargetsError
+    from koten.story.thesis import EpisodeChecksError, thesis_ng_note
+
+    try:
+        story = unchecked_story(ep, s.config_dir)
+        ng = thesis_ng_note(s.config_dir, eid, getattr(ep.data, "plan", None) or {})
+    except (TargetsError, EpisodeChecksError) as e:
+        raise ProduceError(ledger_read_error(s.config_dir, e)) from e
     if story:
         blockers.append(
             f"人がまだスマホで確かめていない：{'・'.join(story)}"
             f"（koten sources todo --episode {eid} で GitHub に入れ、"
-            "Claude に確かめのページを頼む）"
+            "Claude に確かめのページを頼む。確かめ済みなら、git pull のあと koten db init・"
+            "findings build・facts build・story build で SSD に入れる）"
         )
-    from koten.story.thesis import thesis_ng_note
-
-    ng = thesis_ng_note(s.config_dir, eid, getattr(ep.data, "plan", None) or {})
     if ng:
         blockers.append(
             f"この回の筋に「違う」が押された（{ng}）：台本を作り直す"
-            "（筋そのものが違えば企画から：koten plan --question … か物語を選び直す）"
+            "（筋そのものが違えば企画から：koten plan --question … か物語を選び直す）。"
+            f"作り直したら koten sources todo --episode {eid} で「この回の筋」を確かめ直す"
         )
     stale = stale_segments(s, ep, media)
     if stale:
@@ -631,6 +637,17 @@ def blockers_for(
             "人の一言が決まっていません（koten episode take で文字か声を入れるか、--skip で省く）"
         )
     return blockers, warnings
+
+
+def ledger_read_error(config_dir: Path, e: Exception) -> str:
+    """的の一覧（coping_targets.yaml）・この回の筋の台帳（episode_checks.csv）が読めないときの、
+    ファイルの名前つきの 1 行（承認と確認画面が赤で出す）。"""
+    from koten.plan.targets import TARGETS_FILE
+    from koten.story.thesis import EPISODE_CHECKS_FILE, EpisodeChecksError
+
+    name = EPISODE_CHECKS_FILE if isinstance(e, EpisodeChecksError) else TARGETS_FILE
+    detail = "／".join(x.strip() for x in str(e).splitlines() if x.strip())
+    return f"{config_dir / name} を読めません（直してからもう一度）：{detail}"
 
 
 def estat_credit_blocker(ep: Episode, desc: Path) -> str | None:
