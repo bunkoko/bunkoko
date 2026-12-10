@@ -76,7 +76,14 @@ from koten.retrieve.search import (
 from koten.script.placeholders import short_section
 from koten.senjin import Senjin, SenjinError, assign_senjin, read_senjin, senjin_sha
 from koten.stats.keys import KeyFormatError, key_sha, parse_key
-from koten.story.ledger import StoryRow, load_story, scene_id, synopsis_id
+from koten.story.ledger import (
+    ISSUE_SEP,
+    SAFETY,
+    StoryRow,
+    load_story,
+    scene_id,
+    synopsis_id,
+)
 from koten.worries.master import load_blocked_keywords
 
 # 1.3：章の finding_ids（研究の一文。D-034）と、回の findings（一文の指紋の写し）
@@ -1583,27 +1590,33 @@ def story_kind(row: Mapping[str, Any]) -> str:
     return "古典" if row.get("source_id") else ndc_kind(row.get("ndc") or "")
 
 
+# issues のどれかの問題が「安全：」で始まる（頭か、つなぎ「；」のすぐあと）。台帳の行の
+# StoryRow.unsafe と同じ決め方（問題の文の中に「安全：」があるだけの行は外さない）
+UNSAFE_WHERE = "(substr(issues, 1, ?) = ? OR instr(issues, ?) > 0)"
+UNSAFE_ARGS = (len(SAFETY), SAFETY, ISSUE_SEP + SAFETY)
+
+
 def unsafe_story_works(conn: sqlite3.Connection) -> set[str]:
-    """あらすじが安全の理由で使えない作品（段3a の SSD の synopses の表で、issues に「安全：」の
-    問題が何番目かに 1 つでもある作品。D-043・R2-17）。表がまだ無ければ空。"""
+    """あらすじが安全の理由で使えない作品（段3a の SSD の synopses の表で、issues に「安全：」で
+    始まる問題が何番目かに 1 つでもある作品。D-043・R2-17）。表がまだ無ければ空。"""
     found = conn.execute(
         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'synopses'"
     ).fetchone()
     if found is None:
         return set()
-    rows = conn.execute("SELECT work_id FROM synopses WHERE instr(issues, '安全：') > 0")
+    rows = conn.execute(f"SELECT work_id FROM synopses WHERE {UNSAFE_WHERE}", UNSAFE_ARGS)
     return {r[0] for r in rows}
 
 
 def unsafe_scene_candidates(conn: sqlite3.Connection) -> set[str]:
-    """人物の状況が安全の理由で使えない一節（SSD の scenes の表で、issues に「安全：」のある行の
-    candidate_id）。表がまだ無ければ空。"""
+    """人物の状況が安全の理由で使えない一節（SSD の scenes の表で、issues に「安全：」で始まる
+    問題のある行の candidate_id）。表がまだ無ければ空。"""
     found = conn.execute(
         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'scenes'"
     ).fetchone()
     if found is None:
         return set()
-    rows = conn.execute("SELECT candidate_id FROM scenes WHERE instr(issues, '安全：') > 0")
+    rows = conn.execute(f"SELECT candidate_id FROM scenes WHERE {UNSAFE_WHERE}", UNSAFE_ARGS)
     return {r[0] for r in rows}
 
 

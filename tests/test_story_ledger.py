@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import json
+import sqlite3
 
 import pytest
 from typer.testing import CliRunner
@@ -11,9 +12,11 @@ from typer.testing import CliRunner
 from koten.cli import app
 from koten.db import connect
 from koten.facts.store import text_sha
-from koten.plan.planner import unsafe_story_works
+from koten.plan.planner import unsafe_scene_candidates, unsafe_story_works
 from koten.shortlines import DELEGATED_CHECKER
 from koten.story.ledger import (
+    ISSUE_SEP,
+    SAFETY,
     SCENE_COLUMNS,
     SYNOPSIS_COLUMNS,
     StoryError,
@@ -183,6 +186,26 @@ def test_build_story_tables(tmp_path):
     assert got["SY-aozora-101"] == read_synopses(cfg)["SY-aozora-101"]
     assert got["SC-aozora-101-2-q1"] == read_scenes(cfg)["SC-aozora-101-2-q1"]
     assert build_story(conn, cfg) == (3, 2)  # 作り直しても同じ
+
+
+def test_unsafe_needs_an_issue_that_starts_with_safety():
+    # 企画が外すのは、問題のどれかが「安全：」で始まる行だけ（台帳の行の unsafe と同じ決め方）
+    cells = {
+        "aozora:1": "安全：死因を避けられない",
+        "aozora:2": f"長さ：長い{ISSUE_SEP}安全：死因を避けられない",
+        "aozora:3": "判定役：本文の安全：という語の扱いが違う",  # 問題の中にあるだけ
+        "aozora:4": "",
+    }
+    conn = sqlite3.connect(":memory:")
+    conn.execute("CREATE TABLE synopses(work_id TEXT, issues TEXT)")
+    conn.execute("CREATE TABLE scenes(candidate_id TEXT, issues TEXT)")
+    conn.executemany("INSERT INTO synopses VALUES (?, ?)", cells.items())
+    conn.executemany("INSERT INTO scenes VALUES (?, ?)", cells.items())
+    same_as_row = {
+        k for k, v in cells.items() if any(i.startswith(SAFETY) for i in v.split(ISSUE_SEP))
+    }
+    assert unsafe_story_works(conn) == same_as_row == {"aozora:1", "aozora:2"}
+    assert unsafe_scene_candidates(conn) == same_as_row
 
 
 def test_load_story_without_tables(tmp_path):
