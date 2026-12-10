@@ -577,7 +577,7 @@ def blockers_for(
     unchecked = unchecked_sources(ep)
     if unchecked:
         blockers.append(
-            f"人が元の資料で確かめていない統計・研究・事実：{'・'.join(unchecked)}"
+            f"人が元の資料で確かめていない統計・研究：{'・'.join(unchecked)}"
             f"（koten sources todo --episode {eid} で GitHub に入れ、"
             "Claude に確かめのページを頼む）"
         )
@@ -627,10 +627,10 @@ def estat_credit_blocker(ep: Episode, desc: Path) -> str | None:
 
 
 def unchecked_sources(ep: Episode) -> list[str]:
-    """台本で使った統計・系列・研究・背景の事実のうち、人が元の資料で確かめていないもの
-    （unchecked_parts の stats・series・findings・facts をこの順に）。"""
+    """台本で使った統計・系列・研究のうち、人が元の資料で確かめていないもの（unchecked_parts の
+    stats・series・findings をこの順に）。"""
     parts = unchecked_parts(ep)
-    return parts["stats"] + parts["series"] + parts["findings"] + parts["facts"]
+    return parts["stats"] + parts["series"] + parts["findings"]
 
 
 def unchecked_parts(ep: Episode) -> dict[str, Any]:
