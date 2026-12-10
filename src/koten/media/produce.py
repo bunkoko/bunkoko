@@ -570,6 +570,14 @@ def blockers_for(
             blockers.append(
                 f"台本のあとで使えなくなった：{x}（差し戻して koten script で作り直す）"
             )
+    # あらすじ・人物の状況の行の問題。文が変わっただけ（企画のあとで）なら注意、ほかは止め
+    for x in ep.data.story_issues:
+        if x.partition("：")[2].startswith("企画のあとで"):
+            warnings.append(f"台本のあとで変わった：{x}")
+        else:
+            blockers.append(
+                f"台本のあとで使えなくなった：{x}（差し戻して koten script で作り直す）"
+            )
     # 統計の答えの注（元の資料に新しい年がある など）は承認を止めない
     warnings += [f"統計の注意：{x}" for x in ep.data.stat_notes]
     # 回で使った統計・研究のうち、人が元の資料で確かめていない行（AI が確かめた行）は承認しない。
@@ -580,6 +588,21 @@ def blockers_for(
             f"人が元の資料で確かめていない統計・研究：{'・'.join(unchecked)}"
             f"（koten sources todo --episode {eid} で GitHub に入れ、"
             "Claude に確かめのページを頼む）"
+        )
+    story = unchecked_story(ep, s.config_dir)
+    if story:
+        blockers.append(
+            f"人がまだスマホで確かめていない：{'・'.join(story)}"
+            f"（koten sources todo --episode {eid} で GitHub に入れ、"
+            "Claude に確かめのページを頼む）"
+        )
+    from koten.story.thesis import thesis_ng_note
+
+    ng = thesis_ng_note(s.config_dir, eid, getattr(ep.data, "plan", None) or {})
+    if ng:
+        blockers.append(
+            f"この回の筋に「違う」が押された（{ng}）：台本を作り直す"
+            "（筋そのものが違えば企画から：koten plan --question … か物語を選び直す）"
         )
     stale = stale_segments(s, ep, media)
     if stale:
@@ -631,6 +654,19 @@ def unchecked_sources(ep: Episode) -> list[str]:
     stats・series・findings をこの順に）。"""
     parts = unchecked_parts(ep)
     return parts["stats"] + parts["series"] + parts["findings"]
+
+
+def unchecked_story(ep: Episode, config_dir: Path) -> list[str]:
+    """承認を止める「人がまだ確かめていない」行：事実・あらすじ・人物の状況・的・この回の筋の順。
+    オーナーの印も任せた確かめ（Claude（オーナーが任せた））も確かめ済みに数える。"""
+    parts = unchecked_parts(ep, config_dir)
+    out = [f"事実 {fid}" for fid in parts["facts"]]
+    out += [f"あらすじ {x['id']}" for x in parts["synopses"]]
+    out += [f"人物の状況 {x['id']}" for x in parts["scenes"]]
+    out += [f"的 {tid}" for tid in parts["targets"]]
+    if parts["thesis"] is not None:
+        out.append("この回の筋")
+    return out
 
 
 def unchecked_parts(ep: Episode, config_dir: Path | None = None) -> dict[str, Any]:
