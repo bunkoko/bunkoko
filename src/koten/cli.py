@@ -2612,6 +2612,57 @@ def findings_list(
         typer.echo(f"    {r['citation']}")
 
 
+story_app = typer.Typer(
+    no_args_is_help=True,
+    help="あらすじ・人物の状況の台帳（config/synopses.csv・scenes.csv。AI が下書きし、"
+    "AI が判定し、オーナーがスマホで確かめる）",
+)
+app.add_typer(story_app, name="story")
+
+
+@story_app.command("build")
+def story_build(settings: SettingsOpt = None) -> None:
+    """台帳から、SSD のあらすじ・人物の状況の表を作り直す（HDD は読まない）。"""
+    from koten.db import connect
+    from koten.story.ledger import StoryError, build_story
+
+    s = _settings(settings)
+    try:
+        n, m = build_story(connect(s.ssd_root), s.config_dir)
+    except StoryError as e:
+        typer.secho(str(e), fg="red", err=True)
+        raise typer.Exit(2) from e
+    typer.echo(f"あらすじ {n}・人物の状況 {m} 行を SSD に入れました")
+
+
+@story_app.command("list")
+def story_list(settings: SettingsOpt = None) -> None:
+    """台帳の行を、ID・kind・state・文の頭 40 字・issues で見る。"""
+    from koten.story.ledger import StoryError, read_scenes, read_synopses
+
+    s = _settings(settings)
+    try:
+        rows = [*read_synopses(s.config_dir).values(), *read_scenes(s.config_dir).values()]
+    except StoryError as e:
+        typer.secho(str(e), fg="red", err=True)
+        raise typer.Exit(2) from e
+    for r in rows:
+        notes = []
+        if not r.owner_ok:
+            notes.append("スマホで確かめる")
+        if r.state != r.status:
+            notes.append("確かめ直し")
+        head = r.text_ja[:40] or "（空）"
+        line = f"{r.row_id}｜{r.kind}｜{r.state}｜{head}"
+        if r.issues:
+            line += "｜" + "；".join(r.issues)
+        if notes:
+            line += "｜" + "・".join(notes)
+        typer.echo(line)
+    if not rows:
+        typer.echo("台帳に行がありません")
+
+
 targets_app = typer.Typer(
     no_args_is_help=True,
     help="的の一覧（config/coping_targets.yaml。形式 S の回の問い・答え・提案・確かめ方の文。"
