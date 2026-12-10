@@ -299,7 +299,8 @@ def merge_story(
     - 的の「合っている」：返す ID に入れる。「違う」：rejected に「的 {ID}：{ひとこと}」
     - この回の筋：「合っている」「違う」（ひとことが要る）とも episode_checks.csv に 1 行足す
     - 任せた確かめ（checker が DELEGATED_CHECKER）は、今の印がオーナーの行（あらすじ・状況・的の
-      checked_by、この回の筋は同じ sha のいちばん下の行）を書き換えない（skipped）。ひとことの頭は
+      checked_by、この回の筋は同じ sha のいちばん下の行）と、オーナーが「違う」と書いた
+      あらすじ・状況の行（note の頭が OWNER_NOTE）を書き換えない（skipped）。ひとことの頭は
       「Claude（オーナーが任せた）：」
     """
     if checker not in CHECKERS:
@@ -334,7 +335,9 @@ def merge_story(
             if r is None:
                 res.skipped.append(f"{rid}：台帳に無い（git pull してから作り直す）")
                 continue
-            if delegated and r.checked_by == HUMAN_CHECKER:
+            # オーナーが確かめた行も、オーナーが「違う」と書いた行（draft・ひとことの頭が
+            # OWNER_NOTE。文は変わらないので鍵は当たる）も、任せた確かめでは変えない
+            if delegated and (r.checked_by == HUMAN_CHECKER or r.note.startswith(OWNER_NOTE)):
                 res.skipped.append(f"{rid}：{OWNER_KEPT}")
                 continue
             synopsis = kind == "synopsis"

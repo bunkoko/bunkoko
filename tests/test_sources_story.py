@@ -618,6 +618,38 @@ def test_delegated_does_not_overwrite_owner(config_dir):
     assert res.synopses_back == [SID]
 
 
+def test_delegated_does_not_overwrite_an_owner_ng(config_dir):
+    # オーナーが「違う」を押した行は draft に戻り、文は変わらないので、同じ todo のページの鍵の
+    # まま残る。あとから任せた確かめが「違う」「合っている」を押しても、オーナーのひとことと
+    # issue を消さない（次の story draft にオーナーの言葉が渡る）
+    drafts = drafts_now(config_dir)
+    keys = keys_of(drafts)
+    owner = {
+        keys[(kind, rid)]: {"v": "ng", "note": f"オーナーの指摘 {rid}", "at": _at()}
+        for kind, rid in (("synopsis", SID), ("scene", SCID))
+    }
+    res = merge_checks(drafts, owner, config_dir)
+    assert (res.synopses_back, res.scenes_back) == ([SID], [SCID])
+    before = {n: file_text(config_dir, n) for n in ("synopses.csv", "scenes.csv")}
+    row = read_synopses(config_dir)[SID]
+    assert row.note == f"オーナー：オーナーの指摘 {SID}"
+    assert row.issues[0] == f"オーナー：違う（オーナーの指摘 {SID}）"
+    for v in ("ng", "ok"):
+        checks = {
+            keys[(kind, rid)]: {"v": v, "note": "Claude の指摘"}
+            for kind, rid in (("synopsis", SID), ("scene", SCID))
+        }
+        res = merge_checks(drafts, checks, config_dir, checker=DELEGATED_CHECKER)
+        assert res.skipped == [
+            f"{SID}：オーナーが確かめた行は変えない",
+            f"{SCID}：オーナーが確かめた行は変えない",
+        ]
+        assert res.synopses_back == res.scenes_back == []
+        assert res.synopses_verified == res.scenes_verified == []
+        assert {n: file_text(config_dir, n) for n in before} == before
+    assert read_scenes(config_dir)[SCID].note == f"オーナー：オーナーの指摘 {SCID}"
+
+
 def test_owner_press_replaces_a_delegated_row(config_dir):
     keys = keys_of(drafts_now(config_dir))
     key = keys[("synopsis", SID)]
