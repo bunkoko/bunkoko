@@ -51,6 +51,28 @@ HDD exports/facts/review_*.csv ──人が確かめる──→ config/facts.cs
 - 自動の事実は、青空文庫の作品CSV（作家別作品一覧。CC BY 4.0 とされる。要確認）から作る。訳書の初出は、訳と原著のどちらのものか分からないので作らない。
 - 表：SSD の persons・works_meta・facts・fact_sources・fact_usage（db.py の版 3）。
 
+## AI が確かめた事実（段3-4。2026-12-10）
+
+人が Mac で 1 つずつ確かめる流れ（上）のほかに、クラウドの Claude が下書きし、別の AI が確かめた行も台帳に入れられる。統計・研究の AI の行と同じ形。
+
+```
+Mac：facts todo --episode latest ──→ docs/checks/（回の ID）-facts.json（調べる人・作品と図書カードの手がかり）→ GitHub
+クラウド：調べ役（Claude）が下書き ──→ docs/research/*-source-drafts.json の facts
+          見直し役（別のサブエージェント）が同じ資料を開き直し、check_note に書く。合わない行は外す
+          sources merge --accept-rest ──→ facts.csv・fact_sources.csv の checked_by が「AI（調べ役と見直し役）」の行
+Mac：facts build → facts attach --episode latest → script
+回で使った AI の行 ──→ sources todo ──→ スマホの「事実」のカード（オーナーか、任せた独立した Opus が確かめる）
+```
+
+- 下書きの形：facts.csv の列（checked_by・checked_at は除く。slots は JSON のオブジェクト、links は並び）と、出典の並び（kind・role・title・url・locator・excerpt・license・credit）と check_note。出典は、URL・ページの名前・どこに書いてあるかを付ける。
+- 確かめに使ってよい資料：国・自治体・公的機関・記念館・文学館・大学・出版社の公式のページ、国立国会図書館のデータ、青空文庫の図書カード（`aozora_card`。底本・初出）、保護期間の切れた本文そのもの。
+- 使わない資料：ウィキペディアとその写し（wikipedia.org・wikiwand.com）、今の辞書・事典のウェブ版（weblio.jp・kotobank.jp）、今の本。確かめた出典（role が confirm）にこれらのホストを使うと、読み込みが断る。
+- 出典の文（excerpt）を写してよいのは、保護期間の切れた青空文庫の本文・カードと、政府標準利用規約・PDL の資料だけ。ほかの資料は文を写さず、リンクとどこに書いてあるかだけ。
+- 死因・亡くなり方の事実は作らない（今までと同じ。読み込みが断る）。
+- AI の行は台本で使ってよいが、回で使ったら、承認の前に人（オーナーか、任せた独立した Opus）が確かめる。確かめるまで `episode approve` は止まる。自動の事実（A-…）と、人が Mac で確かめた行は止めない。
+- 人の行を AI の行で書き換えない。「違う」を押した事実は台帳から外れる。
+- 手順の細かい所は docs/sources_check.md と docs/story.md。
+
 ## 台本の作り方
 
 - 企画のあとで事実を足したとき：`koten facts attach --episode <ID>` で、一節の選び方は変えずに事実を付け直し、尺の目安を割り直す（台本ができた回は --force。そのあと台本も作り直す）。

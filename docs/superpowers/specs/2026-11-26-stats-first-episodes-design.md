@@ -458,6 +458,8 @@ targets:
 
 ## 7. 段3a あらすじと人物の状況の台帳（背景の事実は §7.5）
 
+段3-4 の計画：docs/superpowers/plans/2026-12-10-stage3-story-materials.md
+
 ### 7.1 2 つの台帳（Git の CSV → `koten story build` で SSD）
 - config/synopses.csv：作品ごとに 1 行。synopsis_id = `SY-` + work_id（`:` を `-` に）。
   - kind：synopsis（小説）か about（どんな本か。随筆・日記・詩・哲学・論語や自省録などの古典）。NDC 913 は synopsis、ほかと canon は about（コードが決める）。
