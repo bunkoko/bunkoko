@@ -668,6 +668,7 @@ def resolver_for(data: EpisodeData, script: dict[str, Any] | None = None) -> Res
         data.senjin,
         data.targets,
         plain_facts=data.plan.get("format") == "S",
+        story=data.story,
     )
 
 

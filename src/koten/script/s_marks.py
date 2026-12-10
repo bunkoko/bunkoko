@@ -4,6 +4,7 @@
   （差し込めない記号は文のまま空にせず、``Resolver`` が答えるものだけ値を入れる）
 - needs：その章の語りに必ず入れる記号（Need）。満たしているかはプログラムの検査（Task 4）が見る
 - stat_keys_for：章で使える統計の鍵
+- story_marks：物語の章のあらすじ・人物の状況の記号（使える行で、空でないものだけ。段3-4）
 - sentences：語りを 1 文ずつに切る（「同じ文に研究の記号が 2 つある」などの検査の単位）。
   例え話の会話の「」『』の中では切らない
 
@@ -30,7 +31,7 @@ if TYPE_CHECKING:
     from koten.script.placeholders import Resolver
 
 # 答えが「。」で終わる記号（そのあとで文が終わる）
-SENTENCE_MARKS = ("finding_say", "senjin", "senjin_who")
+SENTENCE_MARKS = ("finding_say", "senjin", "senjin_who", "synopsis", "scene")
 TERMINATORS = "。！？"
 CLOSERS = "」』）)"  # 文の終わりの「。」のあとに付く閉じ括弧は、前の文に付ける
 BRACKETS = {"「": "」", "『": "』"}  # この括弧の中では文を切らない（例え話の会話）
@@ -159,6 +160,19 @@ def _senjin_id(chapter: dict[str, Any], data: EpisodeData) -> str | None:
     return sid if sid and sid in data.senjin else None
 
 
+def story_marks(chapter: dict[str, Any], data: EpisodeData) -> list[tuple[str, str]]:
+    """物語の章のあらすじ・人物の状況の記号（種類, ID）。章の synopsis_ids・scene_ids のうち、
+    使える行（data.story）で、文が空でないものだけ（古典の空の状況は記号にしない）。あらすじが
+    先。段3-4 より前の企画（ID が []）は空。"""
+    out: list[tuple[str, str]] = []
+    for kind, ids in (("synopsis", "synopsis_ids"), ("scene", "scene_ids")):
+        for rid in chapter.get(ids) or []:
+            row = data.story.get(rid)
+            if row is not None and row.part == kind and not row.empty:
+                out.append((kind, rid))
+    return out
+
+
 def _allowed_pairs(chapter: dict[str, Any], data: EpisodeData) -> list[tuple[str, str]]:
     role = chapter.get("role")
     plan = data.plan
@@ -189,6 +203,7 @@ def _allowed_pairs(chapter: dict[str, Any], data: EpisodeData) -> list[tuple[str
     elif role == "story":
         for cid in chapter.get("candidate_ids") or []:
             pairs += [(k, cid) for k in ("quote", "title", "author")]
+        pairs += story_marks(chapter, data)
         for fid in chapter.get("fact_ids") or []:
             pairs.append(("fact", fid))
             fact = data.facts.get(fid)
@@ -276,6 +291,18 @@ def needs(chapter: dict[str, Any], data: EpisodeData) -> list[Need]:
                 )
             )
     elif role == "story":
+        for kind, rid in story_marks(chapter, data):
+            if kind == "synopsis":
+                why = (
+                    f"あらすじ（{{{{synopsis:{rid}}}}}）を、なぜ読むかの文のあと、一節の前に、"
+                    "それだけで 1 文として置く"
+                )
+            else:
+                why = (
+                    f"人物の状況（{{{{scene:{rid}}}}}）を、あらすじのあと、一節の前に、"
+                    "それだけで 1 文として置く"
+                )
+            out.append(Need((kind,), rid, why))
         out.append(Need(("quote",), "", "物語の一節（{{quote:候補の鍵}}）を入れる"))
     return out
 
@@ -318,10 +345,10 @@ def balanced(text: str) -> bool:
 
 
 def sentences(text: str, resolver: Resolver) -> list[Sentence]:
-    """語りを文に切る。「。！？」と、答えが「。」で終わる記号（finding_say・senjin・senjin_who）の
-    あとで切る。記号の中と、「」『』の中では切らない（例え話の会話「お先に失礼します。」と言った。
-    は 1 文）。括弧が閉じていない段落は、括弧を見ずに切る（閉じ忘れで文を隠さない）。空の切れ端は
-    文にしない。"""
+    """語りを文に切る。「。！？」と、答えが「。」で終わる記号（finding_say・senjin・senjin_who・
+    synopsis・scene）のあとで切る。記号の中と、「」『』の中では切らない（例え話の会話
+    「お先に失礼します。」と言った。は 1 文）。括弧が閉じていない段落は、括弧を見ずに切る（閉じ
+    忘れで文を隠さない）。空の切れ端は文にしない。"""
     pieces: list[str] = []
     cur = ""
     pending = False  # 切る場所に来た（続く「。」や閉じ括弧は前の文に付ける）

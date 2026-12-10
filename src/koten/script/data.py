@@ -23,6 +23,9 @@ from koten.senjin import Senjin, read_senjin, senjin_sha
 from koten.shiyaku.store import Reading, reading_for, usable_text
 from koten.shortlines import ShortLine, short_todo, usable_lines
 from koten.stats.keys import KeyFormatError, key_sha, parse_key, resolve_key
+from koten.story.ledger import StoryRow, load_story
+
+STORY_DRAFT = "uv run koten story draft --episode latest"
 
 
 def load_candidates(ssd_root: Path, candidate_ids: list[str]) -> dict[str, dict[str, Any]]:
@@ -122,6 +125,41 @@ def load_plan_senjin(plan: dict[str, Any], config_dir: Path) -> tuple[dict[str, 
     return found, issues
 
 
+def load_plan_story(
+    conn: sqlite3.Connection, plan: dict[str, Any]
+) -> tuple[dict[str, StoryRow], list[str]]:
+    """企画の物語の章のあらすじ・人物の状況の行（SSD の表の今の行。使える行だけ）と問題。
+    台帳に無い・使えない（下書きのまま・安全の問題）行は問題にして外す（台本は AI を呼ぶ前に
+    止まる）。企画の指紋が "" でなく、今の文と違えば「企画のあとで…」の注（止めない。今の文を
+    使う）。段3-4 より前の企画（ID が []）は何も無い。"""
+    ids = list(
+        dict.fromkeys(
+            rid
+            for c in plan["chapters"]
+            for rid in [*(c.get("synopsis_ids") or []), *(c.get("scene_ids") or [])]
+        )
+    )
+    if not ids:
+        return {}, []
+    rows = load_story(conn, ids)
+    shas = {**(plan.get("synopses") or {}), **(plan.get("scenes") or {})}
+    found: dict[str, StoryRow] = {}
+    issues: list[str] = []
+    for rid in ids:
+        r = rows.get(rid)
+        if r is None:
+            issues.append(f"{rid}：あらすじ・人物の状況の台帳に無い（{STORY_DRAFT}）")
+            continue
+        if not r.usable:
+            unsafe = "・安全の問題" if r.unsafe else ""
+            issues.append(f"{rid}：使えない（{r.state}{unsafe}。{STORY_DRAFT}）")
+            continue
+        if shas.get(rid) and shas[rid] != r.text_sha:
+            issues.append(f"{rid}：企画のあとで文が変わった（今の文を使う）")
+        found[rid] = r
+    return found, issues
+
+
 @dataclass
 class EpisodeData:
     episode_id: str
@@ -155,6 +193,10 @@ class EpisodeData:
     senjin_issues: list[str] = field(default_factory=list)
     targets: dict[str, dict[str, Any]] = field(default_factory=dict)
     target_issues: list[str] = field(default_factory=list)  # 企画のあとで変わった・無くなった的
+    # 形式 S（config_dir が無くても SSD から読む）：企画の物語の章のあらすじ・人物の状況の行
+    # （ID → 行。使える行だけ。load_plan_story）と、台帳に無い・使えない・企画のあとで変わった行
+    story: dict[str, StoryRow] = field(default_factory=dict)
+    story_issues: list[str] = field(default_factory=list)
 
     @classmethod
     def load(
@@ -280,6 +322,7 @@ class EpisodeData:
                 )
             else:
                 readings[cid] = r
+        story, story_issues = load_plan_story(conn, plan) if plan.get("format") == "S" else ({}, [])
         short, short_missing, senjin, senjin_issues, targets = {}, [], {}, [], {}
         target_issues: list[str] = []
         if config_dir is not None and plan.get("format") == "S":
@@ -313,4 +356,6 @@ class EpisodeData:
             senjin_issues=senjin_issues,
             targets=targets,
             target_issues=target_issues,
+            story=story,
+            story_issues=story_issues,
         )

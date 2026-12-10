@@ -5,9 +5,10 @@
    G4（再使用間隔）を確かめる（今の A〜D と同じ。だめなら error）
 3. AI を呼ぶ前の止め（あるものをまとめて 1 度に出す）：企画の統計か研究が使えなくなった（無い・
    使えない。企画の作り直し）・短い言い方の元の行が台帳に無い（git pull か企画の作り直し）・
-   確かめた短い言い方がまだ無いか元の文が変わった（short todo）。文が変わっただけの注は止めず、
-   G6 の人の確かめに回す（A〜D と同じ）。先人の行の問題は止めない（その章は先人なしで書く。
-   Ruling R17。その先人の短い言い方も要らない）
+   確かめた短い言い方がまだ無いか元の文が変わった（short todo）・物語の章のあらすじ・人物の
+   状況の行が台帳に無いか使えない（story draft。段3-4）。文が変わっただけの注は止めず、
+   G6 の人の確かめに回す（A〜D と同じ。あらすじ・状況はログの注）。先人の行の問題は止めない
+   （その章は先人なしで書く。Ruling R17。その先人の短い言い方も要らない）
 4. 章ごとに（企画の章の順）、書き手（s_writer）→ プログラムの検査（s_checks）→ 長さ → 判定役
    （s_judge。検査の問題が無いときだけ）。問題があれば次の回に渡して書き直させる（1 + retries 回
    まで）。検査か判定役の問題が直らなければ回を error にする（章を外して進めない）。長さだけが
@@ -179,9 +180,14 @@ def run_s_script(
             f"（企画を作り直す：uv run koten plan --worry {worry}）"
         )
     stops += short_problems(data)
+    story = [x for x in data.story_issues if not _changed(x)]
+    if story:
+        stops.append(f"物語の材料が使えない：{'、'.join(story)}")
     if stops:
         verification["G1"] = gates._gate(stops)
         return error("；".join(stops))
+    for x in data.story_issues:  # 企画のあとで文が変わった行（今の文を使う。止めない）
+        log(f"  物語の注：{x}")
     for x in data.senjin_issues:
         log(f"  先人の注：{x}")
     if data.senjin_issues:

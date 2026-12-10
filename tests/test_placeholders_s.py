@@ -105,15 +105,27 @@ def write_shorts(config_dir, *, skip=()):
     write_short(config_dir, [r for r in rows if r["short_id"] not in skip])
 
 
+def without_story(plan):
+    """物語の章のあらすじ・人物の状況の ID と指紋を外した企画（段3-4 より前に作った企画と同じ形。
+    台本は今までの物語の章の書き方で書く）。"""
+    chapters = [
+        {**c, "synopsis_ids": [], "scene_ids": []} if c["role"] == "story" else c
+        for c in plan["chapters"]
+    ]
+    return {**plan, "chapters": chapters, "synopses": {}, "scenes": {}}
+
+
 def planned(s_env, *, skip=()):
-    """t_after と t_other の形式 S の企画を保存し、先人 SJ-m と短い言い方を台帳に書く。"""
+    """t_after と t_other の形式 S の企画を保存し、先人 SJ-m と短い言い方を台帳に書く。企画は
+    あらすじ・人物の状況の行の無い形（without_story）。行のある企画は tests/test_script_s_story.py
+    が、台帳に行を書いて refresh_story で作る。"""
     # 系列の元の行（短い言い方の ref_sha の元）は、s_fixture.load_s が書いた台帳から写す
     series = s_env.config_dir.parent.parent / "series" / "config" / "stat_series.csv"
     shutil.copy(series, s_env.config_dir / "stat_series.csv")
     write_senjin(s_env.config_dir, owned(senjin_id="SJ-m", targets="t_after"))
     write_shorts(s_env.config_dir, skip=skip)
     p = make_planner(s_env, cfg=S_CFG)
-    return p.save(p.plan("S", worry_id="W0007", now=NOW), now=NOW)
+    return p.save(without_story(p.plan("S", worry_id="W0007", now=NOW)), now=NOW)
 
 
 def load(s_env, eid):

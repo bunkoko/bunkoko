@@ -20,8 +20,10 @@ from koten.script.s_marks import (
     Sentence,
     allowed_marks,
     episode_proposals,
+    mark,
     sentences,
     stat_keys_for,
+    story_marks,
 )
 from koten.script.s_writer import NO_PREVIOUS, tail_cut
 
@@ -127,8 +129,12 @@ class SJudge:
     def _listing(self, chapter: dict[str, Any], data: EpisodeData, resolver: Resolver) -> str:
         """その章の差し込まれる文の一覧。研究は全文・調べた人・限界も、統計は正確な文も。
         おわりの章と物語の章は、回の提案も「回の提案：」として載せる（その章には差し込まれないが、
-        例え話の人物が提案どおりにする場面と語り手の考えを、提案に無い行いの足しで見るため）。"""
-        lines = [t for t in allowed_marks(chapter, data).values() if t]
+        例え話の人物が提案どおりにする場面と語り手の考えを、提案に無い行いの足しで見るため）。
+        物語の章のあらすじ・人物の状況は「〔ID〕文」で載せる（同じ文を ID なしで重ねない）。"""
+        story = story_marks(chapter, data)
+        with_id = {mark(kind, rid) for kind, rid in story}
+        lines = [t for name, t in allowed_marks(chapter, data).items() if t and name not in with_id]
+        lines += [f"〔{rid}〕{data.story[rid].text_ja}" for _, rid in story]
         if chapter.get("role") in PROPOSAL_ROLES:
             lines += [f"回の提案：{p}" for p in episode_proposals(data)]
         for fid in chapter.get("finding_ids") or []:

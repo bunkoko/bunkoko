@@ -8,6 +8,8 @@
 - 統計：出典は画面、正確な文（``stat``）と区切りの断り（企画の storyline の breaks の文）は
   説明欄。区切りの年の断り（答えの screen_year_notes）は画面のカードにも添える。
 - 例え話の人物の断りは画面に出さない。
+- 物語：作品名は、あらすじの記号のある段落（無ければ一節の段落）に出す（何の作品のあらすじかが
+  画面で分かるように）。あらすじ・人物の状況は説明欄に出さない。
 """
 
 from __future__ import annotations
@@ -115,6 +117,7 @@ def screen_items(chapter: dict[str, Any], data: EpisodeData) -> list[dict[str, s
     stat_src: list[str] = []
     last_stat_seg = ""
     quote_seg = ""
+    cands = _plan_chapter(chapter, data).get("candidate_ids") or chapter.get("sources") or []
     for seg in _segments(chapter):
         sid, text = seg["seg_id"], seg["text"]
         found = marks(text)
@@ -155,6 +158,8 @@ def screen_items(chapter: dict[str, Any], data: EpisodeData) -> list[dict[str, s
                 add(sid, "thesis", mark("answer", k))
             elif kind == "question" and role == "recap":
                 add(sid, "thesis", f"{QUESTION_HEAD}{mark('question', k)}")
+            elif kind == "synopsis" and role == "story" and cands:
+                add(sid, "story", mark("title", cands[0]))  # 一節の段落の同じ項目は重ねない
         if seg.get("kind") == "quote":
             quote_seg = quote_seg or sid
             for kind, k in found:

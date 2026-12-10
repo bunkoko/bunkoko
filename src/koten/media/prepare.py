@@ -18,6 +18,7 @@ from koten.findings import FINDING_SEC
 from koten.media.model import CardSpec, ClassicSource, KitInput, Line, split_sentences
 from koten.script.placeholders import (
     FINDING_SAY_KINDS,
+    STORY_KINDS,
     Resolver,
     format_source,
     marks,
@@ -198,8 +199,12 @@ def used_ids(script: dict[str, Any]) -> dict[str, list[str]]:
     統計は、統計の段落の記号に加えて、語りなどの段落と章タイトルに書いた統計の記号も数える
     （{{stat:…}} と、形式 S の {{stat_name:…}}・{{stat_value:…}}・{{stat_year:…}}・
     {{stat_move:…}}・{{stat_src:…}}。どれも差し込まれて画面と読み上げに出る。設計 §6.2）。
-    研究は段落の findings に加えて、語りの形式 S の研究の記号（{{finding_say:…}} など）も数える。"""
-    out: dict[str, list[str]] = {k: [] for k in ("quotes", "stats", "facts", "refs", "findings")}
+    研究は段落の findings に加えて、語りの形式 S の研究の記号（{{finding_say:…}} など）も数える。
+    事実は段落の facts に加えて、章の画面の文字（screen）の {{fact:…}} も数える（物語の章で語らずに
+    画面に出す事実。形式 S）。story は語りのあらすじ・人物の状況の記号の ID（段3-4）。"""
+    out: dict[str, list[str]] = {
+        k: [] for k in ("quotes", "stats", "facts", "refs", "findings", "story")
+    }
 
     def add(key: str, ids: list[str]) -> None:
         for i in ids:
@@ -220,6 +225,10 @@ def used_ids(script: dict[str, Any]) -> dict[str, list[str]]:
             add("findings", list(seg.get("findings") or []))
             says = marks(seg.get("text") or "")
             add("findings", [key for kind, key in says if kind in FINDING_SAY_KINDS])
+            add("story", [key for kind, key in says if kind in STORY_KINDS])
+        for item in ch.get("screen") or []:
+            shown = marks(item.get("text") or "")
+            add("facts", [key.partition(".")[0].strip() for kind, key in shown if kind == "fact"])
     return out
 
 

@@ -30,6 +30,9 @@
   先人のしたこと・名前・どんな人か（短い言い方）・出典
 - {{question:<的>}}・{{question2:<的>}}・{{answer:<的>}}・{{proposal:<的>}}
   的の一覧（回の企画の thesis）の問い（前半・後半）・答え・提案
+- {{synopsis:<SY-…>}}・{{scene:<SC-…>}}
+  物語の作品のあらすじ・一節の人物の状況（台帳 synopses.csv・scenes.csv の確かめた行の文。
+  物語の章でだけ、記号だけで 1 文として読む。段3-4）
 """
 
 from __future__ import annotations
@@ -42,15 +45,18 @@ from koten.ref.store import ref_source_label, ref_text
 from koten.stats.series import norm_unit, to_decimal
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from koten.senjin import Senjin
     from koten.shortlines import ShortLine
+    from koten.story.ledger import StoryRow
 
 PLACEHOLDER = re.compile(
     r"\{\{(quote|quote_ja|source|author|title|stat|stat_name|stat_value|stat_year|stat_move"
     r"|stat_src|worry|fact|def|def_src|interp|interp_src"
     r"|finding|finding_src|finding_pop|finding_limits|finding_say|finding_pop_point"
     r"|finding_limits_point|senjin|senjin_name|senjin_who|senjin_src"
-    r"|question|question2|answer|proposal)"
+    r"|question|question2|answer|proposal|synopsis|scene)"
     r":([^{}]+?)\}\}"
 )
 STAT_KINDS = ("stat", "stat_name", "stat_value", "stat_year", "stat_move", "stat_src")
@@ -58,12 +64,15 @@ FINDING_SAY_KINDS = ("finding_say", "finding_pop_point", "finding_limits_point")
 FINDING_KINDS = ("finding", "finding_src", "finding_pop", "finding_limits", *FINDING_SAY_KINDS)
 SENJIN_KINDS = ("senjin", "senjin_name", "senjin_who", "senjin_src")
 THESIS_KINDS = ("question", "question2", "answer", "proposal")
+STORY_KINDS = ("synopsis", "scene")  # あらすじ・人物の状況（種類の名前は台帳の行の part と同じ）
+NO_STORY = "あらすじ・人物の状況の行が使えない（uv run koten story draft --episode latest）"
 # 形式 S の台本だけで使う記号（A〜D の台本では使えない。{{stat:…}} は A〜D の記号）
 S_ONLY_KINDS = (
     *(k for k in STAT_KINDS if k != "stat"),
     *FINDING_SAY_KINDS,
     *SENJIN_KINDS,
     *THESIS_KINDS,
+    *STORY_KINDS,
 )
 # 短い言い方の欄（kind → 台帳 short_lines.csv の列）
 SHORT_FIELDS = {
@@ -328,6 +337,7 @@ class Resolver:
         senjin: dict[str, Senjin] | None = None,
         targets: dict[str, dict[str, Any]] | None = None,
         plain_facts: bool = False,
+        story: Mapping[str, StoryRow] | None = None,
     ):
         self.candidates = candidates
         self.stats = stats
@@ -345,6 +355,8 @@ class Resolver:
         self.targets = targets or {}
         # 形式 S：項目の無い事実の記号を、である調の文で入れる（plain_fact。項目の値は変えない）
         self.plain_facts = plain_facts
+        # 形式 S：企画の物語の章のあらすじ・人物の状況の行（ID → 行。使える行だけ。段3-4）
+        self.story = story or {}
 
     def value(self, kind: str, key: str) -> str:
         return self._value(kind, key, speech=False)
@@ -398,6 +410,11 @@ class Resolver:
             return {"senjin": s.text_ja, "senjin_name": s.person_ja, "senjin_src": s.source_ja}[
                 kind
             ]
+        if kind in STORY_KINDS:
+            row = self.story.get(key)
+            if row is None or row.part != kind or row.empty or not row.usable:
+                raise UnresolvedPlaceholder(f"{{{{{kind}:{key}}}}}：{NO_STORY}")
+            return row.text_ja  # 読み上げも画面と同じ文
         if kind in THESIS_KINDS:
             t = self.targets.get(key)
             if t is None:

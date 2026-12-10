@@ -195,7 +195,7 @@ def test_used_ids_counts_keys_in_narration():
     )
     got = used_ids(script)
     assert got["stats"] == ["work_rate@2024", "people@2018~2025", "old_stat", "idx@2025"]
-    assert list(got) == ["quotes", "stats", "facts", "refs", "findings"]
+    assert list(got) == ["quotes", "stats", "facts", "refs", "findings", "story"]
 
 
 def test_a_stale_series_is_a_note_not_a_blocker(kdb):

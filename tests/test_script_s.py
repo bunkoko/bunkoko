@@ -731,7 +731,7 @@ def test_work_mind_and_extra_coping_reach_script_done(s_env):
     from koten.shortlines import base_rows
     from tests.s_fixture import T_OTHER
     from tests.short_fixture import write_short
-    from tests.test_placeholders_s import SERIES_SAY, WHO, short_row
+    from tests.test_placeholders_s import SERIES_SAY, WHO, short_row, without_story
     from tests.test_plan import NOW, make_planner
     from tests.test_plan_s import MIND_A, PAIR_FINDINGS, S_CFG, WORK_A, owned, use_pair
 
@@ -768,7 +768,8 @@ def test_work_mind_and_extra_coping_reach_script_done(s_env):
     ]
     write_short(s_env.config_dir, rows)
     p = make_planner(s_env, cfg=S_CFG)
-    eid = p.save(p.plan("S", worry_id="W0007", now=NOW), now=NOW)
+    # 物語の行の無い企画（あらすじ・人物の状況は tests/test_script_s_story.py）
+    eid = p.save(without_story(p.plan("S", worry_id="W0007", now=NOW)), now=NOW)
     plan = load(s_env, eid).plan
     roles = [c["role"] for c in plan["chapters"]]
     assert [r for r in roles if r in COPING] == list(COPING)

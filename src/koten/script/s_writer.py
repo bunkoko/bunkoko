@@ -26,7 +26,7 @@ from koten.plan.planner import COPING_ROLES
 from koten.script.data import EpisodeData
 from koten.script.gates import resolver_for
 from koten.script.placeholders import FINDING_KINDS, PLACEHOLDER, STAT_KINDS, Resolver, marks
-from koten.script.s_marks import allowed_marks, episode_proposals, needs
+from koten.script.s_marks import allowed_marks, episode_proposals, needs, story_marks
 from koten.script.writer import ScriptConfig, _cut, featured_books
 
 S_SCHEMA_VERSION = "1.5"  # 1.5：形式 S（章の screen・台本の description は Task 7）
@@ -103,6 +103,43 @@ _COPING = (
     "書かない。"
 )
 
+# 物語の章の書き方の部品。流れは、作品の紹介 → なぜ読むか → あらすじ → 人物の状況 → 原文 →
+# 言い直し → 似ている所 → ことわり → 私の考え（段3-4）。あらすじ・人物の状況の記号が無い章
+# （段3-4 より前の企画・古典の空の状況）は、その所を今までの「原文の前の場面を短く言う」にする
+# （_story_guide）
+_STORY_HEAD = (
+    "物語の章。この回で話したことを、物語の一場面で振り返る。初めて見る人にも、なぜこの物語を"
+    "読むのかが分かるようにする。流れは次のとおり。作品を紹介する（作品名 {{title:候補}}・書"
+    "いた人 {{author:候補}}・背景の事実 {{fact:…}} の記号で。記号の無い年や経歴を書かない）"
+    "→ なぜこの物語を読むのかを言う（手本：「この小説を読むのは、疲れて何も目に入らなくなっ"
+    "た人が、窓の外の小さな出来事に心を動かされて、その疲れを少しのあいだ忘れる場面があるから"
+    "だ。」）→ "
+)
+_STORY_SYNOPSIS = (
+    "作品のあらすじを、あらすじの記号 {{synopsis:ID}} だけの 1 文で言う（前後に言葉を足さず、"
+    "中身を自分の言葉で言い直さない）→ "
+)
+_STORY_SCENE = (
+    "原文の前の人物の状況を、人物の状況の記号 {{scene:ID}} だけの 1 文で言う（同じく、言葉を"
+    "足さず、言い直さない）→ "
+)
+_STORY_CONTEXT = "原文の前の場面を、前後の文脈に書いてあることだけで短く言う → "
+_STORY_TAIL = (
+    "原文"
+    "（{{quote:候補}} だけの段落）→ 原文のあとで、何が起きたかを言い直す（原文と前後の文脈に"
+    "あることだけ）→ 例え話の人物の場面（それまでの章のどこか）を思い出せる文で、似ている"
+    "所を言う（手本：「風呂の中で、月曜に残した見積もりのことが浮かんだら、週末に見に行く試合のことに頭を"
+    "向ける。あのときのAさんと、同じ向きの話だと私は思う。」）→ 「もちろん、これは小説で、何"
+    "かを確かめたものではない。」のように一度だけことわる → 私の考えを一言で言う（手本：「そ"
+    "れでも私は、仕事の終わりを決めて、その先の時間を、仕事でないことのために空けておきたい。"
+    "」）。前の章を名前で指さない（「家に帰ってからの部分で話した」とは書かない）。本文に無い"
+    "こと（「仕事帰りだ」など）を言わず、読む理由を崩す断り（「仕事帰りかどうかは書かれていな"
+    "い」など）も足さない。研究・統計・問い・答え・提案の記号は置かない。物語のあとに問いと答"
+    "えのまとめを書かない。" + OWN_SCENES
+)
+# あらすじ・人物の状況の記号の無い物語の章の書き方（段3-4 より前と同じ文）
+STORY_GUIDE_WITHOUT_ROWS = _STORY_HEAD + _STORY_CONTEXT + _STORY_TAIL
+
 # 章の役ごとの書き方（見本 5 版の語りを手本に。手本は別の回の語りで、言い回しの参考）
 S_ROLE_GUIDE = {
     "opening": (
@@ -167,24 +204,7 @@ S_ROLE_GUIDE = {
         "（手本：「私の答えは、{{answer:鍵}}。そして、{{answer:次の鍵}}。」）。"
         "提案の記号・研究・昔の人・例え話の新しい場面は入れない。"
     ),
-    "story": (
-        "物語の章。この回で話したことを、物語の一場面で振り返る。初めて見る人にも、なぜこの物語を"
-        "読むのかが分かるようにする。流れは次のとおり。作品を紹介する（作品名 {{title:候補}}・書"
-        "いた人 {{author:候補}}・背景の事実 {{fact:…}} の記号で。記号の無い年や経歴を書かない）"
-        "→ なぜこの物語を読むのかを言う（手本：「この小説を読むのは、疲れて何も目に入らなくなっ"
-        "た人が、窓の外の小さな出来事に心を動かされて、その疲れを少しのあいだ忘れる場面があるから"
-        "だ。」）→ 原文の前の場面を、前後の文脈に書いてあることだけで短く言う → 原文"
-        "（{{quote:候補}} だけの段落）→ 原文のあとで、何が起きたかを言い直す（原文と前後の文脈に"
-        "あることだけ）→ 例え話の人物の場面（それまでの章のどこか）を思い出せる文で、似ている"
-        "所を言う（手本：「風呂の中で、月曜に残した見積もりのことが浮かんだら、週末に見に行く試合のことに頭を"
-        "向ける。あのときのAさんと、同じ向きの話だと私は思う。」）→ 「もちろん、これは小説で、何"
-        "かを確かめたものではない。」のように一度だけことわる → 私の考えを一言で言う（手本：「そ"
-        "れでも私は、仕事の終わりを決めて、その先の時間を、仕事でないことのために空けておきたい。"
-        "」）。前の章を名前で指さない（「家に帰ってからの部分で話した」とは書かない）。本文に無い"
-        "こと（「仕事帰りだ」など）を言わず、読む理由を崩す断り（「仕事帰りかどうかは書かれていな"
-        "い」など）も足さない。研究・統計・問い・答え・提案の記号は置かない。物語のあとに問いと答"
-        "えのまとめを書かない。" + OWN_SCENES
-    ),
+    "story": _STORY_HEAD + _STORY_SYNOPSIS + _STORY_SCENE + _STORY_TAIL,
     "ending": (
         "おわりの章。例え話の人物の次の日を描き、対処法の章のそれぞれの提案を、その人がする場面で"
         "一つずつ見せる。それぞれの提案は、前の章までの語りで、その人がその提案をした場面を探し、"
@@ -221,6 +241,8 @@ MARK_NAMES = {
     "title": "作品名",
     "author": "書いた人",
     "fact": "背景の事実",
+    "synopsis": "あらすじ",
+    "scene": "人物の状況",
 }
 
 S_CHAPTER_SCHEMA = {
@@ -334,7 +356,7 @@ class SWriter:
             chapter_id=chapter["chapter_id"],
             role=role,
             role_name=S_ROLE_NAMES.get(role, role),
-            guide=S_ROLE_GUIDE.get(role, ""),
+            guide=_guide(chapter, data),
             notes=_notes(chapter, data),
             target_chars=int(aim * per_min / 60),
             min_chars=int(lo * per_min / 60),
@@ -436,6 +458,21 @@ def drafted_title(drafts: list[SChapterDraft]) -> str:
 def drafted_comment(drafts: list[SChapterDraft]) -> str:
     """書き手が書いたコメントへの問いかけ（おわりの章の comment_prompt。無ければ空）。"""
     return next((d.comment_prompt for d in drafts if d.chapter["role"] == "ending"), "")
+
+
+def _guide(chapter: dict[str, Any], data: EpisodeData) -> str:
+    """章の書き方。物語の章は、使えるあらすじ・人物の状況の記号があるかで組む（無い所は、原文の
+    前の場面を前後の文脈で短く言う。どちらも無ければ段3-4 より前と同じ文）。"""
+    role = chapter["role"]
+    if role != "story":
+        return S_ROLE_GUIDE.get(role, "")
+    kinds = {kind for kind, _ in story_marks(chapter, data)}
+    if not kinds:
+        return STORY_GUIDE_WITHOUT_ROWS
+    middle = (_STORY_SYNOPSIS if "synopsis" in kinds else "") + (
+        _STORY_SCENE if "scene" in kinds else _STORY_CONTEXT
+    )
+    return _STORY_HEAD + middle + _STORY_TAIL
 
 
 def _outline(plan: dict[str, Any], chapter: dict[str, Any], previous: list[dict[str, Any]]) -> str:
@@ -548,6 +585,15 @@ def _story_notes(chapter: dict[str, Any], data: EpisodeData) -> list[str]:
             "  原文の前後の文脈（言い直しに使ってよいのは、原文とここに書いてあることだけ）："
             f"{c.get('context_text') or ''}"
         )
+    rows = story_marks(chapter, data)
+    for kind, rid in rows:
+        text = data.story[rid].text_ja
+        lines.append(
+            f"- {MARK_NAMES[kind]}（{{{{{kind}:{rid}}}}}。{len(text)}字。語りの字数に入る）：{text}"
+        )
+    if rows:
+        which = "この 2 つは" if len(rows) > 1 else "この記号は"
+        lines.append(f"- {which}記号だけで 1 文にし、中身を自分の言葉で言い直さない")
     if not chapter.get("fact_ids"):
         lines.append(
             "- 背景の事実の記号は無い。作品の年や書いた人の経歴を書かない（名前は {{title:…}}・"

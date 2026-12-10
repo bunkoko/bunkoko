@@ -43,6 +43,7 @@ from koten.script.placeholders import (
     FINDING_KINDS,
     PLACEHOLDER,
     STAT_KINDS,
+    STORY_KINDS,
     THESIS_KINDS,
     Resolver,
     UnresolvedPlaceholder,
@@ -117,6 +118,8 @@ COPY_KINDS = {  # 書き写しを見る記号の文
     "finding_say": "研究の短い一文",
     "senjin": "昔の人の行い",
     "senjin_who": "昔の人の「どんな人か」",
+    "synopsis": "あらすじ",
+    "scene": "人物の状況",
 }
 STORY_BANNED = frozenset((*FINDING_KINDS, *STAT_KINDS, *THESIS_KINDS))  # 物語の章に置かない
 NO_PROPOSAL = {"recap": "答えをまとめる章", "ending": "おわりの章"}
@@ -158,11 +161,13 @@ def _plain(text: str) -> str:
 
 def _copy_sources(data: EpisodeData, resolver: Resolver) -> list[tuple[str, str, str]]:
     """回のどの章でも書き写させない文（記号, 何の文か, 句読点を除いた文）。回のすべての的の
-    問い・答え・提案、企画の研究の短い一文、先人の行いと「どんな人か」（Ruling R10）。"""
+    問い・答え・提案、企画の研究の短い一文、先人の行いと「どんな人か」（Ruling R10）、物語の章の
+    あらすじ・人物の状況（段3-4）。"""
     finding_ids = (i for c in data.plan.get("chapters", []) for i in c.get("finding_ids") or [])
     pairs = [(k, t) for t in data.targets for k in ("question", "question2", "answer", "proposal")]
     pairs += [("finding_say", f) for f in dict.fromkeys(finding_ids)]
     pairs += [(k, sid) for sid in data.senjin for k in ("senjin", "senjin_who")]
+    pairs += [(row.part, rid) for rid, row in data.story.items()]
     out = []
     for kind, key in pairs:
         name = mark(kind, key)
@@ -255,6 +260,8 @@ def _mark_issues(text: str, role: str, allowed: dict[str, str], resolver: Resolv
             out.append(
                 f"{CHECK}物語：物語の章に研究・統計・問い・答え・提案の記号 {name} を置かない"
             )
+        elif role != "story" and kind in STORY_KINDS:
+            out.append(f"{CHECK}物語の材料：あらすじ・人物の状況の記号 {name} は物語の章でだけ使う")
         elif role in NO_PROPOSAL and kind == "proposal":
             out.append(
                 f"{CHECK}提案の場所：{NO_PROPOSAL[role]}に提案の記号 {name} を置かない"
@@ -428,6 +435,41 @@ def _say_issues(text: str) -> list[str]:
     return out
 
 
+def _story_alone(name: str) -> str:
+    return (
+        f"{CHECK}あらすじ・状況：{name} は文の頭に置き、記号だけで 1 文にする"
+        "（前後に言葉を足さない・「」に入れない）"
+    )
+
+
+def _story_sentence_issues(s: Sentence) -> list[str]:
+    """あらすじ・人物の状況の記号は、記号だけで 1 文（AI の文が前に付く・「」に入れる・ほかの
+    記号と同じ文にするのは問題）。"""
+    names = [mark(k, key) for k, key in s.marks if k in STORY_KINDS]
+    if names and (s.ai or len(s.marks) > 1):
+        return [_story_alone(n) for n in names]
+    return []
+
+
+def _story_after_issues(text: str) -> list[str]:
+    """あらすじ・人物の状況の記号のすぐあとを「、」「と」「という」で続けない（記号の文は「。」で
+    終わり、続けた言葉は前の文に付かないので、文ごとの見方では見つからない）。"""
+    return [
+        _story_alone(mark(m.group(1), m.group(2).strip()))
+        for m in PLACEHOLDER.finditer(text)
+        if m.group(1) in STORY_KINDS and SAY_CONTINUES.match(text, m.end())
+    ]
+
+
+def _story_order_issues(body: list[dict[str, Any]]) -> list[str]:
+    """物語の章の順：最初のあらすじ → 最初の人物の状況 → 一節の段落。"""
+    seq = [kind for seg in body for kind, _ in marks(seg.get("text") or "")]
+    found = [seq.index(k) for k in ("synopsis", "scene", "quote") if k in seq]
+    if found != sorted(found):
+        return [f"{CHECK}物語の順：あらすじ → 人物の状況 → 一節 の順に置く"]
+    return []
+
+
 def _inside_brackets(text: str, pos: int) -> bool:
     """text の pos が「」『』の中か（括弧が閉じていない段落は中と見ない）。"""
     if not balanced(text):
@@ -513,10 +555,14 @@ def s_chapter_issues(chapter: dict[str, Any], data: EpisodeData) -> list[str]:
                 allowed=allowed,
             )
             issues += _name_issues(s, data, names, passage, facts)
+            issues += _story_sentence_issues(s)
         issues += _say_issues(text)
+        issues += _story_after_issues(text)
     issues += _need_issues(ch, data, body)
     if role in COPING_ROLES:
         issues += _order_issues(ch, body)
+    if role == "story":
+        issues += _story_order_issues(body)
     if role == "ending":
         n = _call_count(chapter)
         if n == 0:
