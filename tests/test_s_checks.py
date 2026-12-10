@@ -85,10 +85,9 @@ NOW_REST = (
 
 GOOD = {  # 役 → 段落（通すべき文は見本 5 版の語りから）
     "opening": (
-        "{{stat_name:s_long@2018~2025}}は、{{stat_year:s_long@2018}}には"
-        "{{stat_value:s_long@2018}}だった。{{stat_year:s_long@2025}}には{{stat_value:s_long@2025}}だ。\n"
-        "それなのに、なぜ仕事が終わらないと感じるのか。今回は、ある会社員の一日を思い浮かべながら"
-        "考える。"
+        "{{stat_name:s_long@2018~2025}}は{{stat_move:s_long@2018~2025}}。\n"
+        "それなのに、なぜ仕事が終わらないと感じるのか。数字は、このあと一つずつ見ていく。"
+        "今回は、ある会社員の一日を思い浮かべながら考える。"
     ),
     "stats_past": (
         "まず、時間の数字から見る。{{stat_name:s_long@2018~2025}}は、{{stat_year:s_long@2018}}の"
@@ -197,6 +196,27 @@ def test_bad_paragraphs_fail(s_data, role, text, word):
 def test_issue_quotes_the_sentence(s_data):
     issues = s_chapter_issues(chapter_with(s_data, "stats_now", BAD[1][1]), s_data)
     assert issues == ["検査：数字：AI の文に数字を書かない（「入社3年目のAさんの、月曜日だ。」）"]
+
+
+def test_recap_with_another_targets_question_fails(s_data):
+    """答えをまとめる章が、回の問い（t_after）でなく別の的（t_other）の問いを読んだら、使えない
+    記号と、要る記号（回の問い）の問題になる（オーナーの見直し③）。"""
+    text = GOOD["recap"].replace("{{question:t_after}}", "{{question:t_other}}")
+    issues = s_chapter_issues(chapter_with(s_data, "recap", text), s_data)
+    assert heads(issues) == {"記号", "要る記号"}
+    assert any(i.startswith("検査：要る記号：") and "{{question:t_after}}" in i for i in issues)
+    assert any("{{question:t_other}}" in i for i in issues if i.startswith("検査：記号："))
+
+
+def test_opening_with_numbers_fails(s_data):
+    """はじめの章で数・年を読むと、使えない記号の問題になる（数と年は次の章で読む）。"""
+    text = (
+        "{{stat_name:s_long@2018~2025}}は、{{stat_year:s_long@2018}}には"
+        "{{stat_value:s_long@2018}}だった。\nそれなのに、なぜ仕事が終わらないと感じるのか。"
+    )
+    issues = s_chapter_issues(chapter_with(s_data, "opening", text), s_data)
+    assert heads(issues) == {"記号", "要る記号"}
+    assert any("{{stat_value:s_long@2018}}" in i for i in issues)
 
 
 def test_copied_thesis_text_is_an_issue(s_data):

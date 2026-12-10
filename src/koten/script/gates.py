@@ -650,7 +650,8 @@ JUDGE_SCHEMA = {
 
 
 def resolver_for(data: EpisodeData, script: dict[str, Any] | None = None) -> Resolver:
-    """script を渡すと、書いた台本の訳（translation）と今の訳が違う一節は差し込まない。"""
+    """script を渡すと、書いた台本の訳（translation）と今の訳が違う一節は差し込まない。
+    形式 S の企画の回は、事実の文をである調で入れる（Resolver の plain_facts）。"""
     from koten.shiyaku.store import pinned
 
     worries = {wid: w["text_general"] for wid, w in data.worries.items()}
@@ -666,6 +667,7 @@ def resolver_for(data: EpisodeData, script: dict[str, Any] | None = None) -> Res
         data.short,
         data.senjin,
         data.targets,
+        plain_facts=data.plan.get("format") == "S",
     )
 
 

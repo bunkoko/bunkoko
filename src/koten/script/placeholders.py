@@ -10,7 +10,7 @@
 - {{title:<candidate_id>}}   『作品名』
 - {{stat:<stat_id>}}         統計の内容と値（例：……は32.9%（労働安全衛生調査、2025年））
 - {{worry:<worry_id>}}       一般化した悩み文
-- {{fact:<fact_id>}}         背景の事実の確認済みの1文
+- {{fact:<fact_id>}}         背景の事実の確認済みの1文（形式 S の回はである調の終わり。plain_fact）
 - {{fact:<fact_id>.<項目>}}  その事実の項目（人名・地名・作品名・年・年齢・数。year_wareki で和暦）
 - {{def:<J-…>}}               昔の辞書の語釈（資料のまま。「」の中に置く）
 - {{def_src:<J-…>}}           その辞書（例：1891年（明治24年）の『言海』）
@@ -82,6 +82,20 @@ FINDING_FIELDS = {
     "finding_limits": "limits_ja",
 }
 ANY_BRACES = re.compile(r"\{\{[^{}]*\}\}")
+# 形式 S の語り（である調）で読む、事実の文（項目の無い {{fact:ID}}）の終わり。先に自動の事実の文
+# （koten.facts.store.derive_auto）の終わりの形を、無ければ「でした。」「です。」を、1 文ずつ直す
+# （2026-12-10 オーナーの見直し②。A〜D は文のまま）
+PLAIN_FACT_TAILS = (
+    ("に亡くなりました。", "に亡くなった。"),
+    ("による日本語訳です。", "による日本語訳だ。"),
+    ("』です。", "』だ。"),
+    ("」に載りました。", "」に載った。"),
+    ("」です。", "」だ。"),
+    ("年あまりがたちます。", "年あまりがたつ。"),
+    ("でした。", "だった。"),
+    ("です。", "だ。"),
+)
+_OPEN = {"「": "」", "『": "』"}
 
 
 def stat_keys(text: str) -> list[str]:
@@ -103,6 +117,35 @@ def stat_refs(text: str) -> list[str]:
 
 class UnresolvedPlaceholder(KeyError):
     pass
+
+
+def _fact_sentences(text: str) -> list[str]:
+    """事実の文を「。」で 1 文ずつに切る（「」『』の中の「。」では切らない）。"""
+    out: list[str] = []
+    cur, depth = "", 0
+    for ch in text:
+        cur += ch
+        if ch in _OPEN:
+            depth += 1
+        elif ch in _OPEN.values() and depth:
+            depth -= 1
+        elif ch == "。" and depth == 0:
+            out.append(cur)
+            cur = ""
+    return [*out, cur] if cur else out
+
+
+def plain_fact(text: str) -> str:
+    """事実の文を、1 文ずつである調の終わりにする（PLAIN_FACT_TAILS。文の終わりだけを見る。
+    「」『』の中の文は変えない）。"""
+    out = []
+    for sent in _fact_sentences(text):
+        for polite, plain in PLAIN_FACT_TAILS:
+            if sent.endswith(polite):
+                sent = sent[: -len(polite)] + plain
+                break
+        out.append(sent)
+    return "".join(out)
 
 
 def format_stat(s: dict[str, Any]) -> str:
@@ -284,6 +327,7 @@ class Resolver:
         short: dict[str, ShortLine] | None = None,
         senjin: dict[str, Senjin] | None = None,
         targets: dict[str, dict[str, Any]] | None = None,
+        plain_facts: bool = False,
     ):
         self.candidates = candidates
         self.stats = stats
@@ -299,6 +343,8 @@ class Resolver:
         self.short = short or {}
         self.senjin = senjin or {}
         self.targets = targets or {}
+        # 形式 S：項目の無い事実の記号を、である調の文で入れる（plain_fact。項目の値は変えない）
+        self.plain_facts = plain_facts
 
     def value(self, kind: str, key: str) -> str:
         return self._value(kind, key, speech=False)
@@ -371,7 +417,7 @@ class Resolver:
             if f is None:
                 raise UnresolvedPlaceholder(f"{{{{fact:{key}}}}}：この回の企画に無い事実")
             if not slot:
-                return f.text_ja
+                return plain_fact(f.text_ja) if self.plain_facts else f.text_ja
             try:
                 return f.slot_text(slot)
             except (KeyError, ValueError) as e:

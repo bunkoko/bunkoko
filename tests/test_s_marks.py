@@ -74,15 +74,81 @@ def test_stat_needs(s_data):
     assert now >= {(("stat_name",), "s_week@2025"), (("stat_value",), "s_week@2025")}
     assert needs(chapter(s_data, "ending"), s_data) == []
     op = needs(chapter(s_data, "opening"), s_data)
-    assert len(op) == 1 and "stat_value" in op[0].kinds
+    assert [(n.kinds, n.key) for n in op] == [(("stat_move",), "")]
+
+
+def test_opening_reads_no_numbers_or_years(s_data):
+    """はじめの章は数と年を読まない（数と年は次の昔と比べる章で読む。オーナーの見直し①）。使える
+    統計の記号は、名前と、比べる鍵の動きだけ（2 つの年の 1 点の鍵も、数・年は使えない）。"""
+    allowed = allowed_marks(chapter(s_data, "opening"), s_data)
+    kinds = {m.split(":")[0].removeprefix("{{") for m in allowed}
+    assert kinds == {"stat_name", "stat_move"}
+    for key in ("s_long@2018", "s_long@2025", "s_long@2018~2025", "s_stress@2025"):
+        assert f"{{{{stat_value:{key}}}}}" not in allowed
+        assert f"{{{{stat_year:{key}}}}}" not in allowed
+    assert "{{stat_name:s_long@2018~2025}}" in allowed and "{{stat_name:s_week@2025}}" in allowed
+    assert "{{stat_move:s_long@2018~2025}}" in allowed
+    assert "{{stat_move:s_leave@2015~2025}}" in allowed
+    assert "{{stat_move:s_week@2025}}" not in allowed  # 動きは比べる鍵だけ
+    assert allowed["{{stat_move:s_long@2018~2025}}"] == "減った"
+
+
+def test_opening_needs_a_name_without_compare_keys(s_data):
+    """比べる鍵が無い回のはじめの章は、統計の名前を 1 つ以上入れる（動きの記号は無い）。"""
+    chs = [
+        {**c, "stat_ids": []} if c["role"] == "stats_past" else c for c in s_data.plan["chapters"]
+    ]
+    data = replace(s_data, plan={**s_data.plan, "chapters": chs})
+    op = chapter(data, "opening")
+    assert [(n.kinds, n.key) for n in needs(op, data)] == [(("stat_name",), "")]
+    assert not [m for m in allowed_marks(op, data) if not m.startswith("{{stat_name:")]
+
+
+def test_opening_offers_only_compare_keys_that_moved(s_data):
+    """2 つの数が同じ比べる鍵の動き（「なり、変わらなかった」）は、はじめの章の「名前は動き。」の形
+    で読めないので出さない。どの比べる鍵も動かなかったら、名前を入れる。"""
+    from koten.script.placeholders import UNCHANGED
+
+    stats = {k: dict(v) for k, v in s_data.stats.items()}
+    stats["s_long@2018~2025"]["move"] = UNCHANGED
+    data = replace(s_data, stats=stats)
+    allowed = allowed_marks(chapter(data, "opening"), data)
+    assert "{{stat_move:s_long@2018~2025}}" not in allowed
+    assert "{{stat_move:s_leave@2015~2025}}" in allowed
+    assert [n.kinds for n in needs(chapter(data, "opening"), data)] == [("stat_move",)]
+    stats["s_leave@2015~2025"]["move"] = UNCHANGED
+    data = replace(s_data, stats=stats)
+    assert [n.kinds for n in needs(chapter(data, "opening"), data)] == [("stat_name",)]
+    assert not [m for m in allowed_marks(chapter(data, "opening"), data) if "stat_move" in m]
 
 
 def test_recap_needs_follow_chapters(s_data):
     ns = needs(chapter(s_data, "recap"), s_data)
     assert {n.key for n in ns if n.kinds == ("answer",)} == {"t_after", "t_other"}
-    assert [n.kinds for n in ns if n.key == ""] == [("question",)]
     allowed = allowed_marks(chapter(s_data, "recap"), s_data)
-    assert "{{question2:t_other}}" in allowed and "{{proposal:t_other}}" not in allowed
+    assert "{{answer:t_other}}" in allowed and "{{proposal:t_other}}" not in allowed
+
+
+def test_recap_reads_the_episodes_question(s_data):
+    """答えをまとめる章の問いは、回の問い（企画の thesis.target_id。ここでは t_after）だけ。答えは
+    対処法の章の的すべて（オーナーの見直し③）。"""
+    main = s_data.plan["thesis"]["target_id"]
+    assert main == "t_after"
+    recap = chapter(s_data, "recap")
+    allowed = allowed_marks(recap, s_data)
+    asked = {m for m in allowed if m.startswith(("{{question:", "{{question2:"))}
+    assert asked == {"{{question:t_after}}", "{{question2:t_after}}"}
+    assert {"{{answer:t_after}}", "{{answer:t_other}}"} <= set(allowed)
+    ns = needs(recap, s_data)
+    assert [(n.kinds, n.key) for n in ns if "question" in n.kinds] == [(("question",), main)]
+    assert "{{question:t_after}}" in next(n.why for n in ns if n.kinds == ("question",))
+    # 回の問いが 2 つ目の的でも、その的の問いだけ
+    other = replace(
+        s_data, plan={**s_data.plan, "thesis": {**s_data.plan["thesis"], "target_id": "t_other"}}
+    )
+    asked = {m for m in allowed_marks(recap, other) if m.startswith("{{question")}
+    assert asked == {"{{question:t_other}}", "{{question2:t_other}}"}
+    assert [n.key for n in needs(recap, other) if n.kinds == ("question",)] == ["t_other"]
 
 
 def test_coping_needs_and_why(s_data):

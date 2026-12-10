@@ -315,6 +315,18 @@ def test_judge_problem_blocks(s_env, eid):  # 判定役がいつも adds_action
     assert v["G3"]["issues"][0].startswith("ch0（opening）：判定：")
 
 
+def test_scene_mismatch_triggers_a_rewrite(s_env, eid):  # 判定役がいつも scene_mismatch
+    """例え話の場面の食い違い（オーナーの見直し④）も、ほかの判定役の問題と同じに書き直させ、
+    直らなければ回を止める。"""
+    w = Writer()
+    r, _ = run(s_env, eid, writer=w, judge=Judge(["scene_mismatch"]), cfg=ScriptConfig(retries=1))
+    assert r.state == "error" and PROBLEMS["scene_mismatch"] in r.state_msg
+    assert w.calls_for("ch0") == 2 and w.calls_for("ch1") == 0
+    assert PROBLEMS["scene_mismatch"] in w.prompts_for("ch0")[1]
+    v = json.loads(row_of(s_env, eid)["verification_json"])
+    assert v["G1"]["ok"] and not v["G3"]["ok"]
+
+
 def test_unreadable_writer_output_errors(s_env, eid):
     b = Broken()
     r, _ = run(s_env, eid, writer=b, cfg=ScriptConfig(retries=1))
@@ -652,9 +664,9 @@ def say(fid):
     return f"{{{{finding_src:{fid}}}}}の研究によると、{{{{finding_say:{fid}}}}}"
 
 
-def plan_paragraphs(ch, prompt):
+def plan_paragraphs(ch, prompt, main):
     """企画の章（鍵）から、その章の要る記号をそろえた段落（GOOD と同じ形。統計・物語・おわりの章は
-    GOOD のまま）。"""
+    GOOD のまま）。main は回の問いの的（企画の thesis.target_id。まとめの章はその問いを読む）。"""
     from tests.test_s_checks import GOOD
 
     role = ch["role"]
@@ -678,7 +690,7 @@ def plan_paragraphs(ch, prompt):
     if role == "recap":
         first, *more = ch["target_ids"]
         line = (
-            f"この回の問いは、「{{{{question:{first}}}}}」だった。"
+            f"この回の問いは、「{{{{question:{main}}}}}」だった。"
             f"私の答えは、{{{{answer:{first}}}}}。"
         )
         return [
@@ -696,6 +708,7 @@ class PlanWriter:
 
     def __init__(self, plan):
         self.chapters = {c["chapter_id"]: c for c in plan["chapters"]}
+        self.main = plan["thesis"]["target_id"]
         self.calls: Counter[str] = Counter()
 
     def complete(self, system, user, schema=None):
@@ -705,7 +718,7 @@ class PlanWriter:
         self.calls[cid] += 1
         out = {
             "title": TITLES.get(role, TITLES["coping"]),
-            "paragraphs": plan_paragraphs(self.chapters[cid], user),
+            "paragraphs": plan_paragraphs(self.chapters[cid], user, self.main),
             "episode_title": EPISODE_TITLE if role == "opening" else "",
             "comment_prompt": COMMENT if role == "ending" else "",
         }
@@ -786,5 +799,10 @@ def test_work_mind_and_extra_coping_reach_script_done(s_env):
     texts = "\n".join(s["text"] for c in r.script["chapters"] for s in c["segments"])
     for t in ("work_a", "mind_a", "t_other"):
         assert f"{{{{proposal:{t}}}}}" in texts and f"{{{{answer:{t}}}}}" in texts
+    # 答えをまとめる章は、回の問い（気持ちの面の mind_a）を読む。仕事面の work_a の問いではない
+    assert plan["thesis"]["target_id"] == "mind_a"
+    recap = next(c for c in r.script["chapters"] if c["role"] == "recap")
+    said = "\n".join(s["text"] for s in recap["segments"])
+    assert "{{question:mind_a}}" in said and "{{question:work_a}}" not in said
     assert "{{senjin_name:SJ-w}}" in texts and "{{senjin_name:SJ-m}}" in texts
     assert r.verification["G1"]["ok"] and r.verification["G3"]["ok"]

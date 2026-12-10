@@ -36,6 +36,8 @@ from koten.script.s_checks import (
 )
 from koten.script.s_marks import allowed_marks, mark, needs
 from koten.script.s_writer import (
+    FIRST_SCENES,
+    OWN_SCENES,
     S_FALLBACK_QUESTION,
     S_ROLE_GUIDE,
     S_ROLE_TITLES,
@@ -168,6 +170,67 @@ def test_prompt_has_feedback_and_no_unfilled_slots(s_data):
     p = fake.prompts[-1]
     assert issue in p
     assert not re.search(r"(?<!\{)\{[a-z_]+\}(?!\})", p)  # 差し込み忘れの {名前} が無い
+
+
+def test_opening_guide_names_the_move_and_leaves_numbers_to_the_next_chapter(s_data):
+    """はじめの章の書き方は、数と年を読まず、名前と動きで問いを立て、数字は次で見ると言う（オーナーの
+    見直し①）。手本は「名前は動き。」の形。"""
+    g = S_ROLE_GUIDE["opening"]
+    assert "{{stat_name:比べる鍵}}は{{stat_move:比べる鍵}}。" in examples(g)
+    assert "stat_value" not in g and "stat_year" not in g
+    assert "数と年を読まない" in g
+    assert any(ex.startswith("それなのに、なぜ") for ex in examples(g))
+    assert "数字は、このあと一つずつ見ていく。" in examples(g)
+    fake = FakeSLLM()
+    writer(fake).write_chapter(chapter(s_data, "opening"), s_data, previous=[], feedback=[])
+    p = fake.prompts[-1]
+    assert "{{stat_value:" not in p.split("この章で使える記号")[1]
+    assert "{{stat_move:s_long@2018~2025}}（動きの言葉）＝減った" in p
+
+
+def test_recap_prompt_names_the_episodes_question(s_data):
+    """答えをまとめる章の書き方と材料は、回の問いを読むと言い、その鍵を名前で示す（オーナーの
+    見直し③）。ほかの的の問いの記号は渡さない。"""
+    g = S_ROLE_GUIDE["recap"]
+    assert "{{question:回の鍵}}" in g and "ほかの問いは読まない" in g
+    fake = FakeSLLM()
+    writer(fake).write_chapter(chapter(s_data, "recap"), s_data, previous=[], feedback=[])
+    p = fake.prompts[-1]
+    notes = p.split("この章の材料：")[1].split("目安の長さ")[0]
+    assert "回の鍵は t_after" in notes and "{{question:t_after}}" in notes
+    assert "{{question:t_other}}" not in p and "{{question2:t_other}}" not in p
+    assert "この回の問い（{{question:t_after}}）を入れる" in p
+
+
+PLACES = ("電車", "風呂", "台所", "帰り道", "夕食", "駅", "机", "紙")  # 写されうる場所・時・物
+
+
+def test_ending_guide_has_no_place_to_copy():
+    """おわりの章の手本に、写されうる場所・時を書かない。提案は、前の章までの語りでその提案をした
+    場面と、同じ場所・同じ時で描く（オーナーの見直し④：手本の「帰りの電車で」を写して、前の章の
+    「台所で」と食い違った）。"""
+    g = S_ROLE_GUIDE["ending"]
+    assert "帰りの電車" not in g
+    assert not [(p, ex) for ex in examples(g) for p in PLACES if p in ex]
+    assert "同じ場所・同じ時" in g and "新しい場所や時を作らない" in g
+    assert OWN_SCENES in g
+
+
+def test_guides_with_places_say_use_this_episodes_scenes():
+    """手本に場所・時のある書き方（研究・対処法・物語の章）は、手本の場面は別の回のもので、この回の
+    前の章までの場面に合わせると言う。いまの数字の章（場面を初めて描く章）は、ここで描いた場面が
+    あとの章のもとになると言う。"""
+    with_places = {
+        role
+        for role, g in S_ROLE_GUIDE.items()
+        for ex in examples(g)
+        if any(p in ex for p in PLACES)
+    }
+    assert {"stats_now", "study", "coping", "story"} <= with_places
+    for role in with_places - {"stats_now"}:
+        assert OWN_SCENES in S_ROLE_GUIDE[role], role
+    assert FIRST_SCENES in S_ROLE_GUIDE["stats_now"]
+    assert "前の章の場面に戻るときは" in SYSTEM  # 前の章の指し方の手本にも
 
 
 def test_chapter_notes(s_data):
@@ -321,12 +384,15 @@ STAT_KEYS = {
 }
 
 
-def real_key(kind, key, ch, ex):
-    """手本の記号の鍵（「鍵」「ID」「候補」など）を、その章の本当の鍵にする。無ければ None。"""
+def real_key(kind, key, ch, ex, main=None):
+    """手本の記号の鍵（「鍵」「ID」「候補」など）を、その章の本当の鍵にする。無ければ None。
+    「回の鍵」は回の問いの的（main：企画の thesis.target_id）。"""
     if kind in STAT_KINDS:
         if key == "鍵":  # 年の鍵と並ぶ「鍵」は比べる鍵、ひとりなら今の値の鍵
             key = "比べる鍵" if "年1の鍵" in ex else "今の鍵"
         return STAT_KEYS.get(key)
+    if kind in THESIS_KINDS and key == "回の鍵":
+        return main
     if kind in THESIS_KINDS:
         tids = [ch["target_id"]] if ch.get("target_id") else list(ch.get("target_ids") or [])
         i = {"鍵": 0, "次の鍵": 1}.get(key)
@@ -340,12 +406,14 @@ def real_key(kind, key, ch, ex):
     return None
 
 
-def with_real_keys(ex, ch):
+def with_real_keys(ex, ch, main=None):
     """手本の記号を、章の本当の鍵の記号にした文。置き換えられない記号があれば None。"""
-    keys = [real_key(m.group(1), m.group(2), ch, ex) for m in PLACEHOLDER.finditer(ex)]
+    keys = [real_key(m.group(1), m.group(2), ch, ex, main) for m in PLACEHOLDER.finditer(ex)]
     if None in keys:
         return None
-    return PLACEHOLDER.sub(lambda m: mark(m.group(1), real_key(m.group(1), m.group(2), ch, ex)), ex)
+    return PLACEHOLDER.sub(
+        lambda m: mark(m.group(1), real_key(m.group(1), m.group(2), ch, ex, main)), ex
+    )
 
 
 def coping_work_data(data):
@@ -375,7 +443,7 @@ def test_prompt_and_guide_examples_pass_the_checks(s_data):
                 NARRATOR.search(ex) and role == "study"
             ):
                 continue
-            text = with_real_keys(ex, ch)
+            text = with_real_keys(ex, ch, data.plan["thesis"]["target_id"])
             if text is None or any(mark(k, v) not in allowed for k, v in marks(text)):
                 continue
             head = base[role].split("\n")[0] if CALL_TO_TRY.search(ex) else base[role]
@@ -402,6 +470,9 @@ def test_prompt_and_guide_examples_pass_the_checks(s_data):
         ]
     )
     assert checked["私の答えは、{{answer:鍵}}。そして、{{answer:次の鍵}}。"] == ["recap"]
+    # はじめの章の「名前は動き。」と、答えをまとめる章の回の問い（オーナーの見直し①③）
+    assert "opening" in checked["{{stat_name:比べる鍵}}は{{stat_move:比べる鍵}}。"]
+    assert checked["この回の問いは、「{{question:回の鍵}}」だった。"] == ["recap"]
 
 
 def test_title_and_comment_examples_pass_the_checks(s_data):

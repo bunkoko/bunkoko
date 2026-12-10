@@ -19,6 +19,7 @@ from koten.plan.planner import COPING_ROLES
 from koten.script.placeholders import (
     PLACEHOLDER,
     STAT_KINDS,
+    UNCHANGED,
     UnresolvedPlaceholder,
     marks,
 )
@@ -41,8 +42,8 @@ class Need:
     """kinds のどれかの記号が、その鍵で章の語りにあれば満たす。
 
     統計は、鍵が比べる記号（系列@年1~年2）なら、その 2 つの年の 1 点の記号（系列@年1・系列@年2）でも
-    満たす。鍵が空文字なら「どの鍵でもよい」（opening の統計・recap の問い）。why は書き直しの指示に
-    出す日本語。"""
+    満たす。鍵が空文字なら「どの鍵でもよい」（opening の統計）。why は書き直しの指示に出す
+    日本語。"""
 
     kinds: tuple[str, ...]
     key: str
@@ -84,7 +85,8 @@ def _chapter_keys(chapter: dict[str, Any]) -> list[str]:
 
 def stat_keys_for(chapter: dict[str, Any], plan: dict[str, Any]) -> list[str]:
     """章で使える統計の鍵（章の stat_ids と、比べる記号の 2 つの年の 1 点の記号）。
-    opening は stats_past・stats_now の章の鍵すべて。ほかの章は空。"""
+    opening は stats_past・stats_now の章の鍵すべて（ただし使える記号は名前と動きだけ。
+    _opening_marks）。ほかの章は空。"""
     role = chapter.get("role")
     if role == "opening":
         keys: list[str] = []
@@ -105,16 +107,41 @@ def _past_keys(plan: dict[str, Any]) -> list[str]:
     return keys
 
 
+def _is_compare(key: str) -> bool:
+    try:
+        return parse_key(key).kind == "compare"
+    except KeyFormatError:
+        return False
+
+
+def _moved(key: str, data: EpisodeData) -> bool:
+    """はじめの章で動きを言える比べる記号か。2 つの数が同じ組の動き（「なり、変わらなかった」）は、
+    「{{stat_name:鍵}}は{{stat_move:鍵}}。」の形で読めないので外す。"""
+    return _is_compare(key) and (data.stats.get(key) or {}).get("move") != UNCHANGED
+
+
+def _opening_marks(chapter: dict[str, Any], data: EpisodeData) -> list[tuple[str, str]]:
+    """はじめの章の統計の記号：数と年は読まない（次の昔と比べる章で読む。2026-12-10 オーナーの
+    見直し）。名前は鍵すべて、動きは動いた比べる鍵だけ。"""
+    out: list[tuple[str, str]] = []
+    for key in stat_keys_for(chapter, data.plan):
+        out.append(("stat_name", key))
+        if _moved(key, data):
+            out.append(("stat_move", key))
+    return out
+
+
+def _main_target(plan: dict[str, Any]) -> str | None:
+    """回の問いの的（企画の thesis.target_id）。答えをまとめる章は、この的の問いだけを読む。"""
+    return (plan.get("thesis") or {}).get("target_id") or None
+
+
 def _stat_marks(keys: list[str]) -> list[tuple[str, str]]:
     """統計の鍵ごとに使える記号。数・年は 1 点の記号だけ（比べる記号の数・年は差し込めない）、
     動きは比べる記号だけ。"""
     out: list[tuple[str, str]] = []
     for key in keys:
-        compare = False
-        try:
-            compare = parse_key(key).kind == "compare"
-        except KeyFormatError:
-            pass
+        compare = _is_compare(key)
         for kind in STAT_KINDS:
             if kind == "stat":
                 continue
@@ -136,7 +163,9 @@ def _allowed_pairs(chapter: dict[str, Any], data: EpisodeData) -> list[tuple[str
     role = chapter.get("role")
     plan = data.plan
     pairs: list[tuple[str, str]] = []
-    if role in ("opening", "stats_past", "stats_now"):
+    if role == "opening":
+        pairs += _opening_marks(chapter, data)
+    elif role in ("stats_past", "stats_now"):
         pairs += _stat_marks(stat_keys_for(chapter, plan))
         if role == "stats_now":
             pairs += [("stat_name", k) for k in _with_endpoints(_past_keys(plan))]
@@ -153,8 +182,10 @@ def _allowed_pairs(chapter: dict[str, Any], data: EpisodeData) -> list[tuple[str
         if sid:
             pairs += [(k, sid) for k in SENJIN_KINDS_ALLOWED]
     elif role == "recap":
-        for tid in chapter.get("target_ids") or []:
-            pairs += [(k, tid) for k in ("question", "question2", "answer")]
+        main = _main_target(plan)
+        if main:
+            pairs += [("question", main), ("question2", main)]
+        pairs += [("answer", tid) for tid in chapter.get("target_ids") or []]
     elif role == "story":
         for cid in chapter.get("candidate_ids") or []:
             pairs += [(k, cid) for k in ("quote", "title", "author")]
@@ -186,13 +217,23 @@ def needs(chapter: dict[str, Any], data: EpisodeData) -> list[Need]:
     role = chapter.get("role")
     out: list[Need] = []
     if role == "opening":
-        out.append(
-            Need(
-                tuple(k for k in STAT_KINDS if k != "stat"),
-                "",
-                "冒頭に、統計の記号（{{stat_value:鍵}}・{{stat_move:鍵}}など）を 1 つ以上入れる",
+        if any(kind == "stat_move" for kind, _ in _opening_marks(chapter, data)):
+            out.append(
+                Need(
+                    ("stat_move",),
+                    "",
+                    "冒頭に、昔と比べる統計の名前と動き（{{stat_name:比べる鍵}}は"
+                    "{{stat_move:比べる鍵}}。）を 1 つ以上入れる（数と年は読まない）",
+                )
             )
-        )
+        else:
+            out.append(
+                Need(
+                    ("stat_name",),
+                    "",
+                    "冒頭に、統計の名前（{{stat_name:鍵}}）を 1 つ以上入れる（数と年は読まない）",
+                )
+            )
     elif role == "stats_past":
         for key in _chapter_keys(chapter):
             out.append(Need(("stat_name",), key, f"統計の名前（{{{{stat_name:{key}}}}}）を入れる"))
@@ -224,7 +265,16 @@ def needs(chapter: dict[str, Any], data: EpisodeData) -> list[Need]:
     elif role == "recap":
         for tid in chapter.get("target_ids") or []:
             out.append(Need(("answer",), tid, f"答え（{{{{answer:{tid}}}}}）をまとめに入れる"))
-        out.append(Need(("question",), "", "まとめに、問い（{{question:鍵}}）を 1 つ以上入れる"))
+        main = _main_target(data.plan)
+        if main:
+            out.append(
+                Need(
+                    ("question",),
+                    main,
+                    f"まとめに、この回の問い（{{{{question:{main}}}}}）を入れる"
+                    "（対処法の章のほかの問いは読まない）",
+                )
+            )
     elif role == "story":
         out.append(Need(("quote",), "", "物語の一節（{{quote:候補の鍵}}）を入れる"))
     return out

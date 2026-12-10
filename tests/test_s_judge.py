@@ -145,7 +145,7 @@ def test_verdict_ignores_unknown_problem_and_formats_all():
 
 def test_problems_match_schema():
     items = S_JUDGE_SCHEMA["properties"]["sentences"]["items"]["properties"]["problems"]["items"]
-    assert set(items["enum"]) == set(PROBLEMS) and len(PROBLEMS) == 10
+    assert set(items["enum"]) == set(PROBLEMS) and len(PROBLEMS) == 11
 
 
 @pytest.mark.parametrize(
@@ -197,3 +197,38 @@ def test_judge_keeps_the_parable_introduction_the_writer_saw(s_data):
         chapter_with(s_data, "ending", GOOD["ending"]), s_data, previous_text=previous
     )
     assert "Aさんという会社員がいるとしよう" in j.prompts[-1]
+
+
+# --- 例え話の人物の場面の食い違い（オーナーの見直し④） ------------------------------------------
+
+
+def test_judge_prompt_lists_scene_mismatch(s_data):
+    """判定役は、例え話の人物の場所・時・したことが前の章と食い違うかを、渡した前の章までの語りと
+    比べて見る（前の章で「台所で食器を洗っているとき」の声を、おわりの章で「帰りの電車で」と
+    言うなど）。"""
+    assert PROBLEMS["scene_mismatch"] == (
+        "例え話の人物の場所・時・したことが、前の章で描いたことと食い違う"
+    )
+    system = load_prompt(PROMPTS, "judge_v5")[0]
+    assert "- scene_mismatch：例え話の人物の場所・時・したことが、前の章で描いたことと食い違う" in (
+        system
+    )
+    assert "台所で食器を洗っているとき" in system and "帰りの電車で" in system
+    j = FakeJudge()
+    prev = "Aさんは、台所で食器を洗っているとき、自分を責める声を聞いた。"
+    SJudge(j, PROMPTS).judge(
+        chapter_with(s_data, "ending", GOOD["ending"]), s_data, previous_text=prev
+    )
+    assert prev in j.prompts[-1]
+    assert "場面が食い違わないか" in j.prompts[-1]
+
+
+def test_scene_mismatch_is_an_issue(s_data):
+    ch = chapter_with(s_data, "ending", GOOD["ending"])
+    ans = all_ok(ch, s_data)
+    ans["sentences"][0]["problems"] = ["scene_mismatch"]
+    issues = SJudge(FakeJudge(ans), PROMPTS).judge(ch, s_data, previous_text="")
+    assert issues == [
+        f"{JUDGE}1文目「Aさんの次の月曜日は、紙に書き出すところから始まる。」："
+        "例え話の人物の場所・時・したことが、前の章で描いたことと食い違う"
+    ]

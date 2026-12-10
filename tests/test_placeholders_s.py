@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import csv
 import shutil
+from dataclasses import replace
 
 import pytest
 
@@ -334,3 +335,120 @@ def test_target_changed_after_planning_is_a_g6_note(s_env):
     assert load(s_env, eid).target_issues == [
         "t_other：企画のあとで的の一覧から無くなった（企画のときの文を使う）"
     ]
+
+
+# --- 背景の事実の文を、形式 S ではである調で読む（オーナーの見直し②） --------------------------
+
+AUTO_WORKS = [
+    {  # 訳書：訳の事実ともとの題の事実
+        "work_id": "aozora:100",
+        "title": "茶の書",
+        "license": "PD_JP",
+        "url": "u",
+        "translator_ids": ["aozora:person:000013"],
+        "original_title": "THE BOOK",
+        "first_pub": "「架空誌」1906（明治39）年5月",
+    },
+    {  # 続けて載った作品：初出（「…から載った」）と、世に出てからの年
+        "work_id": "aozora:101",
+        "title": "随想",
+        "license": "PD_JP",
+        "url": "u",
+        "translator_ids": [],
+        "first_pub": "「文學界」1938（昭和13）年6月号～1941（昭和16）年11月号",
+    },
+    {  # 1 度だけ載った作品：初出（「最初に載ったのは…だ」）
+        "work_id": "aozora:102",
+        "title": "夜の机",
+        "license": "PD_JP",
+        "url": "u",
+        "translator_ids": [],
+        "first_pub": "「架空誌」1906（明治39）年5月",
+    },
+]
+AUTO_PERSONS = [
+    {"person_id": "aozora:person:000011", "canonical_id": "aozora:person:000011",
+     "name": "太宰治", "birth_date": "1909-06-19", "death_date": "1948-06-13"},
+    {"person_id": "aozora:person:000013", "canonical_id": "aozora:person:000013",
+     "name": "村岡博", "birth_date": "1895", "death_date": "1946"},
+]  # fmt: skip
+
+
+def auto_facts():
+    """facts/store.py の自動の事実の文を、どの形も 1 つずつ作る。"""
+    from datetime import date
+
+    from koten.facts.store import derive_auto
+
+    facts, _ = derive_auto(AUTO_WORKS, AUTO_PERSONS, date(2026, 12, 10))
+    return {f.fact_id: f for f in facts}
+
+
+def plain_expected(facts):
+    years = facts["A-w101-years_since"].slots["number"]
+    return {
+        "A-p000011-lifespan": "太宰治は1909年に生まれ、1948年に亡くなった。",
+        "A-p000013-lifespan": "村岡博は1895年に生まれ、1946年に亡くなった。",
+        "A-w100-translation": "ここで読む『茶の書』は、村岡博による日本語訳だ。",
+        "A-w100-original_title": "『茶の書』のもとの題は『THE BOOK』だ。",
+        "A-w101-first_pub": "『随想』は、1938年6月から「文學界」に載った。",
+        "A-w101-years_since": f"『随想』が最初に世に出てから、{years}がたつ。",
+        "A-w102-first_pub": "『夜の机』が最初に載ったのは、1906年5月の「架空誌」だ。",
+        "A-w102-years_since": (
+            f"『夜の机』が最初に世に出てから、{facts['A-w102-years_since'].slots['number']}がたつ。"
+        ),
+    }
+
+
+def test_s_resolver_reads_the_life_fact_plainly(s_data):
+    """形式 S の語りはである調なので、項目の無い事実の記号（{{fact:ID}}）はである調の文で入る。
+    A〜D（企画の形式が S でない回）は今までどおりです・ますの文のまま。"""
+    facts = auto_facts()
+    life = "{{fact:A-p000011-lifespan}}"
+    s = resolver_for(replace(s_data, facts=facts))
+    assert s.resolve(life) == "太宰治は1909年に生まれ、1948年に亡くなった。"
+    assert s.speak(life) == "太宰治は1909年に生まれ、1948年に亡くなった。"
+    a = resolver_for(replace(s_data, facts=facts, plan={**s_data.plan, "format": "A"}))
+    assert a.resolve(life) == "太宰治は1909年に生まれ、1948年に亡くなりました。"
+    # 項目の記号（年・名前）は、どちらも同じ値
+    for slot in ("person", "year", "year2"):
+        text = f"{{{{fact:A-p000011-lifespan.{slot}}}}}"
+        assert s.resolve(text) == a.resolve(text) == facts["A-p000011-lifespan"].slot_text(slot)
+
+
+def test_every_auto_fact_template_has_a_plain_form(s_data):
+    """facts/store.py の自動の事実の形（生没年・訳・もとの題・初出の 2 つの形・世に出てからの
+    年）は、どれも S ではである調の文になる。A〜D では文のまま（1 字も変えない）。"""
+    facts = auto_facts()
+    assert {f.kind for f in facts.values()} == {
+        "lifespan",
+        "translation",
+        "original_title",
+        "first_pub",
+        "years_since",
+    }
+    want = plain_expected(facts)
+    assert set(want) == set(facts)
+    s = resolver_for(replace(s_data, facts=facts))
+    a = resolver_for(replace(s_data, facts=facts, plan={**s_data.plan, "format": "B"}))
+    for fid, f in facts.items():
+        assert f.text_ja.endswith(("ました。", "です。", "ます。")), f.text_ja  # 元は丁寧な形
+        assert s.resolve(f"{{{{fact:{fid}}}}}") == want[fid], fid
+        assert a.resolve(f"{{{{fact:{fid}}}}}") == f.text_ja, fid
+
+
+def test_plain_facts_change_only_sentence_ends():
+    """人が確かめた事実の文も、文の終わりの「です。」「でした。」だけをである調にする。「」『』の
+    中の言葉（手紙の文など）は変えない。flag が無ければ文のまま。"""
+    from types import SimpleNamespace
+
+    from koten.script.placeholders import Resolver
+
+    fact = SimpleNamespace(
+        text_ja="手紙には「元気です。」とある。もとは『雑誌でした。』の連載でした。題は短い一語です。"
+    )
+    plain = Resolver({}, {}, {}, {"F-1": fact}, plain_facts=True)
+    assert plain.resolve("{{fact:F-1}}") == (
+        "手紙には「元気です。」とある。もとは『雑誌でした。』の連載だった。題は短い一語だ。"
+    )
+    assert Resolver({}, {}, {}, {"F-1": fact}).resolve("{{fact:F-1}}") == fact.text_ja
