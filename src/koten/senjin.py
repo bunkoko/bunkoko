@@ -8,12 +8,13 @@ config/senjin.csv（Claude が下書きし、オーナーが確かめる）。�
 - ウィキペディアは出典にも、確かめた本文の場所（evidence）にも使わない（SPEC R2）
 - evidence は 200字まで。権利が copyrighted の行は、evidence にも「」を使わない
 - オーナーの印（checked_by・checked_sha）は、文・出典などが変わると外れる
-- 企画は型ごとに 1 行まで選ぶ（choose_senjin。2本立ての設計 §6.4）
+- 企画は型ごとに 1 行まで選ぶ（2本立ての設計 §6.4）。章をまとめて選ぶのは assign_senjin
 """
 
 from __future__ import annotations
 
 import csv
+import itertools
 import json
 import re
 from collections.abc import Collection, Sequence
@@ -222,9 +223,7 @@ def read_senjin(config_dir: Path, *, target_ids: Collection[str]) -> list[Senjin
                 f"{where}：evidence が長い（{len(v['evidence'])}字。{EVIDENCE_MAX}字まで）"
             )
         elif v["rights"] == "copyrighted" and re.search(r"[「」『』]", v["evidence"]):
-            problems.append(
-                f"{where}：evidence に引用（「」）を書かない（自分の言葉で書く）"
-            )
+            problems.append(f"{where}：evidence に引用（「」）を書かない（自分の言葉で書く）")
         if v["checked_at"] and not _day_ok(v["checked_at"]):
             problems.append(f"{where}：checked_at は YYYY-MM-DD の形（{v['checked_at']}）")
         out.append(Senjin(**{**v, "targets": targets}))
@@ -245,3 +244,42 @@ def choose_senjin(
     return min(
         ok, key=lambda r: (r.senjin_id in recent, r.era != "classic", r.senjin_id), default=None
     )
+
+
+ASSIGN_CAP = 8  # assign_senjin が 1 つの章で比べる行の数の上限（並びの良い順）
+
+
+def _rank(r: Senjin, recent: Collection[str]) -> tuple[bool, bool, str]:
+    """choose_senjin と同じ並び：最近の回で使っていない → 古典の人（era: classic）→ senjin_id。"""
+    return (r.senjin_id in recent, r.era != "classic", r.senjin_id)
+
+
+def assign_senjin(
+    rows: Sequence[Senjin], sides: Sequence[tuple[str, str]], *, recent: Collection[str]
+) -> dict[str, Senjin | None]:
+    """対処法の章（sides：章の役と型の鍵。回の章の順）ごとの先人の行を、まとめて選ぶ（2本立ての
+    設計 §6.4）。無い章は None。
+
+    1 つの行も、同じ人（person_id。空なら person_ja）も 1 回に 1 度。いちばん多くの章に行が入る
+    組を選び、同じ数なら前の章から順に choose_senjin と同じ並びで良い行の組。前の章が並びの良い
+    行を取ったせいで、あとの章が空になることはない（W0007：仕事面がマルクス・アウレリウスを取り、
+    気持ちの面の唯一の行（同じ人）が外れた）。オーナーが確かめた行（owner_ok）だけを選ぶ。"""
+    cands: list[list[Senjin | None]] = []
+    for _, target_id in sides:
+        ok = sorted(
+            (r for r in rows if r.owner_ok() and target_id in r.targets),
+            key=lambda r: _rank(r, recent),
+        )
+        cands.append([*ok[:ASSIGN_CAP], None])
+    best: tuple[Senjin | None, ...] = tuple(None for _ in sides)
+    best_score: tuple | None = None
+    for combo in itertools.product(*cands):
+        picked = [r for r in combo if r is not None]
+        if len({r.senjin_id for r in picked}) < len(picked):
+            continue
+        if len({r.person_id or r.person_ja for r in picked}) < len(picked):
+            continue
+        score = (-len(picked), [(0, _rank(r, recent)) if r else (1,) for r in combo])
+        if best_score is None or score < best_score:
+            best, best_score = combo, score
+    return {role: r for (role, _), r in zip(sides, best, strict=True)}

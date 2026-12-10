@@ -1370,6 +1370,15 @@ def test_dry_run_senjin_lines(s_env, monkeypatch):  # 2本立ての設計 §6.6
     assert f"  先人（仕事面）：先人丙（丙の書）{SJ_GOOD['text_ja']}\n" in out
     assert "  先人（気持ちの面）：なし（オーナーが確かめた行は仕事面の章で使った）\n" in out
     assert "台帳にオーナーが確かめた行が無い" not in out
+    # 同じ人の別の行しか無い：気持ちの面の「なし」は、同じ人だからと言う
+    write_senjin(
+        s_env.config_dir,
+        owned(senjin_id="SJ-w", targets="work_a", person_ja="先人丙"),
+        owned(senjin_id="SJ-m2", targets="mind_a", person_ja="先人丙"),
+    )
+    out = dry_run()
+    same = "なし（オーナーが確かめた行の人は仕事面の章で出る。同じ人は1回に1度）"
+    assert f"  先人（気持ちの面）：{same}\n" in out
     nothing = "なし（台帳にオーナーが確かめた行が無い）"
     write_senjin(s_env.config_dir)  # 列の行だけ
     out = dry_run()
@@ -1524,6 +1533,19 @@ def test_same_person_not_twice(s_env):  # 同じ人（別の行）は 1 回に 1
     assert ids == ["SJ-after-ma", "SJ-other-zz"]
     people = [senjin_person_of(s_env.config_dir, i) for i in ids]
     assert len(people) == len(set(people))
+
+
+def test_same_person_moves_so_both_chapters_get_one(s_env):  # W0007：同じ人は 1 回に 1 度でも、
+    # 前の章が古典の人を取ったせいで、あとの章が空にならない（前の章は別の人の行にする）
+    write_senjin(
+        s_env.config_dir,
+        owned(senjin_id="SJ-after-ma", targets="t_after", person_ja="マルクス", era="classic"),
+        owned(senjin_id="SJ-after-fr", targets="t_after", era="modern"),
+        owned(senjin_id="SJ-other-ma", targets="t_other", person_ja="マルクス", era="classic"),
+    )
+    plan = planned_s(s_env)
+    assert chapter_of(plan, "coping")["senjin_id"] == "SJ-after-fr"
+    assert chapter_of(plan, "coping_extra")["senjin_id"] == "SJ-other-ma"
 
 
 def test_old_15_plan_still_reads(s_env, capsys):

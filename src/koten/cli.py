@@ -1347,7 +1347,12 @@ def _plan_senjin(config_dir: Path, result: dict) -> dict:
     if not ids:
         return {}
     keys = [t.target_id for t in read_targets(config_dir).targets]
-    return {r.senjin_id: r for r in read_senjin(config_dir, target_ids=keys) if r.senjin_id in ids}
+    # 企画の行と、オーナーが確かめたほかの行（先人の「なし」の理由：同じ人がほかの章で出る）
+    return {
+        r.senjin_id: r
+        for r in read_senjin(config_dir, target_ids=keys)
+        if r.senjin_id in ids or r.owner_ok()
+    }
 
 
 def _echo_thesis(conn, result: dict, senjin: dict | None = None) -> None:
@@ -1431,6 +1436,20 @@ def _echo_thesis(conn, result: dict, senjin: dict | None = None) -> None:
                 return name
         return None
 
+    def same_person_in(role: str) -> str | None:
+        """この章の型に当たるオーナーが確かめた行の人が、ほかの章で出るなら、その章の名前。"""
+        mine = sides[role][1]
+        people = {
+            r.person_id or r.person_ja
+            for r in (senjin or {}).values()
+            if mine in r.targets and r.owner_ok()
+        }
+        for other, (name, _) in sides.items():
+            r = (senjin or {}).get((ch.get(other) or {}).get("senjin_id"))
+            if other != role and r is not None and (r.person_id or r.person_ja) in people:
+                return name
+        return None
+
     def echo_senjin(label: str, role: str) -> None:
         c = ch.get(role) or {}
         if "senjin_id" not in c:  # 版 1.4 の企画
@@ -1438,6 +1457,8 @@ def _echo_thesis(conn, result: dict, senjin: dict | None = None) -> None:
         if (sid := c["senjin_id"]) is None:
             if other := used_by_other(role):  # 1 つの行は 1 回に 1 度（台帳に無いのではない）
                 text = f"なし（オーナーが確かめた行は{other}の章で使った）"
+            elif other := same_person_in(role):
+                text = f"なし（オーナーが確かめた行の人は{other}の章で出る。同じ人は1回に1度）"
             else:
                 text = "なし（台帳にオーナーが確かめた行が無い）"
         elif (r := (senjin or {}).get(sid)) is None:

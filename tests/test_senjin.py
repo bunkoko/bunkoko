@@ -17,6 +17,7 @@ from koten.senjin import (
     SENJIN_FILE,
     Senjin,
     SenjinError,
+    assign_senjin,
     choose_senjin,
     read_senjin,
     row_of,
@@ -214,3 +215,30 @@ def test_same_senjin_row_used_once():  # Review Focus 5：1 つの先人の行�
     taken.add(w.senjin_id)
     assert choose_senjin([both, other], "mind_a", recent=set(), taken=taken) is other
     assert choose_senjin([both], "mind_a", recent=set(), taken=taken) is None
+
+
+def test_assign_fills_every_chapter_it_can():  # W0007：前の章が古典の人を取り、あとの章が空になった
+    marcus_w = sj(senjin_id="SJ-ma-4", era="classic", person_ja="マルクス", targets=("work_a",))
+    franklin = sj(senjin_id="SJ-fr", era="modern", targets=("work_a", "after_a"))
+    marcus_m = sj(senjin_id="SJ-ma-5", era="classic", person_ja="マルクス", targets=("mind_a",))
+    pollio = sj(senjin_id="SJ-po", era="classic", person_ja="ポッリオ", targets=("after_a",))
+    rows = [marcus_w, franklin, marcus_m, pollio]
+    sides = [("coping_work", "work_a"), ("coping", "mind_a"), ("coping_extra", "after_a")]
+    got = assign_senjin(rows, sides, recent=set())
+    assert {k: v and v.senjin_id for k, v in got.items()} == {
+        "coping_work": "SJ-fr",
+        "coping": "SJ-ma-5",
+        "coping_extra": "SJ-po",
+    }
+    # どの組でも同じ数しか入らないなら、前の章から choose_senjin と同じ並びで良い行
+    got = assign_senjin([marcus_w, marcus_m], sides[:2], recent=set())
+    assert got["coping_work"] is marcus_w and got["coping"] is None
+    got = assign_senjin([marcus_w, marcus_m], sides[:2], recent={"SJ-ma-4"})
+    assert got["coping_work"] is marcus_w and got["coping"] is None
+    # 1 つの行も 1 回に 1 度。オーナーの印の無い行は選ばない
+    both = sj(senjin_id="SJ-both", targets=("work_a", "mind_a"))
+    got = assign_senjin([both], sides[:2], recent=set())
+    assert got == {"coping_work": both, "coping": None}
+    got = assign_senjin([sj(senjin_id="SJ-x", owner=False)], sides[:1], recent=set())
+    assert got == {"coping_work": None}
+    assert assign_senjin(rows, [], recent=set()) == {}

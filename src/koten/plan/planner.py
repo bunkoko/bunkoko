@@ -73,7 +73,7 @@ from koten.retrieve.search import (
     transform_query,
 )
 from koten.script.placeholders import short_section
-from koten.senjin import Senjin, SenjinError, choose_senjin, read_senjin, senjin_sha
+from koten.senjin import Senjin, SenjinError, assign_senjin, read_senjin, senjin_sha
 from koten.stats.keys import KeyFormatError, key_sha, parse_key
 from koten.worries.master import load_blocked_keywords
 
@@ -937,9 +937,9 @@ class Planner:
         coping_extra）は入れない。
 
         最近の行は、recent の企画（直近 stat_episodes 回）の章の senjin_id（版 1.4 の企画には無い
-        ので数えない）。同じ行は 1 回の中で 1 度だけ（前の章が選んだ行は taken）。台帳が無い・列の
-        行だけなら、どの章も None。同じ人（person_id。空なら person_ja）も 1 回に 1 度：前の章が
-        選んだ人の行は、あとの章の候補から外す。台帳に問題があれば PlanError。"""
+        ので数えない）。同じ行も同じ人（person_id。空なら person_ja）も 1 回に 1 度で、章をまとめて
+        選ぶ（assign_senjin：いちばん多くの章に行が入る組。同じ数なら前の章から並びの良い行）。
+        台帳が無い・列の行だけなら、どの章も None。台帳に問題があれば PlanError。"""
         try:
             rows = read_senjin(self.config_dir, target_ids=[t.target_id for t in targets.targets])
         except SenjinError as e:
@@ -950,19 +950,8 @@ class Planner:
             for c in p.get("chapters") or []
             if c.get("senjin_id")
         }
-        taken: set[str] = set()
-        people: set[str] = set()
-        out: dict[str, Senjin | None] = {}
-        for role, t in sides.items():
-            if t is None:
-                continue
-            left = [r for r in rows if (r.person_id or r.person_ja) not in people]
-            got = choose_senjin(left, t.target_id, recent=used, taken=taken)
-            if got is not None:
-                taken.add(got.senjin_id)
-                people.add(got.person_id or got.person_ja)
-            out[role] = got
-        return out
+        roles = [(role, t.target_id) for role, t in sides.items() if t is not None]
+        return assign_senjin(rows, roles, recent=used)
 
     def _senjin_story_excludes(self, rows: Iterable[Senjin]) -> tuple[list[str], list[str]]:
         """先人の行の作品と人（同じ回の物語の候補から外す。2本立ての設計 §6.4）：作品は
