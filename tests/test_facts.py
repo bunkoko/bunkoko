@@ -220,6 +220,20 @@ def test_planner_attaches_facts(env):
     assert abs(plan["target_total_sec"] - 720) <= 30
 
 
+def header_only_settings(settings_file, tmp_path):
+    """config/ を複製し、事実の台帳を見出しだけにした設定ファイル（本物の台帳に依らない）。"""
+    import shutil
+
+    cfg = tmp_path / "isolated_config"
+    shutil.copytree(DEFAULT_CONFIG_DIR, cfg)
+    for name in ("facts.csv", "fact_sources.csv"):
+        head = (cfg / name).read_text("utf-8").splitlines()[0]
+        (cfg / name).write_text(head + "\n", encoding="utf-8")
+    dst = cfg / "settings.toml"
+    dst.write_text(settings_file.read_text("utf-8"), encoding="utf-8")
+    return dst
+
+
 def test_cli_facts_commands(settings_file, tmp_path):
     from typer.testing import CliRunner
 
@@ -227,6 +241,7 @@ def test_cli_facts_commands(settings_file, tmp_path):
     from koten.config import load_settings
     from tests.test_plan import make_planner
 
+    settings_file = header_only_settings(settings_file, tmp_path)
     s = load_settings(settings_file)
     build(s.require_hdd(), s.ssd_root, DEFAULT_CONFIG_DIR)
     write_persons(s.require_hdd())
@@ -367,6 +382,7 @@ def test_facts_todo_writes_the_subjects_file(settings_file, tmp_path):
     from koten.config import load_settings
     from tests.test_plan import make_planner
 
+    settings_file = header_only_settings(settings_file, tmp_path)
     s = load_settings(settings_file)
     build(s.require_hdd(), s.ssd_root, DEFAULT_CONFIG_DIR)
     write_persons(s.require_hdd())
