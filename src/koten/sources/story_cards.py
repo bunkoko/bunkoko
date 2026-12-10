@@ -37,7 +37,9 @@ from koten.plan.targets import (
 from koten.shortlines import CHECKERS
 from koten.sources.check import MergeResult, SourcesError, _day, _key, _text
 from koten.story.ledger import (
+    DELEGATED_NOTE,
     ISSUE_SEP,
+    OWNER_NOTE,
     SCENES_FILE,
     SYNOPSES_FILE,
     StoryError,
@@ -234,7 +236,7 @@ def story_page_items(parts: Mapping[str, Any]) -> list[dict[str, Any]]:
 
 def _said_ng(issue: str) -> bool:
     """前に押された「違う」の issue（押し直したら新しいほうだけを残す）。"""
-    return any(issue.startswith(f"{who}：違う（") for who in CHECKERS)
+    return any(issue.startswith(f"{by}違う（") for by in (OWNER_NOTE, DELEGATED_NOTE))
 
 
 def _story_text(config_dir: Path, kind: str, rows: Mapping[str, StoryRow]) -> tuple[Path, str]:
@@ -291,8 +293,9 @@ def merge_story(
 
     - あらすじ・人物の状況の「合っている」：status verified・checked_by checker・
       checked_at 押した日・checked_sha 今の文の指紋（下書きに戻った行は入れない）。
-      「違う」：ひとことが要る（無ければ skipped）。status draft・note「{checker}：ひとこと」・
-      issues の頭に「{checker}：違う（…）」・確かめの 3 列を空（文は直さない）
+      「違う」：ひとことが要る（無ければ skipped）。status draft・note「{頭}ひとこと」・
+      issues の頭に「{頭}違う（…）」・確かめの 3 列を空（文は直さない）。頭は ledger の
+      OWNER_NOTE か DELEGATED_NOTE（次の story draft が書き直しにひとことを渡す）
     - 的の「合っている」：返す ID に入れる。「違う」：rejected に「的 {ID}：{ひとこと}」
     - この回の筋：「合っている」「違う」（ひとことが要る）とも episode_checks.csv に 1 行足す
     - 任せた確かめ（checker が DELEGATED_CHECKER）は、今の印がオーナーの行（あらすじ・状況・的の
@@ -302,7 +305,7 @@ def merge_story(
     if checker not in CHECKERS:
         raise SourcesError(f"確かめた人は {'か'.join(CHECKERS)}（{checker}）")
     delegated = checker != HUMAN_CHECKER
-    by = f"{checker}："
+    by = DELEGATED_NOTE if delegated else OWNER_NOTE
     pressed = []
     for key, (kind, d) in items.items():
         c = checks.get(key)

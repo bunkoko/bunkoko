@@ -19,6 +19,7 @@ from pathlib import Path
 
 from koten.db import HUMAN_CHECKER
 from koten.facts.store import text_sha
+from koten.shortlines import DELEGATED_CHECKER
 
 SYNOPSES_FILE = "synopses.csv"
 SCENES_FILE = "scenes.csv"
@@ -64,6 +65,8 @@ KINDS = ("synopsis", "about")
 LIMITS = {"synopsis": (2, 4, 200), "about": (2, 4, 150), "scene": (1, 2, 120)}
 SAFETY = "安全："
 OWNER_NOTE = "オーナー："
+# オーナーが任せた Claude（確かめのページの任せた確かめ）の「違う」のひとことの頭
+DELEGATED_NOTE = DELEGATED_CHECKER + "："
 ISSUE_SEP = "；"  # CSV と SSD の issues のつなぎ（unsafe_story_works のテストと同じ）
 CANON = "canon:"
 DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}$")
@@ -79,13 +82,6 @@ def synopsis_id(work_id: str) -> str:
 
 def scene_id(candidate_id: str) -> str:
     return "SC-" + re.sub(r"[:#/]", "-", candidate_id)
-
-
-def _delegated() -> str:
-    # shortlines は重い import を引くので、使うときだけ読む
-    from koten.shortlines import DELEGATED_CHECKER
-
-    return DELEGATED_CHECKER
 
 
 @dataclass(frozen=True)
@@ -119,7 +115,8 @@ class StoryRow:
         """verified でも、確かめた人（オーナーか、オーナーが任せた Claude）の印が無い・
         確かめたあとで文が変わった行は ai_checked（確かめ直し）。ほかは status。"""
         if self.status == "verified" and not (
-            self.checked_by in (HUMAN_CHECKER, _delegated()) and self.checked_sha == self.text_sha
+            self.checked_by in (HUMAN_CHECKER, DELEGATED_CHECKER)
+            and self.checked_sha == self.text_sha
         ):
             return "ai_checked"
         return self.status
@@ -196,8 +193,10 @@ def _row_problems(part: str, v: Mapping[str, str]) -> tuple[StoryRow | None, lis
             problems.append("windows は整数")
             windows = 0
     if v["status"] == "verified":
-        if v["checked_by"] not in (HUMAN_CHECKER, _delegated()):
-            problems.append(f"verified は checked_by が「{HUMAN_CHECKER}」か「{_delegated()}」")
+        if v["checked_by"] not in (HUMAN_CHECKER, DELEGATED_CHECKER):
+            problems.append(
+                f"verified は checked_by が「{HUMAN_CHECKER}」か「{DELEGATED_CHECKER}」"
+            )
         if not DATE.match(v["checked_at"]) or not _is_date(v["checked_at"]):
             problems.append("verified は checked_at が日付（YYYY-MM-DD）")
     if v["status"] != "draft" and not text and not cand.startswith(CANON):
@@ -281,7 +280,8 @@ def write_story(config_dir: Path, part: str, rows: Mapping[str, StoryRow]) -> No
     path = config_dir / name
     tmp = path.with_name(path.name + ".tmp")
     with tmp.open("w", encoding="utf-8", newline="") as f:
-        w = csv.writer(f)
+        # 改行は LF（リポジトリの台帳と同じ。check.py の _csv_text と同じ）
+        w = csv.writer(f, lineterminator="\n")
         w.writerow(columns)
         for rid in sorted(rows):
             r = rows[rid]

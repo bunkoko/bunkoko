@@ -23,6 +23,7 @@ from koten.script.data import load_candidates
 from koten.story.flow import Drafted, StoryFlowConfig, StoryLLMError, draft_row
 from koten.story.ledger import (
     CANON,
+    DELEGATED_NOTE,
     OWNER_NOTE,
     StoryError,
     StoryRow,
@@ -75,7 +76,7 @@ def rows_to_make(
 
 def reset_story(config_dir: Path, work_ids: Collection[str], *, day: str) -> list[str]:
     """本文が変わった作品のあらすじ・人物の状況の行を draft に戻す（確かめた人・日・指紋を空に）。
-    オーナーのひとこと（note）は消さない。返すのは戻した ID。"""
+    オーナーと、オーナーが任せた Claude のひとこと（note）は消さない。返すのは戻した ID。"""
     back: list[str] = []
     for part, read in (("synopsis", read_synopses), ("scene", read_scenes)):
         rows = read(config_dir)
@@ -83,7 +84,8 @@ def reset_story(config_dir: Path, work_ids: Collection[str], *, day: str) -> lis
         for rid, r in list(rows.items()):
             if r.work_id not in work_ids or r.status == "draft":
                 continue
-            note = r.note if r.note.startswith(OWNER_NOTE) else f"本文が変わった（{day}）"
+            keep = r.note.startswith((OWNER_NOTE, DELEGATED_NOTE))
+            note = r.note if keep else f"本文が変わった（{day}）"
             rows[rid] = replace(
                 r, status="draft", checked_by="", checked_at="", checked_sha="", note=note
             )
@@ -139,8 +141,14 @@ def _material(
 
 
 def _owner_feedback(row: StoryRow | None) -> list[str]:
-    if row is not None and row.note.startswith(OWNER_NOTE):
+    """確かめのページの「違う」のひとこと（オーナーか、オーナーが任せた Claude）を、
+    書き直しに渡す。"""
+    if row is None:
+        return []
+    if row.note.startswith(OWNER_NOTE):
         return [f"オーナーのひとこと：{row.note[len(OWNER_NOTE) :]}"]
+    if row.note.startswith(DELEGATED_NOTE):
+        return [f"確かめ役のひとこと：{row.note[len(DELEGATED_NOTE) :]}"]
     return []
 
 

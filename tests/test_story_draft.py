@@ -213,6 +213,37 @@ def test_story_draft_passes_owner_note(s_env, eid):
     assert read_synopses(s_env.config_dir)[sid].note == ""
 
 
+def test_story_draft_passes_delegated_note_from_the_check_page(s_env, eid):
+    # 確かめのページで、オーナーが任せた Claude が「違う」を押した行（sources merge --delegated）。
+    # そのひとことは、次の下書きに「確かめ役のひとこと」として渡る
+    from koten.shortlines import DELEGATED_CHECKER
+    from koten.sources.check import merge_checks, page_items, todo_drafts
+
+    run(s_env, eid)
+    sid = next(iter(read_synopses(s_env.config_dir)))
+    empty = {"made": "", **{p: [] for p in ("stats", "findings", "leads", "series", "senjin")}}
+    todo = {
+        "episode_id": eid,
+        "made": "2026-12-10",
+        **{p: [] for p in ("stats", "series", "findings", "facts", "scenes", "targets")},
+        "keys": {},
+        "synopses": [{"id": sid, "title": "", "author": ""}],
+        "thesis": None,
+    }
+    drafts = todo_drafts({**empty, "short": [], "facts": []}, todo, s_env.config_dir)
+    (k,) = [it["k"] for it in page_items(drafts) if it["kind"] == "synopsis"]
+    press = {k: {"k": k, "kind": "synopsis", "v": "ng", "note": "主人公は作家ではない"}}
+    res = merge_checks(drafts, press, s_env.config_dir, checker=DELEGATED_CHECKER)
+    assert res.synopses_back == [sid]
+    row = read_synopses(s_env.config_dir)[sid]
+    assert row.status == "draft" and row.note == f"{DELEGATED_CHECKER}：主人公は作家ではない"
+    d = RouterLLM()
+    run(s_env, eid, d)
+    assert "確かめ役のひとこと：主人公は作家ではない" in d.seen[0][1]
+    assert "オーナーのひとこと" not in d.seen[0][1]
+    assert read_synopses(s_env.config_dir)[sid].note == ""
+
+
 def test_old_plan_without_ids_is_drafted(s_env, eid):
     plan = plan_of(s_env, eid)
     ch = story_ch(plan)
@@ -318,6 +349,23 @@ def test_forget_works_resets_story_rows(s_env, eid):
         )
         assert x.note == "本文が変わった（2026-12-11）"
     assert reset_story(s_env.config_dir, {"aozora:nothing"}, day="2026-12-11") == []
+
+
+def test_reset_story_keeps_owner_and_delegated_notes(s_env, eid):
+    from koten.shortlines import DELEGATED_CHECKER
+
+    run(s_env, eid)
+    syns, scenes = read_synopses(s_env.config_dir), read_scenes(s_env.config_dir)
+    (sid, srow), (cid, crow) = next(iter(syns.items())), next(iter(scenes.items()))
+    syns[sid] = replace(srow, note=f"{DELEGATED_CHECKER}：主人公は作家ではない")
+    scenes[cid] = replace(crow, note="オーナー：場面が違う")
+    write_story(s_env.config_dir, "synopsis", syns)
+    write_story(s_env.config_dir, "scene", scenes)
+    assert sorted(reset_story(s_env.config_dir, {srow.work_id}, day="2026-12-11")) == sorted(
+        [sid, cid]
+    )
+    assert read_synopses(s_env.config_dir)[sid].note == f"{DELEGATED_CHECKER}：主人公は作家ではない"
+    assert read_scenes(s_env.config_dir)[cid].note == "オーナー：場面が違う"
 
 
 def test_cli_story_draft_runs_and_prints_next(s_env, eid, monkeypatch):

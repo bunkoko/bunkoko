@@ -203,6 +203,18 @@ def test_write_then_read_round_trip(tmp_path):
     ] == sorted(before[0])
 
 
+def test_write_story_uses_lf(tmp_path):
+    # 確かめのページの取り込みが書き直しても、リポジトリの LF の台帳を CRLF にしない
+    cfg = fixture_dir(tmp_path)
+    out = tmp_path / "out"
+    out.mkdir()
+    write_story(out, "synopsis", read_synopses(cfg))
+    write_story(out, "scene", read_scenes(cfg))
+    for name in ("synopses.csv", "scenes.csv"):
+        data = (out / name).read_bytes()
+        assert b"\r\n" not in data and data.count(b"\n") >= 2
+
+
 def test_cli_story_build_and_list(settings_file):
     cfg = settings_file.parent
     (cfg / "sources.yaml").write_text("{}", "utf-8")
