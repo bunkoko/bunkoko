@@ -1451,3 +1451,10 @@ Mac で `koten eval grade --redo --model …`（grader_v4）→ `eval agreement`
   - 「増え続けています」と言える増え方（trend）のある行は、任せない。CLAUDE.md の決まり「増え方を人が確かめた統計の隣だけ」を変えないため。増え方のカードが出る行は、任せた確かめが押してもオーナーのページに残す（任せてよいかは別に問う）。
   - 短い言い方は今までどおり `short accept`（任せた確かめの流れが別にある）、先人（歴史上の人がしたこと）は問いに入っていないので、今までどおりオーナーが確かめる。
 - 作りは計画 docs/superpowers/plans/2026-12-11-delegated-stats-checks.md。
+
+### 2026-12-11 オーナーの返事：arXiv を見られるようにする
+
+- 問い：「arXiv を見られるように、ネットの設定に足してよいですか？（足すのは arxiv.org と export.arxiv.org）」 返事（2026-12-11 オーナー）：「はい」。クラウドの環境の許すホストに arxiv.org・export.arxiv.org を足した。
+- 確かめたこと（koten.net で取った arxiv.org/robots.txt）：「Indiscriminate automated downloads from this site are not permitted」「Crawl-delay: 15」。/abs・/pdf・/html・/list は取ってよい（Allow）。export.arxiv.org の API（論文の一覧を調べる窓口）も 1 件の問い合わせで答えが返った。
+- 決め（Claude の判断）：config/settings.toml の [rate_limit.min_interval_sec] に "arxiv.org" = 15.0 を足した（export.arxiv.org も末尾が同じなので 15 秒あける）。まとめて取らない（調べる論文を 1 本ずつ開くだけ）。
+- 使い方の決まり：arXiv の多くは査読前の原稿なので、研究の台帳に入れるときは限界の欄に「査読前」と書く。CC BY・CC0 でない論文は読むだけで、ファイルは残さない（見たら消す）。AI の確かめだけで台帳に入れられるのは CC BY・CC0 の論文だけ（今までどおり）。
