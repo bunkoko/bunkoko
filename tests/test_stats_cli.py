@@ -560,7 +560,8 @@ def test_lapsed_counts_a_delegated_check(env, monkeypatch):
     assert r.exit_code == 0 and "確かめが外れる" not in r.output
     env.state["values"] = [*VALUES, v(2023, "14")]
     r = stats(env, "fetch", "--check", "--refresh")
-    assert "確かめが外れる" in r.output and "増えた年：2023" in r.output
+    assert "  任せた確かめが外れる（数・名前・表の情報が前の確かめと違う）" in r.output
+    assert "オーナーの確かめが外れる" not in r.output and "増えた年：2023" in r.output
 
 
 def test_failure_text_names_the_exception_and_handles_empty_messages():
@@ -1371,6 +1372,10 @@ def test_unit_only_change_says_why_the_check_lapses():  # R2-20
     assert "  単位の文字だけが変わった：'（単位：％）' → '（単位：%）'（2021・2022）" in lines
     assert lines[-1].startswith("  オーナーの確かめが外れる")
     assert rp.changed_units(new, new) == []
+    # 任せた確かめの行は、任せた確かめが外れると言う（オーナーの確かめとは言わない）
+    deleg = parse_series([srow(checked_by=DELEGATED_CHECKER, checked_at="2026-12-11")])[0]
+    lines = rp.report_lines(deleg, new, units=set(), diffs=[], changed=[], lapsed=True)
+    assert lines[-1] == "  任せた確かめが外れる（数・名前・表の情報が前の確かめと違う）"
 
 
 def test_fetch_says_when_only_the_unit_text_changed(env, monkeypatch):  # R2-20

@@ -3148,7 +3148,9 @@ def sources_merge(
         bool,
         typer.Option(
             help="押したのはオーナーが任せた Claude（独立した Opus）。印は「Claude（オーナーが"
-            "任せた）」。事実・あらすじ・人物の状況・的・この回の筋だけを入れる（--todo と使う）"
+            "任せた）」。事実・あらすじ・人物の状況・的・この回の筋・統計・統計の系列・CC BY の"
+            "研究を入れる。民間の調査・有料の論文・増え方のある行・短い言い方・先人はオーナーが"
+            "確かめる（--todo と使う）"
         ),
     ] = False,
     settings: SettingsOpt = None,
@@ -3157,8 +3159,11 @@ def sources_merge(
     short_lines.csv（短い言い方）・facts.csv（背景の事実）・synopses.csv・scenes.csv（あらすじ・
     人物の状況）・coping_targets.yaml（的）・episode_checks.csv（この回の筋）に書く。
 
-    --delegated：独立した Opus がオーナーの代わりに押した結果（2026-12-10 オーナー）。オーナーの
-    印の行は書き換えず、統計・系列・研究・短い言い方・先人の押しは入れない。
+    --delegated：独立した Opus がオーナーの代わりに押した結果（2026-12-10・2026-12-11 オーナー）。
+    事実・あらすじ・人物の状況・的・この回の筋と、統計・統計の系列・CC BY の研究を入れる（研究は
+    本文の結果の節と取り下げ・訂正の印、系列のつないだ境は印があるときだけ）。オーナーの行
+    （確かめが外れたオーナーの系列も）は書き換えない。増え方は書かない。民間の調査・有料の論文・
+    増え方の印が出る統計と系列・短い言い方・先人の押しは入れない（オーナーが確かめる）。
 
     書いたあとは `uv run koten db init`（統計・統計の系列）と `uv run koten findings build`
     （研究）で SSD に入れる。押した結果が無いときは {} だけの JSON を --from に渡す。
@@ -3193,8 +3198,9 @@ def sources_merge(
         raise typer.Exit(2) from e
     if delegated:
         typer.echo(f"任せた確かめ（{DELEGATED_CHECKER}）として入れました")
+    who = "任せた確かめで確かめた" if delegated else "人が確かめた"
     typer.echo(
-        f"人が確かめた行：統計 {len(res.stats_added)}・研究 {len(res.findings_added)}"
+        f"{who}行：統計 {len(res.stats_added)}・研究 {len(res.findings_added)}"
         + (f"・統計の系列 {len(res.series_added)}" if res.series_added else "")
         + (
             f"／AI が確かめた行：統計 {len(res.stats_ai)}・研究 {len(res.findings_ai)}"
@@ -3204,11 +3210,11 @@ def sources_merge(
         )
     )
     for name, ids in (
-        ("人が確かめた統計", res.stats_added),
-        ("人が確かめた研究", res.findings_added),
+        (f"{who}統計", res.stats_added),
+        (f"{who}研究", res.findings_added),
         ("AI が確かめた統計", res.stats_ai),
         ("AI が確かめた研究", res.findings_ai),
-        ("人が確かめた統計の系列", res.series_added),
+        (f"{who}統計の系列", res.series_added),
         ("AI が確かめた統計の系列", res.series_ai),
         ("外した古い統計", res.stats_removed),
         ("違う・使わない", res.rejected),
@@ -3219,7 +3225,6 @@ def sources_merge(
         typer.echo(f"先人の行：{len(res.senjin_added)}（{'、'.join(res.senjin_added)}）")
     if res.short_added:
         typer.echo(f"短い言い方：{len(res.short_added)}（{'、'.join(res.short_added)}）")
-    who = "任せた確かめで確かめた" if delegated else "人が確かめた"
     for name, ids in (
         (f"{who}背景の事実", res.facts_added),
         ("AI が確かめた背景の事実", res.facts_ai),
@@ -3256,13 +3261,13 @@ def sources_merge(
         typer.secho(f"{sid}：ラベルは台帳のまま（オーナーが直した言い方を残す）", fg="yellow")
     if res.series_owner_kept:
         typer.secho(
-            "あなたが確かめた系列なので、下書きでは書き換えなかった："
+            "確かめ済みの系列なので、下書きでは書き換えなかった："
             + "、".join(res.series_owner_kept),
             fg="yellow",
         )
     for sid in res.series_held:
         withdrawn = (
-            "あなたの確かめも外した（戻しても、回で使う前にもう一度確かめる）。"
+            "前の確かめも外した（戻しても、回で使う前にもう一度確かめる）。"
             if sid in res.series_unconfirmed
             else ""
         )

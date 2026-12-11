@@ -2808,7 +2808,7 @@ def test_withdrawal_sentence_and_series_unconfirmed(sconf, tmp_path):  # R2-20
          "--settings", str(settings)],
     )  # fmt: skip
     assert r.exit_code == 0, r.output
-    assert "あなたの確かめも外した（戻しても、回で使う前にもう一度確かめる）。" in r.output
+    assert "前の確かめも外した（戻しても、回で使う前にもう一度確かめる）。" in r.output
 
 
 def test_ng_on_an_owner_row_lists_series_unconfirmed(sconf):  # R2-20
@@ -2856,7 +2856,7 @@ def test_cli_says_which_owner_rows_the_drafts_did_not_rewrite(sconf, tmp_path):
          "--settings", str(settings)],
     )  # fmt: skip
     assert res.exit_code == 0, res.output
-    assert "あなたが確かめた系列なので、下書きでは書き換えなかった：work_rate" in res.output
+    assert "確かめ済みの系列なので、下書きでは書き換えなかった：work_rate" in res.output
     assert _ledger_bytes(sconf) == before
 
 
@@ -3706,3 +3706,459 @@ def test_short_accept_cli(shconf, tmp_path):
         app, ["short", "accept", "--drafts", str(bad), "--settings", str(settings)]
     )
     assert r.exit_code == 2 and "say_ja" in r.output
+
+
+# --- 任せた確かめ：統計・統計の系列・研究（2026-12-11 オーナー） ------------------------------
+
+from types import SimpleNamespace  # noqa: E402
+
+from koten.db import DELEGATED_CHECKER, connect, load_series, load_stats  # noqa: E402
+from koten.findings import build_findings, load_findings  # noqa: E402
+from koten.media.produce import unchecked_parts  # noqa: E402
+from koten.sources.check import senjin_key, trend_offered  # noqa: E402
+
+DAY = "2026-12-11"
+# 増え方の無い統計と系列（任せた確かめで入る）
+PLAIN_STAT = {
+    **STAT,
+    "stat_id": "anzen_r6_plain",
+    "label": "強い不安・悩み・ストレスがある労働者のうち、その内容に「仕事の質」を挙げた人の割合",
+    "trend": "",
+    "trend_note": "",
+    "replaces": "",
+}
+TREND_STAT = {**STAT, "replaces": ""}  # 増え方の根拠（trend_note）つき：カードに増え方の印が出る
+NO_TREND = {"trend": "", "trend_from": "", "trend_to": "", "trend_note": ""}
+PLAIN_SERIES = {**API_SERIES, **NO_TREND}
+OWNER_SKIP = "オーナーが確かめた行は書き換えない"
+TREND_SKIP = "増え方のある行はオーナーが確かめる"
+
+
+def _keys(drafts, config_dir):
+    """ページと同じ鍵（種類, ID）→ k。"""
+    full = with_series_data(drafts, config_dir)
+    return {(it["kind"], it["id"]): it["k"] for it in page_items(full, config_dir=config_dir)}
+
+
+def _files(config_dir, *names):
+    return [
+        (config_dir / n).read_bytes() if (config_dir / n).exists() else None
+        for n in (names or (SERIES_FILE, POINTS_FILE, "stats.csv", "findings.csv"))
+    ]
+
+
+def test_trend_offered_matches_the_card_tick(sconf):
+    assert trend_offered("stat", STAT)
+    assert not trend_offered("stat", {**STAT, "trend_note": " "})  # 根拠の無い増え方は出さない
+    assert not trend_offered("stat", {**STAT, "trend": "横ばい"})
+    assert not trend_offered("stat", PLAIN_STAT)
+    for stat in (STAT, {**STAT, "trend_note": ""}, PLAIN_STAT):
+        (it,) = [x for x in page_items({**_drafts(), "stats": [stat]}) if x["kind"] == "stat"]
+        assert bool(it["trend"]) == trend_offered("stat", stat)
+        assert bool(it["trend_note"]) == trend_offered("stat", stat)
+    full = with_series_data(_sdrafts(API_SERIES, {**API_SERIES, "trend_note": ""}), sconf)
+    assert [trend_offered("series", d) for d in full["series"]] == [True, False]
+    assert [bool(it["trend"]) for it in page_items(full)] == [True, False]
+    # 数が増え続けていなければ、増え方の印は出ない（verify_trend）
+    _write_ledger(sconf, [_prow(period="2019", value="10"), _prow(period="2020", value="9"),
+                          _prow(period="2021", value="12")])  # fmt: skip
+    (d,) = with_series_data(_sdrafts(API_SERIES), sconf)["series"]
+    assert (
+        not trend_offered("series", d) and not page_items({**_sdrafts(), "series": [d]})[0]["trend"]
+    )
+    assert not trend_offered("finding", FINDING) and not trend_offered("private_survey", PRIVATE)
+
+
+def test_delegated_ok_writes_a_stat_series_and_finding(sconf):
+    # 増え方の根拠（trend_note）の無い統計・系列は、カードに増え方の印が出ない：任せた確かめで入る。
+    # 任せた確かめが増え方に印を付けても、増え方は書かない（オーナーの行だけ）
+    stat = {**PLAIN_STAT, "trend": "増加"}
+    series = {**API_SERIES, "trend_note": ""}
+    drafts = {**_sdrafts(series), "stats": [stat], "findings": [FINDING]}
+    keys = _keys(drafts, sconf)
+    assert set(keys) == {
+        ("stat", stat["stat_id"]),
+        ("finding", FINDING["finding_id"]),
+        ("series", "work_rate"),
+    }
+    tap = {"v": "ok", "at": _at(DAY), "trend": True, "read": True, "retr": True}
+    res = merge_checks(drafts, {k: tap for k in keys.values()}, sconf, checker=DELEGATED_CHECKER)
+    assert res.skipped == res.unknown == res.rejected == []
+    assert res.stats_added == [stat["stat_id"]] and res.findings_added == [FINDING["finding_id"]]
+    assert res.series_added == ["work_rate"] and res.stats_ai == res.series_ai == []
+    row = _stats(sconf)[stat["stat_id"]]
+    assert (row["checked_by"], row["checked_at"], row["trend"], row["trend_note"]) == (
+        DELEGATED_CHECKER,
+        DAY,
+        "",
+        "",
+    )
+    srow = _series_file(sconf)[0]
+    assert (srow["checked_by"], srow["checked_at"], srow["trend"]) == (DELEGATED_CHECKER, DAY, "")
+    pts = parse_points(read_point_rows(sconf))
+    assert srow["checked_sha"] == check_sha(series_from_draft(srow), pts, API_META) != ""
+    assert _ssd_row(sconf, "work_rate")[:2] == (1, 0)  # owner_ok は通り、trend_ok は通らない
+    (f,) = read_findings(sconf)
+    assert (f.status, f.checked_by, f.checked_at, f.retraction_checked_at) == (
+        "verified",
+        DELEGATED_CHECKER,
+        DAY,
+        DAY,
+    )
+    assert f.verified_from == "full_text" and f.usable
+
+
+def test_delegated_skips_owner_rows(sconf):
+    # オーナーの統計・研究と、数が変わって確かめが外れたオーナーの系列（sha が今と違う）
+    owner = {
+        stat_key(TREND_STAT): {"v": "ok", "at": _at(), "trend": True},
+        finding_key(FINDING): {"v": "ok", "at": _at(), "read": True, "retr": True},
+    }
+    drafts = {**_sdrafts(API_SERIES), "stats": [TREND_STAT], "findings": [FINDING]}
+    merge_checks({**drafts, "series": []}, owner, sconf)
+    lapsed = _srow(API_SERIES, checked_by=HUMAN_CHECKER, checked_at="2026-11-01", checked_sha="old")
+    _write_ledger(sconf, read_point_rows(sconf), [lapsed])
+    assert _ssd_row(sconf, "work_rate")[:2] == (0, 0)
+    before = _files(sconf)
+    keys = _keys(drafts, sconf)
+    for v in ("ok", "ng"):
+        tap = {"v": v, "at": _at(DAY), "note": "違う", "trend": True, "read": True, "retr": True}
+        res = merge_checks(
+            drafts, {k: tap for k in keys.values()}, sconf, checker=DELEGATED_CHECKER
+        )
+        # 増え方の印が出る行でも、オーナーの行はオーナーの行として断る
+        assert res.skipped == [
+            f"{TREND_STAT['stat_id']}：{OWNER_SKIP}",
+            f"{FINDING['finding_id']}：{OWNER_SKIP}",
+            f"work_rate：{OWNER_SKIP}",
+        ]
+        assert res.stats_added == res.findings_added == res.series_added == []
+        assert res.rejected == res.series_held == res.series_unconfirmed == []
+        assert _files(sconf) == before
+    # オーナーは、確かめの外れた自分の行を押し直せる
+    res = merge_checks(drafts, {keys[("series", "work_rate")]: {"v": "ok", "at": _at(DAY)}}, sconf)
+    assert res.series_added == ["work_rate"] and _ssd_row(sconf, "work_rate")[0] == 1
+
+
+def test_delegated_refuses_leads_short_senjin_and_trend_rows(sconf, sjconf, shconf):
+    # 民間の調査・有料の論文と、増え方の印が出る統計・系列（台帳の AI の行）
+    merge_checks({**_drafts(), "leads": []}, {}, sconf, accept_rest=True)
+    drafts = {**_sdrafts(API_SERIES), "stats": [TREND_STAT], "leads": [PRIVATE, PAID]}
+    keys = _keys(drafts, sconf)
+    before = _files(sconf)
+    tap = {
+        "v": "ok",
+        "at": _at(DAY),
+        "trend": True,
+        "read": True,
+        "retr": True,
+        "terms": True,
+        "entry": {"label": "職場で学ぶ機会があると答えた人の割合", "value": "40", "unit": "%"},
+    }
+    for v in ("ok", "ng"):
+        checks = {k: {**tap, "v": v} for k in keys.values()}
+        res = merge_checks(drafts, checks, sconf, checker=DELEGATED_CHECKER)
+        assert res.skipped == [
+            f"{TREND_STAT['stat_id']}：{TREND_SKIP}",
+            "persol_growth：民間の調査・有料の論文はオーナーが確かめる",
+            "paid-envy：民間の調査・有料の論文はオーナーが確かめる",
+            f"work_rate：{TREND_SKIP}",
+        ]
+        assert res.stats_added == res.findings_added == res.series_added == res.rejected == []
+        assert res.series_held == [] and _files(sconf) == before
+    # 先人の行
+    res = merge_checks(
+        _sj_drafts(SENJIN), {senjin_key(SENJIN): _sj_tap()}, sjconf, checker=DELEGATED_CHECKER
+    )
+    assert res.skipped == ["SJ-a：短い言い方・先人は任せた確かめでは入れない"]
+    assert res.senjin_added == [] and not (sjconf / "senjin.csv").exists()
+    # 短い言い方（任せた確かめは short accept で入れる。ページの押しは入れない）
+    short_before = _files(shconf, "short_lines.csv")
+    res = _sh_merge(shconf, SHORT_FINDING, _sh_tap(), checker=DELEGATED_CHECKER)
+    assert res.skipped == ["finding:FN-x：短い言い方・先人は任せた確かめでは入れない"]
+    assert res.short_added == [] and _files(shconf, "short_lines.csv") == short_before
+
+
+def test_delegated_finding_needs_read_and_retr(config_dir):
+    drafts = {**_drafts(), "stats": [], "leads": []}
+    for tap in ({}, {"read": True}, {"retr": True}):
+        check = {finding_key(FINDING): {"v": "ok", "at": _at(DAY), **tap}}
+        res = merge_checks(drafts, check, config_dir, checker=DELEGATED_CHECKER)
+        assert res.skipped == [
+            f"{FINDING['finding_id']}：本文の結果の節と、取り下げ・訂正を確かめた印が要る"
+        ]
+        assert res.findings_added == [] and not (config_dir / "findings.csv").exists()
+
+
+def test_delegated_ng_holds_an_ai_series_and_downgrades_a_delegated_one(sconf):
+    # Review Focus 2：台帳の AI の系列に「違う」→ 保留。メモは任せた確かめの言葉を足す
+    key = _keys(_sdrafts(PLAIN_SERIES), sconf)[("series", "work_rate")]
+    ng = {key: {"v": "ng", "at": _at(DAY), "note": "分類が違う"}}
+    res = merge_checks(_sdrafts(PLAIN_SERIES), ng, sconf, checker=DELEGATED_CHECKER)
+    assert res.series_held == ["work_rate"] and res.rejected == ["work_rate"]
+    assert res.series_unconfirmed == [] and res.series_added == []
+    row = _series_file(sconf)[0]
+    assert (row["status"], row["checked_by"], row["checked_at"]) == (
+        "保留",
+        AI_CHECKER,
+        "2026-11-01",
+    )
+    assert row["note"] == f"{DAY} {DELEGATED_CHECKER}が「違う」：分類が違う"
+    # 任せた確かめの行に「違う」→ 保留にして、その確かめも外す（オーナーの行と同じ。I2）
+    pts = parse_points(read_point_rows(sconf))
+    sha = check_sha(series_from_draft(PLAIN_SERIES), pts, API_META)
+    mine = _srow(
+        PLAIN_SERIES, checked_by=DELEGATED_CHECKER, checked_at="2026-12-10", checked_sha=sha
+    )
+    _write_ledger(sconf, read_point_rows(sconf), [{**mine, "note": "前のメモ"}])
+    assert _ssd_row(sconf, "work_rate")[0] == 1
+    key = _keys(_sdrafts(PLAIN_SERIES), sconf)[("series", "work_rate")]
+    res = merge_checks(
+        _sdrafts(PLAIN_SERIES), {key: {"v": "ng", "at": _at(DAY)}}, sconf, checker=DELEGATED_CHECKER
+    )
+    assert res.series_held == res.series_unconfirmed == ["work_rate"]
+    row = _series_file(sconf)[0]
+    assert (row["status"], row["checked_by"], row["checked_at"], row["checked_sha"]) == (
+        "保留",
+        AI_CHECKER,
+        DAY,
+        "",
+    )
+    assert row["note"] == f"前のメモ ／ {DAY} {DELEGATED_CHECKER}が「違う」"
+    assert _ssd_row(sconf, "work_rate")[:2] == (0, 0)
+
+
+def test_accept_rest_keeps_delegated_rows(sconf):  # Review Focus 3
+    drafts = {**_sdrafts(PLAIN_SERIES), "stats": [PLAIN_STAT], "findings": [FINDING]}
+    tap = {"v": "ok", "at": _at(DAY), "read": True, "retr": True}
+    keys = _keys(drafts, sconf)
+    merge_checks(drafts, {k: tap for k in keys.values()}, sconf, checker=DELEGATED_CHECKER)
+    before = _files(sconf)
+    # 次の AI の取り込み（下書きを直した）でも、任せた確かめの行は書き換えない
+    edited = {
+        **drafts,
+        "stats": [{**PLAIN_STAT, "value": "50.1"}],
+        "findings": [{**FINDING, "population_ja": "イギリスの成人6万人"}],
+        "series": [{**PLAIN_SERIES, "label": "直した言い方"}],
+    }
+    res = merge_checks(edited, {}, sconf, accept_rest=True)
+    assert res.stats_ai == res.findings_ai == res.series_ai == []
+    assert res.series_owner_kept == ["work_rate"]
+    assert _files(sconf) == before
+
+
+def test_owner_ok_replaces_a_delegated_stat(sconf):  # Review Focus 3
+    drafts = {**_sdrafts(PLAIN_SERIES), "stats": [PLAIN_STAT], "findings": [FINDING]}
+    tap = {"v": "ok", "at": _at("2026-12-10"), "read": True, "retr": True}
+    keys = _keys(drafts, sconf)
+    merge_checks(drafts, {k: tap for k in keys.values()}, sconf, checker=DELEGATED_CHECKER)
+    assert _stats(sconf)[PLAIN_STAT["stat_id"]]["checked_by"] == DELEGATED_CHECKER
+    later = {**tap, "at": _at(DAY)}
+    res = merge_checks(drafts, {k: later for k in keys.values()}, sconf)
+    assert res.stats_added == [PLAIN_STAT["stat_id"]] and res.series_added == ["work_rate"]
+    assert res.findings_added == [FINDING["finding_id"]]
+    row = _stats(sconf)[PLAIN_STAT["stat_id"]]
+    assert (row["checked_by"], row["checked_at"]) == (HUMAN_CHECKER, DAY)
+    (f,) = read_findings(sconf)
+    assert (f.status, f.checked_by, f.checked_at) == ("verified", HUMAN_CHECKER, DAY)
+    assert _series_file(sconf)[0]["checked_by"] == HUMAN_CHECKER
+
+
+def test_merge_refuses_accept_rest_with_the_delegated_checker(config_dir):
+    before = _files(config_dir)
+    with pytest.raises(SourcesError, match="accept_rest"):
+        merge_checks(_drafts(), {}, config_dir, accept_rest=True, checker=DELEGATED_CHECKER)
+    assert _files(config_dir) == before
+    with pytest.raises(SourcesError, match="確かめた人"):
+        merge_checks(_drafts(), {}, config_dir, checker="誰か")
+
+
+def _api_series(sid, code, label, **over):
+    """API の系列の下書き（cdCat01 だけ違う。表の情報も同じ表）。"""
+    return {
+        **API_SERIES,
+        "series_id": sid,
+        "label": label,
+        "selector": {"statsDataId": "0003000001", "cdCat01": code},
+        "selector_names": {"cdCat01": f"区分：{code}"},
+        **over,
+    }
+
+
+def _add_api_series(config_dir, item, **row):
+    """台帳に系列を足す（2019〜2021 年に 10・11・12。表の情報 docs/estat/<series_id>.json も）。"""
+    sid, code = item["series_id"], item["selector"]["cdCat01"]
+    meta = {**API_META, "chosen": [{"class": "区分", "item": "計", "code": code, "unit": ""}]}
+    path = config_dir.parent / "docs" / "estat" / f"{sid}.json"
+    path.write_text(json.dumps(meta, ensure_ascii=False), "utf-8")
+    pts = [_prow(sid, y, v) for y, v in (("2019", "10"), ("2020", "11"), ("2021", "12"))]
+    rows = read_series_rows(config_dir) + [_srow(item, **row)]
+    _write_ledger(config_dir, read_point_rows(config_dir) + pts, rows)
+
+
+def _cli_opts(config_dir, tmp_path, todo, drafts):
+    shutil.copy(DEFAULT_CONFIG_DIR / "sources.yaml", config_dir / "sources.yaml")
+    settings = config_dir / "s.toml"
+    settings.write_text("[paths]\n", "utf-8")
+    t, d = tmp_path / "todo.json", tmp_path / "drafts.json"
+    t.write_text(json.dumps(todo, ensure_ascii=False), "utf-8")
+    d.write_text(json.dumps(drafts, ensure_ascii=False), "utf-8")
+    return ["--drafts", str(d), "--todo", str(t), "--settings", str(settings)]
+
+
+def _page_items_cli(opts, tmp_path):
+    listed = tmp_path / "items.json"
+    args = ["sources", "page", *opts, "--out", str(tmp_path / "page.html"), "--items", str(listed)]
+    r = CliRunner().invoke(app, args)
+    assert r.exit_code == 0, r.output
+    return {(x["kind"], x["id"]): x for x in json.loads(listed.read_text("utf-8"))}
+
+
+def _merge_cli(opts, tmp_path, checks, *extra):
+    path = tmp_path / "checks.json"
+    path.write_text(json.dumps(checks, ensure_ascii=False), "utf-8")
+    return CliRunner().invoke(app, ["sources", "merge", *opts, "--from", str(path), *extra])
+
+
+def _unchecked(config_dir, keys, finding_ids):
+    """SSD に入れ直して、keys（統計・系列の記号）と研究を読む回の、まだ確かめていない行。"""
+    conn = connect(config_dir.parent / "ssd")
+    load_stats(conn, config_dir / "stats.csv")
+    load_series(conn, config_dir, config_dir.parent / "docs" / "estat")
+    build_findings(conn, read_findings(config_dir))
+    stats = {k: d for k in keys if (d := resolve_key(conn, k)[0]) is not None}
+    segs = [{"seg_id": f"s{i}", "kind": "stat", "visual": {"ref": k}} for i, k in enumerate(keys)]
+    segs.append({"seg_id": "f", "kind": "narration", "text": "", "findings": finding_ids})
+    data = SimpleNamespace(stats=stats, findings=load_findings(conn, finding_ids))
+    script = {"chapters": [{"chapter_id": "ch1", "segments": segs}]}
+    got = unchecked_parts(SimpleNamespace(script=script, data=data))
+    return got["stats"], got["series"], got["findings"]
+
+
+def test_owner_page_after_delegation_shows_only_undecided_stats(sconf, tmp_path):
+    # Review Focus 5（回で使った行の確かめ。sources todo → ページ → 任せた確かめ → オーナー）。
+    # 民間の調査・有料の論文は todo のページに出ない（todo_drafts の leads は空。押しの断りは
+    # test_delegated_refuses_leads_short_senjin_and_trend_rows）
+    held = _api_series("held_rate", "002", "保留にする系列の割合", **NO_TREND)
+    trend = _api_series("trend_rate", "003", "増え方のある系列の割合")  # 下書きに増え方
+    owner = _api_series("owner_rate", "004", "オーナーの系列の割合")
+    _add_api_series(sconf, held, checked_by=AI_CHECKER, checked_at="2026-11-01")
+    _add_api_series(sconf, trend, checked_by=AI_CHECKER, checked_at="2026-11-01")
+    # オーナーが確かめたあとで数が変わった系列（sha が今と違う）
+    _add_api_series(
+        sconf, owner, checked_by=HUMAN_CHECKER, checked_at="2026-11-01", checked_sha="o"
+    )
+    drafts = {
+        "made": "2026-12-10",
+        "stats": [PLAIN_STAT, TREND_STAT],
+        "findings": [FINDING],
+        "leads": [PRIVATE],
+        "series": [PLAIN_SERIES, held, trend, owner],
+    }
+    merge_checks({**drafts, "series": [], "leads": []}, {}, sconf, accept_rest=True)  # AI の行
+    sids = ["work_rate", "held_rate", "trend_rate", "owner_rate"]
+    stat_ids = [PLAIN_STAT["stat_id"], TREND_STAT["stat_id"]]
+    fid = FINDING["finding_id"]
+    keys = [
+        *stat_ids,
+        "work_rate@2021",
+        "held_rate@2021",
+        "trend_rate@2019~2021",
+        "owner_rate@2021",
+    ]
+    todo = {
+        "episode_id": "E20261211-01",
+        "made": "2026-12-11",
+        "stats": stat_ids,
+        "series": sids,
+        "keys": {sid: [k] for sid, k in zip(sids, keys[2:], strict=True)},
+        "findings": [fid],
+        "facts": [],
+    }
+    assert _unchecked(sconf, keys, [fid]) == (stat_ids, sids, [fid])
+    opts = _cli_opts(sconf, tmp_path, todo, drafts)
+    items = _page_items_cli(opts, tmp_path)
+    assert set(items) == {("stat", x) for x in stat_ids} | {("series", x) for x in sids} | {
+        ("finding", fid)
+    }
+    offered = {key for key, x in items.items() if x.get("trend")}
+    assert offered == {("stat", TREND_STAT["stat_id"]), ("series", "trend_rate"),
+                       ("series", "owner_rate")}  # fmt: skip
+    # ページ（--items）の鍵と、取り込みが同じ todo から作り直す鍵は同じ（増え方の行も）
+    merged = todo_drafts(collect_drafts([tmp_path / "drafts.json"]), todo, sconf)
+    assert {key: x["k"] for key, x in items.items()} == {
+        (it["kind"], it["id"]): it["k"] for it in page_items(merged)
+    }
+
+    # ア 任せた確かめ：系列の 1 つは「違う」、ほかは「合っている」（増え方にも印を付けた）
+    tap = {"v": "ok", "at": _at(DAY), "trend": True, "read": True, "retr": True}
+    delegated = {x["k"]: dict(tap) for x in items.values()}
+    delegated[items[("series", "held_rate")]["k"]] = {"v": "ng", "at": _at(DAY), "note": "区分違い"}
+    r = _merge_cli(opts, tmp_path, delegated, "--delegated")
+    assert r.exit_code == 0, r.output
+    out = r.output
+    assert out.startswith(f"任せた確かめ（{DELEGATED_CHECKER}）として入れました\n")
+    assert "任せた確かめで確かめた行：統計 1・研究 1・統計の系列 1" in out
+    assert f"  任せた確かめで確かめた統計：{PLAIN_STAT['stat_id']}" in out
+    assert f"  任せた確かめで確かめた研究：{fid}" in out
+    assert "  任せた確かめで確かめた統計の系列：work_rate" in out
+    for why in (
+        f"{TREND_STAT['stat_id']}：{TREND_SKIP}",
+        f"trend_rate：{TREND_SKIP}",
+        f"owner_rate：{OWNER_SKIP}",
+    ):
+        assert f"入れなかった：{why}" in out
+    assert "held_rate：「違う」が押されたので保留にした" in out
+    assert "下書きに無い結果" not in out  # 増え方の行の押しも、断りとして読んだ（鍵が合う）
+    series = {r["series_id"]: r for r in _series_file(sconf)}
+    assert series["work_rate"]["checked_by"] == DELEGATED_CHECKER
+    assert (series["held_rate"]["status"], series["held_rate"]["checked_by"]) == (
+        "保留",
+        AI_CHECKER,
+    )
+    assert series["trend_rate"]["checked_by"] == AI_CHECKER
+    assert series["owner_rate"]["checked_sha"] == "o"
+    assert _stats(sconf)[TREND_STAT["stat_id"]]["checked_by"] == AI_CHECKER
+    left = [TREND_STAT["stat_id"]], ["trend_rate", "owner_rate"], []
+    assert _unchecked(sconf, keys, [fid]) == left
+
+    # イ 同じ todo から作り直したオーナーのページ：決まった行（任せた確かめの行・保留）は出ない
+    owner_items = _page_items_cli(opts, tmp_path)
+    assert set(owner_items) == {
+        ("stat", TREND_STAT["stat_id"]),
+        ("series", "trend_rate"),
+        ("series", "owner_rate"),
+    }
+    assert all(owner_items[key]["k"] == items[key]["k"] for key in owner_items)
+
+    # ウ オーナーが残りを押して（増え方にも印）、--delegated なしで取り込む
+    pressed = {x["k"]: {"v": "ok", "at": _at(DAY), "trend": True} for x in owner_items.values()}
+    r = _merge_cli(opts, tmp_path, pressed)
+    assert r.exit_code == 0, r.output
+    assert "人が確かめた行：統計 1・研究 0・統計の系列 2" in r.output
+    row = _stats(sconf)[TREND_STAT["stat_id"]]
+    assert (row["checked_by"], row["trend"]) == (HUMAN_CHECKER, "増加")
+    series = {r["series_id"]: r for r in _series_file(sconf)}
+    assert (series["trend_rate"]["checked_by"], series["trend_rate"]["trend"]) == (
+        HUMAN_CHECKER,
+        "増加",
+    )
+    assert series["owner_rate"]["checked_by"] == HUMAN_CHECKER
+    assert series["work_rate"]["checked_by"] == DELEGATED_CHECKER  # 任せた確かめの行はそのまま
+    assert _unchecked(sconf, keys, [fid]) == ([], [], [])
+    assert [_ssd_row(sconf, sid)[:2] for sid in sids] == [(1, 0), (0, 0), (1, 1), (1, 1)]
+
+
+def test_delegated_press_never_reports_a_lost_trend(sconf):
+    # つないだ境の系列で、増え方の根拠（trend_note）が無いのでカードに増え方の印が出ない。任せた
+    # 確かめがつないだ境に印を付けずに「合っている」：つながずに入れる。増え方はもともと書かない
+    # ので、「増え方も入れなかった」とは言わない
+    _joined_ledger(sconf)
+    item = {**JOINED, "trend_note": ""}
+    key = _keys(_sdrafts(item), sconf)[("series", "work_rate")]
+    tap = {"v": "ok", "at": _at(DAY), "trend": True}
+    res = merge_checks(_sdrafts(item), {key: tap}, sconf, checker=DELEGATED_CHECKER)
+    assert res.series_added == ["work_rate"] and res.series_joins_dropped == ["work_rate"]
+    assert res.series_trend_dropped == []
+    row = _series_file(sconf)[0]
+    assert (row["checked_by"], row["joins"], row["trend"]) == (DELEGATED_CHECKER, "", "")

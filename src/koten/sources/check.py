@@ -48,7 +48,16 @@ from zoneinfo import ZoneInfo
 
 import yaml
 
-from koten.db import AI_CHECKER, HUMAN_CHECKER, STATS_COLUMNS, TRENDS, stats_problems
+from koten.db import (
+    AI_CHECKER,
+    CHECKERS,
+    DELEGATED_CHECKER,
+    HUMAN_CHECKER,
+    STATS_COLUMNS,
+    TRENDS,
+    checked,
+    stats_problems,
+)
 from koten.facts.store import text_sha
 from koten.findings import (
     APPROACH_JA,
@@ -56,6 +65,7 @@ from koten.findings import (
     DESIGNS,
     EFFECTS,
     FINDINGS_FILE,
+    OPEN_LICENSES,
     REPLICATION,
     REPLICATION_JA,
     TARGET_KEY,
@@ -82,7 +92,6 @@ from koten.senjin import (
     senjin_sha,
 )
 from koten.shortlines import (
-    DELEGATED_CHECKER,
     KIND_JA,
     KINDS,
     SHORT_COLUMNS,
@@ -893,13 +902,27 @@ def _notes_off_table(s: Series, rows: list[dict[str, Any]]) -> list[str]:
     ]
 
 
+def trend_offered(kind: str, d: Mapping[str, Any]) -> bool:
+    """カードに「増え方も確かめた」の印が出るか（統計と統計の系列。ほかの種類は False）。
+
+    統計は決まりの言葉の trend と根拠の trend_note があるとき。系列は trend と trend_note があり、
+    カードの数で増え方が言えるとき（verify_trend。d は with_series_data の項目）。ページの項目と、
+    任せた確かめの断り（増え方のある行はオーナーが確かめる）で同じ決まり。"""
+    if kind == "stat":
+        return d.get("trend") in TRENDS and bool(str(d.get("trend_note") or "").strip())
+    if kind == "series":
+        s = series_from_draft(d)
+        return bool(s.trend) and bool(s.trend_note.strip()) and verify_trend(s, _points_of(d))[0]
+    return False
+
+
 def _series_item(
     d: dict[str, Any], excerpt: Callable[[dict[str, Any]], dict[str, Any] | None] | None
 ) -> dict[str, Any]:
     s = series_from_draft(d)
     points = _points_of(d)
     source, chosen, link = _source_words(d, points)
-    ok_trend = bool(s.trend) and bool(s.trend_note.strip()) and verify_trend(s, points)[0]
+    ok_trend = trend_offered("series", d)
     meta = {k: v for k, v in (d.get("meta") or {}).items() if k != "times"} or None
     newest = _newest_numeric(points)
     rows = _point_rows(d, points)
@@ -993,8 +1016,8 @@ def page_items(
                 "jump": d.get("jump") or d.get("doc_url") or d.get("url", ""),
                 "where": d.get("where", ""),
                 "evidence": d.get("evidence", ""),
-                "trend": d.get("trend", "") if d.get("trend") in TRENDS else "",
-                "trend_note": d.get("trend_note", "") if d.get("trend") in TRENDS else "",
+                "trend": d.get("trend", "") if trend_offered("stat", d) else "",
+                "trend_note": d.get("trend_note", "") if trend_offered("stat", d) else "",
                 "replaces": d.get("replaces", ""),
                 "check_note": d.get("check_note", ""),
             }
@@ -1224,15 +1247,17 @@ class MergeResult:
     findings_ai: list[str] = field(default_factory=list)
     series_added: list[str] = field(default_factory=list)
     series_ai: list[str] = field(default_factory=list)
-    # 部分を足した・直した系列で、人の行を AI の行に戻した
+    # 部分を足した・直した系列で、人の行（オーナーか任せた確かめ）を AI の行に戻した
     series_downgraded: list[str] = field(default_factory=list)
     # 部分を足した・直した下書きの label が台帳と違った（台帳の label のまま）
     series_label_kept: list[str] = field(default_factory=list)
     # 台帳の系列に「違う」が押されて、保留にした
     series_held: list[str] = field(default_factory=list)
-    # そのうち、オーナーが確かめた行だったので、その確かめも外した（AI の行にした。I2）
+    # そのうち、確かめ済みの行（オーナーか任せた確かめ）だったので、その確かめも外した
+    # （AI の行にした。I2）
     series_unconfirmed: list[str] = field(default_factory=list)
-    # 押していない下書き（--accept-rest）で、台帳の行がオーナーの行なので書き換えなかった（m4）
+    # 押していない下書き（--accept-rest）で、台帳の行が確かめ済みの行（オーナーか任せた確かめ）
+    # なので書き換えなかった（m4）
     series_owner_kept: list[str] = field(default_factory=list)
     # 人が確かめた系列で、つないだ境の「確かめた」に印が無かった（joins を外して入れた。R44）
     series_joins_dropped: list[str] = field(default_factory=list)
@@ -1305,10 +1330,11 @@ def _stat_row(
         if _text(fix.get(col)):
             row[col] = _text(fix[col])
     row["status"] = ""
-    # 増え方は、人が「増え方も確かめた」に印を付けたときだけ（AI だけの行には書かない）
+    # 増え方は、オーナーが「増え方も確かめた」に印を付けたときだけ（AI の行・任せた確かめの行には
+    # 書かない。CLAUDE.md「増え続けています」は、増え方を人が確かめた統計の隣だけ）
     if (
         from_lead
-        or by != CHECKER
+        or by != HUMAN_CHECKER
         or not (c.get("trend") and d.get("trend") in TRENDS and d.get("trend_note"))
     ):
         row["trend"] = row["trend_note"] = ""
@@ -1340,7 +1366,8 @@ def _finding_row(
         for col in FINDING_FIX:
             if _text((c.get("fix") or {}).get(col)):
                 row[col] = _text(c["fix"][col])
-    human = by == CHECKER
+    # オーナーか任せた確かめが本文で確かめた行は verified（AI の行は ai_checked）
+    human = by in CHECKERS
     row.update(
         status="verified" if human else "ai_checked",
         verified_from="full_text",
@@ -1579,7 +1606,9 @@ def _series_row(
     （join_note。N2・M1）。
     つないだ境（joins）は、人の行では、つないだ境の「確かめた」に印があるときだけ残す（無ければ
     つながずに入れ、増え方と check_sha も joins を外したあとで決める）。AI の行は下書きのまま
-    （R44）。選び方が台帳と same なら、selector は台帳の文字のまま（I1b）。"""
+    （R44）。選び方が台帳と same なら、selector は台帳の文字のまま（I1b）。
+    人の行は、オーナー（HUMAN_CHECKER）と任せた確かめ（DELEGATED_CHECKER）の行。増え方は
+    オーナーの行だけ（任せた確かめの行には書かない）。"""
     row = {col: _series_cell(col, d.get(col, "")) for col in SERIES_COLUMNS}
     if old is not None and d.get("selector_state") == "same":
         # 選び方が台帳と同じ（前後の空白などだけの違い）なら、台帳の文字のまま書く（check_sha を
@@ -1588,11 +1617,11 @@ def _series_row(
     fix = c.get("fix") or {}
     if _text(fix.get("label")):
         row["label"] = _text(fix["label"])
-    human = by == CHECKER
+    human = by in CHECKERS
     if human and _joins_unticked(d, c):
         row["joins"] = ""
     s = series_from_draft(row)
-    if not (human and c.get("trend") and verify_trend(s, _points_of(d))[0]):
+    if not (by == HUMAN_CHECKER and c.get("trend") and verify_trend(s, _points_of(d))[0]):
         for col in ("trend", "trend_from", "trend_to", "trend_note"):
             row[col] = ""
     row["status"] = str((old or {}).get("status") or "").strip()
@@ -1642,20 +1671,23 @@ def _grown_row(
     return row
 
 
-def _held_row(prev: dict[str, str], c: dict[str, Any], *, day: str) -> dict[str, str]:
-    """台帳の系列に「違う」が押された：保留にして、オーナーのメモを足す。
+def _held_row(
+    prev: dict[str, str], c: dict[str, Any], *, day: str, by: str = HUMAN_CHECKER
+) -> dict[str, str]:
+    """台帳の系列に「違う」が押された：保留にして、押した人（by。オーナーか任せた確かめ）の
+    メモを足す。
 
-    オーナーが確かめた行なら、その確かめも外す（I2）：AI の行にして checked_sha と増え方を消す
-    （保留を外しても、回で使う前にオーナーがもう一度確かめる）。label・selector・breaks・joins
+    オーナーか任せた確かめが確かめた行なら、その確かめも外す（I2）：AI の行にして checked_sha と
+    増え方を消す（保留を外しても、回で使う前にもう一度確かめる）。label・selector・breaks・joins
     などほかの欄はそのまま。"""
     row = dict(prev)
     row["status"] = "保留"
-    if str(prev.get("checked_by") or "").strip() == HUMAN_CHECKER:
+    if str(prev.get("checked_by") or "").strip() in CHECKERS:
         row["checked_by"], row["checked_at"], row["checked_sha"] = AI_CHECKER, day, ""
         for col in ("trend", "trend_from", "trend_to", "trend_note"):
             row[col] = ""
     note = _text(c.get("note", ""))[:200]
-    mark = f"{day} オーナーが「違う」" + (f"：{note}" if note else "")
+    mark = f"{day} {by}が「違う」" + (f"：{note}" if note else "")
     row["note"] = join_note(prev.get("note", ""), mark)  # 区切りは「 ／ 」（M4）
     return row
 
@@ -1710,6 +1742,37 @@ def _replace_all(writes: list[tuple[Path, str]]) -> None:
             tmp.unlink(missing_ok=True)
 
 
+LEAD_SKIP = "民間の調査・有料の論文はオーナーが確かめる"
+SHORT_SKIP = "短い言い方・先人は任せた確かめでは入れない"
+OWNER_SKIP = "オーナーが確かめた行は書き換えない"
+TREND_SKIP = "増え方のある行はオーナーが確かめる"
+_LEDGER_ID = {"stat": "stat_id", "finding": "finding_id", "series": "series_id"}
+
+
+def _checked_by(r: Mapping[str, Any]) -> str:
+    return str(r.get("checked_by") or "").strip()
+
+
+def _delegated_refusal(kind: str, d: Mapping[str, Any], owner: Mapping[str, set[str]]) -> str:
+    """任せた確かめ（DELEGATED_CHECKER）の「合っている」「違う」を断るわけ（入れてよければ ""）。
+
+    順に：民間の調査・有料の論文（lead）、短い言い方・先人、オーナーの行（owner は種類ごとの
+    オーナーの行の ID。確かめが外れたオーナーの系列も）、本文を読めない研究（CC BY・CC0 でない。
+    有料の論文と同じくオーナー）、増え方の印が出る統計・系列（trend_offered）。"""
+    if kind in ("private_survey", "paid_paper"):
+        return LEAD_SKIP
+    if kind in ("short", "senjin"):
+        return SHORT_SKIP
+    col = _LEDGER_ID.get(kind)
+    if col and str(d.get(col) or "").strip() in owner.get(kind, set()):
+        return OWNER_SKIP
+    if kind == "finding" and d.get("license") not in OPEN_LICENSES:
+        return LEAD_SKIP
+    if trend_offered(kind, d):
+        return TREND_SKIP
+    return ""
+
+
 def merge_checks(
     drafts: dict[str, Any],
     checks: dict[str, Any],
@@ -1724,18 +1787,23 @@ def merge_checks(
 
     checker は押した人：オーナー（HUMAN_CHECKER）か、オーナーが任せた Claude（DELEGATED_CHECKER。
     2026-12-10 オーナー。独立した Opus の確かめ）。任せた確かめで入れるのは、事実・あらすじ・
-    人物の状況・的・この回の筋だけ（オーナーの印の行は書き換えない）。統計・系列・研究・短い言い方・
-    先人・民間の調査・有料の論文の押しは入れない（skipped「{ID}：統計・研究はオーナーが確かめる」）。
+    人物の状況・的・この回の筋と、統計・統計の系列・CC BY の研究（2026-12-11 オーナー）。
+    オーナーの行は書き換えない（skipped「{ID}：オーナーが確かめた行は書き換えない」。確かめが
+    外れたオーナーの系列も）。民間の調査・有料の論文・増え方の印が出る統計と系列・短い言い方・
+    先人の押しは入れない（_delegated_refusal の文を skipped に）。任せた確かめの「合っている」にも
+    オーナーと同じ印が要り（研究は read・retr、系列のつないだ境は joins）、増え方は書かない。
+    任せた確かめは accept_rest と一緒に使えない（SourcesError）。
 
-    - 人が「合っている」「入れる」を押した行：人が確かめた行（checked_by オーナー・verified）
+    - 人が「合っている」「入れる」を押した行：人が確かめた行（checked_by は押した人・verified）
     - accept_rest のとき、統計と CC BY の研究と統計の系列で押していない行：AI が確かめた行
       （checked_by AI・ai_checked）。台本で使えるが、回で使ったら承認の前に人が確かめる。
       民間の調査と有料の論文は人が数字や一文を書くまで入れない
     - 「違う」「使わない」を押した行は入れない
-    - 人が確かめた行を、AI が確かめた行で上書きしない。ただし統計の系列で部分を足した・直した
-      下書き（growth）は、accept_rest のとき人の行も AI の行に戻して入れる（series_downgraded。
-      人は前の部分の数だけを確かめたので）。growth で下書きから取るのは selector・
-      latest_known・breaks・joins・year_notes・where だけ（label などは台帳のまま。R28）
+    - 人（オーナーか任せた確かめ）が確かめた行を、AI が確かめた行で上書きしない。ただし統計の
+      系列で部分を足した・直した下書き（growth）は、accept_rest のとき人の行も AI の行に戻して
+      入れる（series_downgraded。人は前の部分の数だけを確かめたので）。growth で下書きから
+      取るのは selector・latest_known・breaks・joins・year_notes・where だけ（label などは台帳の
+      まま。R28）
     - つないだ境（joins。R44）：人が「合っている」を押した系列は、つないだ境の「確かめた」にも
       印があるときだけ joins を残す。印が無ければ joins を外して入れる（series_joins_dropped。
       どのつなぎもカードの数で使っていなかった系列は、印が出ないので series_joins_unused）。
@@ -1750,7 +1818,8 @@ def merge_checks(
       下書きと、部分がほかの部分と重なる下書き、どこかの欄に appId（e-Stat の API の URL）が
       入った下書きは入れない（理由を skipped に。S3）
     - 台帳にある系列のカード（数が出ていたもの）に「違う」が押されたら、その行を保留にする
-      （series_held。メモはオーナーの言葉を足す）
+      （series_held。メモは押した人の言葉を足す。確かめ済みの行は、その確かめも外す。
+      series_unconfirmed）
     - どれかの台帳が決まりに合わなくなるなら、どれも書かずに止める（SourcesError）。
       書くときは書く台帳を全部一時ファイルに書いてから置き換える
     - 統計の下書きの replaces に書いた古い行（転載サイトを出典にした行など）は、置き換える行を
@@ -1768,8 +1837,11 @@ def merge_checks(
     - あらすじ・人物の状況・的・この回の筋（story_cards.merge_story）は、押した行だけを書く。的の
       印は、ほかの台帳を書いたあとで accept_targets が付ける（付けられるかは先に試す）
     """
-    if checker not in (HUMAN_CHECKER, DELEGATED_CHECKER):
+    if checker not in CHECKERS:
         raise SourcesError(f"確かめた人は {HUMAN_CHECKER} か {DELEGATED_CHECKER}（{checker}）")
+    if accept_rest and checker != HUMAN_CHECKER:
+        # 押していない行を AI の行として入れるのは、オーナーの取り込みだけ（CLI も断る）
+        raise SourcesError(f"任せた確かめ（{checker}）は accept_rest と一緒に使えない")
     from koten.sources.story_cards import STORY_KINDS, merge_story, story_by_key
 
     res = MergeResult()
@@ -1805,11 +1877,21 @@ def merge_checks(
     fold = [_strip_ids(r) for r in fold]
     if fcols and fcols != FINDING_COLUMNS:
         raise SourcesError(f"{find_path.name} の列が決まりと違うので書きません")
-    human_stats = {r["stat_id"] for r in old if (r.get("checked_by") or "").strip() == CHECKER}
+    # 確かめ済みの行（オーナーか任せた確かめ）：押していない下書き（accept_rest）・growth・
+    # 「違う」で守る・外す。owner はオーナーの行だけ：任せた確かめの押しでは書き換えない
+    human_stats = {r["stat_id"] for r in old if _checked_by(r) in CHECKERS}
     human_findings = {r["finding_id"] for r in fold if (r.get("status") or "") == "verified"}
     old_series = [_strip_ids(r) for r in read_series_rows(config_dir)]
-    human_series = {
-        r["series_id"] for r in old_series if (r.get("checked_by") or "").strip() == CHECKER
+    human_series = {r["series_id"] for r in old_series if _checked_by(r) in CHECKERS}
+    owner = {
+        "stat": {r["stat_id"] for r in old if _checked_by(r) == HUMAN_CHECKER},
+        "finding": {
+            r["finding_id"]
+            for r in fold
+            if (r.get("status") or "").strip() == "verified" and _checked_by(r) == HUMAN_CHECKER
+        },
+        # 数が変わって確かめが外れた（sha が違う）オーナーの行も、オーナーの行
+        "series": {r["series_id"] for r in old_series if _checked_by(r) == HUMAN_CHECKER},
     }
     new_series: list[dict[str, str]] = []
     point_rows = read_point_rows(config_dir)
@@ -1838,14 +1920,16 @@ def merge_checks(
         )
         if kind == "fact" or kind in STORY_KINDS:  # 下の merge_facts・merge_story がまとめて決める
             continue
-        if checker != HUMAN_CHECKER and isinstance(c, dict) and c.get("v") in ("ok", "ng"):
-            # 任せた確かめ（独立した Opus）は、統計・系列・研究・短い言い方・先人を入れない
-            res.skipped.append(f"{name}：統計・研究はオーナーが確かめる")
-            continue
         if kind == "series" and (leak := app_id_note(d)):
             # 下書きの欄に appId：押した結果があっても、その系列は何も書かない（値は出さない。S3）
             res.skipped.append(leak)
             continue
+        if checker != HUMAN_CHECKER and isinstance(c, dict) and c.get("v") in ("ok", "ng"):
+            # 任せた確かめ（独立した Opus）：断る押しは何も書かない。ほかはオーナーと同じ道で、
+            # 押した人を checker にして書く
+            if why := _delegated_refusal(kind, d, owner):
+                res.skipped.append(f"{name}：{why}")
+                continue
         ng = isinstance(c, dict) and c.get("v") == "ng"
         state = d.get("selector_state") if kind == "series" else None
         if state in _REFUSED_STATES and not ng:
@@ -1918,7 +2002,9 @@ def merge_checks(
             sid = d.get("series_id")
             if kind == "series" and state == "same" and sid in ledger_series:
                 # 台帳の系列のカード（台帳の数が出ていた）に「違う」：使わず・取らない（L9）
-                new_series.append(_held_row(ledger_series[sid], c, day=_day(c.get("at"))))
+                new_series.append(
+                    _held_row(ledger_series[sid], c, day=_day(c.get("at")), by=checker)
+                )
                 res.series_held.append(sid)
                 if sid in human_series:
                     res.series_unconfirmed.append(sid)
@@ -1926,16 +2012,16 @@ def merge_checks(
         day = _day(c.get("at"))
         if kind == "series":
             new_series.append(
-                _series_row(d, c, by=CHECKER, day=day, old=ledger_series.get(d["series_id"]))
+                _series_row(d, c, by=checker, day=day, old=ledger_series.get(d["series_id"]))
             )
             if _joins_unticked(d, c):  # つないだ境は外して入れた（R44）
                 # どのつなぎも使っていなければ、カードに印は出なかった（別に知らせる）
                 lost = res.series_joins_dropped if _joins_used(d) else res.series_joins_unused
                 lost.append(d["series_id"])
-            if _trend_lost(d, c):
+            if checker == HUMAN_CHECKER and _trend_lost(d, c):  # 任せた確かめは増え方を書かない
                 res.series_trend_dropped.append(d["series_id"])
         elif kind == "stat":
-            new_stats.append(_stat_row(d, c, from_lead=False, by=CHECKER, day=day))
+            new_stats.append(_stat_row(d, c, from_lead=False, by=checker, day=day))
             if d.get("replaces"):
                 removes.add(str(d["replaces"]).strip())
         elif kind == "private_survey":
@@ -1978,7 +2064,7 @@ def merge_checks(
             if not (c.get("read") and c.get("retr")):
                 res.skipped.append(f"{name}：本文の結果の節と、取り下げ・訂正を確かめた印が要る")
                 continue
-            new_findings.append(_finding_row(d, c, kind=kind, by=CHECKER, day=day, ai_day=ai_day))
+            new_findings.append(_finding_row(d, c, kind=kind, by=checker, day=day, ai_day=ai_day))
     for r in new_stats:
         if themes and r["theme"] not in themes:
             raise SourcesError(f"{r['stat_id']}：themes.yaml に無いテーマ（{r['theme']}）")
@@ -2133,6 +2219,16 @@ def collect_drafts(paths: list[Path]) -> dict[str, Any]:
 TREND_FIELDS = ("trend", "trend_from", "trend_to", "trend_note")
 
 
+def _series_decided(d: dict[str, Any]) -> bool:
+    """todo を書いたあとで決まった系列（with_series_data の項目）：今の中身（check_sha）で
+    オーナーか任せた確かめが済んだ行（db の owner_ok と同じ決まり）と、「違う」で保留にした行
+    （台本で使えない。保留を外せば、次の sources todo にまた出る）。"""
+    if d.get("ledger_status") == "保留":
+        return True
+    s = series_from_draft(d)
+    return owner_ok(s, check_sha(s, _points_of(d), d.get("meta")))
+
+
 def todo_drafts(
     drafts: dict[str, Any],
     todo: dict[str, Any],
@@ -2145,9 +2241,11 @@ def todo_drafts(
 
     あらすじ・人物の状況・的・この回の筋（todo の synopses・scenes・targets・thesis）は、
     story_cards.story_todo_parts が今の台帳の文で作る（部分の名前は todo と同じ）。
-    undecided_only（sources page --todo）：事実・あらすじ・人物の状況・的・この回の筋のうち、todo を
-    書いたあとで決まった行（任せた確かめのあとなど）は入れない。統計・研究・系列・短い言い方・先人は
-    今までどおり。押した結果を書くとき（merge）は既定の False（決まった行も照らす）。
+    undecided_only（sources page --todo）：todo を書いたあとで決まった行（任せた確かめのあとなど）は
+    入れない。事実・あらすじ・人物の状況・的・この回の筋と、統計（台帳の行がオーナーか任せた確かめ
+    の行）・研究（verified）・系列（今の中身でオーナーか任せた確かめが済んだ行と、保留にした行。
+    _series_decided）。確かめが外れたオーナーの系列は出す。短い言い方・先人は今までどおり。
+    押した結果を書くとき（merge）は既定の False（決まった行も照らす）。
     pressed（merge のとき。押した結果の鍵）：台帳から外れた事実（任せた確かめの「違う」）は、
     押していなければ入れずに進む。押していれば「台帳に無い事実」で止める（fact_todo_rows）。
 
@@ -2174,6 +2272,8 @@ def todo_drafts(
         if sid not in ledger_s:
             missing.append(sid)
             continue
+        if undecided_only and checked(ledger_s[sid]):
+            continue  # todo のあとで、オーナーか任せた確かめが確かめた
         row = {k: v for k, v in ledger_s[sid].items() if k in STATS_COLUMNS or k == "where"}
         stats.append(
             {**draft_s.get(sid, {}), **{k: v for k, v in row.items() if v}, "replaces": ""}
@@ -2181,6 +2281,8 @@ def todo_drafts(
     for fid in todo.get("findings") or []:
         if fid not in ledger_f:
             missing.append(fid)
+            continue
+        if undecided_only and (ledger_f[fid].get("status") or "").strip() == "verified":
             continue
         findings.append({**draft_f.get(fid, {}), **ledger_f[fid]})
     series_rows = [_strip_ids(r) for r in read_series_rows(config_dir)]
@@ -2248,7 +2350,7 @@ def todo_drafts(
             f"短い言い方の下書きがまだありません（{'・'.join(undrafted)}）："
             "Claude に下書きしてもらってから、ページを作り直す"
         )
-    return with_series_data(
+    out = with_series_data(
         {
             "made": f"回 {todo.get('episode_id', '')}",
             "stats": stats,
@@ -2261,3 +2363,6 @@ def todo_drafts(
         },
         config_dir,
     )
+    if undecided_only:
+        out["series"] = [d for d in out["series"] if not _series_decided(d)]
+    return out

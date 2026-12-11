@@ -8,6 +8,7 @@ import unicodedata
 from collections.abc import Mapping
 from typing import Any
 
+from koten.db import DELEGATED_CHECKER
 from koten.stats.series import (
     SERIES_COLUMNS,
     Point,
@@ -119,8 +120,8 @@ def spacing_labels(old: list[Point], new: list[Point]) -> list[str]:
 def changed_units(old: list[Point], new: list[Point]) -> list[str]:
     """同じ年の点の src_unit（単位の文字）が前の台帳から変わったところ。「'前' → '今'（年・年）」。
 
-    単位の文字だけが変わっても（％ → %）check_sha は変わるので、オーナーの確かめが外れる。その
-    わけを報告に出すために使う（R2-20）。"""
+    単位の文字だけが変わっても（％ → %）check_sha は変わるので、確かめ（オーナーか任せた確かめ）が
+    外れる。そのわけを報告に出すために使う（R2-20）。"""
     now = {p.period: p for p in new}
     pairs: dict[tuple[str, str], list[str]] = {}
     for p in sorted(old, key=lambda p: p.period):
@@ -191,7 +192,9 @@ def report_lines(
     for x in units_changed or []:  # 確かめが外れるわけ（数は同じ。R2-20）
         lines.append(f"  単位の文字だけが変わった：{x}")
     if lapsed:
-        lines.append("  オーナーの確かめが外れる（数・名前・表の情報が前の確かめと違う）")
+        # 誰の確かめが外れるか（台帳の行の checked_by。任せた確かめをオーナーのと言わない）
+        who = "任せた確かめ" if s.checked_by == DELEGATED_CHECKER else "オーナーの確かめ"
+        lines.append(f"  {who}が外れる（数・名前・表の情報が前の確かめと違う）")
     return lines
 
 
