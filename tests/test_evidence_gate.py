@@ -312,17 +312,20 @@ def test_stats_trend_columns_and_old_db(tmp_path):
             " url TEXT NOT NULL)"
         )
     conn = connect(tmp_path)
-    head = "stat_id,theme,label,value,unit,survey,year,url,trend,trend_note\n"
+    head = "stat_id,theme,label,value,unit,survey,year,url,trend,trend_note,checked_by,checked_at\n"
+    owner = ",オーナー,2026-11-24"  # 増え方はオーナーが確かめた行だけ
     row = "s1,孤独,ラベル,10,%,調査,2025,https://example.go.jp/a"
     csv = tmp_path / "stats.csv"
-    csv.write_text(head + row + ",増加,令和元年から令和7年まで毎年（同じ設問）\n", "utf-8")
+    csv.write_text(
+        head + row + ",増加,令和元年から令和7年まで毎年（同じ設問）" + owner + "\n", "utf-8"
+    )
     assert load_stats(conn, csv) == 1
     got = conn.execute("SELECT trend, trend_note FROM stats").fetchone()
     assert tuple(got) == ("増加", "令和元年から令和7年まで毎年（同じ設問）")
-    csv.write_text(head + row + ",増加,\n", "utf-8")
+    csv.write_text(head + row + ",増加," + owner + "\n", "utf-8")
     with pytest.raises(StatsError, match="trend_note"):
         load_stats(conn, csv)
-    csv.write_text(head + row + ",横ばい,x\n", "utf-8")
+    csv.write_text(head + row + ",横ばい,x" + owner + "\n", "utf-8")
     with pytest.raises(StatsError, match="trend"):
         load_stats(conn, csv)
     old_csv = tmp_path / "old.csv"  # trend の列の無い前の stats.csv も読める

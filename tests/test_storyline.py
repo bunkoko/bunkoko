@@ -165,7 +165,7 @@ def test_items_say_where_each_number_comes_from(sdb):
         years="2018年→2025年",
         move="減った",
         survey="労働力調査",
-        reason="テーマ「仕事の量」・オーナーが確かめた",
+        reason="テーマ「仕事の量」・確かめてある",
     )
     assert it["s_leave@2015~2025"].reason == (
         "テーマ「仕事の量」・AI が確かめた・最近の5回で使った（後ろに回した）"
@@ -282,15 +282,14 @@ def test_a_pair_with_a_checked_trend_comes_first(tmp_path):
     line = choose_s(sdb, recent={"t_up"})
     assert line.past_keys() == ["t_up@2015~2025", "s_long@2018~2025"]
     assert {i.key: i for i in line.items}["t_up@2015~2025"].reason == (
-        "テーマ「仕事の量」・オーナーが確かめた・最近の5回で使った（後ろに回した）"
-        "・増え方を確かめてある"
+        "テーマ「仕事の量」・確かめてある・最近の5回で使った（後ろに回した）・増え方を確かめてある"
     )
     # 同じ調査のもう 1 つは今の値（増え方は言わないので、理由にも書かない）
     t_up2 = {**T_UP, "series_id": "t_up2", "label": "仕事を急ぐ日が多い人の割合"}
     points = [("t_up2", y, v) for _, y, v in T_UP_POINTS]
     sdb = sdb_of(tmp_path / "b", extra_series=[T_UP, t_up2], extra_points=[*T_UP_POINTS, *points])
     (now,) = [i for i in choose_s(sdb).items if i.kind == "now" and i.survey == "架空の調査T"]
-    assert now.reason == "テーマ「仕事の量」・オーナーが確かめた"
+    assert now.reason == "テーマ「仕事の量」・確かめてある"
 
 
 def test_the_old_point_of_a_pair_is_five_years_or_more_before(tmp_path):

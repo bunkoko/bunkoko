@@ -31,7 +31,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from koten.db import HUMAN_CHECKER
+from koten.db import CHECKERS, DELEGATED_CHECKER, HUMAN_CHECKER  # noqa: F401  再公開
 from koten.facts.store import text_sha
 from koten.findings import FINDINGS_FILE, read_blocked
 from koten.plan.targets import EFFECT_WORDS, POLITE_END, RESEARCH_WORDS
@@ -76,8 +76,7 @@ TEXT_FIELDS = {
 # オーナーが任せた確かめ（2026-12-09 オーナー「アは基本あなたの判断でおねがい」）：Claude が
 # 元の文（先人は出典の本文も）と比べて確かめた行。オーナーの印とは分けて書き、どちらも語りで使える。
 # オーナーがページで押すと、その行はオーナーの印に置き換わる
-DELEGATED_CHECKER = "Claude（オーナーが任せた）"
-CHECKERS = (HUMAN_CHECKER, DELEGATED_CHECKER)
+# （定数は koten.db に移した。ここからも従来どおり読める）
 # sha に入れない欄（確かめた人の印と状態・メモ）
 SHORT_SHA_SKIP = ("status", "checked_by", "checked_at", "checked_sha", "note")
 STATUSES = ("verified", "draft")

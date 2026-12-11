@@ -418,6 +418,17 @@ TRENDS = ("増加", "減少")
 # 回で使ったら承認の前に人が確かめる（koten sources todo）
 HUMAN_CHECKER = "オーナー"
 AI_CHECKER = "AI（調べ役と見直し役）"
+# オーナーが任せた確かめ（2026-12-09 オーナー）：Claude が元の資料と比べて確かめた行。
+# オーナーの印とは分けて書き、どちらも確かめ済みに数える。増え方（trend）だけはオーナーの行に限る
+DELEGATED_CHECKER = "Claude（オーナーが任せた）"
+CHECKERS = (HUMAN_CHECKER, DELEGATED_CHECKER)
+TREND_OWNER_PROBLEM = "増え方（trend）はオーナーが確かめた行だけ（checked_by はオーナーにする）"
+
+
+def checked(row: dict[str, Any] | sqlite3.Row) -> bool:
+    """行を、オーナーか任せた確かめが済ませたか。"""
+    value = row["checked_by"] if "checked_by" in row.keys() else ""
+    return (value or "").strip() in CHECKERS
 
 
 def human_checked(row: dict[str, Any] | sqlite3.Row) -> bool:
@@ -465,6 +476,8 @@ def stats_problems(rows: list[dict[str, str]]) -> list[str]:
         trend = (r.get("trend") or "").strip()
         if trend and trend not in TRENDS:
             problems.append(f"{i}行目：trend は {'・'.join(TRENDS)} か空にする（{trend}）")
+        if trend and (r.get("checked_by") or "").strip() != HUMAN_CHECKER:
+            problems.append(f"{i}行目：{TREND_OWNER_PROBLEM}")
         if trend and not (r.get("trend_note") or "").strip():
             # 「増え続けています」と語らせる根拠。年の範囲と、同じ調査・同じ設問であることを人が書く
             problems.append(f"{i}行目：trend を書いたら trend_note（根拠）も書く")
@@ -547,7 +560,12 @@ def load_series(conn: sqlite3.Connection, config_dir: Path, meta_dir: Path) -> t
         sha = ss.check_sha(s, pts, meta)
         numeric = [p.period for p in pts if ss.value_num(p) is not None]
         # 増え方を言えるのは、オーナーが確かめたままで、数でも言えるときだけ（L12）
-        trend_ok = bool(s.trend) and ss.owner_ok(s, sha) and ss.verify_trend(s, pts)[0]
+        trend_ok = (
+            bool(s.trend)
+            and ss.owner_ok(s, sha)
+            and ss.trend_owner(s)
+            and ss.verify_trend(s, pts)[0]
+        )
         raw = {
             **{c: getattr(s, c) for c in ss.SERIES_COLUMNS},
             "themes": json.dumps(list(s.themes), ensure_ascii=False),

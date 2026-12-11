@@ -177,7 +177,10 @@ def test_produce_from_script_to_approval(env, tmp_path, monkeypatch):
         app, ["episode", "approve", "--episode", eid, "--settings", str(s2.path)]
     )
     if used["stats"] or used["findings"]:
-        assert res.exit_code == 2 and "人が元の資料で確かめていない" in res.output, res.output
+        assert (
+            res.exit_code == 2
+            and "まだ確かめていない統計・研究（オーナーか任せた確かめが要る）" in res.output
+        ), res.output
     with conn:
         conn.execute("UPDATE stats SET checked_by = 'オーナー', checked_at = '2026-11-24'")
         if conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'findings'").fetchone():
@@ -187,7 +190,7 @@ def test_produce_from_script_to_approval(env, tmp_path, monkeypatch):
         app, ["episode", "approve", "--episode", eid, "--settings", str(s2.path)]
     )
     assert res.exit_code == 2 and "クレジットが無い" in res.output, res.output
-    assert "人が元の資料で確かめていない" not in res.output
+    assert "まだ確かめていない統計・研究（オーナーか任せた確かめが要る）" not in res.output
     produce.step_kit(s2, conn, eid, log=logs.append)
     assert "音声：VOICEVOX:テスト" in (media / "kit" / "description.txt").read_text("utf-8")
     res = CliRunner().invoke(

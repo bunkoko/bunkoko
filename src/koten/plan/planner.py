@@ -32,7 +32,7 @@ import yaml
 
 from koten.authors import author_label
 from koten.canon.build import author_id
-from koten.db import HUMAN_CHECKER
+from koten.db import CHECKERS
 from koten.embed.encoder import Encoder
 from koten.facts.select import recently_used, select_facts
 from koten.facts.store import fact_shas, text_sha
@@ -1225,8 +1225,8 @@ class Planner:
         rows = self.conn.execute(
             f"SELECT stat_id FROM stats WHERE theme IN ({marks}) "
             "AND COALESCE(status, '') = '' "
-            "ORDER BY COALESCE(checked_by, '') = ? DESC, stat_id",
-            [*themes, HUMAN_CHECKER],
+            "ORDER BY COALESCE(checked_by, '') IN (?, ?) DESC, stat_id",
+            [*themes, *CHECKERS],
         ).fetchall()
         return [r[0] for r in rows][:2]
 

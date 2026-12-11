@@ -24,7 +24,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
-from koten.db import human_checked
+from koten.db import checked
 from koten.embed.encoder import Encoder
 from koten.script.placeholders import is_ratio, strip_tail_notes
 from koten.stats.keys import resolve_key, series_from_ssd, ssd_points
@@ -359,7 +359,7 @@ def _stat_cands(
                 survey=norm_survey(row["survey"] or ""),
                 rank=themes.index(theme),
                 theme=theme,
-                owner=human_checked(row),
+                owner=checked(row),
                 recent=row["stat_id"] in recent,
                 label=label,
                 now_key=row["stat_id"],
@@ -404,7 +404,7 @@ def _item(p: _Pick) -> Item:
     c, d = p.cand, p.entry
     # 系列は選んだ記号の答えの unchecked（割合は分子・分母も）、stats.csv の行は checked_by
     owner = _owner_checked(d) if c.series is not None else c.owner
-    why = [f"テーマ「{c.theme}」", "オーナーが確かめた" if owner else "AI が確かめた"]
+    why = [f"テーマ「{c.theme}」", "確かめてある" if owner else "AI が確かめた"]
     if c.recent:
         why.append(RECENT)
     if p.kind == "past" and c.trend_ok:

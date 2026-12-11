@@ -24,7 +24,14 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation, localcontext
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from koten.db import AI_CHECKER, HUMAN_CHECKER, TRENDS
+from koten.db import (
+    AI_CHECKER,
+    CHECKERS,
+    DELEGATED_CHECKER,
+    HUMAN_CHECKER,
+    TREND_OWNER_PROBLEM,
+    TRENDS,
+)
 from koten.number_words import NUMBER_CLAIM
 from koten.worries.master import keyword_block
 
@@ -877,8 +884,10 @@ def series_problems(
         if r.get("status", "").strip() not in ("", "保留"):
             out.append(f"{p}status は 保留 か空")
         by = r.get("checked_by", "").strip()
-        if by not in ("", AI_CHECKER, HUMAN_CHECKER):
-            out.append(f"{p}checked_by は空・{AI_CHECKER}・{HUMAN_CHECKER}")
+        if by not in ("", AI_CHECKER, HUMAN_CHECKER, DELEGATED_CHECKER):
+            out.append(f"{p}checked_by は空・{AI_CHECKER}・{HUMAN_CHECKER}・{DELEGATED_CHECKER}")
+        if trend and by != HUMAN_CHECKER:
+            out.append(f"{p}{TREND_OWNER_PROBLEM}")
         if by and not _is_date(r.get("checked_at", "").strip()):
             out.append(f"{p}checked_by を書いたら checked_at（YYYY-MM-DD、実在する日）も要る")
     for n, r in derived:
@@ -1562,4 +1571,10 @@ def check_sha(s: Series, points: list[Point], meta: dict | None) -> str:
 
 
 def owner_ok(s: Series, sha: str) -> bool:
-    return s.checked_by == HUMAN_CHECKER and s.checked_sha == sha
+    """オーナーか任せた確かめが、いまの中身（sha）で済んでいるか（StoryRow.owner_ok と同じ）。"""
+    return s.checked_by in CHECKERS and s.checked_sha == sha
+
+
+def trend_owner(s: Series) -> bool:
+    """増え方（trend）を語ってよい確かめか。オーナーの行だけ。"""
+    return s.checked_by == HUMAN_CHECKER

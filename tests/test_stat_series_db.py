@@ -10,7 +10,15 @@ import pytest
 from typer.testing import CliRunner
 
 from koten.cli import app
-from koten.db import AI_CHECKER, HUMAN_CHECKER, StatsError, connect, load_series
+from koten.db import (
+    AI_CHECKER,
+    DELEGATED_CHECKER,
+    HUMAN_CHECKER,
+    StatsError,
+    connect,
+    load_series,
+    stats_problems,
+)
 from koten.stats.series import (
     POINTS_COLUMNS,
     POINTS_FILE,
@@ -179,12 +187,44 @@ def test_owner_ok_lapses_after_a_refetch(conn, cfg, meta_dir):
     assert conn.execute("SELECT owner_ok FROM stat_series").fetchone()[0] == 0
 
 
+def test_delegated_series_is_owner_ok_but_not_trend_ok(conn, cfg, meta_dir):
+    s = parse_series([srow()])[0]
+    sha = check_sha(s, parse_points(GOOD_POINTS), load_meta(meta_dir, "work_rate"))
+    deleg = srow(checked_by=DELEGATED_CHECKER, checked_at="2026-12-11", checked_sha=sha)
+    write_csv(cfg / SERIES_FILE, SERIES_COLUMNS, [deleg])
+    load_series(conn, cfg, meta_dir)
+    assert conn.execute("SELECT owner_ok, trend_ok FROM stat_series").fetchone()[:] == (1, 0)
+    # 増え方のある行は、任せた確かめでは読み込めない
+    trend = dict(trend="増加", trend_from="2020", trend_to="2022", trend_note="同じ調査")
+    write_csv(cfg / SERIES_FILE, SERIES_COLUMNS, [{**deleg, **trend}])
+    with pytest.raises(StatsError, match="増え方（trend）はオーナーが確かめた行だけ"):
+        load_series(conn, cfg, meta_dir)
+
+
+def test_stats_trend_needs_an_owner_row():
+    base = dict(
+        stat_id="a", theme="仕事", label="x", value="1", url="https://x.example/",
+        trend="増加", trend_note="同じ設問", checked_at="2026-12-11",
+    )  # fmt: skip
+    for by in ("", AI_CHECKER, DELEGATED_CHECKER):
+        got = stats_problems([{**base, "checked_by": by}])
+        assert any("増え方（trend）はオーナーが確かめた行だけ" in m for m in got), (by, got)
+    assert stats_problems([{**base, "checked_by": HUMAN_CHECKER}]) == []
+    assert (
+        stats_problems([{**base, "trend": "", "trend_note": "", "checked_by": DELEGATED_CHECKER}])
+        == []
+    )
+
+
 def test_stale_and_trend_ok(conn, cfg, meta_dir):
     trend = dict(
         latest_known="2023", trend="増加", trend_from="2020", trend_to="2022", trend_note="同じ調査"
     )
     pts = [prow("2020", "1"), prow("2022", "5")]
-    write_csv(cfg / SERIES_FILE, SERIES_COLUMNS, [srow(**trend)])
+    stale_owner = srow(
+        **trend, checked_by=HUMAN_CHECKER, checked_at="2026-11-20", checked_sha="old"
+    )
+    write_csv(cfg / SERIES_FILE, SERIES_COLUMNS, [stale_owner])
     write_csv(cfg / POINTS_FILE, POINTS_COLUMNS, pts)
     load_series(conn, cfg, meta_dir)
     r = conn.execute("SELECT * FROM stat_series").fetchone()

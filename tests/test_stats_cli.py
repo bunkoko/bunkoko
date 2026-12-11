@@ -15,7 +15,7 @@ from typer.testing import CliRunner
 
 import koten.cli as cli
 from koten.cli import app
-from koten.db import AI_CHECKER, HUMAN_CHECKER
+from koten.db import AI_CHECKER, DELEGATED_CHECKER, HUMAN_CHECKER, connect
 from koten.stats.series import (
     POINTS_COLUMNS,
     POINTS_FILE,
@@ -528,6 +528,39 @@ def test_list_shows_a_lapsed_owner_check(env, monkeypatch):
     assert "確かめが外れた" in out and "確かめ 未" not in out and "確かめ オーナー" not in out
     out = stats(env, "list", "--theme", "孤独").output
     assert "条件に合う系列がありません" in out and "db init" not in out
+
+
+def test_stats_list_marks_a_delegated_series(env, monkeypatch):
+    monkeypatch.setenv("KOTEN_ESTAT_APPID", SECRET)
+    assert stats(env, "fetch").exit_code == 0
+    assert runner.invoke(app, ["db", "init", "--settings", env.settings]).exit_code == 0
+    sha = connect(env.tmp / "ssd").execute("SELECT check_sha FROM stat_series").fetchone()[0]
+    assert sha
+    deleg = srow(checked_by=DELEGATED_CHECKER, checked_at="2026-12-11", checked_sha=sha)
+    write_csv(env.config / SERIES_FILE, SERIES_COLUMNS, [deleg])
+    assert runner.invoke(app, ["db", "init", "--settings", env.settings]).exit_code == 0
+    out = stats(env, "list").output
+    assert "確かめ 任せた" in out and "確かめ 未" not in out and "確かめが外れた" not in out
+    assert "条件に合う系列がありません" in stats(env, "list", "--unchecked").output
+    import typer.main
+
+    cmd = typer.main.get_command(app).commands["stats"].commands["list"]
+    opt = next(o for o in cmd.params if o.name == "unchecked")
+    assert opt.help == "まだ確かめていない系列だけ（オーナーか任せた確かめ）"
+
+
+def test_lapsed_counts_a_delegated_check(env, monkeypatch):
+    monkeypatch.setenv("KOTEN_ESTAT_APPID", SECRET)
+    owner_checked(env)
+    s = parse_series(read_series_rows(env.config))[0]
+    sha = check_sha(s, parse_points(read_point_rows(env.config)), load_meta(env.docs, "age_rate"))
+    deleg = srow(checked_by=DELEGATED_CHECKER, checked_at="2026-12-11", checked_sha=sha)
+    write_csv(env.config / SERIES_FILE, SERIES_COLUMNS, [deleg])
+    r = stats(env, "fetch", "--check", "--refresh")  # 何も変わらない
+    assert r.exit_code == 0 and "確かめが外れる" not in r.output
+    env.state["values"] = [*VALUES, v(2023, "14")]
+    r = stats(env, "fetch", "--check", "--refresh")
+    assert "確かめが外れる" in r.output and "増えた年：2023" in r.output
 
 
 def test_failure_text_names_the_exception_and_handles_empty_messages():

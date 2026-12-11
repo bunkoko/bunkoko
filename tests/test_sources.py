@@ -465,6 +465,31 @@ def test_unchecked_sources_lists_cited_rows_without_a_human_check():
     assert unchecked_sources(SimpleNamespace(script=script, data=data)) == ["s_ai", "FN-ai"]
 
 
+def test_unchecked_parts_counts_delegated_stats_as_checked():
+    from types import SimpleNamespace
+
+    from koten.db import AI_CHECKER, DELEGATED_CHECKER
+    from koten.media.produce import unchecked_parts
+
+    script = {
+        "chapters": [
+            {
+                "chapter_id": "ch1",
+                "segments": [
+                    {"seg_id": "a", "kind": "stat", "visual": {"ref": "s_ai"}},
+                    {"seg_id": "b", "kind": "stat", "visual": {"ref": "s_deleg"}},
+                ],
+            }
+        ]
+    }
+    data = SimpleNamespace(
+        stats={"s_ai": {"checked_by": AI_CHECKER}, "s_deleg": {"checked_by": DELEGATED_CHECKER}},
+        findings={},
+    )
+    got = unchecked_parts(SimpleNamespace(script=script, data=data))
+    assert got["stats"] == ["s_ai"]
+
+
 def test_unchecked_sources_lists_the_series_behind_unchecked_keys():
     from types import SimpleNamespace
 
@@ -628,6 +653,9 @@ def _srow(item=API_SERIES, **kw):
             v = json.dumps(v, ensure_ascii=False)
         row[c] = v
     row.update(kw)
+    if row["checked_by"] != HUMAN_CHECKER:  # 増え方はオーナーの行だけ（db.TREND_OWNER_PROBLEM）
+        for c in ("trend", "trend_from", "trend_to", "trend_note"):
+            row[c] = ""
     return row
 
 
@@ -913,7 +941,11 @@ def test_episode_page_offers_the_series_trend_tick(sconf):  # R2-20
     _write_ledger(
         sconf,
         read_point_rows(sconf),
-        [_srow(API_SERIES, trend_note="台帳の注", checked_by=AI_CHECKER, checked_at="2026-11-01")],
+        [
+            _srow(
+                API_SERIES, trend_note="台帳の注", checked_by=HUMAN_CHECKER, checked_at="2026-11-01"
+            )
+        ],
     )
     draft = {**API_SERIES, "trend_note": "下書きの注"}
     it = page_items(todo_drafts(_sdrafts(draft), todo, sconf))[0]
@@ -936,7 +968,9 @@ def test_todo_card_shows_the_sentences_read_in_the_episode(sconf):
     # 比べる文だけに動き（ページで label を直したときに、動きの言葉を決め直す）
     assert it["moves"] == [{"word": "上がった", "dir": "up", "ratio_unit": True}, {}]
     # 押した結果の鍵は、読む記号があっても無くても同じ（押した結果がそのまま使える）
-    assert it["k"] == _skey(sconf)
+    # （台帳の AI の行に増え方は無い。下書きの増え方は鍵に入るので、増え方の無い下書きで比べる）
+    no_trend = {**API_SERIES, "trend": "", "trend_from": "", "trend_to": "", "trend_note": ""}
+    assert it["k"] == _skey(sconf, no_trend)
     # 読む記号が無い系列（下書きのページなど）は3つとも空で、カードは今の1文
     plain = page_items(with_series_data(_sdrafts(API_SERIES), sconf))[0]
     assert (plain["lines"], plain["tails"], plain["moves"]) == ([], [], [])
@@ -3457,7 +3491,8 @@ def _stats_ready(shconf):
     from tests.short_fixture import STAT_BASE, write_csv
 
     row = {**{k: v for k, v in STAT.items() if k in STATS_FILE_COLUMNS}, **STAT_BASE,
-           "status": "", "checked_by": "AI", "checked_at": "2026-12-01"}  # fmt: skip
+           "status": "", "checked_by": "AI", "checked_at": "2026-12-01",
+           "trend": "", "trend_note": ""}  # fmt: skip
     write_csv(shconf / "stats.csv", STATS_FILE_COLUMNS, [row])
     (shconf / SERIES_FILE).unlink()
 

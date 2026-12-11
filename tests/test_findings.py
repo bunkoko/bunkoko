@@ -197,6 +197,37 @@ def test_read_findings_rules(tmp_path):
     assert not d.usable
 
 
+def test_findings_list_marks_delegated_rows(tmp_path):
+    from typer.testing import CliRunner
+
+    from koten.cli import app
+    from koten.db import DELEGATED_CHECKER
+
+    cfg = tmp_path / "config"
+    cfg.mkdir()
+    write(
+        cfg,
+        GOOD,
+        {**GOOD, "finding_id": "FN-test-2", "checked_by": DELEGATED_CHECKER},
+        {**GOOD, "finding_id": "FN-test-3", "status": "ai_checked", "license": "CC_BY",
+         "checked_by": "AI（調べ役と見直し役）"},
+        {**GOOD, "finding_id": "FN-test-4", "status": "draft", "verified_from": "abstract"},
+    )  # fmt: skip
+    build_findings(connect(tmp_path / "ssd"), read_findings(cfg))
+    settings = cfg / "settings.toml"
+    settings.write_text(
+        f'[paths]\nhdd_root = "{tmp_path / "hdd"}"\nssd_root = "{tmp_path / "ssd"}"\n',
+        encoding="utf-8",
+    )
+    r = CliRunner().invoke(app, ["findings", "list", "--settings", str(settings)])
+    assert r.exit_code == 0, r.output
+    by_id = {}
+    for ln in r.output.splitlines():
+        if ln[:1] in "○◇△×":
+            by_id[ln[2:].split("［")[0]] = ln[0]
+    assert by_id == {"FN-test-1": "○", "FN-test-2": "◇", "FN-test-3": "△", "FN-test-4": "×"}
+
+
 def test_build_and_select(tmp_path):
     write(
         tmp_path,

@@ -2647,9 +2647,10 @@ def findings_list(
 ) -> None:
     """SSD の研究の表を、出典・一文・限界と一緒に見る。
 
-    ○ は人が確かめた行、△ は AI が確かめた行（回で使ったら承認の前に人が確かめる）、× は使わない行。
+    ○ はオーナーが確かめた行、◇ は任せた確かめの行、△ は AI が確かめた行（回で使ったら承認の前に
+    確かめる）、× は使わない行。
     """
-    from koten.db import connect
+    from koten.db import DELEGATED_CHECKER, connect
 
     conn = connect(_settings(settings).ssd_root)
     has = conn.execute(
@@ -2662,7 +2663,12 @@ def findings_list(
     for r in rows:
         if theme and theme not in r["themes"].split(";"):
             continue
-        mark = ("○" if r["status"] == "verified" else "△") if r["usable"] else "×"
+        if not r["usable"]:
+            mark = "×"
+        elif r["status"] != "verified":
+            mark = "△"
+        else:
+            mark = "◇" if r["checked_by"] == DELEGATED_CHECKER else "○"  # ◇＝任せた確かめ
         typer.echo(f"{mark} {r['finding_id']}［{r['themes']}］{r['source_label']}")
         typer.echo(f"    {r['source_label']}では、{r['claim_ja']}。")
         # 台本に入る形のまま見せる（おかしな日本語なら台帳を直す）
@@ -5279,7 +5285,7 @@ def stats_fetch(
     from dataclasses import replace
     from datetime import UTC, datetime
 
-    from koten.db import HUMAN_CHECKER
+    from koten.db import CHECKERS
     from koten.stats import report as rp
     from koten.stats.estat import OFFICIAL_LABELS, meta_record, official_fields, units_of
     from koten.stats.files import file_points
@@ -5362,7 +5368,7 @@ def stats_fetch(
         changed = rp.changed_values(old, points)
         added, removed = rp.added_removed_years(old, points)
         now = replace(t, **fix)  # 公の言葉を写したあとの台帳の行
-        lapsed = t.checked_by == HUMAN_CHECKER and check_sha(now, points, record) != t.checked_sha
+        lapsed = t.checked_by in CHECKERS and check_sha(now, points, record) != t.checked_sha
         for line in rp.report_lines(
             t,
             points,
@@ -5581,14 +5587,15 @@ def stats_list(
         bool, typer.Option("--stale", help="新しい年が出ているのに古い系列だけ")
     ] = False,
     unchecked: Annotated[
-        bool, typer.Option("--unchecked", help="オーナーが確かめていない系列だけ")
+        bool,
+        typer.Option("--unchecked", help="まだ確かめていない系列だけ（オーナーか任せた確かめ）"),
     ] = False,
     settings: SettingsOpt = None,
 ) -> None:
     """SSD の系列の一覧（series_id・label・最新の年・点の数・確かめ・stale）。"""
     import json
 
-    from koten.db import AI_CHECKER, HUMAN_CHECKER
+    from koten.db import AI_CHECKER, CHECKERS, DELEGATED_CHECKER
 
     conn = _connect_ssd(settings)
     rows = conn.execute(
@@ -5605,8 +5612,8 @@ def stats_list(
         if unchecked and (r["owner_ok"] or held):  # 外した系列は確かめなくてよい
             continue
         if r["owner_ok"]:
-            mark = "確かめ オーナー"
-        elif r["checked_by"] == HUMAN_CHECKER:
+            mark = "確かめ 任せた" if r["checked_by"] == DELEGATED_CHECKER else "確かめ オーナー"
+        elif r["checked_by"] in CHECKERS:
             mark = "確かめが外れた"
         else:
             mark = "確かめ AI" if r["checked_by"] == AI_CHECKER else "確かめ 未"

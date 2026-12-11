@@ -647,7 +647,7 @@ def render(script: dict[str, Any], resolver: Resolver) -> list[str]:
                 lines.append(f"  {fid}：（使えなくなった研究）")
                 continue
             who = (
-                "人が本文で確かめた"
+                "本文で確かめてある"
                 if f.get("status") == "verified"
                 else "AI が確かめた。承認の前に人が確かめる：koten sources todo"
             )

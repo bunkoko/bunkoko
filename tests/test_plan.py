@@ -190,6 +190,19 @@ def test_plan_c(env):
         "funso_r7_bullying",
         "hara_r5_powerhara",
     ]
+    # 任せた確かめの行は、AI が確かめた行より先（オーナーの行と同じ側）
+    from koten.db import DELEGATED_CHECKER
+
+    conn = connect(env.ssd_root)
+    with conn:
+        conn.execute(
+            "UPDATE stats SET checked_by = ? WHERE stat_id = 'hara_r5_powerhara'",
+            (DELEGATED_CHECKER,),
+        )
+    assert make_planner(env)._stats_for(["いじめ・嫌がらせ"]) == [
+        "hara_r5_powerhara",
+        "funso_r7_bullying",
+    ]
 
 
 def test_plan_d(env):

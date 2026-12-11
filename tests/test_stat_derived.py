@@ -612,7 +612,7 @@ def test_storyline_counts_the_inputs_of_a_share_for_the_owner_check(tmp_path):  
     # 分母もオーナーの行なら、割合はオーナーが確かめた（先に並ぶ）
     line, items = chosen("owner", [{**deno, "checked_by": HUMAN_CHECKER}])
     assert line.past_keys() == ["s_share@2018~2025", "a_rival@2018~2025"]
-    assert items["s_share@2018~2025"].reason == "テーマ「仕事の量」・オーナーが確かめた"
+    assert items["s_share@2018~2025"].reason == "テーマ「仕事の量」・確かめてある"
 
 
 def test_storyline_compares_the_share_before_its_numerator(tmp_path):  # 2026-12-04 オーナー

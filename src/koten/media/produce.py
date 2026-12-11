@@ -585,7 +585,7 @@ def blockers_for(
     unchecked = unchecked_sources(ep)
     if unchecked:
         blockers.append(
-            f"人が元の資料で確かめていない統計・研究：{'・'.join(unchecked)}"
+            f"まだ確かめていない統計・研究（オーナーか任せた確かめが要る）：{'・'.join(unchecked)}"
             f"（koten sources todo --episode {eid} で GitHub に入れ、"
             "Claude に確かめのページを頼む）"
         )
@@ -706,7 +706,7 @@ def unchecked_parts(ep: Episode, config_dir: Path | None = None) -> dict[str, An
     - thesis（config_dir があり、回の筋のある企画で、今の筋が確かめ済みでないとき）：
       {"sha", "lines"}（この回の筋のカード。thesis_card）。ほかは None
     """
-    from koten.db import human_checked
+    from koten.db import checked
     from koten.facts.store import ai_checked
     from koten.findings import strength_label
     from koten.plan.planner import used_target_ids
@@ -724,7 +724,7 @@ def unchecked_parts(ep: Episode, config_dir: Path | None = None) -> dict[str, An
             continue  # 使えなくなった記号は、承認の確かめが別に止める
         k = parse_key(sid)  # 答えがある記号は読める
         if k.kind == "stat":
-            if not human_checked(d):
+            if not checked(d):
                 stats.append(sid)
             continue
         unchecked = d.get("unchecked") or []
