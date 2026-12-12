@@ -1256,6 +1256,10 @@ class MergeResult:
     # そのうち、確かめ済みの行（オーナーか任せた確かめ）だったので、その確かめも外した
     # （AI の行にした。I2）
     series_unconfirmed: list[str] = field(default_factory=list)
+    # 任せた確かめの統計・研究に「違う」が押されて、統計は保留に、研究は下書きに戻した（AI の行に
+    # して、任せた確かめを外した。C1）
+    stats_held: list[str] = field(default_factory=list)
+    findings_reopened: list[str] = field(default_factory=list)
     # 押していない下書き（--accept-rest）で、台帳の行が確かめ済みの行（オーナーか任せた確かめ）
     # なので書き換えなかった（m4）
     series_owner_kept: list[str] = field(default_factory=list)
@@ -1686,9 +1690,37 @@ def _held_row(
         row["checked_by"], row["checked_at"], row["checked_sha"] = AI_CHECKER, day, ""
         for col in ("trend", "trend_from", "trend_to", "trend_note"):
             row[col] = ""
+    # 区切りは「 ／ 」（M4）
+    row["note"] = join_note(prev.get("note", ""), _ng_mark(c, day=day, by=by))
+    return row
+
+
+def _ng_mark(c: dict[str, Any], *, day: str, by: str) -> str:
+    """「違う」を押した印：「{日} {押した人}が「違う」：{メモ}」（メモが無ければ「：」から後は
+    無い）。"""
     note = _text(c.get("note", ""))[:200]
-    mark = f"{day} {by}が「違う」" + (f"：{note}" if note else "")
-    row["note"] = join_note(prev.get("note", ""), mark)  # 区切りは「 ／ 」（M4）
+    return f"{day} {by}が「違う」" + (f"：{note}" if note else "")
+
+
+def _held_stat_row(prev: dict[str, str], c: dict[str, Any], *, day: str, by: str) -> dict[str, str]:
+    """台帳の任せた確かめの統計に「違う」が押された：保留にして、AI の行に戻す（C1）。
+
+    増え方は消し（もともと任せた確かめの行には無い）、押した人（by）の印をメモに足す。ほかの欄は
+    そのまま。オーナーが「合っている」を押し直せば、保留が外れてオーナーの行になる（_stat_row）。"""
+    row = dict(prev)
+    row.update(status="保留", checked_by=AI_CHECKER, checked_at=day, trend="", trend_note="")
+    row["note"] = join_note(prev.get("note", ""), _ng_mark(c, day=day, by=by))
+    return row
+
+
+def _reopened_finding_row(
+    prev: dict[str, str], c: dict[str, Any], *, day: str, by: str
+) -> dict[str, str]:
+    """台帳の任せた確かめの研究（verified）に「違う」が押された：下書き（draft）の AI の行に戻す
+    （C1）。押した人（by）の印をメモに足す。ほかの欄はそのまま。"""
+    row = dict(prev)
+    row.update(status="draft", checked_by=AI_CHECKER, checked_at=day)
+    row["note"] = join_note(prev.get("note", ""), _ng_mark(c, day=day, by=by))
     return row
 
 
@@ -1746,6 +1778,8 @@ LEAD_SKIP = "民間の調査・有料の論文はオーナーが確かめる"
 SHORT_SKIP = "短い言い方・先人は任せた確かめでは入れない"
 OWNER_SKIP = "オーナーが確かめた行は書き換えない"
 TREND_SKIP = "増え方のある行はオーナーが確かめる"
+HELD_SKIP = "保留・下書きに戻った行は任せた確かめでは入れない（オーナーが確かめる）"
+FIX_SKIP = "任せた確かめでは直さない（違うを押し、下書きを直してから確かめ直す）"
 _LEDGER_ID = {"stat": "stat_id", "finding": "finding_id", "series": "series_id"}
 
 
@@ -1753,24 +1787,46 @@ def _checked_by(r: Mapping[str, Any]) -> str:
     return str(r.get("checked_by") or "").strip()
 
 
-def _delegated_refusal(kind: str, d: Mapping[str, Any], owner: Mapping[str, set[str]]) -> str:
+def _delegated_refusal(
+    kind: str,
+    d: Mapping[str, Any],
+    owner: Mapping[str, set[str]],
+    held: Mapping[str, set[str]],
+) -> str:
     """任せた確かめ（DELEGATED_CHECKER）の「合っている」「違う」を断るわけ（入れてよければ ""）。
 
     順に：民間の調査・有料の論文（lead）、短い言い方・先人、オーナーの行（owner は種類ごとの
-    オーナーの行の ID。確かめが外れたオーナーの系列も）、本文を読めない研究（CC BY・CC0 でない。
+    オーナーの行の ID。確かめが外れたオーナーの系列も）、保留・下書きに戻った行（held は種類ごとの
+    台帳の行の ID：保留の統計・系列と、draft の研究。M3）、本文を読めない研究（CC BY・CC0 でない。
     有料の論文と同じくオーナー）、増え方の印が出る統計・系列（trend_offered）。"""
     if kind in ("private_survey", "paid_paper"):
         return LEAD_SKIP
     if kind in ("short", "senjin"):
         return SHORT_SKIP
     col = _LEDGER_ID.get(kind)
-    if col and str(d.get(col) or "").strip() in owner.get(kind, set()):
+    ident = str(d.get(col) or "").strip() if col else ""
+    if ident and ident in owner.get(kind, set()):
         return OWNER_SKIP
+    if ident and ident in held.get(kind, set()):
+        return HELD_SKIP
     if kind == "finding" and d.get("license") not in OPEN_LICENSES:
         return LEAD_SKIP
     if trend_offered(kind, d):
         return TREND_SKIP
     return ""
+
+
+def _own_edits(d: Mapping[str, Any], c: Mapping[str, Any]) -> bool:
+    """押した結果の直し（fix・entry）に、カード（下書き）と違う文があるか（空の欄と、下書きと
+    同じ文は直しではない。_text で比べる。I2）。"""
+    for part in ("fix", "entry"):
+        edits = c.get(part)
+        if not isinstance(edits, Mapping):
+            continue
+        for col, value in edits.items():
+            if _text(value) and _text(value) != _text(d.get(col)):
+                return True
+    return False
 
 
 def merge_checks(
@@ -1790,8 +1846,12 @@ def merge_checks(
     人物の状況・的・この回の筋と、統計・統計の系列・CC BY の研究（2026-12-11 オーナー）。
     オーナーの行は書き換えない（skipped「{ID}：オーナーが確かめた行は書き換えない」。確かめが
     外れたオーナーの系列も）。民間の調査・有料の論文・増え方の印が出る統計と系列・短い言い方・
-    先人の押しは入れない（_delegated_refusal の文を skipped に）。任せた確かめの「合っている」にも
+    先人の押しと、保留・下書きに戻った行（台帳の保留の統計・系列と draft の研究）の押しは入れない
+    （_delegated_refusal の文を skipped に）。任せた確かめの「合っている」にも
     オーナーと同じ印が要り（研究は read・retr、系列のつないだ境は joins）、増え方は書かない。
+    任せた確かめの「合っている」は、自分の直し（fix・entry にカードと違う文）を入れない
+    （FIX_SKIP）。
+    オーナーの統計を replaces で外す任せた確かめの「合っている」も入れない（OWNER_SKIP）。
     任せた確かめは accept_rest と一緒に使えない（SourcesError）。
 
     - 人が「合っている」「入れる」を押した行：人が確かめた行（checked_by は押した人・verified）
@@ -1820,6 +1880,10 @@ def merge_checks(
     - 台帳にある系列のカード（数が出ていたもの）に「違う」が押されたら、その行を保留にする
       （series_held。メモは押した人の言葉を足す。確かめ済みの行は、その確かめも外す。
       series_unconfirmed）
+    - 台帳の任せた確かめの統計に「違う」（オーナーか任せた確かめ）が押されたら、その行を保留の
+      AI の行にする（stats_held）。台帳の任せた確かめの研究（verified）は、下書き（draft）の AI の
+      行に戻す（findings_reopened）。どちらもメモに押した人の印を足し、ほかの欄はそのまま（C1）。
+      オーナーの行と AI の行の「違う」は、今までどおり何も書かない
     - どれかの台帳が決まりに合わなくなるなら、どれも書かずに止める（SourcesError）。
       書くときは書く台帳を全部一時ファイルに書いてから置き換える
     - 統計の下書きの replaces に書いた古い行（転載サイトを出典にした行など）は、置き換える行を
@@ -1880,7 +1944,9 @@ def merge_checks(
     # 確かめ済みの行（オーナーか任せた確かめ）：押していない下書き（accept_rest）・growth・
     # 「違う」で守る・外す。owner はオーナーの行だけ：任せた確かめの押しでは書き換えない
     human_stats = {r["stat_id"] for r in old if _checked_by(r) in CHECKERS}
-    human_findings = {r["finding_id"] for r in fold if (r.get("status") or "") == "verified"}
+    human_findings = {
+        r["finding_id"] for r in fold if (r.get("status") or "").strip() == "verified"
+    }
     old_series = [_strip_ids(r) for r in read_series_rows(config_dir)]
     human_series = {r["series_id"] for r in old_series if _checked_by(r) in CHECKERS}
     owner = {
@@ -1893,6 +1959,21 @@ def merge_checks(
         # 数が変わって確かめが外れた（sha が違う）オーナーの行も、オーナーの行
         "series": {r["series_id"] for r in old_series if _checked_by(r) == HUMAN_CHECKER},
     }
+    # 保留・下書きに戻った行：任せた確かめでは押さない（M3）
+    held = {
+        "stat": {r["stat_id"] for r in old if (r.get("status") or "").strip() == "保留"},
+        "finding": {r["finding_id"] for r in fold if (r.get("status") or "").strip() == "draft"},
+        "series": {r["series_id"] for r in old_series if (r.get("status") or "").strip() == "保留"},
+    }
+    # 任せた確かめの行：「違う」で統計は保留、研究は下書きに戻す（C1）
+    ledger_stats = {r["stat_id"]: r for r in old if _checked_by(r) == DELEGATED_CHECKER}
+    ledger_finds = {
+        r["finding_id"]: r
+        for r in fold
+        if (r.get("status") or "").strip() == "verified" and _checked_by(r) == DELEGATED_CHECKER
+    }
+    held_stats: dict[str, dict[str, str]] = {}
+    reopened: dict[str, dict[str, str]] = {}
     new_series: list[dict[str, str]] = []
     point_rows = read_point_rows(config_dir)
 
@@ -1927,8 +2008,17 @@ def merge_checks(
         if checker != HUMAN_CHECKER and isinstance(c, dict) and c.get("v") in ("ok", "ng"):
             # 任せた確かめ（独立した Opus）：断る押しは何も書かない。ほかはオーナーと同じ道で、
             # 押した人を checker にして書く
-            if why := _delegated_refusal(kind, d, owner):
+            if why := _delegated_refusal(kind, d, owner, held):
                 res.skipped.append(f"{name}：{why}")
+                continue
+            if c.get("v") == "ok" and _own_edits(d, c):
+                # 自分で直した文を自分で確かめたことにしない（I2。「違う」は直しを当てない）
+                res.skipped.append(f"{name}：{FIX_SKIP}")
+                continue
+            rep = str(d.get("replaces") or "").strip() if kind == "stat" else ""
+            if c.get("v") == "ok" and rep and rep in owner["stat"]:
+                # replaces でオーナーの統計を外さない（T2-a）
+                res.skipped.append(f"{name}：{OWNER_SKIP}（置き換える元の {rep}）")
                 continue
         ng = isinstance(c, dict) and c.get("v") == "ng"
         state = d.get("selector_state") if kind == "series" else None
@@ -1984,7 +2074,7 @@ def merge_checks(
                 continue
             if kind == "finding" and d["finding_id"] in human_findings:
                 continue
-            if kind == "finding" and d.get("license") not in ("CC_BY", "CC0"):
+            if kind == "finding" and d.get("license") not in OPEN_LICENSES:
                 continue
             if kind == "stat":
                 new_stats.append(_stat_row(d, {}, from_lead=False, by=AI_CHECKER, day=ai_day))
@@ -2000,14 +2090,27 @@ def merge_checks(
         if c.get("v") == "ng":
             res.rejected.append(name)
             sid = d.get("series_id")
+            ng_day = _day(c.get("at"))
+            stat_id = str(d.get("stat_id") or "").strip() if kind == "stat" else ""
+            find_id = str(d.get("finding_id") or "").strip() if kind == "finding" else ""
             if kind == "series" and state == "same" and sid in ledger_series:
                 # 台帳の系列のカード（台帳の数が出ていた）に「違う」：使わず・取らない（L9）
-                new_series.append(
-                    _held_row(ledger_series[sid], c, day=_day(c.get("at")), by=checker)
-                )
+                new_series.append(_held_row(ledger_series[sid], c, day=ng_day, by=checker))
                 res.series_held.append(sid)
                 if sid in human_series:
                     res.series_unconfirmed.append(sid)
+            elif stat_id in ledger_stats:
+                # 任せた確かめの統計に「違う」：保留の AI の行にする（C1）
+                held_stats[stat_id] = _held_stat_row(
+                    ledger_stats[stat_id], c, day=ng_day, by=checker
+                )
+                res.stats_held.append(stat_id)
+            elif find_id in ledger_finds:
+                # 任せた確かめの研究に「違う」：下書きの AI の行に戻す（C1）
+                reopened[find_id] = _reopened_finding_row(
+                    ledger_finds[find_id], c, day=ng_day, by=checker
+                )
+                res.findings_reopened.append(find_id)
             continue
         day = _day(c.get("at"))
         if kind == "series":
@@ -2087,10 +2190,11 @@ def merge_checks(
         if r.get("stat_id") in removes:
             res.stats_removed.append(r["stat_id"])
             continue
-        kept.append(r)
+        kept.append(held_stats.get(r.get("stat_id", ""), r))  # 保留にした行は同じ場所で
     stats_rows = kept + new_stats
+    write_stats = bool(new_stats or res.stats_removed or held_stats)
     # 書かない台帳は確かめない（短い言い方だけの取り込みが、ほかの台帳の古い問題で止まらないように）
-    if (new_stats or res.stats_removed) and (problems := stats_problems(stats_rows)):
+    if write_stats and (problems := stats_problems(stats_rows)):
         raise SourcesError("stats.csv に問題が出るので書きません：" + "、".join(problems))
 
     # 同じ series_id の行は同じ場所で入れ替える（並びを変えない）
@@ -2103,11 +2207,16 @@ def merge_checks(
         _series_check(config_dir, series_rows, point_rows, stats_rows, themes)
 
     fadded = {r["finding_id"] for r in new_findings}
-    find_rows = [r for r in fold if r.get("finding_id") not in fadded] + new_findings
+    find_rows = [
+        reopened.get(r.get("finding_id", ""), r)  # 下書きに戻した行は同じ場所で
+        for r in fold
+        if r.get("finding_id") not in fadded
+    ] + new_findings
     find_text = _csv_text(FINDING_COLUMNS, find_rows)
+    write_findings = bool(new_findings or reopened)
 
     # findings.csv は、書く前に決まり（koten findings build と同じ）で読めるかを確かめる
-    if new_findings:
+    if write_findings:
         with tempfile.TemporaryDirectory() as tmp:
             trial = Path(tmp)
             (trial / "findings.csv").write_text(find_text, "utf-8")
@@ -2151,9 +2260,9 @@ def merge_checks(
         writes.append((config_dir / SHORT_FILE, short_text))
     if new_senjin:
         writes.append((config_dir / SENJIN_FILE, senjin_text))
-    if new_stats or res.stats_removed:
+    if write_stats:
         writes.append((stats_path, _csv_text(columns, stats_rows)))
-    if new_findings:
+    if write_findings:
         writes.append((find_path, find_text))
     if new_series:
         writes.append((config_dir / SERIES_FILE, _csv_text(SERIES_COLUMNS, series_rows)))

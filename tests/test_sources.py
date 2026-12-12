@@ -4162,3 +4162,235 @@ def test_delegated_press_never_reports_a_lost_trend(sconf):
     assert res.series_trend_dropped == []
     row = _series_file(sconf)[0]
     assert (row["checked_by"], row["joins"], row["trend"]) == (DELEGATED_CHECKER, "", "")
+
+
+# --- 任せた確かめの行に「違う」：統計は保留、研究は下書きに戻す（最終見直し C1・M3・I2・T2） ---
+
+from koten.plan.storyline import _stat_cands  # noqa: E402
+
+HELD_SKIP = "保留・下書きに戻った行は任せた確かめでは入れない（オーナーが確かめる）"
+FIX_SKIP = "任せた確かめでは直さない（違うを押し、下書きを直してから確かめ直す）"
+
+
+def _findings_file(config_dir):
+    with (config_dir / "findings.csv").open(encoding="utf-8") as f:
+        return {r["finding_id"]: r for r in csv.DictReader(f)}
+
+
+def _delegate(config_dir, drafts, day="2026-12-10"):
+    """drafts の行を、任せた確かめの「合っている」で入れる。押した鍵を返す。"""
+    keys = _keys(drafts, config_dir)
+    tap = {"v": "ok", "at": _at(day), "read": True, "retr": True}
+    res = merge_checks(drafts, {k: tap for k in keys.values()}, config_dir,
+                       checker=DELEGATED_CHECKER)  # fmt: skip
+    assert res.skipped == [], res.skipped
+    return keys
+
+
+def _offered(config_dir):
+    conn = connect(config_dir.parent / "ssd")
+    load_stats(conn, config_dir / "stats.csv")
+    cands = _stat_cands(conn, ["仕事の量"], floor=2000, recent=set(), blocked={})
+    return conn, {c.source_id for c in cands}
+
+
+def test_owner_ng_holds_a_delegated_stat_and_an_owner_ok_releases_it(sconf):
+    sid = PLAIN_STAT["stat_id"]
+    drafts = {**_sdrafts(), "stats": [PLAIN_STAT]}
+    key = _delegate(sconf, drafts)[("stat", sid)]
+    before = _stats(sconf)[sid]
+    assert before["checked_by"] == DELEGATED_CHECKER and sid in _offered(sconf)[1]
+    ng = {key: {"v": "ng", "at": _at(DAY), "note": "年が違う"}}
+    res = merge_checks(drafts, ng, sconf)
+    assert res.stats_held == [sid] and res.rejected == [sid]
+    assert res.stats_added == res.stats_removed == res.findings_reopened == []
+    row = _stats(sconf)[sid]
+    marks = ("status", "checked_by", "checked_at", "trend", "trend_note", "note")
+    assert tuple(row[c] for c in marks) == (
+        "保留",
+        AI_CHECKER,
+        DAY,
+        "",
+        "",
+        f"{DAY} {HUMAN_CHECKER}が「違う」：年が違う",
+    )
+    assert {c: v for c, v in row.items() if c not in marks} == {
+        c: v for c, v in before.items() if c not in marks
+    }  # ほかの欄はそのまま
+    conn, offered = _offered(sconf)
+    assert sid not in offered  # 企画は保留の統計を出さない
+    assert resolve_key(conn, sid) == (None, "保留になった（台本では使わない）")
+    # オーナーが同じカードで「合っている」を押せば、保留が外れてオーナーの行になる
+    res = merge_checks(drafts, {key: {"v": "ok", "at": _at(DAY)}}, sconf)
+    assert res.stats_added == [sid] and res.stats_held == []
+    row = _stats(sconf)[sid]
+    assert (row["status"], row["checked_by"], row["checked_at"]) == ("", HUMAN_CHECKER, DAY)
+    assert sid in _offered(sconf)[1]
+
+
+def test_owner_ng_reopens_a_delegated_finding(sconf):
+    fid = FINDING["finding_id"]
+    drafts = {**_sdrafts(), "findings": [FINDING]}
+    key = _delegate(sconf, drafts)[("finding", fid)]
+    before = _findings_file(sconf)[fid]
+    assert (before["status"], before["checked_by"]) == ("verified", DELEGATED_CHECKER)
+    res = merge_checks(drafts, {key: {"v": "ng", "at": _at(DAY), "note": "人数が違う"}}, sconf)
+    assert res.findings_reopened == [fid] and res.rejected == [fid]
+    assert res.findings_added == res.stats_held == []
+    row = _findings_file(sconf)[fid]
+    marks = ("status", "checked_by", "checked_at", "note")
+    assert tuple(row[c] for c in marks) == (
+        "draft",
+        AI_CHECKER,
+        DAY,
+        f"{DAY} {HUMAN_CHECKER}が「違う」：人数が違う",
+    )
+    assert {c: v for c, v in row.items() if c not in marks} == {
+        c: v for c, v in before.items() if c not in marks
+    }
+    (f,) = read_findings(sconf)
+    assert f.status == "draft" and not f.usable
+    # オーナーの「合っている」で、オーナーの行に戻せる
+    tap = {"v": "ok", "at": _at(DAY), "read": True, "retr": True}
+    res = merge_checks(drafts, {key: tap}, sconf)
+    assert res.findings_added == [fid]
+    (f,) = read_findings(sconf)
+    assert (f.status, f.checked_by, f.usable) == ("verified", HUMAN_CHECKER, True)
+
+
+def test_delegated_ng_on_its_own_rows_marks_them_with_the_delegated_name(sconf):
+    sid, fid = PLAIN_STAT["stat_id"], FINDING["finding_id"]
+    drafts = {**_sdrafts(), "stats": [PLAIN_STAT], "findings": [FINDING]}
+    keys = _delegate(sconf, drafts)
+    ng = {k: {"v": "ng", "at": _at(DAY)} for k in keys.values()}
+    res = merge_checks(drafts, ng, sconf, checker=DELEGATED_CHECKER)
+    assert res.stats_held == [sid] and res.findings_reopened == [fid] and res.skipped == []
+    mark = f"{DAY} {DELEGATED_CHECKER}が「違う」"
+    row = _stats(sconf)[sid]
+    assert (row["status"], row["checked_by"], row["note"]) == ("保留", AI_CHECKER, mark)
+    frow = _findings_file(sconf)[fid]
+    assert (frow["status"], frow["checked_by"], frow["note"]) == ("draft", AI_CHECKER, mark)
+
+
+def test_ng_on_ai_and_owner_stats_writes_nothing(sconf):
+    drafts = {**_sdrafts(), "stats": [PLAIN_STAT], "findings": [FINDING]}
+    merge_checks(drafts, {}, sconf, accept_rest=True)  # AI の行
+    keys = _keys(drafts, sconf)
+    before = _files(sconf)
+    ng = {k: {"v": "ng", "at": _at(DAY), "note": "違う"} for k in keys.values()}
+    res = merge_checks(drafts, ng, sconf)
+    assert res.stats_held == res.findings_reopened == [] and len(res.rejected) == 2
+    assert _files(sconf) == before
+    # オーナーの行も、オーナーの「違う」では書き換えない（今までどおり）
+    tap = {"v": "ok", "at": _at("2026-12-10"), "read": True, "retr": True}
+    merge_checks(drafts, {k: tap for k in keys.values()}, sconf)
+    before = _files(sconf)
+    res = merge_checks(drafts, ng, sconf)
+    assert res.stats_held == res.findings_reopened == [] and _files(sconf) == before
+
+
+def test_delegated_refuses_held_stats_series_and_reopened_findings(sconf):
+    # 任せた確かめの「違う」で保留にした統計と下書きに戻した研究、保留の系列（AI の行）
+    drafts = {**_sdrafts(PLAIN_SERIES), "stats": [PLAIN_STAT], "findings": [FINDING]}
+    keys = _keys(drafts, sconf)
+    stat_find = [keys[("stat", PLAIN_STAT["stat_id"])], keys[("finding", FINDING["finding_id"])]]
+    _delegate(sconf, {**drafts, "series": []})
+    ng = {k: {"v": "ng", "at": _at("2026-12-10")} for k in stat_find}
+    merge_checks(drafts, ng, sconf, checker=DELEGATED_CHECKER)
+    held = _srow(PLAIN_SERIES, checked_by=AI_CHECKER, checked_at="2026-11-01", status="保留")
+    _write_ledger(sconf, read_point_rows(sconf), [held])
+    keys = _keys(drafts, sconf)
+    before = _files(sconf)
+    for v in ("ok", "ng"):
+        tap = {"v": v, "at": _at(DAY), "read": True, "retr": True}
+        res = merge_checks(
+            drafts, {k: tap for k in keys.values()}, sconf, checker=DELEGATED_CHECKER
+        )
+        assert res.skipped == [
+            f"{PLAIN_STAT['stat_id']}：{HELD_SKIP}",
+            f"{FINDING['finding_id']}：{HELD_SKIP}",
+            f"work_rate：{HELD_SKIP}",
+        ]
+        assert res.stats_added == res.findings_added == res.series_added == []
+        assert res.rejected == res.stats_held == res.series_held == []
+        assert _files(sconf) == before
+
+
+def test_delegated_press_never_applies_its_own_edits(sconf):
+    drafts = {**_sdrafts(PLAIN_SERIES), "stats": [PLAIN_STAT], "findings": [FINDING]}
+    keys = _keys(drafts, sconf)
+    k_stat, k_find, k_series = (
+        keys[("stat", PLAIN_STAT["stat_id"])],
+        keys[("finding", FINDING["finding_id"])],
+        keys[("series", "work_rate")],
+    )
+    tap = {"v": "ok", "at": _at(DAY), "read": True, "retr": True}
+    edits = {
+        k_stat: {**tap, "fix": {"value": "50.1"}},
+        k_find: {**tap, "fix": {"population_ja": "イギリスの成人6万人"}},
+        k_series: {**tap, "fix": {"label": "直した言い方"}},
+    }
+    before = _files(sconf)
+    res = merge_checks(drafts, edits, sconf, checker=DELEGATED_CHECKER)
+    assert res.skipped == [
+        f"{PLAIN_STAT['stat_id']}：{FIX_SKIP}",
+        f"{FINDING['finding_id']}：{FIX_SKIP}",
+        f"work_rate：{FIX_SKIP}",
+    ]
+    assert res.stats_added == res.findings_added == res.series_added == []
+    assert _files(sconf) == before
+    # 下書きと同じ文の fix は直しではない（入る）
+    same = {
+        k_stat: {**tap, "fix": {"value": PLAIN_STAT["value"], "label": ""}},
+        k_find: {**tap, "fix": {"population_ja": f" {FINDING['population_ja']} "}},
+        k_series: {**tap, "fix": {"label": PLAIN_SERIES["label"]}},
+    }
+    res = merge_checks(drafts, same, sconf, checker=DELEGATED_CHECKER)
+    assert res.skipped == [] and res.series_added == ["work_rate"]
+    assert res.stats_added == [PLAIN_STAT["stat_id"]]
+    assert res.findings_added == [FINDING["finding_id"]]
+    # オーナーの押しは、直した文で入る（今までどおり）
+    res = merge_checks(drafts, edits, sconf)
+    assert res.skipped == [] and res.series_added == ["work_rate"]
+    assert _stats(sconf)[PLAIN_STAT["stat_id"]]["value"] == "50.1"
+    (f,) = read_findings(sconf)
+    assert f.population_ja == "イギリスの成人6万人" and f.checked_by == HUMAN_CHECKER
+    assert _series_file(sconf)[0]["label"] == "直した言い方"
+
+
+def test_delegated_ok_never_removes_an_owner_stat(config_dir):
+    owner_old = {**PLAIN_STAT, "stat_id": "owner_old"}
+    merge_checks({**_sdrafts(), "stats": [owner_old]},
+                 {stat_key(owner_old): {"v": "ok", "at": _at()}}, config_dir)  # fmt: skip
+    assert _stats(config_dir)["owner_old"]["checked_by"] == HUMAN_CHECKER
+    new = {**PLAIN_STAT, "stat_id": "new_one", "replaces": " owner_old "}
+    before = _files(config_dir)
+    tap = {"v": "ok", "at": _at(DAY)}
+    res = merge_checks({**_sdrafts(), "stats": [new]}, {stat_key(new): tap}, config_dir,
+                       checker=DELEGATED_CHECKER)  # fmt: skip
+    assert res.skipped == [f"new_one：{OWNER_SKIP}（置き換える元の owner_old）"]
+    assert res.stats_added == res.stats_removed == [] and _files(config_dir) == before
+    # 置き換える元が AI の行（確かめた人の無い行）なら、任せた確かめでも外せる
+    other = {**new, "replaces": "rodo_r7_amount"}
+    res = merge_checks({**_sdrafts(), "stats": [other]}, {stat_key(other): tap}, config_dir,
+                       checker=DELEGATED_CHECKER)  # fmt: skip
+    assert res.stats_added == ["new_one"] and res.stats_removed == ["rodo_r7_amount"]
+    assert "owner_old" in _stats(config_dir)
+
+
+def test_cli_says_which_delegated_rows_it_held_and_reopened(sconf, tmp_path):
+    sid, fid = PLAIN_STAT["stat_id"], FINDING["finding_id"]
+    drafts = {**_sdrafts(), "stats": [PLAIN_STAT], "findings": [FINDING]}
+    keys = _delegate(sconf, drafts)
+    path, checks = tmp_path / "drafts.json", tmp_path / "checks.json"
+    path.write_text(json.dumps(drafts, ensure_ascii=False), "utf-8")
+    checks.write_text(json.dumps({k: {"v": "ng", "at": _at(DAY)} for k in keys.values()}), "utf-8")
+    shutil.copy(DEFAULT_CONFIG_DIR / "sources.yaml", sconf / "sources.yaml")
+    settings = sconf / "s.toml"
+    settings.write_text("[paths]\n", "utf-8")
+    args = ["sources", "merge", "--drafts", str(path), "--from", str(checks)]
+    r = CliRunner().invoke(app, [*args, "--settings", str(settings)])
+    assert r.exit_code == 0, r.output
+    assert f"保留にした統計（任せた確かめを外した）：{sid}\n" in r.output
+    assert f"下書きに戻した研究（任せた確かめを外した）：{fid}\n" in r.output
+    assert "uv run koten db init" in r.output and "uv run koten findings build" in r.output

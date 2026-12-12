@@ -3253,7 +3253,16 @@ def sources_merge(
             "（直す前の下書きの結果や、ほかの回の確かめなど）",
             fg="yellow",
         )
-    if res.stats_added or res.stats_ai or res.stats_removed:
+    if res.stats_held:
+        typer.secho(
+            "保留にした統計（任せた確かめを外した）：" + "、".join(res.stats_held), fg="yellow"
+        )
+    if res.findings_reopened:
+        typer.secho(
+            "下書きに戻した研究（任せた確かめを外した）：" + "、".join(res.findings_reopened),
+            fg="yellow",
+        )
+    if res.stats_added or res.stats_ai or res.stats_removed or res.stats_held:
         typer.echo("統計を SSD に入れる：uv run koten db init")
     for sid in res.series_downgraded:
         typer.echo(f"{sid}：部分を足した・直したので AI の行に戻した。数を取ってから確かめ直す")
@@ -3295,7 +3304,7 @@ def sources_merge(
         )
     if res.series_added or res.series_ai:
         typer.echo("統計の系列を SSD に入れる：uv run koten db init")
-    if res.findings_added or res.findings_ai:
+    if res.findings_added or res.findings_ai or res.findings_reopened:
         typer.echo("研究を SSD に入れる：uv run koten findings build")
     if res.facts_added or res.facts_ai or res.facts_removed:
         typer.echo("背景の事実を SSD に入れる：uv run koten facts build")
