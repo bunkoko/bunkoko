@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import date
 from pathlib import Path
 
@@ -50,6 +50,17 @@ SHOWN = 10                           # 点検: 読めなかった開示を、決
 _ENGLISH = re.compile(r"英語|英文|English", re.IGNORECASE)   # 題名: 英語の版（日本語の開示と同じ中身。読み取りは日本語だけ）
 _WHY = ("本文が無い", "英語の版", "枠を読めない", "期間を読めない", "枠も期間も読めない", "買った分も累計も読めない", "枠と期間も、買った分も読めない")   # 読めなかった理由（内わけを、この順に見せる）
 EXCERPT = 160                        # 読めなかった開示の本文を、何字まで見せるか（画面だけ。文書に書き写さない）
+LEAD = 30                            # 読めなかった開示の例: 手がかりの字の、何字前から見せるか
+AGE = 30                             # 点検（見張り）: 枠ができてから、この営業日を過ぎても、買った分が 0 のままなら数える（毎月の取得状況が 1 回は出ているはずの長さ）
+SOON = 30                            # 点検（見張り）: 本文の言い方だけで「終わり」と読んだ後、この営業日のうちに、同じ期間の枠で買った分の開示が続いたら数える
+NEAR = (0.5, 3.0)                    # 点検（見張り）: 枠の金額 ÷ 枠の株数（会社が見込む 1 株の値段）が、その日の値段のこの倍の外なら数える
+SMALL_SHARES, SMALL_YEN = 1_000, 1_000_000   # 点検（見張り）: 枠が、これより小さければ数える（単位や桁の読み違いの見張り）
+BRIEF = 300                          # 点検（見張り）: 本文が、この字数より短い（画像だけの PDF など）
+HEAVY = 5                            # 点検（見張り）: 読めなかった開示が、同じ会社にこの数以上あれば「かたまっている」と数える
+ODD_SHOWN = 5                        # 点検（見張り）: 読み違いの疑いのある開示を、それぞれ、いくつまで見せるか（画面だけ）
+SPOT = 70                            # 点検（見張り）: 読み違いの疑いの例で、数字を読んだ場所（見出しの頭）から、何字後ろまで見せるか（前は LEAD 字。画面だけ）
+PAST, FAR = 31, 366                  # 点検（見張り）: 読んだ期間の終わりが、開示の日より、この日数を超えて前（終わりの開示を除く）・この日数を超えて先（取得期間は、法律で 1 年まで）なら数える
+EARLY = "2017-12-31"                 # 点検（見張り）: 持つ会社の少ない、始めの 1 年（この日までの月を、別にも数える）
 MARKER = Path("data") / "agents" / "J14_DONE.json"   # 1 回だけの印（リポジトリの根から）
 RESULT: dict = {}                    # 1 回計算して docs/buyback.md に書いたら、ここにも書く（{"date":…, "verdict": …, "trials": …}）。
 #                                      書いてあれば、印のファイルが無い別の機械でも動かさない
@@ -60,7 +71,11 @@ GO: str | None = None                # 指令役の合図（docs/buyback.md 7 �
 def waiting() -> str | None:
     """計算に進めない理由（指令役の合図が、まだ道具に書かれていない）。進めるなら None。点検（--check・--fetch）は、いつでもできる。"""
     if isinstance(GO, str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", GO):
-        return None
+        try:
+            date.fromisoformat(GO)                                 # 暦にある日付だけ（"2026-13-45" は、通さない）
+            return None
+        except ValueError:
+            pass
     return ("指令役の「点検を見た。計算に進んでよい」が、まだ道具に書かれていない（docs/buyback.md 7 章）。計算しない。"
             "Mac では道具を書き換えない・待つ。今できるのは点検だけ: ./cfd agents buyback --check")
 
@@ -79,6 +94,23 @@ _PERIOD, _WINDOW = r"(?:取得|買付)(?:する|の|し得る|け)?(?:等の)?�
 _DECIDED = re.compile(r"決定|係る事項")   # 題名: 新しい決議を知らせる開示
 _FINISH = re.compile(r"取得を終了|取得は終了|取得が終了|買付けを終了|買付を終了|終了いたしました|終了致しました|終了しました|をもって終了|をもちまして終了")
 _NEAR, _BACK = 12, 150               # 金額の後ろ 12 字の中の「上限」・前 150 字の中の「累計」を見る
+# ここから下の言い方は、点検の「数だけの見張り」だけが使う（数字の読み取り・状態・点数には使わない。docs/buyback.md 5 章）
+_DAY = re.compile(r"(?:取得|買付け?|買い付け)(?:予定)?日")       # 1 日で終わる買い付けの書き方（取得日・買付日）
+_IDLE = re.compile(r"該当事項|該当なし|ありません|ございません|おりません")   # その月は買っていない、の言い方
+_BOUGHT = re.compile(r"取得した|買付け|買い付け")
+_WORDS = re.compile(r"総額|総数|上限")
+_TITLES = (("公開買付け", r"公開買付"), ("立会外・ToSTNeT", r"立会外|ToSTNeT"), ("消却", r"消却"), ("変更", r"変更"))   # 読めなかった開示の題名（上から順に、最初に当てはまったもの）
+_NONE = "どれでもない"
+_ALIEN = re.compile(r"応募|子会社|親会社|関係会社|関連会社")          # 題名: ほかの会社の自社株買いの知らせかもしれない（ほかの会社の公開買付けへの応募・子会社の自社株買い）
+FEW = 100                                                          # 点検（見張り）: 買った株数が、これより少ない（見出しの番号などを、株数と読んだかもしれない）
+DAYS_SHORT = 5                                                     # 点検（見張り）: 途中の枠を置き替えた新しい期間が、開示の日から、この日数のうちに終わる（その日だけの買い付けの知らせ）
+_CLUES = ("本文が短い", "「期間」の字が無く、取得日・買付日がある", "「期間」の字が無い", "「期間」の見出しはあるが、日付を 2 つ読めない", "「期間」の見出しの書き方が違う",
+          "「該当事項」「ありません」などの字がある", "「取得した」「買付け」の字がある", "手がかりが無い", "枠だけ読めた（期間が無い）",
+          "「総額」「総数」「上限」の字がある", "「総額」「総数」「上限」の字が無い")   # 読めなかった理由の手がかり（この順に見せる）
+_WEDGE = re.compile("(?:" + _YEN_LABEL + "|" + _SHARE_LABEL + r")[^0-9]{0,40}?[0-9]{1,2}[ \t\r\n]+[0-9][0-9,\.]*(?:兆|億|千万|百万|万|千)?(?:円|株)")   # 見出しと数字の間に、空白をはさんで 1〜2 桁の数字（注の番号など）。空白を取ると、数字につながる
+_NEAT = re.compile(r"[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+(?:\.[0-9]+)?")      # 形の整った数字（3 桁ごとの区切りか、区切りなし。小数は区切りなしだけ）。そうでない数字を読んだら、数える（注の番号などが、つながったかもしれない）
+_HINT = {"期間を読めない": r"期間|取得日|買付日|予定日", "枠を読めない": r"総額|総数|上限|株式数|株数", "買った分も累計も読めない": r"取得した|買付け|買い付け|該当|累計|総数|総額"}
+_ANY = r"総額|総数|上限|株式数|株数|期間|取得日|買付日"     # 読めなかった開示の例: 読めなかった数字のありそうな所の手がかり
 
 
 def tidy(text: str | None) -> str:
@@ -148,6 +180,10 @@ class Facts:
     finished: bool = False            # 会社が、買い付けの終わりを書いた
     amended: bool = False             # 枠の変更の開示（題名に「変更」）
     decided: bool = False             # 決議を知らせる開示（題名に「決定」「係る事項」）
+    # ここから下の 3 つは、点検の見張りと例だけが使う控え。読んだ数字ではないので、同じ読みかどうか（==）には入れない
+    caps: tuple = field(default=(), compare=False)          # 「上限」と読んだ金額を、出てきた順に全部（枠は cap_yen ＝ 最後のもの）
+    ragged: int = field(default=0, compare=False)           # 読んだ数字のうち、形の整っていないものの数（「1345,678,900」「3.」など）
+    at: dict = field(default_factory=dict, compare=False)   # 読んだ数字と期間の、読んだ場所（空白を取った本文の中の、見出しの頭の位置）
 
     @property
     def has_cap(self) -> bool:
@@ -170,30 +206,40 @@ def read(title: str | None, text: str | None) -> Facts:
         value = _yen(*m.groups()[1:])
         if value is None:
             continue
+        f.ragged += sum(1 for digits in (m.group(2), m.group(4)) if digits and not _NEAT.fullmatch(digits))
         if "上限" in m.group(1) or "上限" in s[m.end():m.end() + _NEAR]:
             f.cap_yen = value                                      # いくつもあれば最後（変更の開示では、変更の後）
+            f.caps += (value,)
+            f.at["cap_yen"] = m.start()
         elif "累計" in s[max(0, m.start() - _BACK):m.start()]:
             f.cum_yen = value
+            f.at["cum_yen"] = m.start()
         elif f.got_yen is None:
             f.got_yen = value
+            f.at["got_yen"] = m.start()
     for m in _SHARE.finditer(s):
         number = _number(m.group(3))
         if number is None:
             continue
+        f.ragged += 0 if _NEAT.fullmatch(m.group(3)) else 1
         value, label = number * _UNIT[m.group(4)], m.group(1)
         planned = any(word in label for word in _PLANNED)
         if "上限" in m.group(2) or "上限" in s[m.end():m.end() + _NEAR] or planned:
             f.cap_shares = value
+            f.at["cap_shares"] = m.start()
         elif "累計" in s[max(0, m.start() - _BACK):m.start()]:
             f.cum_shares = value
+            f.at["cum_shares"] = m.start()
         elif f.got_shares is None:
             f.got_shares = value
+            f.at["got_shares"] = m.start()
     ends = []
     for k in (m.start() for m in re.finditer(_PERIOD, s)):
         found = _dates(s[k:k + _WINDOW])
         if len(found) >= 2 and found[1] >= found[0]:
-            ends.append(found[1])
-    f.end = max(ends) if ends else None
+            ends.append((found[1], k))
+    if ends:
+        f.end, f.at["end"] = max(ends)                             # いちばん遅い終わりの日と、それを読んだ場所（同じ日がいくつかあれば、後ろのもの）
     return f
 
 
@@ -261,6 +307,7 @@ class Prepared:
     docs: pd.DataFrame               # 使った開示: id・time・ticker・title・kind・pos と、読めたかの印
     cc: pd.DataFrame
     index: pd.DatetimeIndex
+    marks: dict                      # 月 × 株の印（点検の見張りだけが使う。_marks）: 点数のある会社のうち、残りが大きく見えすぎているかもしれないもの
 
 
 def month_ends(index: pd.DatetimeIndex) -> np.ndarray:
@@ -272,23 +319,174 @@ def month_ends(index: pd.DatetimeIndex) -> np.ndarray:
     return last[last >= max(first - 1, 0)] if first > 0 else last
 
 
-def _excerpt(text: str | None) -> str:
-    """読めなかった開示の、数字のありそうな所（無ければ頭）を EXCERPT 字。"""
-    t = tidy(text)
-    m = re.search(_YEN_LABEL + "|" + _PERIOD + "|累計", t)
-    k = max(m.start() - 20, 0) if m else 0
+def _excerpt(t: str, why: str = "") -> str:
+    """読めなかった数字のありそうな所（無ければ頭）を EXCERPT 字。期間を読めなかったなら「期間」「取得日」のあたり。t は、tidy を通した本文。"""
+    m = re.search(_HINT.get(why, _ANY), t)
+    k = max(m.start() - LEAD, 0) if m else 0
     return t[k:k + EXCERPT]
+
+
+def _around(t: str, spots, lead: int = LEAD, after: int = SPOT) -> str:
+    """本文の、いくつかの場所のあたり（重なれば 1 つに、離れていれば「…」でつなぐ）。画面に見せるだけ。t は、tidy を通した本文。"""
+    spans: list[list[int]] = []
+    for k in sorted(set(spots)):
+        a, b = max(k - lead, 0), k + after
+        if spans and a <= spans[-1][1]:
+            spans[-1][1] = max(spans[-1][1], b)
+        else:
+            spans.append([a, b])
+    return " … ".join(t[a:b] for a, b in spans)
+
+
+def _read_at(f: Facts, *names: str) -> list[int]:
+    """その数字を読んだ場所（読めていないものは、無い）。"""
+    return [f.at[n] for n in names if n in f.at]
+
+
+def _month_and_total(f: Facts, t: str, hint: str = _HINT["買った分も累計も読めない"]) -> str:
+    """累計だけを読めた開示の例: その月の分のありそうな所（hint の字の、始めのもの。見当）と、累計を読んだ場所。画面に見せるだけ。"""
+    m = re.search(hint, t)
+    k = max(m.start() - LEAD, 0) if m else 0
+    spans: list[list[int]] = []
+    for a, b in sorted([(k, k + EXCERPT)] + [(max(p - LEAD, 0), p + SPOT) for p in _read_at(f, "cum_shares", "cum_yen")]):
+        if spans and a <= spans[-1][1]:                            # 重なる所は 1 つに（同じ文を 2 度見せない）。本文の順に
+            spans[-1][1] = max(spans[-1][1], b)
+        else:
+            spans.append([a, b])
+    return " … ".join(t[a:b] for a, b in spans)
+
+
+def _clue(f: Facts, t: str, why: str) -> str:
+    """読めなかった理由の手がかり（点検で、数だけを見せる。本文のある開示だけ）。t は、tidy を通した本文。"""
+    if len(t) < BRIEF:
+        return "本文が短い"
+    if why == "期間を読めない":
+        if "期間" not in t:
+            return "「期間」の字が無く、取得日・買付日がある" if _DAY.search(t) else "「期間」の字が無い"
+        return "「期間」の見出しはあるが、日付を 2 つ読めない" if re.search(_PERIOD, t) else "「期間」の見出しの書き方が違う"
+    if why == "買った分も累計も読めない":
+        return "「該当事項」「ありません」などの字がある" if _IDLE.search(t) else "「取得した」「買付け」の字がある" if _BOUGHT.search(t) else "手がかりが無い"
+    if why == "枠と期間も、買った分も読めない" and f.has_cap and f.end is None:
+        return "枠だけ読めた（期間が無い）"
+    return "「総額」「総数」「上限」の字がある" if _WORDS.search(t) else "「総額」「総数」「上限」の字が無い"
+
+
+def _trail(d: pd.DataFrame) -> dict[str, np.ndarray]:
+    """開示を、会社ごとに順に読んだときの、状態の疑いの印（点検で数えるだけ。状態そのものは step が決める）。
+
+    開示ごとの印: reborn ＝ 終わりの開示なのに、枠が残った（reborn_empty ＝ その前に枠が無かった）。text_end ＝ 題名ではなく、本文の言い方だけで終わりと読んだ
+    （went_on ＝ その後 SOON 営業日のうちに、同じ期間の枠で買った分の開示が続いた）。shrank ＝ 累計が、前の開示より小さくなった。
+    その開示の後の状態の印: born ＝ 今の枠が始まった開示の位置（枠が無ければ −1）。idle ＝ 枠はあるが、買った分が 0 のまま。
+    lopsided ＝ 金額の枠があるのに、金額の累計は 0 のまま、株数の累計だけが進んでいる（残りは金額で数えるので、枠が丸ごと残って見える）。
+    blind ＝ 枠が、決議ではない開示（買った分のある開示・題名に「決定」の無い開示）から始まり、その後、累計を 1 度も読めていない（始まる前に買った分が、抜けているかもしれない）。
+    holed ＝ 枠が始まった後に、読めない取得状況の開示があり、その後、累計を 1 度も読めていない（その月に買った分が、抜けているかもしれない）。
+    """
+    out = {k: np.zeros(len(d), dtype=bool) for k in ("reborn", "reborn_empty", "text_end", "went_on", "shrank", "idle", "lopsided", "blind", "holed", "alien_born",
+                                                     "wrong_end", "older_frame", "reopened", "over", "swapped", "swapped_past")}
+    out["born"] = np.full(len(d), -1, dtype=int)
+    for _, g in d.groupby("ticker", sort=False):
+        prog, start, pending, blind, holed, ended, foreign = None, -1, [], False, False, None, False
+        for i, f, pos, title, kind, alien, when in zip(g.index, g["facts"], g["pos"].to_numpy(int), g["title"], g["kind"], g["alien"], g["time"]):
+            new = step(prog, f)
+            moved = f.end is not None and (prog is None or f.end != prog.end)
+            anew = new is not None and (prog is None or f.finished or (f.has_cap and moved and not f.amended and (f.decided or not f.has_got)))   # 枠を、新しく数え始めた
+            head = unicodedata.normalize("NFKC", str(title or ""))
+            total = f.cum_yen is not None or f.cum_shares is not None           # 累計を読めた（その開示で、買った分が数え直される）
+            if f.finished and new is not None:
+                out["reborn"][i], out["reborn_empty"][i] = True, prog is None
+            if f.has_got and f.end is not None:                    # 期間を読めていないものどうしは、「同じ期間」と数えない
+                for k, at, end in pending:                         # 本文の言い方だけの終わりの後に、同じ期間の枠で買った分の開示が続いた（間に、別の枠の終わりがあっても）
+                    out["went_on"][k] = out["went_on"][k] or (f.end == end and int(pos) - at <= SOON)
+            pending = [x for x in pending if not out["went_on"][x[0]] and int(pos) - x[1] <= SOON]   # 続いたもの・SOON を過ぎたものは、もう見ない
+            if f.finished and new is None and prog is not None and "取得終了" not in head and "買付終了" not in head:   # 続いた開示が、また本文の言い方だけの終わりなら、それも数える
+                out["text_end"][i] = True
+                pending.append((i, int(pos), prog.end))
+            if prog is not None and new is not None and not anew and (
+                    (f.cum_yen is not None and f.cum_yen * SLACK < prog.cum_yen) or (f.cum_shares is not None and f.cum_shares * SLACK < prog.cum_shares)):
+                out["shrank"][i] = True
+            if prog is not None and prog.end is not None and f.end is not None and f.end != prog.end:
+                out["wrong_end"][i] = f.finished and new is None                                   # 終わりの開示の期間が、持っている枠の期間と違うのに、枠を終わらせた（前の枠の終わりの開示かもしれない）
+                out["older_frame"][i] = (not f.finished and not anew and new is not None and f.end < prog.end and (     # 持っている枠より前に終わる期間の開示が、枠の大きさを書き替えた
+                    (f.cap_yen is not None and f.cap_yen != prog.cap_yen) or (f.cap_shares is not None and f.cap_shares != prog.cap_shares)))
+            if anew and prog is None and not f.decided and ended is not None and int(pos) - ended[0] <= SOON and f.end is not None and f.end == ended[1]:
+                out["reopened"][i] = True                                                          # 終わった枠が、すぐ後の、決議ではない開示で、同じ期間のまま始まり直した
+            if f.finished and new is None and prog is not None:
+                ended = (int(pos), prog.end)
+            out["over"][i] = _over(new) and not _over(prog)                                       # 累計が枠を超えた状態になった（超えたままの間は、数え直さない。新しく数え始めた枠は、累計が 0 から）
+            if anew and prog is not None and not f.finished and not f.decided:
+                out["swapped"][i] = True                                                           # 決議ではない開示（買った分の無い、別の期間の枠）が、途中の枠を置き替えた
+                out["swapped_past"][i] = (day := _day(when)) is not None and (f.end - day).days <= DAYS_SHORT   # その新しい期間は、開示の日から数日で終わる（その日だけの買い付けの知らせ）
+            if anew:
+                start, blind, holed, foreign = int(pos), (f.has_got or not f.decided) and not total, False, bool(alien)
+            elif new is None:
+                start, blind, holed, foreign = -1, False, False, False
+            elif total:
+                blind, holed = False, False
+            elif kind == STATUS and not f.has_got:
+                holed = True
+            out["born"][i], out["idle"][i] = start, new is not None and new.cum_yen == 0 and new.cum_shares == 0
+            out["lopsided"][i] = new is not None and new.cap_yen is not None and new.cum_yen == 0 and new.cum_shares > 0
+            out["blind"][i], out["holed"][i], out["alien_born"][i] = new is not None and blind, new is not None and holed, new is not None and foreign
+            prog = new
+    return out
+
+
+def _day(when) -> date | None:
+    """開示の日（日時を読めなければ None: その開示は、日付を使う見張りに数えない）。"""
+    try:
+        t = pd.Timestamp(when)
+    except (ValueError, TypeError):
+        return None
+    return None if pd.isna(t) else t.date()
+
+
+def _over(prog: Program | None) -> bool:
+    """累計が、枠を超えている（金額の枠があれば金額で、無ければ株数で見る）。"""
+    if prog is None:
+        return False
+    if prog.cap_yen is not None:
+        return bool(prog.cum_yen > prog.cap_yen * SLACK)
+    return bool(prog.cap_shares is not None and prog.cum_shares > prog.cap_shares * SLACK)
+
+
+MARKS = ("stale", "lopsided", "blind", "holed", "alien")
+
+
+def _marks(docs: pd.DataFrame, days: np.ndarray, pool: np.ndarray, columns: list) -> dict[str, np.ndarray]:
+    """月 × 株: 点数のある会社のうち、残りが大きく見えすぎているかもしれないもの（点検で数えるだけ）。
+
+    stale ＝ 枠ができて AGE 営業日を過ぎても、買った分が 0 のまま。lopsided・blind・holed は、_trail の同じ名前の印（月の終わりの時点）。
+    alien ＝ 今の枠が、ほかの会社の自社株買いかもしれない題名の開示から始まった（_trail の alien_born）。
+    """
+    out = {k: np.zeros(pool.shape, dtype=bool) for k in MARKS}
+    col = {t: j for j, t in enumerate(columns)}
+    for ticker, g in docs.groupby("ticker", sort=False):
+        j, pos, born = col[ticker], g["pos"].to_numpy(int), g["born"].to_numpy(int)
+        flag = {"idle": g["idle"].to_numpy(bool), "alien": g["alien_born"].to_numpy(bool), **{k: g[k].to_numpy(bool) for k in ("lopsided", "blind", "holed")}}
+        for m, p in enumerate(days):
+            k = int(np.searchsorted(pos, p, side="right")) - 1     # P の 13:00 までに出ていた、いちばん新しい開示（prepare と同じ）
+            if k < 0 or not pool[m, j]:
+                continue
+            out["stale"][m, j] = bool(flag["idle"][k] and p - born[k] > AGE)
+            for name in MARKS[1:]:
+                out[name][m, j] = bool(flag[name][k])
+    return out
 
 
 def _documents(disc: pd.DataFrame, read_text: Callable[[str], str | None], index: pd.DatetimeIndex, columns) -> pd.DataFrame:
     """自社株買いの開示（訂正を除く）と、そこから読めた数字。"""
     kind = disc["title"].map(E.keyword_of)
-    d = disc[kind.isin((DECIDED, STATUS)) & disc["ticker"].isin(set(columns))].copy()
+    ours = kind.isin((DECIDED, STATUS))
+    lost = disc[ours & ~disc["ticker"].isin(set(columns)) & (disc["time"].astype(str) >= TEXT_FROM)]    # 値段の表に無い会社の開示（数えない。点検で、数だけ見せる）
+    d = disc[ours & disc["ticker"].isin(set(columns))].copy()
+    d.attrs["dropped"] = (len(lost), int(lost["ticker"].nunique()))
     d["kind"] = kind[d.index]
     d = d.sort_values(["time", "id"], kind="stable").reset_index(drop=True)
     d["pos"] = E.decision_pos(d["time"], index) if len(d) else []
     texts = [read_text(i) for i in d["id"]]
     facts = [read(t, x) for t, x in zip(d["title"], texts)]
+    whole = [unicodedata.normalize("NFKC", str(x or "")) for x in texts]         # 全角半角をそろえた本文（空白は残す）。ここから下の、例と見張りが使う（読み取りは、上の read だけ）
+    clean = [re.sub(r"\s+", "", w) for w in whole]                               # 空白と改行も取ったもの（tidy と同じ）
     d["facts"] = facts
     d["has_text"] = [bool(x) for x in texts]
     d["resolution"] = [f.decided for f in facts] & (d["kind"] == DECIDED).to_numpy()   # 決議を知らせる開示（題名に「決定」「係る事項」）
@@ -301,10 +499,37 @@ def _documents(disc: pd.DataFrame, read_text: Callable[[str], str | None], index
     missed = d["inside"] & ((d["resolution"] & ~d["read_frame"]) | ((d["kind"] == STATUS) & ~d["read_got"]))
     d["other"] = (d["kind"] == DECIDED) & ~d["resolution"]                       # ほか: 立会外の買い付けの知らせ・公開買付けなど（題名に「決定」「係る事項」が無い）
     loose = d["inside"] & d["other"] & ~d["read_frame"] & ~d["read_got"]         # ほかのうち、枠と期間も、買った分も読めなかったもの（⚠ にはしない。数と例を見せる）
-    d["excerpt"] = [_excerpt(x) if miss else "" for x, miss in zip(texts, missed | loose)]
     d["missed"], d["loose"] = missed, loose
     d["why"] = [_why(f, bool(x), res, other, title) if miss else ""
                 for f, x, res, other, title, miss in zip(facts, texts, d["resolution"], d["other"], d["title"], missed | loose)]
+    d["excerpt"] = [_excerpt(c, why) if miss else "" for c, why, miss in zip(clean, d["why"], missed | loose)]
+    # ここから下は、点検の「数だけの見張り」（watch）と、読み違いの疑いの例（suspects）だけが使う
+    d["clue"] = [_clue(f, c, why) if why and x else "" for f, x, c, why in zip(facts, texts, clean, d["why"])]
+    heads = [unicodedata.normalize("NFKC", str(t or "")) for t in d["title"]]
+    d["heading"] = [next((name for name, pat in _TITLES if re.search(pat, h)), _NONE) for h in heads]
+    d["cancel"] = ["消却" in h for h in heads]
+    d["caps"] = [len(set(f.caps)) for f in facts]
+    d["tiny"] = [bool((f.cap_shares is not None and f.cap_shares < SMALL_SHARES) or (f.cap_yen is not None and f.cap_yen < SMALL_YEN)) for f in facts]
+    d["wedged"] = [bool((f.has_cap or f.has_got) and _WEDGE.search(w)) for f, w in zip(facts, whole)]   # 枠か、買った分・累計を読めた開示（形の整っていない数字の数には、頭の区切りが 1〜2 桁のときは出ないので、ここで数える）
+    d["shown"] = [_around(c, _read_at(f, "cap_shares", "cap_yen")) for f, c in zip(facts, clean)]    # 枠の数字を読んだ場所のあたり（読み違いの疑いの例に見せる。画面だけ）
+    d["odd_over"] = [bool(c and f.cum_yen > f.cap_yen * SLACK) for c, f in zip(d["checked"], facts)]                              # つじつまの内わけ: 累計 > 枠
+    d["odd_month"] = [bool(c and f.got_yen is not None and f.got_yen > f.cum_yen * SLACK) for c, f in zip(d["checked"], facts)]   # つじつまの内わけ: その月の分 > 累計
+    d["alien"] = [bool(_ALIEN.search(h) and (f.has_cap or f.has_got)) for h, f in zip(heads, facts)]   # ほかの会社の自社株買いかもしれない題名で、数字を読めた
+    d["shown_any"] = [_around(c, f.at.values()) if a else "" for f, c, a in zip(facts, clean, d["alien"])]   # ほかの会社かもしれない題名の開示: 読んだ数字と期間の場所の、全部
+    d["shown_frame"] = [_around(c, _read_at(f, "cap_shares", "cap_yen", "end")) for f, c in zip(facts, clean)]   # 枠の数字と、期間を読んだ場所のあたり（枠を置き替えた開示の例に見せる）
+    d["few"] = [bool(any(v is not None and 0 < v < FEW for v in (f.got_shares, f.cum_shares))) for f in facts]   # 買った株数が、FEW 株より少ない
+    d["quiet"] = [bool(_IDLE.search(c)) for c in clean]                                # 「該当事項」「ありません」などの字がある（その月は買っていない、の言い方）
+    d["ragged"] = [f.ragged for f in facts]
+    d["cum_only"] = [bool((f.cum_yen is not None or f.cum_shares is not None) and f.got_yen is None and f.got_shares is None) for f in facts]   # 累計だけ読めて、その月の分を読めない
+    d["shares_only"] = [bool((f.got_shares is not None or f.cum_shares is not None) and f.got_yen is None and f.cum_yen is None) for f in facts]  # 買った分を、株数だけ読めて、金額を読めない
+    day = [_day(t) for t in d["time"]]
+    d["end_past"] = [bool(f.end is not None and when is not None and not f.finished and (when - f.end).days > PAST) for f, when in zip(facts, day)]   # 読んだ期間の終わりが、開示の日よりずっと前
+    d["end_far"] = [bool(f.end is not None and when is not None and (f.end - when).days > FAR) for f, when in zip(facts, day)]   # 読んだ期間の終わりが、開示の日から 1 年より先
+    d["shown_cum"] = [_around(c, _read_at(f, "got_shares", "got_yen", "cum_shares", "cum_yen")) for f, c in zip(facts, clean)]   # その月の分と累計を読んだ場所のあたり（同じ）
+    d["shown_only"] = [_month_and_total(f, c) if only else "" for f, c, only in zip(facts, clean, d["cum_only"])]            # 累計だけを読めた開示: その月の分のありそうな所と、累計を読んだ場所
+    d["shown_idle"] = [_month_and_total(f, c, _IDLE.pattern) if only and q else "" for f, c, only, q in zip(facts, clean, d["cum_only"], d["quiet"])]   # 同じ: 「ありません」などの字のあたりと、累計を読んだ場所
+    for name, flags in _trail(d).items():
+        d[name] = flags
     return d
 
 
@@ -354,6 +579,9 @@ def prepare(disc: pd.DataFrame, read_text: Callable[[str], str | None], close: p
     score, alt, left = np.full(shape, np.nan), np.full(shape, np.nan), np.full(shape, -1, dtype=int)
     waiting = np.zeros(shape, dtype=bool)
     col = {t: j for j, t in enumerate(columns)}
+    before = [then[p - 1, col[t]] if 1 <= p <= len(index) else np.nan for p, t in zip(docs["pos"].to_numpy(int), docs["ticker"])]   # 開示の前の営業日の、実際の値段
+    docs["ratio"] = [f.cap_yen / f.cap_shares / v if f.cap_yen is not None and f.cap_shares and np.isfinite(v) and v > 0 else np.nan
+                     for f, v in zip(docs["facts"], before)]      # 枠の金額 ÷ 枠の株数 ÷ 値段（点検の見張りだけが使う。点数には使わない）
     for ticker, g in docs.groupby("ticker", sort=False):
         j, pos = col[ticker], g["pos"].to_numpy(int)
         states, prog = [], None
@@ -379,7 +607,7 @@ def prepare(disc: pd.DataFrame, read_text: Callable[[str], str | None], close: p
             usual = float(np.nanmean(window))
             score[m, j], alt[m, j] = money / ahead / usual, money / usual
     pool = np.isfinite(score)
-    return Prepared(days, score, alt, left, E.top_k(score, TOP, MIN_NAMES) & pool, pool, waiting, docs, cc, index)
+    return Prepared(days, score, alt, left, E.top_k(score, TOP, MIN_NAMES) & pool, pool, waiting, docs, cc, index, _marks(docs, days, pool, columns))
 
 
 def days_ahead(index: pd.DatetimeIndex, p: int, end: date) -> int:
@@ -489,6 +717,112 @@ def _reading_lines(got: dict) -> list[str]:
              f"1 を超える（ふだんの売買より多く買うことになる）延べ {got['huge']:,} 社・取得期間の残りが 1 年を超える 延べ {got['long']:,} 社")]
 
 
+def watch(prep: Prepared) -> dict:
+    """数だけの見張り（docs/buyback.md 5 章。2026-12-11）: 読めなかった開示の偏りと手がかり・「読めた」と数えた開示の読み違いの疑い・状態の疑い。
+
+    どれも点検で見せるだけ（⚠ にはしない。指令役が数を見る）。数字の読み取り・状態・点数・持つ会社には使わない。数えるのは、本文を取ってある期間の開示。
+    """
+    d = prep.docs[prep.docs["inside"]]
+    unread = d[d["missed"] | d["loose"]]
+    spread, titles, clues = {}, {}, {}
+    for name, g in (("決議", unread[unread["resolution"]]), ("取得状況", unread[unread["kind"] == STATUS]), ("ほか", unread[unread["other"]])):
+        per = g["ticker"].value_counts()
+        heavy = per[per >= HEAVY]
+        spread[name] = (len(g), len(per), int(per.max()) if len(per) else 0, len(heavy), int(heavy.sum()))   # 件数・会社の数・いちばん多い会社・HEAVY 件以上の会社の数と、その件数
+        titles[name] = {k: int(n) for k in (*(t for t, _ in _TITLES), _NONE) if (n := (g["heading"] == k).sum())}
+        for why in _WHY:
+            part = g[(g["why"] == why) & (g["clue"] != "")]            # 手がかりは、本文のある開示だけ
+            if len(part):
+                clues[f"{name}「{why}」"] = {k: int(n) for k in _CLUES if (n := (part["clue"] == k).sum())}
+    ratio = d["ratio"].to_numpy(float) if len(d) else np.zeros(0)
+    ok = np.isfinite(ratio)
+    early = np.asarray(prep.index[np.minimum(prep.days, len(prep.index) - 1)] <= pd.Timestamp(EARLY)) if len(prep.days) else np.zeros(0, dtype=bool)   # 始めの 1 年の月
+    held = {k: (int(m.sum()), int((m & prep.chosen).sum()), int(m[early].sum()), int((m & prep.chosen)[early].sum())) for k, m in prep.marks.items()}   # 延べ・持つ会社・始めの 1 年の延べ・持つ会社
+    status = d[d["kind"] == STATUS]
+    kinds = (d["resolution"], d["kind"] == STATUS, d["other"])                                      # 決議・取得状況・ほか
+    per = d.loc[d["odd"], "ticker"].value_counts()
+    alien = d[d["alien"]]
+    scored = prep.score[np.isfinite(prep.score)]
+    return {"spread": spread, "titles": titles, "clues": clues, "dropped": prep.docs.attrs.get("dropped", (0, 0)),
+            "both": int(ok.sum()), "far": int((ok & ((ratio < NEAR[0]) | (ratio > NEAR[1]))).sum()), "ratio_mid": float(np.median(ratio[ok])) if ok.any() else np.nan,
+            "tiny": int(d["tiny"].sum()), "caps": int((d["caps"] >= 2).sum()), "wedged": int(d["wedged"].sum()), "ragged": int((d["ragged"] > 0).sum()),
+            "end_past": int(d["end_past"].sum()), "end_far": int(d["end_far"].sum()),
+            "odd_over": int(d["odd_over"].sum()), "odd_month": int(d["odd_month"].sum()),
+            "odd_kinds": {k: tuple(int((d[k] & kind).sum()) for kind in kinds) for k in ("odd_over", "odd_month")}, "odd_firms": (len(per), int(per.max()) if len(per) else 0),
+            "cum_only": int(status["cum_only"].sum()), "cum_only_quiet": int((status["cum_only"] & status["quiet"]).sum()),
+            "shares_only": int((status["shares_only"] & status["read_got"]).sum()),
+            "reborn": int(d["reborn"].sum()), "reborn_empty": int(d["reborn_empty"].sum()), "reborn_cancel": int((d["reborn"] & d["cancel"]).sum()),
+            "ended_by_text": int(d["text_end"].sum()), "went_on": int(d["went_on"].sum()), "shrank": int(d["shrank"].sum()),
+            "wrong_end": int(d["wrong_end"].sum()), "older_frame": int(d["older_frame"].sum()), "reopened": int(d["reopened"].sum()), "over": int(d["over"].sum()),
+            "swapped": int(d["swapped"].sum()), "swapped_past": int(d["swapped_past"].sum()), "few": int(d["few"].sum()),
+            "alien": (len(alien), int(alien["ticker"].nunique())),
+            "held": held, "early": (int(prep.pool[early].sum()), int(prep.chosen[early].sum())),
+            "stale": held["stale"][0], "stale_chosen": held["stale"][1],
+            "long_max": int(prep.days_left.max()) if prep.days_left.size else -1, "long_last": int((prep.days_left[-2:] > YEAR).sum()),
+            "score_max": float(scored.max()) if len(scored) else np.nan}
+
+
+def suspects(prep: Prepared, shown: int = ODD_SHOWN) -> list[str]:
+    """読み違いの疑いのある開示の例（題名と、数字のあたり）。読み取り方を見るための材料で、画面に見せるだけ（文書に書き写さない）。"""
+    d = prep.docs[prep.docs["inside"]]
+    ratio = d["ratio"].to_numpy(float) if len(d) else np.zeros(0)
+    far = d[np.isfinite(ratio) & ((ratio < NEAR[0]) | (ratio > NEAR[1]))]
+    out = []
+    status = d["kind"] == STATUS
+    for g, label, column in ((far, None, "shown"), (d[d["reborn"]], "状態の疑い（終わりの開示なのに、枠が残った）", "shown"),
+                             (d[d["shrank"]], "読み違いの疑い（累計が、前の開示より小さくなった）", "shown_cum"),
+                             (d[d["odd_month"]], "読み違いの疑い（その月の分が、累計より大きい）", "shown_cum"),
+                             (d[status & d["shares_only"] & d["read_got"]], "読み違いの疑い（買った分を、株数だけ読めた）", "shown_cum"),
+                             (d[status & d["cum_only"] & ~d["quiet"]], "読み違いの疑い（累計だけを読めた）", "shown_only"),
+                             (d[status & d["cum_only"] & d["quiet"]], "読み違いの疑い（累計だけを読めた・「ありません」などの字がある）", "shown_idle"),
+                             (d[d["swapped"]], "状態の疑い（決議ではない開示が、途中の枠を置き替えた）", "shown_frame"),
+                             (d[d["alien"]], "題名の疑い（ほかの会社の自社株買いかもしれない）", "shown_any")):
+        pick = np.unique(np.linspace(0, len(g) - 1, min(len(g), shown)).round().astype(int)) if len(g) else []
+        out += [f"{label or f'読み違いの疑い（金額 ÷ 株数が、値段の {r.ratio:.2f} 倍）'}: {r.id}「{r.title}」: {getattr(r, column) or '（数字のあたりが無い）'}"
+                for r in g.iloc[pick].itertuples(index=False)]
+    return out
+
+
+def _watch_lines(seen: dict, prep: Prepared) -> list[str]:
+    out = []
+    if any(v[0] for v in seen["spread"].values()):
+        out.append("読めなかった開示の会社への偏り（数だけ）: " + "／".join(
+            f"{name} {n:,} 件は {firms:,} 社（いちばん多い会社 {top:,} 件。{HEAVY} 件以上の会社 {heavy:,} 社{f'で {docs:,} 件' if heavy else ''}）"
+            for name, (n, firms, top, heavy, docs) in seen["spread"].items() if n))
+        out.append("読めなかった開示の題名（数だけ）: " + "／".join(
+            f"{name} {sum(w.values()):,} 件（{'・'.join(f'{k} {v:,}' for k, v in w.items())}）" for name, w in seen["titles"].items() if w))
+        out += [f"読めなかった理由の手がかり（数だけ）・{key}{sum(w.values()):,} 件: " + "・".join(f"{k} {v:,}" for k, v in w.items()) for key, w in seen["clues"].items()]
+    mid = "—" if not np.isfinite(seen["ratio_mid"]) else f"{seen['ratio_mid']:.2f}"
+    out.append(f"読み違いの見張り（数字を読めた開示の全部。数だけ。⚠ にはしない）: 枠の金額と株数を両方読めて、前の営業日の値段のある {seen['both']:,} 件のうち、金額 ÷ 株数が、その日の値段の "
+               f"{NEAR[0]:g}〜{NEAR[1]:g} 倍に入らない {seen['far']:,} 件（倍率のまん中 {mid}）・枠が小さすぎる（{SMALL_SHARES:,} 株より少ない・{SMALL_YEN // 10_000:,} 万円より少ない）{seen['tiny']:,} 件・"
+               f"違う「上限」の金額が 2 つ以上ある {seen['caps']:,} 件・見出しと数字の間に、空白をはさんで 1〜2 桁の数字がある {seen['wedged']:,} 件・形の整っていない数字を読んだ {seen['ragged']:,} 件・"
+               f"読んだ期間の終わりが、開示の日より {PAST} 日を超えて前（終わりの開示を除く）{seen['end_past']:,} 件・{FAR} 日を超えて先 {seen['end_far']:,} 件")
+    split = "・".join(f"{label} {seen[k]:,} 件（決議 {a:,}・取得状況 {b:,}・ほか {c:,}）" for (k, (a, b, c)), label in zip(seen["odd_kinds"].items(), ("累計が枠より大きい", "その月の分が累計より大きい")))
+    out.append(f"買った分の読み方の見張り（数だけ。⚠ にはしない）: つじつまの合わない開示の内わけ: {split}。{seen['odd_firms'][0]:,} 社の開示（いちばん多い会社 {seen['odd_firms'][1]:,} 件）／"
+               f"取得状況の開示のうち、累計だけを読めた（その月の分は読めない）{seen['cum_only']:,} 件（うち、「該当事項」「ありません」などの字がある {seen['cum_only_quiet']:,} 件）・"
+               f"買った分を、株数だけ読めた（金額は読めない）{seen['shares_only']:,} 件／開示の全部で、買った株数（その月の分か累計）が {FEW} 株より少ない {seen['few']:,} 件／累計が、前の開示より小さくなった {seen['shrank']:,} 回")
+    out.append(f"状態の見張り（開示を順に読んだ後。数だけ。⚠ にはしない）: 終わりの開示なのに、枠が残った {seen['reborn']:,} 回（その前に枠が無かった {seen['reborn_empty']:,} 回・"
+               f"題名に「消却」{seen['reborn_cancel']:,} 回）・本文の言い方だけで「終わり」と読んだ {seen['ended_by_text']:,} 回（うち、{SOON} 営業日のうちに、同じ期間の枠で買った分の開示が続いた {seen['went_on']:,} 回）・"
+               f"期間の違う終わりの開示で、枠を終わらせた {seen['wrong_end']:,} 回・持っている枠より前に終わる期間の開示が、枠の大きさを書き替えた {seen['older_frame']:,} 回・"
+               f"終わった枠が、{SOON} 営業日のうちに、決議ではない開示で、同じ期間のまま始まり直した {seen['reopened']:,} 回・累計が枠を超えた状態になった {seen['over']:,} 回（超えたままの間は、数え直さない）・"
+               f"決議ではない開示が、途中の枠を、別の期間の枠に置き替えた {seen['swapped']:,} 回（うち、新しい期間が、開示の日から {DAYS_SHORT} 日のうちに終わる {seen['swapped_past']:,} 回）")
+    out.append(f"題名の見張り（数だけ。⚠ にはしない）: ほかの会社の自社株買いかもしれない題名（応募・子会社・親会社・関係会社・関連会社）で、数字を読めた開示 {seen['alien'][0]:,} 件（{seen['alien'][1]:,} 社）")
+    names = {"stale": f"①枠ができて {AGE} 営業日を過ぎても、買った分が 0 のまま", "lopsided": "②金額の枠があるのに、金額の累計は 0 のまま、株数の累計だけが進んでいる",
+             "blind": "③枠が、決議ではない開示から始まり、その後、累計を 1 度も読めていない", "holed": "④枠が始まった後に、読めない取得状況の開示があり、その後、累計を 1 度も読めていない",
+             "alien": "⑤枠が、ほかの会社の自社株買いかもしれない題名の開示から始まった"}
+    a, b = seen["early"]
+    out.append(f"残りが大きく見えすぎているかもしれない会社（月の終わりの時点。数だけ。⚠ にはしない）: 点数のある 延べ {int(prep.pool.sum()):,} 社（持つ会社 延べ {int(prep.chosen.sum()):,} 社）のうち、"
+               + "・".join(f"{names[k]} 延べ {n:,} 社（持つ会社では {c:,} 社）" for k, (n, c, _, _) in seen["held"].items())
+               + f"／うち、{EARLY[:4]} 年までの月（点数のある 延べ {a:,} 社・持つ会社 延べ {b:,} 社）では、"
+               + "・".join(f"{names[k][0]} {n:,} 社（持つ会社 {c:,} 社）" for k, (_, _, n, c) in seen["held"].items()))
+    top = "—" if not np.isfinite(seen["score_max"]) else f"{seen['score_max']:.2f}"
+    out.append(f"ありえない値の中身（数だけ）: 取得期間の残りの、いちばん長いもの {max(seen['long_max'], 0):,} 営業日（1 年は {YEAR} 営業日と数える）。残りが 1 年を超える 延べ社のうち、"
+               f"最後の 2 回の入れ替えの日のもの {seen['long_last']:,} 社（値段の表より先の日は、暦の平日で数えるので、長めに出る）／点数のいちばん大きい値 {top}")
+    lost, firms = seen["dropped"]
+    out.append(f"値段の表に無い会社の、自社株買いの開示（{TEXT_FROM[:7]} から。数えていない）: {lost:,} 件（{firms:,} 社）")
+    return out
+
+
 def counts(prep: Prepared) -> pd.DataFrame:
     """年ごとの数: 開示の数と、月ごとの「途中の会社・点数のある会社・持つ会社」（月のまん中）。"""
     d = prep.docs[prep.docs["inside"]]                             # 開示の数は、本文を取ってある期間だけ
@@ -519,6 +853,7 @@ def check(disc: pd.DataFrame, read_text: Callable[[str], str | None], close: pd.
     if told:
         lines += ["", "読めなかった開示の内わけ（数だけ）: " + "／".join(told)]
     lines += [f"読めなかった数／開示の数（年ごと）・{name}: " + "・".join(f"{y} 年 {a:,}/{b:,}" for y, (a, b) in rows.items()) for name, rows in got["by_year"].items() if rows]
+    lines += _watch_lines(watch(prep), prep)
     warns = []
     if got["before_text"]:
         warns.append(f"⚠ {TEXT_FROM[:7]} より前の開示に、本文のあるものが {got['before_text']:,} 件ある（見込みは 0 件。点検の数には入っていないが、状態には効く。指令役が見る）")
@@ -539,7 +874,7 @@ def check(disc: pd.DataFrame, read_text: Callable[[str], str | None], close: pd.
         warns.append(f"⚠ 途中で点数のある会社が {MIN_NAMES} 社に満たない月が {thin} か月ある（その月は何も持たない）")
     lacking, having = int(prep.waiting.sum()), int(prep.pool.sum())
     if lacking > ADV_MISSING * max(lacking + having, 1):
-        warns.append(f"⚠ 売買代金が無くて点数を作れない会社が、延べ {lacking:,} 社ある（作れたのは {having:,} 社）。出来高の表が古いか足りない（./cfd agents extra --fetch で取り直す）")
+        warns.append(f"⚠ 売買代金が無くて点数を作れない会社が、延べ {lacking:,} 社ある（作れたのは {having:,} 社）。出来高の表が古いか足りない（./cfd agents buyback --fetch で取り直す）")
     return lines, warns
 
 

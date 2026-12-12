@@ -2264,12 +2264,14 @@ def cmd_buyback(args):
     """自社株買いの「残り」J14（docs/buyback.md。事前登録の案 2026-12-01）。--check は計算の前の点検（読めた開示の数と、月ごとの会社の数だけ。成績は出さない）。
 
     --fetch は、出来高の表を取り直して、点検までする（計算はしない）。何も付けなければ、指令役の合図（B.GO）があるときだけ、点検のあと 1 回だけ計算する
-    （⚠ があれば計算しない。印 B.MARKER・B.RESULT があれば動かない。合図が無ければ、何も読まずに止まる: 点検は --check）。
+    （⚠ があれば計算しない。印 B.MARKER・B.RESULT があれば動かない。合図が無ければ、何も読まずに止まる: 点検は --check。
+    決算を選んでまたぐ検証〈通し番号が先〉の印 P.MARKER も結果 P.RESULT も無ければ、同じく、何も読まずに止まる）。
     """
     import json
 
     from cfdbot.agents import buyback as B
     from cfdbot.agents import collector as C
+    from cfdbot.agents import preearn as P
 
     p = paths(args.root)
     fetch = bool(getattr(args, "fetch", False))
@@ -2278,6 +2280,10 @@ def cmd_buyback(args):
         sys.exit("自社株買いの検証: もう計算した（1 回だけ。結果は docs/buyback.md の記録）。動かし直さない")
     if not only_check and B.waiting():                          # ⚠ が無くても、指令役が点検の数を見るまでは計算しない（--warnings-seen でも越えられない）
         sys.exit("自社株買いの検証: " + B.waiting())
+    if not only_check and not (P.RESULT or P.MARKER.exists()):  # 通し番号の順: 決算を選んでまたぐ検証（104〜106）が先。合図が早く入っても、ここで止まる
+        sys.exit(f"自社株買いの検証: 決算を選んでまたぐ検証（通し番号 {P.TRIALS - 2}〜{P.TRIALS}。docs/pre_earnings.md）が、まだ済んでいない"
+                 f"（済んだ印 {P.MARKER} も、道具に書いた結果も無い）。通し番号の順のため、計算しない。"
+                 "利用者に伝える（決算の検証を、勝手に始めない）。今できるのは点検だけ: ./cfd agents buyback --check")
     disc = C.load_disclosures(p["disclosures"])
     if disc.empty:
         sys.exit("開示の一覧が無い（先に ./cfd agents collect）")
@@ -2294,7 +2300,8 @@ def cmd_buyback(args):
     seen = volume.dropna(how="all").index
     if not len(seen) or seen[-1] < close.index[-1] - pd.Timedelta(days=RAW_FRESH_DAYS):
         sys.exit(f"自社株買いの検証: 出来高の表が古い（{f'{seen[-1]:%Y-%m-%d}' if len(seen) else '何も無い'} まで。値段は {close.index[-1]:%Y-%m-%d} まで）。"
-                 "先に ./cfd agents buyback --fetch（Yahoo から 1 秒に 1 社で 10 分ほど。取り直して、点検までする。今ある出来高の表は消さない）")
+                 "先に ./cfd agents buyback --fetch（Yahoo から 1 秒に 1 社で 10 分ほど。取り直して、点検までする。足した項目の検証の表〈jp_raw〉は消さない。"
+                 "この検証の控えは、古い銘柄だけを取り直す。2 回続けて同じ所で止まったら、それ以上動かさずに、この行を利用者に伝える）")
     month = dict(zip(disc["id"], disc["time"].str[:7]))
     kept: dict[str, str | None] = {}
 
@@ -2311,20 +2318,31 @@ def cmd_buyback(args):
     lines, warns = B.check(disc, read, close, rawclose, volume, splits, prep=prep)
     for line in lines + warns:
         print(line, flush=True)
-    shown = B.examples(prep)
-    head = "読めなかった開示の例"                                # 文書に書き写すのは、この見出しの前まで（下の「点検だけ」の行が、同じ言葉で言う）
-    if shown:
+    shown, odd = B.examples(prep), B.suspects(prep)
+    head, more = "読めなかった開示の例", "読み違いの疑いのある開示の例"   # 文書に書き写すのは、head の見出しの前まで（下の「点検だけ」の行が、同じ言葉で言う）
+    if shown or odd:                                            # 題名と本文の出る行は、どれも、この見出しの後ろにだけ出す
         print(f"\n{head}（本文の、数字のありそうな所。読み取り方を直す材料。利用者には、画面のまま見せる。文書には書き写さない・コミットしない）:", flush=True)
-        for line in shown:
+        for line in shown or ["（読めなかった開示は無い）"]:
+            print(f"- {line}", flush=True)
+    if odd:
+        print(f"\n{more}（数字を読めた開示から。道具がその数字を読んだ場所のあたり。これも、画面のまま見せる。文書には書き写さない・コミットしない）:", flush=True)
+        for line in odd:
             print(f"- {line}", flush=True)
     if only_check:                                              # 最後の 1 行は、いつも新しい伝え道（Mac の Claude が、古い手順を覚えたまま動かしても届く）
         row = "CLAUDE.md の「自社株買いの検証をして」の行"
         copy = (f"「値段:」の行から、「{head}」の見出しの前まで（見出しが無ければ、この行の前まで）を docs/buyback.md 7 章に書き写して push し、指令役に見せる"
-                f"（例の文は、文書に書き写さない）。「{head}」は、画面のまま利用者に見せる（⚠ が無くても。利用者が、指令役に貼る）。手順は {row}（2026-12-09 に変わった。読み直す）")
+                f"（例の文は、文書に書き写さない。書き写す範囲の行が、どれも、7 章のいちばん新しい Mac の記録と同じ数なら、書き写さずに、日付つきで「前の記録と同じ」と 1 行だけ書く。"
+                f"前の記録に無い行（「…の見張り」など）が 1 つでもあれば、全部書き写す）。"
+                f"「{head}」と、その下の「{more}」は、画面のまま利用者に見せる（⚠ が無くても。利用者が、指令役に貼る）。手順は {row}（2026-12-11 に変わった。読み直す）")
+        early = not (P.RESULT or P.MARKER.exists())             # 決算を選んでまたぐ検証が、まだ（合図があっても、計算のコマンドは止まる）
+        done = bool(B.RESULT or B.MARKER.exists())              # 1 回だけの計算は、もう済んだ
         print("\n点検だけ。成績は出していない・何も計算していない。" + (
-            f"⚠ の行を、そのまま指令役に見せる（計算しない）。{copy}" if warns else
-            f"⚠ は無い。計算は ./cfd agents buyback（1 回だけ）。その前に、{row}の ⑤ を読む（決算を選んでまたぐ検証が済んでいるか・利用者への確かめ）" if not B.waiting() else
-            f"⚠ は無い。まだ計算しない: {copy}。計算は、指令役の合図が道具に入った後だけ"), flush=True)
+            f"⚠ の行を、そのまま指令役に見せる（計算しない）。{'計算は、もう済んでいる（動かし直さない）。' if done else ''}{copy}" if warns else
+            "⚠ は無い。計算は、もう済んでいる（1 回だけ。動かし直さない。結果は docs/buyback.md の記録）" if done else
+            f"⚠ は無い。まだ計算しない: {copy}。計算は、指令役の合図が道具に入った後だけ" if B.waiting() else
+            f"⚠ は無い。指令役の合図は入っているが、決算を選んでまたぐ検証（通し番号 {P.TRIALS - 2}〜{P.TRIALS}）が、まだ済んでいないので、まだ計算しない（動かしても、道具が止まる）。"
+            f"利用者に伝える（決算の検証を、勝手に始めない）。数の行の書き写しは要らない。手順は {row}" if early else
+            f"⚠ は無い。計算は ./cfd agents buyback（1 回だけ）。その前に、{row}の ⑤ を読む（決算を選んでまたぐ検証が済んでいるか・利用者への確かめ）"), flush=True)
         return None
     if warns and not getattr(args, "warnings_seen", False):
         sys.exit("自社株買いの検証: 点検に ⚠ があるので、計算しない。\n" + "\n".join(warns)
