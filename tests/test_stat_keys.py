@@ -3,9 +3,11 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
-from koten.db import AI_CHECKER, HUMAN_CHECKER
+from koten.db import AI_CHECKER, DELEGATED_CHECKER, HUMAN_CHECKER
 from koten.script.placeholders import (
     _strip_tail_notes,
     format_stat,
@@ -248,9 +250,28 @@ def test_series_entry_reads_the_same_from_rows_outside_the_ssd(kdb):
         ]
     )
     key = parse_key("work_rate@2019~2024")
-    d, why = series_entry(key, s, pts, owner_ok=True, trend_ok=False, stale=True)
+    owner = replace(s, checked_by=HUMAN_CHECKER)  # owner_ok は、確かめた人のいる行で
+    d, why = series_entry(key, owner, pts, owner_ok=True, trend_ok=False, stale=True)
     assert why == "" and (d["checked_by"], d["unchecked"]) == (HUMAN_CHECKER, [])
     assert d["notes"] == ["元の資料に新しい年がある（2024。uv run koten stats fetch --refresh）"]
     assert format_stat(d) == say(kdb.conn, "work_rate@2019~2024")
     with pytest.raises(ValueError):
         series_entry(parse_key("old_stat"), s, pts, owner_ok=True, trend_ok=False, stale=False)
+
+
+def test_series_entry_carries_the_real_checker(kdb):
+    # 答えの checked_by は、系列の行の確かめた人のまま（任せた確かめをオーナーと言わない。最終見直し
+    # M1）。確かめていない（owner_ok でない）行は AI
+    row = kdb.conn.execute("SELECT * FROM stat_series WHERE series_id = 'work_rate'").fetchone()
+    s = series_from_ssd(row)
+    pts = parse_points([{"series_id": "work_rate", "period": "2024", "value": "12.5"}])
+    key = parse_key("work_rate@2024")
+    flags = {"trend_ok": False, "stale": False}
+    for by in (HUMAN_CHECKER, DELEGATED_CHECKER):
+        d, _ = series_entry(key, replace(s, checked_by=by), pts, owner_ok=True, **flags)
+        assert (d["checked_by"], d["unchecked"]) == (by, [])
+        d, _ = series_entry(key, replace(s, checked_by=by), pts, owner_ok=False, **flags)
+        assert (d["checked_by"], d["unchecked"]) == (AI_CHECKER, ["work_rate"])
+    # 確かめた人の無い行を owner_ok で渡しても、オーナーとは書かない
+    d, _ = series_entry(key, replace(s, checked_by=AI_CHECKER), pts, owner_ok=True, **flags)
+    assert d["checked_by"] == AI_CHECKER

@@ -19,7 +19,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from typing import Any
 
-from koten.db import AI_CHECKER, HUMAN_CHECKER
+from koten.db import AI_CHECKER, CHECKERS
 from koten.facts.store import text_sha
 from koten.script.placeholders import format_stat, move_word
 from koten.stats.series import (
@@ -108,7 +108,8 @@ def series_entry(
     割合の系列（derived。設計 §6.10）の inputs は、分子・分母の ID → (owner_ok, source_kind)。
     series_ids は [割合, 分子, 分母]、unchecked はそのうちオーナーが確かめていない行（確かめ済みの
     行は並べない。§5.6。inputs に無い入力は確かめていない行）、uses_api は分子か分母が
-    estat_api。checked_by は unchecked が空のときだけオーナー。ほかの系列は inputs を見ない。
+    estat_api。checked_by は、unchecked が空のときは系列の行の確かめた人（オーナーか任せた
+    確かめ。割合の系列は割合の行の）、ほかは AI。ほかの系列は inputs を見ない。
 
     年ごとの注（設計 §6.11・R2-40。2026-12-01 オーナー「台本の文で2019年から〜は言わなくて良いが、
     画面に出せば良い」）。どちらも注の文（series.year_note_text）の並び（年の順）で、注が無ければ
@@ -159,7 +160,9 @@ def series_entry(
         "trend": "",
         "trend_note": "",
         "status": "",
-        "checked_by": AI_CHECKER if unchecked else HUMAN_CHECKER,
+        # 系列の行の確かめた人のまま（任せた確かめはオーナーと書かない。M1）。確かめていない行が
+        # あれば AI
+        "checked_by": s.checked_by if not unchecked and s.checked_by in CHECKERS else AI_CHECKER,
         "checked_at": s.checked_at,
         "notes": [],
     }

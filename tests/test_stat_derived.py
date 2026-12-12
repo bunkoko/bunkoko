@@ -345,7 +345,7 @@ def test_a_share_key_lists_all_three_series(kdb):
         "2025年には4.2%に下がった（労働力調査）"
     )
     # 分子も分母もオーナーが確かめた行なら、割合の行だけ。ファイルの系列だけなら API を使わない
-    s = share()
+    s = share(checked_by=HUMAN_CHECKER)
     points = parse_points(
         [
             _point_dict(p)
