@@ -109,7 +109,12 @@
 
 - [ ] **Step 8: Commit** (only the files above) with the message `script: one subject for senjin, no past inference about historical people, parable disclaimer once (script_v7, judge_v6)` and the trailer.
 
-### Task 2: Story drafts — no first-person 「私」, clear who did what (story_draft_v2) + decisions entry
+### Task 2: Story drafts — no first-person 「私」, clear who did what, no suicide scenes (story_draft_v2, story_select_v2) + decisions entry
+
+Added 2026-12-12 after the independent check. The quoted passage of SC-aozora-000289-53-q1 sits right before the two characters take poison together to die. The scene row carries the words 「一節のすぐあとが、二人で毒を呑んで死のうとする場面」. Neither the story selector nor the scene drafter flagged it. So this task also adds:
+- `prompts/story_select_v2.md`: a copy of v1 plus one line in 守ること: 「一節か前後の文が、自死・心中・自傷を決める・図る場面の候補は選ばない（結末の近くでなくても）。」. Switch `src/koten/plan/planner.py:166`, `src/koten/cli.py:1265` and the `story_select_prompt` line in `config/settings.toml` to v2. A test checks that v2's system text contains 「自死・心中・自傷」.
+- In story_draft_v2's safety section: 「人物の状況では、一節かそのすぐ前後（渡した本文）が、自死・心中・自傷を決める・図る場面なら、safety にその理由を書く（そのとき text は空でよい）。」. A test checks that v2's system text contains 「すぐ前後」 and 「心中」.
+- The controller already put a 「安全：」 issue on that scene row (commit 116dd61), so the planner skips the passage. Leave config/scenes.csv alone.
 
 **Files:**
 - Modify: `src/koten/story/checks.py` (`FIRST_PERSON` and one issue in `story_issues`; module docstring list)
@@ -142,7 +147,8 @@
   - the four flaws, in plain words;
   - each cause (the writer's own template and example; the opening's preview read as an unmarked parable person; no rule on 「私」);
   - each fix (the program checks, script_v7, judge_v6, story_draft_v2).
-  - The existing scene row SC-aozora-000289-53-q1 still has 「私」. It is redrafted on the Mac with `uv run koten story draft --episode latest --redo --id SC-aozora-000289-53-q1` (then `facts attach --episode latest --force`, `script --episode latest --force`, `sources todo --episode latest`), unless the check already sent it back to draft.
+  - The independent check sent back the scene row SC-aozora-000289-53-q1 (「私」, unclear who invited whom) and the episode outline (the line on what the scene shows did not fit). It also found that the passage sits right before a suicide attempt. So the controller marked the row unsafe (116dd61), and the episode is planned again on the Mac with another passage.
+  - The new selector rule (story_select_v2) and the new drafter safety rule (story_draft_v2).
 
 - [ ] **Step 6: Run the checks**
   Run: `uv run pytest tests/test_story_flow.py tests/test_story_draft.py tests/test_story_ledger.py -q && uv run ruff check .`. Expected: pass, clean.
