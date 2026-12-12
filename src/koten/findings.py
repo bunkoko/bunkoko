@@ -6,9 +6,10 @@ config/findings.csv（人が書く）→ koten findings build → SSD の findin
 
 - 有料の論文（license が COPYRIGHTED）は、本文も要旨も保存せず、クラウドの AI に渡さない。
   台帳に持つのは書誌と、人が本文の結果の節を読んで書いた一文・限界・効果の大きさだけ
-- 台本で使えるのは status が verified（人が確かめた）か ai_checked（AI が CC BY・CC0 の本文で
-  確かめた。回で使ったら承認の前に人が確かめる）で、本文（full_text）で確かめ、取り下げ・訂正を確かめ、
-  追試で再現しなかった（failed）ものでない行だけ。要旨や発表文だけで確かめた行は draft のまま
+- 台本で使えるのは status が verified（オーナーか任せた確かめが確かめた。任せた確かめは CC BY・
+  CC0 の論文だけ）か ai_checked（AI が CC BY・CC0 の本文で確かめた。回で使ったら承認の前にオーナーか
+  任せた確かめが確かめる）で、本文（full_text）で確かめ、取り下げ・訂正を確かめ、追試で再現しなかった
+  （failed）ものでない行だけ。要旨や発表文だけで確かめた行は draft のまま
 - 追試がまちまち・まだの研究は、限界（limits_ja）を必ず書く。判定役が、語りがそれを越えて
   いないか（言いすぎ・相関を原因と言う・調べた人より広く言う）を見る
 - 形式 S（設計 §6.6）：use（関係を調べた研究か、試して確かめた研究か）・approach（試した手が
@@ -87,7 +88,8 @@ REPLICATION_JA = {
 EFFECTS = ("", "わずか", "小さい", "中くらい", "大きい")
 VERIFIED_FROM = ("full_text", "abstract", "press_release")
 # verified：人が本文で確かめた。ai_checked：AI（調べ役と見直し役）が CC BY・CC0 の本文で確かめた
-# （台本で使えるが、回で使ったら承認の前に人が確かめる。koten sources todo）。draft：使わない
+# （台本で使えるが、回で使ったら承認の前にオーナーか任せた確かめが確かめる。koten sources todo）。
+# draft：使わない
 STATUSES = ("verified", "ai_checked", "draft")
 USABLE_STATUSES = ("verified", "ai_checked")
 OPEN_LICENSES = ("CC_BY", "CC0")
@@ -279,7 +281,8 @@ class Finding:
 
     @property
     def human_verified(self) -> bool:
-        """人が本文で確かめたか（AI だけが確かめた行は、回で使ったら承認の前に人が確かめる）。"""
+        """オーナーか任せた確かめが本文で確かめたか（verified。AI だけが確かめた行は、回で使ったら
+        承認の前にオーナーか任せた確かめが確かめる）。"""
         return self.status == "verified"
 
     def source_label(self) -> str:

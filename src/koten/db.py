@@ -105,7 +105,7 @@ CREATE TABLE IF NOT EXISTS stats (
     trend TEXT,                          -- 増加・減少（同じ調査・同じ設問で人が確かめた）
     trend_note TEXT,                     -- 移り変わりの根拠（年の範囲と、同じ設問であること）
     status TEXT,                         -- 空は使う。保留は企画に出さない（規約を確かめるまで）
-    checked_by TEXT,                     -- オーナー（人が元の資料で確かめた）か AI
+    checked_by TEXT,                     -- オーナーか任せた確かめ（元の資料で確かめた）か AI
     checked_at TEXT                      -- 確かめた日
 );
 
@@ -414,8 +414,9 @@ STATS_COLUMNS = [
     "checked_at",
 ]
 TRENDS = ("増加", "減少")
-# 人が元の資料で確かめた行の checked_by。それ以外（AI が確かめた行・書いた人の記録が無い行）は、
-# 回で使ったら承認の前に人が確かめる（koten sources todo）
+# 人（オーナー）が元の資料で確かめた行の checked_by。オーナーか任せた確かめ（下の 2 つ）でない行
+# （AI が確かめた行・書いた人の記録が無い行）は、回で使ったら承認の前にオーナーか任せた確かめが
+# 確かめる（koten sources todo）
 HUMAN_CHECKER = "オーナー"
 AI_CHECKER = "AI（調べ役と見直し役）"
 # オーナーが任せた確かめ（2026-12-09 オーナー）：Claude が元の資料と比べて確かめた行。

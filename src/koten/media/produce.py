@@ -580,8 +580,9 @@ def blockers_for(
             )
     # 統計の答えの注（元の資料に新しい年がある など）は承認を止めない
     warnings += [f"統計の注意：{x}" for x in ep.data.stat_notes]
-    # 回で使った統計・研究のうち、人が元の資料で確かめていない行（AI が確かめた行）は承認しない。
-    # 台帳には AI が確かめた行も入れて企画・台本で使い、公開する前に使った分だけ人が確かめる
+    # 回で使った統計・研究のうち、オーナーも任せた確かめも元の資料で確かめていない行（AI が確かめた
+    # 行）は承認しない。台帳には AI が確かめた行も入れて企画・台本で使い、公開する前に使った分だけ
+    # オーナーか任せた確かめが確かめる
     unchecked = unchecked_sources(ep)
     if unchecked:
         blockers.append(
@@ -667,8 +668,8 @@ def estat_credit_blocker(ep: Episode, desc: Path) -> str | None:
 
 
 def unchecked_sources(ep: Episode) -> list[str]:
-    """台本で使った統計・系列・研究のうち、人が元の資料で確かめていないもの（unchecked_parts の
-    stats・series・findings をこの順に）。"""
+    """台本で使った統計・系列・研究のうち、オーナーも任せた確かめも元の資料で確かめていないもの
+    （unchecked_parts の stats・series・findings をこの順に）。"""
     parts = unchecked_parts(ep)
     return parts["stats"] + parts["series"] + parts["findings"]
 
@@ -689,12 +690,12 @@ def unchecked_story(ep: Episode, config_dir: Path) -> list[str]:
 def unchecked_parts(ep: Episode, config_dir: Path | None = None) -> dict[str, Any]:
     """台本で使った行のうち、まだ確かめていないもの（どれも出てきた順）。koten sources todo が書く。
 
-    - stats：stats.csv の記号で、人が確かめていない行
-    - series：系列の記号（1点・比べる2点）の答えの unchecked（オーナーが確かめていない系列の ID。
-      R2-16）
+    - stats：stats.csv の記号で、オーナーも任せた確かめも確かめていない行
+    - series：系列の記号（1点・比べる2点）の答えの unchecked（オーナーも任せた確かめも今の中身で
+      確かめていない系列の ID。R2-16）
     - keys：その系列ごとの、台本で読む記号（確かめのカードに、その回で読む文を出す）。記号の
       系列（StatKey.ident）が確かめていない系列のときだけ並べる
-    - findings：研究の ID で、人が確かめていないもの
+    - findings：研究の ID で、オーナーも任せた確かめも確かめていないもの（verified でない行）
     - facts：背景の事実の ID（語りと章の画面の文字に出てきたもの）で、AI が確かめた行（人の行と
       自動の事実 A-… は入れない）
     - synopses・scenes：語りのあらすじ・人物の状況の記号の行（used_ids の story）のうち、空でなく、

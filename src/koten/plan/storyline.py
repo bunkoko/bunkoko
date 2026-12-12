@@ -208,7 +208,8 @@ class _Cand:
     survey: str  # norm_survey
     rank: int  # テーマの順位（その行のテーマに当たる themes の最初の番号）
     theme: str
-    owner: bool  # 系列は記号の答えの unchecked が空、stats.csv の行は checked_by がオーナー
+    # 系列は記号の答えの unchecked が空、stats.csv の行は checked_by がオーナーか任せた確かめ
+    owner: bool
     recent: bool
     label: str  # short_label
     now_key: str  # 系列は f"{sid}@{P2}"、stats.csv の行は stat_id
@@ -243,8 +244,8 @@ def small_move(value1: str, value2: str) -> bool:
 
 
 def _owner_checked(d: dict[str, Any] | None) -> bool:
-    """系列の記号の答えで、オーナーが確かめたか：unchecked が空（割合の系列は割合・分子・分母の
-    どの行も。設計 §6.10）。答えが無ければ確かめていない。"""
+    """系列の記号の答えで、オーナーか任せた確かめが確かめたか：unchecked が空（割合の系列は割合・
+    分子・分母のどの行も。設計 §6.10）。答えが無ければ確かめていない。"""
     return d is not None and d.get("unchecked") == []
 
 
@@ -306,7 +307,8 @@ def _series_cands(
         p1 = next((y for y in olds if not spoken_year_notes(s, y, p2)), olds[0] if olds else "")
         rank = min(themes.index(t) for t in mine)
         by = {p.period: p.value for p in nums}
-        # オーナーの確かめは記号の答えの unchecked で見る（割合の系列は分子・分母の行も。§6.10）
+        # 確かめ（オーナーか任せた確かめ）は記号の答えの unchecked で見る（割合の系列は分子・分母
+        # の行も。§6.10）
         d, _why = resolve_key(conn, f"{sid}@{p2}")
         out.append(
             _Cand(

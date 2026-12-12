@@ -2624,7 +2624,7 @@ def findings_build(settings: SettingsOpt = None) -> None:
     if ai_only:
         typer.echo(
             f"  台本で使える行のうち {ai_only}件は AI が確かめた行です"
-            "（回で使ったら、承認の前に人が確かめる：koten sources todo）"
+            "（回で使ったら、承認の前にオーナーか任せた確かめが確かめる：koten sources todo）"
         )
     for f in findings:
         if not f.usable:
@@ -2992,9 +2992,9 @@ def _source_drafts(
     undecided_only: bool = False,
     pressed: Collection[str] | None = None,
 ):
-    """下書き（と todo）の材料。undecided_only はページを作るとき（todo のあとで決まった事実・
-    あらすじ・人物の状況・的・この回の筋を出さない）。pressed は押した結果を書くときの鍵（台帳から
-    外れた事実は、押していなければ入れずに進む）。"""
+    """下書き（と todo）の材料。undecided_only はページを作るとき（todo のあとでオーナーか任せた
+    確かめが決めた事実・あらすじ・人物の状況・的・この回の筋・統計・研究・系列を出さない）。pressed
+    は押した結果を書くときの鍵（台帳から外れた事実は、押していなければ入れずに進む）。"""
     import json
     from pathlib import Path
 
@@ -3141,7 +3141,7 @@ def sources_merge(
         bool,
         typer.Option(
             help="押していない統計・CC BY の研究・統計の系列を、AI が確かめた行として入れる"
-            "（回で使ったら、承認の前に人が確かめる）"
+            "（回で使ったら、承認の前にオーナーか任せた確かめが確かめる）"
         ),
     ] = False,
     delegated: Annotated[

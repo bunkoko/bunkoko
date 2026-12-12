@@ -649,7 +649,7 @@ def render(script: dict[str, Any], resolver: Resolver) -> list[str]:
             who = (
                 "本文で確かめてある"
                 if f.get("status") == "verified"
-                else "AI が確かめた。承認の前に人が確かめる：koten sources todo"
+                else "AI が確かめた。承認の前にオーナーか任せた確かめが確かめる：koten sources todo"
             )
             lines.append(f"  {fid}（{who}）：{f['source_label']}「{f['claim_ja']}」")
             rep = REPLICATION_JA.get(f.get("replication") or "", f.get("replication") or "")
