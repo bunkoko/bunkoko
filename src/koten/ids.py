@@ -15,3 +15,8 @@ def candidate_id(chunk_id: str, seq: int) -> str:
 
 def episode_id(yyyymmdd: str, seq: int) -> str:
     return f"E{yyyymmdd}-{seq:02d}"
+
+
+def chunk_of(candidate_id: str) -> str:
+    """候補の ID のチャンクの部分（「/q番号」の前）。augment は /q の番号を振り直す。"""
+    return candidate_id.rsplit("/q", 1)[0]

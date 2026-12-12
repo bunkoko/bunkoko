@@ -12,7 +12,8 @@ from typer.testing import CliRunner
 from koten.cli import app
 from koten.db import connect
 from koten.facts.store import text_sha
-from koten.plan.planner import unsafe_scene_candidates, unsafe_story_works
+from koten.ids import chunk_of
+from koten.plan.planner import unsafe_scene_chunks, unsafe_story_works
 from koten.shortlines import DELEGATED_CHECKER
 from koten.story.ledger import (
     ISSUE_SEP,
@@ -205,7 +206,23 @@ def test_unsafe_needs_an_issue_that_starts_with_safety():
         k for k, v in cells.items() if any(i.startswith(SAFETY) for i in v.split(ISSUE_SEP))
     }
     assert unsafe_story_works(conn) == same_as_row == {"aozora:1", "aozora:2"}
-    assert unsafe_scene_candidates(conn) == same_as_row
+    assert unsafe_scene_chunks(conn) == same_as_row
+
+
+def test_unsafe_scene_keeps_the_whole_chunk_out():
+    # 安全の理由の行は、同じチャンク（候補の ID の「/q番号」の前）の一節をみな外す。
+    # augment は /q の番号を振り直し、同じチャンクのほかの一節も危ない場面に同じくらい近い
+    conn = sqlite3.connect(":memory:")
+    conn.execute("CREATE TABLE scenes(candidate_id TEXT, issues TEXT)")
+    conn.executemany(
+        "INSERT INTO scenes VALUES (?, ?)",
+        [("aozora:1#5/q1", "安全：一節のすぐあとが心中の場面"), ("aozora:1#7/q1", "長さ：長い")],
+    )
+    chunks = unsafe_scene_chunks(conn)
+    assert chunks == {"aozora:1#5"}
+    assert chunk_of("aozora:1#5/q1") in chunks and chunk_of("aozora:1#5/q2") in chunks
+    assert chunk_of("aozora:1#6/q1") not in chunks and chunk_of("aozora:1#7/q1") not in chunks
+    assert chunk_of("aozora:1#15/q1") not in chunks  # 番号の頭が同じだけのチャンク
 
 
 def test_load_story_without_tables(tmp_path):

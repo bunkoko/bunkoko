@@ -1646,23 +1646,46 @@ def text_sha_of(t):
 
 
 def test_unsafe_scene_candidate_is_skipped(s_env):
-    from koten.plan.planner import unsafe_scene_candidates
+    from koten.plan.planner import unsafe_scene_chunks
 
     plan = planned_s(s_env)
     cid, _ = put_story_rows(
         s_env, plan, syn={}, scene={"status": "draft", "issues": "安全：死因を避けられない"}
     )
     p = make_planner(s_env, cfg=S_CFG)
-    assert unsafe_scene_candidates(p.conn) == {cid}
+    assert unsafe_scene_chunks(p.conn) == {cid.rsplit("/q", 1)[0]}
     assert story_of(p.plan("S", worry_id="W0007", now=NOW))["candidate_ids"] != [cid]
 
 
-def test_unsafe_scene_candidates_without_table(s_env):
-    from koten.plan.planner import unsafe_scene_candidates
+def test_unsafe_scene_row_keeps_its_whole_chunk_out(s_env):
+    """安全の理由の人物の状況の行は、同じチャンクのほかの一節も外す（augment は /q の番号を
+    振り直す。同じチャンクのほかの一節も、危ない場面に同じくらい近い）。"""
+    plan = planned_s(s_env)
+    cid = story_of(plan)["candidate_ids"][0]
+    chunk = cid.rsplit("/q", 1)[0]
+    other = f"{chunk}/q99"  # 振り直したあとの番号（企画が選んだ一節とは別の ID）
+    from tests.test_story_ledger import SCENE_COLUMNS, put
+    from tests.test_story_ledger import scene as scene_row
+
+    put(
+        s_env.config_dir,
+        "scenes.csv",
+        SCENE_COLUMNS,
+        scene_row(other, status="draft", issues="安全：死因を避けられない"),
+    )
+    conn = connect(s_env.ssd_root)
+    build_story(conn, s_env.config_dir)
+    conn.close()
+    again = story_of(make_planner(s_env, cfg=S_CFG).plan("S", worry_id="W0007", now=NOW))
+    assert again["candidate_ids"][0].rsplit("/q", 1)[0] != chunk
+
+
+def test_unsafe_scene_chunks_without_table(s_env):
+    from koten.plan.planner import unsafe_scene_chunks
 
     p = make_planner(s_env, cfg=S_CFG)
     p.conn.execute("DROP TABLE IF EXISTS scenes")
-    assert unsafe_scene_candidates(p.conn) == set()
+    assert unsafe_scene_chunks(p.conn) == set()
 
 
 def test_empty_canon_scene_is_dropped_from_plan(s_env):

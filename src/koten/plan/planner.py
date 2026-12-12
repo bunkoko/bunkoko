@@ -37,6 +37,7 @@ from koten.embed.encoder import Encoder
 from koten.facts.select import recently_used, select_facts
 from koten.facts.store import fact_shas, text_sha
 from koten.findings import FINDING_ROLES, TARGET_KEY, finding_shas, findings_for
+from koten.ids import chunk_of
 from koten.index.build import ndc_kind
 from koten.index.search import Filter, HotIndex
 from koten.llm import ChatLLM, fill, load_prompt, parse_json_object
@@ -1127,8 +1128,11 @@ class Planner:
             exclude_author_ids=[*flt.exclude_author_ids, *exclude_author_ids],
             exclude_ending=True,
         )
-        unsafe_scenes = unsafe_scene_candidates(self.conn)  # 人物の状況が安全の理由で使えない一節
-        found = [s for s in self.search(q, flt) if s.row["candidate_id"] not in unsafe_scenes]
+        # 人物の状況が安全の理由で使えないチャンク（同じチャンクの一節をみな外す）
+        unsafe_chunks = unsafe_scene_chunks(self.conn)
+        found = [
+            s for s in self.search(q, flt) if chunk_of(s.row["candidate_id"]) not in unsafe_chunks
+        ]
         shortlist = self.diverse(found, self.cfg.story_shortlist, key="person")
         if not shortlist:
             raise PlanError(
@@ -1610,16 +1614,18 @@ def unsafe_story_works(conn: sqlite3.Connection) -> set[str]:
     return {r[0] for r in rows}
 
 
-def unsafe_scene_candidates(conn: sqlite3.Connection) -> set[str]:
-    """人物の状況が安全の理由で使えない一節（SSD の scenes の表で、issues に「安全：」で始まる
-    問題のある行の candidate_id）。表がまだ無ければ空。"""
+def unsafe_scene_chunks(conn: sqlite3.Connection) -> set[str]:
+    """人物の状況が安全の理由で使えないチャンク（SSD の scenes の表で、issues に「安全：」で始まる
+    問題のある行の candidate_id の、「/q番号」の前。ids.chunk_of）。企画は、このチャンクの一節を
+    みな外す（augment は /q の番号を振り直し、同じチャンクのほかの一節も危ない場面に同じくらい
+    近い）。表がまだ無ければ空。"""
     found = conn.execute(
         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'scenes'"
     ).fetchone()
     if found is None:
         return set()
     rows = conn.execute(f"SELECT candidate_id FROM scenes WHERE {UNSAFE_WHERE}", UNSAFE_ARGS)
-    return {r[0] for r in rows}
+    return {chunk_of(r[0]) for r in rows}
 
 
 @dataclass(frozen=True)
