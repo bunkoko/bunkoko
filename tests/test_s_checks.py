@@ -582,6 +582,41 @@ def test_senjin_at_the_head_or_after_a_lead_in_passes(s_data, text):
 
 
 @pytest.mark.parametrize(
+    "lead",
+    [
+        "だが、",
+        "ところが、",
+        "けれども、",
+        "もっとも、",
+        "まずは、",
+        "昔も、",
+        "それでも、",
+        "でも、",
+        "では、",
+        "それでは、",
+        "ここでは、",
+        "しかし、それでも、",  # つなぎの言葉が 2 つ続いても、最後の 1 つで見る
+    ],
+)
+def test_senjin_after_a_conjunction_passes(s_data, lead):
+    assert _lead(s_data, lead + "{{senjin:SJ-m}}") == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "これは、{{senjin:SJ-m}}",
+        "フランクリンは、{{senjin:SJ-m}}",
+        "フランクリンが、{{senjin:SJ-m}}",
+        "フランクリンでも、{{senjin:SJ-m}}",  # 「でも」で終わっても、名前のあとなら止める
+        "{{senjin_name:SJ-m}}も、{{senjin:SJ-m}}",
+    ],
+)
+def test_senjin_after_a_subject_still_stops(s_data, text):
+    assert any("主語が二重" in i for i in _lead(s_data, text))
+
+
+@pytest.mark.parametrize(
     "text",
     [
         "片づいたかどうかではなく、時刻のほうで、その日の仕事の終わりを決めていた、と言える。",
@@ -592,6 +627,31 @@ def test_senjin_at_the_head_or_after_a_lead_in_passes(s_data, text):
 def test_past_inference_about_a_person_is_stopped(s_data, text):
     issues = [i for s in _sents(s_data, text) for i in _inference_issues(s)]
     assert len(issues) == 1 and "と言える" in issues[0]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "仕事の終わりを時刻で決めたといえる。",
+        "仕事の終わりを時刻で決めていた、とも言える。",
+        "仕事の終わりを時刻で決めていた、と言えそうだ。",
+        "仕事の終わりを時刻で決めていた、と言えよう。",
+        "仕事の終わりを時刻で決めた、と言ってよい。",
+        "仕事の終わりを時刻で決めた、と言っていい。",
+        "仕事の終わりを時刻で決めていた、と言ってもよい。",
+        "毎晩、帳面を読んでいたといえる。",
+    ],
+)
+def test_other_past_inference_forms_are_stopped(s_data, text):
+    issues = [i for s in _sents(s_data, text) for i in _inference_issues(s)]
+    assert len(issues) == 1 and "と言える" in issues[0], text
+
+
+def test_inference_message_fits_story_and_parable_sentences(s_data):
+    # 物語の人や例え話の文でも出るので、昔の人だけの言い方にしない
+    (issue,) = _inference_issues(_sents(s_data, "主人公は、時刻で決めていた、と言える。")[0])
+    assert issue.startswith(f"{CHECK}言い直し：人がしたことを「〜た、と言える」のように")
+    assert "昔の人・物語の人のしたことは記号の文だけで言い" in issue
 
 
 def test_present_inference_passes(s_data):
@@ -608,6 +668,11 @@ def test_parable_intro_only_in_stats_now(s_data):
     assert _parable(s_data, text, "stats_now") == []
     issues = _parable(s_data, text, "opening")
     assert len(issues) == 1 and "いまの数字の章で一度だけ" in issues[0]
+    # あとの章で初めて出す人物は、断りを足すのではなく、出さずに描かせる（判定役 judge_v6 と同じ）
+    assert (
+        "この章で初めて出す人物がいるなら、その人を出さず、いまの数字の章の人物と、"
+        "そのまわりの名前の無い人（上司・同僚・家族）で描く"
+    ) in issues[0]
     assert _parable(s_data, "実在しない一人の会社員を例え話として思い浮かべてみる。", "opening")
 
 
@@ -621,7 +686,7 @@ def test_chapter_check_calls_the_three_new_checks(s_data):
         + "\n実在しない会社員を思い浮かべる。\n仕事の終わりを決めていた、と言える。"
     )
     heads_ = heads(s_chapter_issues(chapter_with(s_data, "opening", text), s_data))
-    assert {"例え話", "昔の人"} <= heads_
+    assert {"例え話", "言い直し"} <= heads_
     coping = GOOD["coping"] + "\n{{senjin_name:SJ-m}}は、{{senjin:SJ-m}}"
     assert any(
         "主語が二重" in i for i in s_chapter_issues(chapter_with(s_data, "coping", coping), s_data)

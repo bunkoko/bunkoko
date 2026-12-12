@@ -161,6 +161,17 @@ def test_system_prompt_has_broader_group_example():
     assert "見出しが" in s and "多くの日本人" in s
 
 
+def test_nameless_people_around_the_parable_person_are_not_a_problem():
+    """あとの章で初めて出す人物には断りを足せない（検査が、いまの数字の章のほかで止める）。
+    書き手は例え話の人物のまわりの名前の無い人で描くので、判定役はそれを止めない。"""
+    s = load_prompt(PROMPTS, "judge_v6")[0]
+    allowed = s.split("問題としないもの")[1].split("迷うときは")[0]
+    assert (
+        "- いまの数字の章で出した例え話の人物のまわりの、名前の無い人（上司・同僚・家族など）"
+        "を出す文" in allowed
+    )
+
+
 # --- 最後の見直しの直し（I1・M2） -------------------------------------------------------------
 
 

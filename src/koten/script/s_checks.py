@@ -66,9 +66,29 @@ if TYPE_CHECKING:
     from koten.script.data import EpisodeData
 
 CHECK = "検査："  # 問題の頭
-# 先人のしたこと {{senjin:ID}} は「名前は、〜」で始まる一文。前に記号か「〜は、」を置くと主語が二重
-SENJIN_LEAD = re.compile(r"(?:\{\{|(?<!で)[はがも]、?\s*$)")
-INFERENCE = re.compile(r"(?:た|ていた|でいた)、?と言える")  # 昔の人のしたことの言い直し
+# 先人のしたこと {{senjin:ID}} は「名前は、〜」で始まる一文。前に記号か「〜は、」を置くと
+# 主語が二重。ただし、前の「、」で区切った最後の言葉が下のつなぎの言葉なら通す（「だが、」など）
+SENJIN_LEAD = re.compile(r"(?:\{\{|[はがも]、?\s*$)")
+SENJIN_LEAD_INS = frozenset(
+    {
+        "だが",
+        "ところが",
+        "けれども",
+        "もっとも",
+        "まずは",
+        "昔も",
+        "それでも",
+        "でも",
+        "では",
+        "それでは",
+        "ここでは",
+    }
+)
+# 人のしたことの言い直し（「〜た、と言える」「〜たとも言える」「〜た、と言えよう・言えそうだ」
+# 「〜た、と言ってよい・いい」）。今の話の「同じことが言える」は当たらない
+INFERENCE = re.compile(
+    r"(?:た|ていた|でいた)、?と(?:も)?(?:言|い)(?:え(?:る|よう|そう)|って(?:も)?(?:いい|よい))"
+)
 PARABLE_INTRO = re.compile(r"例え話|たとえ話|実在しない|がいるとしよう")  # 例え話の人物の断り
 CALL_TO_TRY = re.compile(r"試して(?:みて)?ほしい")  # おわりの章で一度だけの呼びかけ
 
@@ -255,10 +275,21 @@ def _name_issues(
     return out
 
 
+def _senjin_double_subject(lead: str) -> bool:
+    """{{senjin:ID}} の前の文（lead）が主語を持つ。記号があれば主語あり。「、」で区切った最後の
+    言葉がつなぎの言葉（SENJIN_LEAD_INS）なら主語なし。ほかは「は・が・も」で終わるかで見る。"""
+    if "{{" in lead:
+        return True
+    last = re.split(r"[、，,]", lead.strip().rstrip("、，,").strip())[-1].strip()
+    if last in SENJIN_LEAD_INS:
+        return False
+    return bool(SENJIN_LEAD.search(lead))
+
+
 def _senjin_lead_issues(s: Sentence) -> list[str]:
     """{{senjin:ID}} の前に、名前の記号や「〜は、」を置かない（主語が二重になる）。"""
     for m in re.finditer(r"\{\{senjin:", s.raw):
-        if SENJIN_LEAD.search(s.raw[: m.start()]):
+        if _senjin_double_subject(s.raw[: m.start()]):
             return [
                 f"{CHECK}昔の人の行い：{{{{senjin:…}}}} は「名前は、〜」で始まる一文なので、"
                 f"文の頭に置く（前に名前の記号や「〜は、」を置くと主語が二重になる）{_q(s.raw)}"
@@ -267,12 +298,11 @@ def _senjin_lead_issues(s: Sentence) -> list[str]:
 
 
 def _inference_issues(s: Sentence) -> list[str]:
-    """「〜た、と言える」で、昔の人のしたことを記号の外で言い直さない。"""
+    """「〜た、と言える」で、人（昔の人・物語の人）のしたことを記号の外で言い直さない。"""
     if INFERENCE.search(s.ai):
         return [
-            f"{CHECK}昔の人：したことを記号の外で言い直さない（「〜た、と言える」と書かない。昔の人の"
-            f"したことは {{{{senjin:…}}}} の文だけで言い、"
-            f"そのあとは今の私たちの話にする）{_q(s.raw)}"
+            f"{CHECK}言い直し：人がしたことを「〜た、と言える」のように言い直さない（昔の人・物語の人"
+            f"のしたことは記号の文だけで言い、そのあとは今の私たちの話にする）{_q(s.raw)}"
         ]
     return []
 
@@ -283,7 +313,8 @@ def _parable_issues(s: Sentence, role: str) -> list[str]:
     if m and role != "stats_now":
         return [
             f"{CHECK}例え話：例え話の人物の断り（「{m.group(0)}」）は、いまの数字の章で一度だけ言う"
-            f"（この章では書かない）{_q(s.raw)}"
+            f"（この章では書かない）。この章で初めて出す人物がいるなら、その人を出さず、いまの数字の"
+            f"章の人物と、そのまわりの名前の無い人（上司・同僚・家族）で描く{_q(s.raw)}"
         ]
     return []
 
