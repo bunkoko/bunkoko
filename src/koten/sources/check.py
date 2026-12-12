@@ -142,6 +142,7 @@ from koten.stats.series import (
     series_problems,
     survey_cycle,
     to_decimal,
+    trend_owner,
     value_num,
     verify_trend,
     year_note_text,
@@ -595,7 +596,8 @@ def _read_lines(d: dict[str, Any], s: Series, points: list[Point]) -> dict[str, 
     ok = owner_ok(s, check_sha(s, points, d.get("meta")))
     flags = {
         "owner_ok": ok,
-        "trend_ok": ok and verify_trend(s, points)[0],
+        # 増え方はオーナーの行だけ（load_series の trend_ok と同じ。M2）
+        "trend_ok": bool(s.trend) and ok and trend_owner(s) and verify_trend(s, points)[0],
         "stale": is_stale(s, points),
     }
     for text in keys:

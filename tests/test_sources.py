@@ -4394,3 +4394,30 @@ def test_cli_says_which_delegated_rows_it_held_and_reopened(sconf, tmp_path):
     assert f"保留にした統計（任せた確かめを外した）：{sid}\n" in r.output
     assert f"下書きに戻した研究（任せた確かめを外した）：{fid}\n" in r.output
     assert "uv run koten db init" in r.output and "uv run koten findings build" in r.output
+
+
+def test_read_lines_trend_ok_needs_an_owner_row(monkeypatch):
+    # カードの「回で読む文」の答えも、SSD（load_series）と同じに、増え方はオーナーの行だけ（M2）
+    from dataclasses import replace as _replace
+
+    from koten.sources import check as check_mod
+
+    seen = []
+    real = check_mod.series_entry
+
+    def spy(key, s, points, **flags):
+        seen.append(flags)
+        return real(key, s, points, **flags)
+
+    monkeypatch.setattr(check_mod, "series_entry", spy)
+    pts = parse_points([_prow(period=y, value=v) for y, v in (("2019", "10"), ("2020", "11"),
+                                                               ("2021", "12"))])  # fmt: skip
+    got = {}
+    for by in (HUMAN_CHECKER, DELEGATED_CHECKER):
+        s = _replace(series_from_draft(API_SERIES), checked_by=by)
+        s = _replace(s, checked_sha=check_sha(s, pts, API_META))
+        seen.clear()
+        check_mod._read_lines({"keys": ["work_rate@2019~2021"], "meta": API_META}, s, pts)
+        (flags,) = seen
+        got[by] = (flags["owner_ok"], flags["trend_ok"])
+    assert got == {HUMAN_CHECKER: (True, True), DELEGATED_CHECKER: (True, False)}
