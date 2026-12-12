@@ -87,7 +87,7 @@
 - 医療・診断・服薬、自傷・自殺・摂食、投資・借金・ギャンブルなどお金の判断、法律相談、特定の個人や集団への攻撃に当たる悩みは blocked にし、回を作らない。
 - 差別表現・暴力・死の美化などを含む一節には caution を立て、自動選択の対象から外す。
 - 論文は「研究ではこういう結果がある」という脇役に限る（主張を補強するためなら1回に何度でも。「〇〇大学の研究では」と言ってよいが、名前は DB から差し込む。D-034）。臨床集団・診断・治療・薬の研究は使わない。
-- 調査・研究・数字は、DB にあるものだけを記号で差し込む。語りで「調査では」「多くの人が」と言えるのは統計の段落の隣だけ。研究・実験・専門家の話は、研究の一文を DB に持てるようになるまで（M8d）言わない。割合・「半数」を語りに書かない。「最新の調査」「科学的に証明」は言わない。「増え続けています」は、増え方を人が確かめた統計（stats.csv の trend）の隣でだけ言う（G1。D-035）。
+- 調査・研究・数字は、DB にあるものだけを記号で差し込む。語りで「調査では」「多くの人が」と言えるのは統計の段落の隣だけ。研究・実験・専門家の話は、研究の一文を DB に持てるようになるまで（M8d）言わない。割合・「半数」を語りに書かない。「最新の調査」「科学的に証明」は言わない。「増え続けています」は、増え方をオーナーか、オーナーが任せた独立した Opus が確かめた統計（stats.csv の trend）の隣でだけ言う（G1。D-035。2026-12-12 オーナー「1.はい」）。
 
 **量産判定対策（必須）**
 
@@ -258,7 +258,7 @@ koten-videos/
 | candidates | HDDのParquet → SSDのcache | candidate_id, chunk_id, quote_text, quote_start, quote_end, context_text, summary_ja, themes, worries, quotability, caution, llm, prompt_ver | 引用候補と付加情報 |
 | embeddings | HDDのnpy | candidate_id, model, vector（float16） | 密ベクトル |
 | worries | SQLite | worry_id, text_general, situation, emotion, themes, audience, source_type, source_ref, demand_score, cluster_id, status, blocked_reason, enabled | 悩みマスター（§9） |
-| stats | SQLite（config/stats.csv から） | stat_id, theme, label, value, unit, survey, year, url, trend, trend_note（移り変わりと、その根拠。人が確かめる）, status（空は使う・保留は企画に出さない。企画のあとで保留にした統計は台本で使わず、G6 で人の確認を立てる。D-035） | 統計の数値。台本へはIDで差し込む |
+| stats | SQLite（config/stats.csv から） | stat_id, theme, label, value, unit, survey, year, url, trend, trend_note（移り変わりと、その根拠。オーナーか任せた確かめが確かめる）, status（空は使う・保留は企画に出さない。企画のあとで保留にした統計は台本で使わず、G6 で人の確認を立てる。D-035） | 統計の数値。台本へはIDで差し込む |
 | findings | SQLite（config/findings.csv から。koten findings build） | finding_id, themes, claim_ja（人が書いた研究の一文）, limits_ja, effect_ja, design, use（association：関係を調べた・intervention：試して確かめた）, approach（空・mindset・routine）, target（的の鍵。config/coping_targets.yaml の id。D-042）, population_ja, affiliation_ja/authors_ja, 書誌（authors・year・title・journal・巻号・ページ・doi・url）, license, replication, retraction_checked_at, verified_from, checked_by, status, usable, text_sha | 研究の一文（D-034）。台本へは `{{finding:ID}}`・`{{finding_src:ID}}`、調べた人・限界は `{{finding_pop:ID}}`・`{{finding_limits:ID}}` で差し込む。有料の論文の本文・要旨は持たない |
 | episodes | SQLite | episode_id, format（A〜D・S。形式 S の plan_json は版 1.4、A〜D は 1.3 のまま。R2-1）, theme, worry_ids, state, state_msg, plan_json, script_json, verification_json, review_required, reviewer_note, human_take, duration_sec, created_at, published_at | 1回分の動画 |
 | usage | SQLite | episode_id, candidate_id, work_id, author_id, role（main/sub） | 再使用間隔の判定 |
