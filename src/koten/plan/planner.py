@@ -1221,11 +1221,13 @@ class Planner:
         if not themes:
             return []
         marks = ",".join("?" for _ in themes)
-        # 人が元の資料で確かめた行を先に使う（AI が確かめた行は、回で使うと承認の前に確かめが要る）
+        who = ",".join("?" * len(CHECKERS))
+        # オーナーか任せた確かめが元の資料で確かめた行を先に使う（AI が確かめた行は、回で使うと
+        # 承認の前に確かめが要る）
         rows = self.conn.execute(
             f"SELECT stat_id FROM stats WHERE theme IN ({marks}) "
             "AND COALESCE(status, '') = '' "
-            "ORDER BY COALESCE(checked_by, '') IN (?, ?) DESC, stat_id",
+            f"ORDER BY COALESCE(checked_by, '') IN ({who}) DESC, stat_id",
             [*themes, *CHECKERS],
         ).fetchall()
         return [r[0] for r in rows][:2]

@@ -436,12 +436,6 @@ def checked(row: dict[str, Any] | sqlite3.Row) -> bool:
     return (value or "").strip() in CHECKERS
 
 
-def human_checked(row: dict[str, Any] | sqlite3.Row) -> bool:
-    """統計の行を、人が元の資料で確かめたか。"""
-    value = row["checked_by"] if "checked_by" in row.keys() else ""
-    return (value or "").strip() == HUMAN_CHECKER
-
-
 STAT_STATUSES = ("", "保留")  # 空は使う。保留は読み込むが企画に出さない
 
 
