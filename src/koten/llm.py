@@ -331,6 +331,12 @@ class ClaudeCLILLM:
                 raise LLMError(f"claude を起動できない（{e}）") from e
         if proc.returncode != 0:
             msg = (proc.stderr or proc.stdout).strip()[:300]
+            try:  # 失敗の理由は標準出力の JSON の result 欄にある（ログイン切れなど）
+                body = json.loads(proc.stdout)
+            except json.JSONDecodeError:
+                body = None
+            if isinstance(body, dict) and body.get("result"):
+                msg = str(body["result"])[:300]
             raise LLMError(f"{self.name} が失敗しました（終了コード {proc.returncode}）：{msg}")
         try:
             data = json.loads(proc.stdout)

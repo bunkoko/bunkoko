@@ -54,3 +54,28 @@ def test_claude_cli_missing_command_still_says_not_found(monkeypatch):
     monkeypatch.setattr(subprocess, "run", missing)
     with pytest.raises(LLMError, match="見つかりません"):
         ClaudeCLILLM("sonnet").complete("sys", "短い")
+
+
+def test_failure_shows_the_result_field_first(monkeypatch):
+    out = json.dumps(
+        {
+            "type": "result",
+            "is_error": True,
+            "duration_api_ms": 0,
+            "result": "Failed to authenticate: this login reached its time limit",
+        }
+    )
+    monkeypatch.setattr(
+        subprocess, "run", lambda argv, **kw: subprocess.CompletedProcess(argv, 1, out, "")
+    )
+    with pytest.raises(LLMError) as e:
+        ClaudeCLILLM("sonnet").complete("sys", "短い")
+    assert "が失敗しました（終了コード 1）：Failed to authenticate" in str(e.value)
+
+
+def test_failure_without_json_keeps_stderr(monkeypatch):
+    monkeypatch.setattr(
+        subprocess, "run", lambda argv, **kw: subprocess.CompletedProcess(argv, 2, "", "boom")
+    )
+    with pytest.raises(LLMError, match="終了コード 2）：boom"):
+        ClaudeCLILLM("sonnet").complete("sys", "短い")
