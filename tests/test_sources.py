@@ -12,7 +12,7 @@ from typer.testing import CliRunner
 
 from koten.cli import app
 from koten.config import DEFAULT_CONFIG_DIR
-from koten.findings import read_findings
+from koten.findings import NOTE_MAX, read_findings
 from koten.sources.check import (
     SELECTOR_UNRESOLVED,
     SourcesError,
@@ -4256,6 +4256,30 @@ def test_owner_ng_reopens_a_delegated_finding(sconf):
     assert res.findings_added == [fid]
     (f,) = read_findings(sconf)
     assert (f.status, f.checked_by, f.usable) == ("verified", HUMAN_CHECKER, True)
+
+
+@pytest.mark.parametrize("ng_note", ["人数が違う", "違" * 200], ids=["short", "long"])
+def test_owner_ng_on_a_delegated_finding_with_a_long_note_still_reopens_it(sconf, ng_note):
+    # 台帳のメモが長くても（NOTE_MAX 近く）、オーナーの「違う」で取り込みが止まらない
+    fid = FINDING["finding_id"]
+    drafts = {**_sdrafts(), "findings": [FINDING]}
+    keys = _keys(drafts, sconf)
+    old_note = "前" * 190
+    tap = {"v": "ok", "at": _at(DAY), "read": True, "retr": True, "note": old_note}
+    merge_checks(drafts, {keys[("finding", fid)]: tap}, sconf, checker=DELEGATED_CHECKER)
+    assert _findings_file(sconf)[fid]["note"] == old_note
+    ng = {"v": "ng", "at": _at(DAY), "note": ng_note}
+    res = merge_checks(drafts, {keys[("finding", fid)]: ng}, sconf)
+    assert res.findings_reopened == [fid]
+    note = _findings_file(sconf)[fid]["note"]
+    assert len(note) <= NOTE_MAX
+    mark = f"{DAY} {HUMAN_CHECKER}が「違う」：{ng_note}"
+    if len(mark) < NOTE_MAX // 2:  # 押した印は全部残し、前のメモは頭から入るだけ
+        assert note.startswith("前") and note.endswith(mark)
+    else:  # 押した印だけで NOTE_MAX を超える：印の頭から NOTE_MAX まで
+        assert note == mark[:NOTE_MAX]
+    (f,) = read_findings(sconf)
+    assert f.status == "draft" and not f.usable
 
 
 def test_delegated_ng_on_its_own_rows_marks_them_with_the_delegated_name(sconf):

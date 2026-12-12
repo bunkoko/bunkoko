@@ -65,6 +65,7 @@ from koten.findings import (
     DESIGNS,
     EFFECTS,
     FINDINGS_FILE,
+    NOTE_MAX,
     OPEN_LICENSES,
     REPLICATION,
     REPLICATION_JA,
@@ -114,6 +115,7 @@ from koten.stats.report import series_from_draft
 from koten.stats.series import (
     DERIVED,
     DIGITS_RE,
+    NOTE_JOIN,
     SERIES_COLUMNS,
     SERIES_FILE,
     Point,
@@ -1722,8 +1724,22 @@ def _reopened_finding_row(
     （C1）。押した人（by）の印をメモに足す。ほかの欄はそのまま。"""
     row = dict(prev)
     row.update(status="draft", checked_by=AI_CHECKER, checked_at=day)
-    row["note"] = join_note(prev.get("note", ""), _ng_mark(c, day=day, by=by))
+    row["note"] = _fit_note(prev.get("note", ""), _ng_mark(c, day=day, by=by))
     return row
+
+
+def _fit_note(old: str, mark: str) -> str:
+    """研究のメモ（NOTE_MAX 字まで）に印を足す。長すぎれば、印は残し前のメモを詰める（「…」）。
+
+    印だけで NOTE_MAX を超えるときは、印の頭から NOTE_MAX 字。メモが長いせいで「違う」の
+    取り込みが止まらないように。"""
+    note = join_note(old, mark)
+    if len(note) <= NOTE_MAX:
+        return note
+    mark = re.sub(r"\s+", " ", mark).strip()[:NOTE_MAX]
+    room = NOTE_MAX - len(mark) - len(NOTE_JOIN) - 1
+    old = re.sub(r"\s+", " ", str(old or "")).strip()
+    return f"{old[:room]}…{NOTE_JOIN}{mark}" if room > 0 and old else mark
 
 
 def _series_check(
