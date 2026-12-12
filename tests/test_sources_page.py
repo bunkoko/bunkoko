@@ -223,19 +223,18 @@ def test_the_note_by_the_buttons_never_hides_the_card(browser, conf, tmp_path): 
     page = _open(browser, html)
     page.wait_for_function("() => !document.getElementById('no').disabled")
     _show(page, "work_rate")
-    page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
-    # 決まった時間を待たずに、いちばん下まで動いたのを待つ（重いときに 200ms では足りなかった）
+    # 下の余白は ResizeObserver があとから帯の高さに合わせる（重いときは、帯の知らせが出たあとに
+    # 余白が伸びる）。だから一度だけ下まで動かして測るのではなく、毎回いちばん下まで動かしてから
+    # 測り、最後のカードが帯より上に来るのを待つ（来なければ時間切れで失敗する）
     page.wait_for_function(
-        "() => Math.ceil(window.scrollY + window.innerHeight)"
-        " >= document.documentElement.scrollHeight"
+        """() => {
+          window.scrollTo(0, document.documentElement.scrollHeight);
+          const last = [...document.querySelectorAll('#main .state')].pop();
+          const bar = document.querySelector('.actions');
+          return last.getBoundingClientRect().bottom <= bar.getBoundingClientRect().top;
+        }""",
+        timeout=5000,
     )
-    # 2つの位置は同じときに測る（間に描き直しが入らないように）
-    last, bar = page.evaluate(
-        "() => [[...document.querySelectorAll('#main .state')].pop()"
-        ".getBoundingClientRect().bottom,"
-        " document.querySelector('.actions').getBoundingClientRect().top]"
-    )
-    assert last <= bar
 
 
 def test_buttons_open_after_ten_seconds_without_an_answer(browser, conf, tmp_path):
