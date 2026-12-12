@@ -1457,4 +1457,5 @@ Mac で `koten eval grade --redo --model …`（grader_v4）→ `eval agreement`
 - 問い：「arXiv を見られるように、ネットの設定に足してよいですか？（足すのは arxiv.org と export.arxiv.org）」 返事（2026-12-11 オーナー）：「はい」。クラウドの環境の許すホストに arxiv.org・export.arxiv.org を足した。
 - 確かめたこと（koten.net で取った arxiv.org/robots.txt）：「Indiscriminate automated downloads from this site are not permitted」「Crawl-delay: 15」。/abs・/pdf・/html・/list は取ってよい（Allow）。export.arxiv.org の API（論文の一覧を調べる窓口）も 1 件の問い合わせで答えが返った。
 - 決め（Claude の判断）：config/settings.toml の [rate_limit.min_interval_sec] に "arxiv.org" = 15.0 を足した（export.arxiv.org も末尾が同じなので 15 秒あける）。まとめて取らない（調べる論文を 1 本ずつ開くだけ）。
-- 使い方の決まり：arXiv の多くは査読前の原稿なので、研究の台帳に入れるときは限界の欄に「査読前」と書く。CC BY・CC0 でない論文は読むだけで、ファイルは残さない（見たら消す）。AI の確かめだけで台帳に入れられるのは CC BY・CC0 の論文だけ（今までどおり）。
+- 使い方の決まり：arXiv の多くは査読前の原稿なので、研究の台帳に入れるときは限界の欄に「査読前」と書く。クラウドの AI（と任せた確かめの Opus）が開くのは、カード・下書きのライセンスが CC BY か CC0 の論文だけ。開いたページに別のライセンスが出ていたら、そこで読むのをやめ、何も押さずにオーナーに残す。ライセンスが分からない論文と CC BY・CC0 でない論文は開かない（本文も要旨も読まない）で、オーナーに回す。arXiv は、論文のページ（abs）にも export.arxiv.org の API の答えにも要旨が入るので、ライセンスが CC BY・CC0 と分かっている論文だけを開く（net.py は取ったものを全部キャッシュに残す）。AI の確かめだけで台帳に入れられるのは CC BY・CC0 の論文だけ（今までどおり）。
+- 直し（2026-12-12）：はじめの書き方（「CC BY・CC0 でない論文は読むだけで、ファイルは残さない（見たら消す）」）は、D-034・docs/findings.md（CC BY でない論文の本文も要旨もクラウドの AI に渡さない）とぶつかっていたので、上のとおり直した。D-034 が優先する。
