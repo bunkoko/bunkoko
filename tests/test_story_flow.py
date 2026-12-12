@@ -193,6 +193,32 @@ def test_words_containing_watashi_kanji_pass(material):
         assert not any("一人称" in x for x in check(text, material)), text
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "それが私である。男は働く。",
+        "残ったのは私だけだった。男は働く。",
+        "私自身も歩いた。男は働く。",
+        "わたくしは町に住む。男は働く。",
+    ],
+)
+def test_more_first_person_forms_are_stopped(material, text):
+    assert any("一人称の「私」" in x for x in check(text, material)), text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "男は公私の区別をつける。男は働く。",
+        "男は私立の学校に通う。男は働く。",
+        "男は私的な手紙を書く。男は働く。",
+        "男は私語を慎む。男は働く。",
+    ],
+)
+def test_words_with_watashi_kanji_are_not_first_person(material, text):
+    assert not any("一人称" in x for x in check(text, material)), text
+
+
 def test_story_draft_v2_rules():
     system = load_prompt(PROMPTS, "story_draft_v2")[0]
     assert "一人称の「私」" in system and "誰がしたことか" in system

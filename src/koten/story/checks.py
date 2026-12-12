@@ -31,7 +31,12 @@ from koten.worries.master import keyword_block
 QUOTES = re.compile(r"[「」『』]")
 NOT_IN_TEXT = re.compile(r"\{\{|\}\}|※|（注|\(注|AI|ＡＩ")
 DIGITS = re.compile(r"[0-9]+")
-FIRST_PERSON = re.compile(r"(?:私|わたし)(?:は|が|を|に|の|も|と|へ|、|たち|ども)")
+# 作中の一人称の「私」。あとに助詞・「自身」「たち」などが続く形だけ（「私立」「私的」「私語」は
+# 当たらない）。「公私」は前の字で除く。長い続きを先に並べる
+FIRST_PERSON = re.compile(
+    r"(?<!公)(?:わたくし|わたし|私)"
+    r"(?:から|より|まで|自身|たち|ども|は|が|を|に|の|も|と|へ|や|で|だ|か|、)"
+)
 
 
 def body_text(material: StoryMaterial) -> str:
