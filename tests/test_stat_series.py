@@ -9,7 +9,14 @@ from decimal import Decimal
 
 import pytest
 
-from koten.db import AI_CHECKER, DELEGATED_CHECKER, HUMAN_CHECKER, connect, load_series
+from koten.db import (
+    AI_CHECKER,
+    DELEGATED_CHECKER,
+    HUMAN_CHECKER,
+    TREND_OWNER_PROBLEM,
+    connect,
+    load_series,
+)
 from koten.sources.check import page_items
 from koten.stats.keys import series_from_ssd
 from koten.stats.series import (
@@ -254,7 +261,7 @@ def test_series_trend_needs_an_owner_row(env):
     full = dict(trend="増加", trend_from="2015", trend_to="2020", trend_note="同じ設問")
     for by in (AI_CHECKER, DELEGATED_CHECKER):
         got = series_problems([row(**full, checked_by=by, checked_at="2026-12-11")], [], **env)
-        assert any("増え方（trend）はオーナーが確かめた行だけ" in m for m in got), (by, got)
+        assert any(TREND_OWNER_PROBLEM in m for m in got), (by, got)
     assert not series_problems([row(**full)], [], **env) == []  # 確かめの無い行も同じ
     owner = row(**full, checked_by=HUMAN_CHECKER, checked_at="2026-12-11")
     assert series_problems([owner], [], **env) == []

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import json
+import re
 import shutil
 
 import pytest
@@ -14,6 +15,7 @@ from koten.db import (
     AI_CHECKER,
     DELEGATED_CHECKER,
     HUMAN_CHECKER,
+    TREND_OWNER_PROBLEM,
     StatsError,
     connect,
     load_series,
@@ -197,8 +199,18 @@ def test_delegated_series_is_owner_ok_but_not_trend_ok(conn, cfg, meta_dir):
     # 増え方のある行は、任せた確かめでは読み込めない
     trend = dict(trend="増加", trend_from="2020", trend_to="2022", trend_note="同じ調査")
     write_csv(cfg / SERIES_FILE, SERIES_COLUMNS, [{**deleg, **trend}])
-    with pytest.raises(StatsError, match="増え方（trend）はオーナーが確かめた行だけ"):
+    with pytest.raises(StatsError, match=re.escape(TREND_OWNER_PROBLEM)):
         load_series(conn, cfg, meta_dir)
+
+
+def test_trend_owner_hint_never_asks_to_rewrite_checked_by():
+    # 増え方はオーナーが確かめた行だけ。直し方は、増え方を消すか、オーナーが確かめのページで印を
+    # 付けるか（checked_by を手でオーナーにするよう誘わない。最終見直し I1）
+    assert TREND_OWNER_PROBLEM == (
+        "増え方（trend・trend_from・trend_to・trend_note）はオーナーが確かめた行だけ。消すか、"
+        "確かめのページでオーナーが増え方に印を付ける（checked_by は手で書き換えない）"
+    )
+    assert "オーナーにする" not in TREND_OWNER_PROBLEM
 
 
 def test_stats_trend_needs_an_owner_row():
@@ -208,7 +220,7 @@ def test_stats_trend_needs_an_owner_row():
     )  # fmt: skip
     for by in ("", AI_CHECKER, DELEGATED_CHECKER):
         got = stats_problems([{**base, "checked_by": by}])
-        assert any("増え方（trend）はオーナーが確かめた行だけ" in m for m in got), (by, got)
+        assert any(TREND_OWNER_PROBLEM in m for m in got), (by, got)
     assert stats_problems([{**base, "checked_by": HUMAN_CHECKER}]) == []
     assert (
         stats_problems([{**base, "trend": "", "trend_note": "", "checked_by": DELEGATED_CHECKER}])

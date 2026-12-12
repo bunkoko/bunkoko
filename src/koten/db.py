@@ -422,7 +422,12 @@ AI_CHECKER = "AI（調べ役と見直し役）"
 # オーナーの印とは分けて書き、どちらも確かめ済みに数える。増え方（trend）だけはオーナーの行に限る
 DELEGATED_CHECKER = "Claude（オーナーが任せた）"
 CHECKERS = (HUMAN_CHECKER, DELEGATED_CHECKER)
-TREND_OWNER_PROBLEM = "増え方（trend）はオーナーが確かめた行だけ（checked_by はオーナーにする）"
+# 増え方のある行の直し方は、増え方を消すか、オーナーが確かめのページで増え方に印を付けるか
+# （checked_by を手でオーナーにさせない。オーナーが押していない行にオーナーの印を書かない）
+TREND_OWNER_PROBLEM = (
+    "増え方（trend・trend_from・trend_to・trend_note）はオーナーが確かめた行だけ。消すか、"
+    "確かめのページでオーナーが増え方に印を付ける（checked_by は手で書き換えない）"
+)
 
 
 def checked(row: dict[str, Any] | sqlite3.Row) -> bool:
