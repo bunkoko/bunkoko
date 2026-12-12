@@ -4101,6 +4101,8 @@ def test_owner_page_after_delegation_shows_only_undecided_stats(sconf, tmp_path)
     assert "  任せた確かめで確かめた統計の系列：work_rate、trend_rate" in out
     assert f"入れなかった：owner_rate：{OWNER_SKIP}" in out
     assert "held_rate：「違う」が押されたので保留にした" in out
+    # 増え方も入れた行（統計と系列）を、オーナーが見られる
+    assert f"増え方も入れた（任せた確かめ）：{TREND_STAT['stat_id']}、trend_rate" in out
     assert "下書きに無い結果" not in out  # 増え方の行の押しも、断りとして読んだ（鍵が合う）
     series = {r["series_id"]: r for r in _series_file(sconf)}
     assert series["work_rate"]["checked_by"] == DELEGATED_CHECKER
@@ -4173,6 +4175,20 @@ def test_delegated_trend_tick_keeps_the_trend_on_stats_and_series(sconf):
         API_SERIES["trend_note"],
     )
     assert _ssd_row(sconf, "work_rate")[:2] == (1, 1)  # owner_ok も trend_ok も通る
+
+
+def test_delegated_merge_lists_the_rows_it_wrote_with_a_trend(sconf):
+    drafts = {**_sdrafts(API_SERIES), "stats": [TREND_STAT]}
+    keys = _keys(drafts, sconf)
+    tap = {"v": "ok", "at": _at(DAY), "trend": True, "read": True, "retr": True}
+    res = merge_checks(drafts, {k: dict(tap) for k in keys.values()}, sconf,
+                       checker=DELEGATED_CHECKER)  # fmt: skip
+    assert sorted(res.trend_delegated) == sorted([TREND_STAT["stat_id"], "work_rate"])
+    # 増え方の印が無ければ、載らない
+    other = {"v": "ok", "at": _at(DAY), "read": True, "retr": True}
+    res = merge_checks(drafts, {k: dict(other) for k in keys.values()}, sconf,
+                       checker=DELEGATED_CHECKER)  # fmt: skip
+    assert res.trend_delegated == []
 
 
 def test_delegated_ok_without_trend_tick_clears_the_trend(sconf):
@@ -4497,7 +4513,8 @@ def test_cli_says_which_delegated_rows_it_held_and_reopened(sconf, tmp_path):
 
 
 def test_read_lines_trend_ok_needs_a_checked_row(monkeypatch):
-    # カードの「回で読む文」の答えも、SSD（load_series）と同じに、増え方はオーナーの行だけ（M2）
+    # カードの「回で読む文」の答えも、SSD（load_series）と同じに、増え方はオーナーか任せた確かめの
+    # 行だけ（M2）
     from dataclasses import replace as _replace
 
     from koten.sources import check as check_mod

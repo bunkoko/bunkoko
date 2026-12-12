@@ -283,7 +283,7 @@ def NOW_PLUS():
 
 
 def test_trend_only_next_to_a_checked_trend(env):  # noqa: F811
-    """「増え続けています」は、同じ調査で増え方を人が確かめた統計（trend）の隣でだけ言える。"""
+    """「増え続けています」は、同じ調査で増え方をオーナーか任せた確かめが確かめた統計（trend）の隣でだけ言える。"""
     data = load(env)
     text = "こうした相談は、増え続けています。"
     ch = chapter(text, stat_after=0)

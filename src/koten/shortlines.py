@@ -314,7 +314,8 @@ def _stat_problems(
     out += _noun_problems("say_ja", text, POINT_MAX)
     if hit := next((w for w in CHANGE_WORDS if w in text), None):
         out.append(
-            f"say_ja に増え方の言葉（「{hit}」）を書かない（増え方は人が確かめた統計の欄で言う）"
+            f"say_ja に増え方の言葉（「{hit}」）を書かない"
+            "（増え方はオーナーか任せた確かめが確かめた統計の欄で言う）"
         )
     return out
 

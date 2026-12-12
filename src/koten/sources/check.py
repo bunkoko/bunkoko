@@ -1273,6 +1273,8 @@ class MergeResult:
     series_joins_unused: list[str] = field(default_factory=list)
     # 人が増え方に印を付けたが、つないだ境を外したので増え方が言えなくなった（入れなかった）
     series_trend_dropped: list[str] = field(default_factory=list)
+    # 任せた確かめの「合っている」で、増え方も入れた統計・系列（stat_id・series_id。オーナーが見る）
+    trend_delegated: list[str] = field(default_factory=list)
     # 人が「合っている」を押して senjin.csv に書いた先人の行
     senjin_added: list[str] = field(default_factory=list)
     # 人が「合っている」を押して short_lines.csv に書いた短い言い方の行（short_id）
@@ -1339,7 +1341,8 @@ def _stat_row(
             row[col] = _text(fix[col])
     row["status"] = ""
     # 増え方は、人（オーナーか任せた確かめ）が「増え方も確かめた」に印を付けたときだけ（AI の行には
-    # 書かない。CLAUDE.md「増え続けています」は、増え方を人が確かめた統計の隣だけ）
+    # 書かない。CLAUDE.md「増え続けています」は、増え方をオーナーか任せた確かめが確かめた統計の
+    # 隣だけ）
     if (
         from_lead
         or by not in CHECKERS
@@ -2145,8 +2148,12 @@ def merge_checks(
                 lost.append(d["series_id"])
             if _trend_lost(d, c):
                 res.series_trend_dropped.append(d["series_id"])
+            if checker == DELEGATED_CHECKER and new_series[-1].get("trend"):
+                res.trend_delegated.append(d["series_id"])
         elif kind == "stat":
             new_stats.append(_stat_row(d, c, from_lead=False, by=checker, day=day))
+            if checker == DELEGATED_CHECKER and new_stats[-1].get("trend"):
+                res.trend_delegated.append(d["stat_id"])
             if d.get("replaces"):
                 removes.add(str(d["replaces"]).strip())
         elif kind == "private_survey":

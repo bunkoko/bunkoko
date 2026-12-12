@@ -3303,6 +3303,11 @@ def sources_merge(
             + "、".join(res.series_trend_dropped),
             fg="yellow",
         )
+    if res.trend_delegated:
+        typer.secho(
+            "増え方も入れた（任せた確かめ）：" + "、".join(res.trend_delegated),
+            fg="yellow",
+        )
     if res.series_added or res.series_ai:
         typer.echo("統計の系列を SSD に入れる：uv run koten db init")
     if res.findings_added or res.findings_ai or res.findings_reopened:

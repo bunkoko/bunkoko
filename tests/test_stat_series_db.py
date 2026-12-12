@@ -210,8 +210,8 @@ def test_delegated_trend_series_loads_with_trend_ok(conn, cfg, meta_dir):
 
 
 def test_trend_owner_hint_never_asks_to_rewrite_checked_by():
-    # 増え方はオーナーが確かめた行だけ。直し方は、増え方を消すか、オーナーが確かめのページで印を
-    # 付けるか（checked_by を手でオーナーにするよう誘わない。最終見直し I1）
+    # 増え方はオーナーか任せた確かめが確かめた行だけ。直し方は、増え方を消すか、オーナーが確かめの
+    # ページで印を付けるか（checked_by を手でオーナーにするよう誘わない。最終見直し I1）
     assert TREND_OWNER_PROBLEM == (
         "増え方（trend・trend_from・trend_to・trend_note）はオーナーか任せた確かめが確かめた行だけ。"
         "消すか、確かめのページで増え方に印を付ける（checked_by は手で書き換えない）"
