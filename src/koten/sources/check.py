@@ -144,7 +144,7 @@ from koten.stats.series import (
     series_problems,
     survey_cycle,
     to_decimal,
-    trend_owner,
+    trend_checked,
     value_num,
     verify_trend,
     year_note_text,
@@ -598,8 +598,8 @@ def _read_lines(d: dict[str, Any], s: Series, points: list[Point]) -> dict[str, 
     ok = owner_ok(s, check_sha(s, points, d.get("meta")))
     flags = {
         "owner_ok": ok,
-        # 増え方はオーナーの行だけ（load_series の trend_ok と同じ。M2）
-        "trend_ok": bool(s.trend) and ok and trend_owner(s) and verify_trend(s, points)[0],
+        # 増え方はオーナーか任せた確かめの行だけ（load_series の trend_ok と同じ。M2）
+        "trend_ok": bool(s.trend) and ok and trend_checked(s) and verify_trend(s, points)[0],
         "stale": is_stale(s, points),
     }
     for text in keys:
@@ -911,7 +911,7 @@ def trend_offered(kind: str, d: Mapping[str, Any]) -> bool:
 
     統計は決まりの言葉の trend と根拠の trend_note があるとき。系列は trend と trend_note があり、
     カードの数で増え方が言えるとき（verify_trend。d は with_series_data の項目）。ページの項目と、
-    任せた確かめの断り（増え方のある行はオーナーが確かめる）で同じ決まり。"""
+    任せた確かめの増え方の書き込みでも同じ決まり（オーナーと同じ）。"""
     if kind == "stat":
         return d.get("trend") in TRENDS and bool(str(d.get("trend_note") or "").strip())
     if kind == "series":
@@ -1338,11 +1338,11 @@ def _stat_row(
         if _text(fix.get(col)):
             row[col] = _text(fix[col])
     row["status"] = ""
-    # 増え方は、オーナーが「増え方も確かめた」に印を付けたときだけ（AI の行・任せた確かめの行には
+    # 増え方は、人（オーナーか任せた確かめ）が「増え方も確かめた」に印を付けたときだけ（AI の行には
     # 書かない。CLAUDE.md「増え続けています」は、増え方を人が確かめた統計の隣だけ）
     if (
         from_lead
-        or by != HUMAN_CHECKER
+        or by not in CHECKERS
         or not (c.get("trend") and d.get("trend") in TRENDS and d.get("trend_note"))
     ):
         row["trend"] = row["trend_note"] = ""
@@ -1597,8 +1597,8 @@ def _joins_used(d: dict[str, Any]) -> bool:
 
 def _trend_lost(d: dict[str, Any], c: dict[str, Any]) -> bool:
     """人が増え方に印を付けたが、印の無いつないだ境を外したので、増え方が言えなくなった。"""
-    if not (c.get("trend") and _joins_unticked(d, c)):
-        return False
+    if not (c.get("trend") and _text(d.get("trend_note")) and _joins_unticked(d, c)):
+        return False  # 増え方の印が出ない行（根拠が無い）は、印があっても増え方を書かない
     s, points = series_from_draft(d), _points_of(d)
     return verify_trend(s, points)[0] and not verify_trend(replace(s, joins=()), points)[0]
 
@@ -1616,7 +1616,7 @@ def _series_row(
     つながずに入れ、増え方と check_sha も joins を外したあとで決める）。AI の行は下書きのまま
     （R44）。選び方が台帳と same なら、selector は台帳の文字のまま（I1b）。
     人の行は、オーナー（HUMAN_CHECKER）と任せた確かめ（DELEGATED_CHECKER）の行。増え方は
-    オーナーの行だけ（任せた確かめの行には書かない）。"""
+    どちらの行にも、「増え方も確かめた」の印があり、数でも言えるときだけ書く。"""
     row = {col: _series_cell(col, d.get(col, "")) for col in SERIES_COLUMNS}
     if old is not None and d.get("selector_state") == "same":
         # 選び方が台帳と同じ（前後の空白などだけの違い）なら、台帳の文字のまま書く（check_sha を
@@ -1629,7 +1629,12 @@ def _series_row(
     if human and _joins_unticked(d, c):
         row["joins"] = ""
     s = series_from_draft(row)
-    if not (by == HUMAN_CHECKER and c.get("trend") and verify_trend(s, _points_of(d))[0]):
+    if not (
+        by in CHECKERS
+        and c.get("trend")
+        and _text(row.get("trend_note"))  # 根拠の無い増え方は書かない（trend_offered と同じ）
+        and verify_trend(s, _points_of(d))[0]
+    ):
         for col in ("trend", "trend_from", "trend_to", "trend_note"):
             row[col] = ""
     row["status"] = str((old or {}).get("status") or "").strip()
@@ -1709,7 +1714,7 @@ def _ng_mark(c: dict[str, Any], *, day: str, by: str) -> str:
 def _held_stat_row(prev: dict[str, str], c: dict[str, Any], *, day: str, by: str) -> dict[str, str]:
     """台帳の任せた確かめの統計に「違う」が押された：保留にして、AI の行に戻す（C1）。
 
-    増え方は消し（もともと任せた確かめの行には無い）、押した人（by）の印をメモに足す。ほかの欄は
+    増え方は消し（保留の行は増え方を言わない）、押した人（by）の印をメモに足す。ほかの欄は
     そのまま。オーナーが「合っている」を押し直せば、保留が外れてオーナーの行になる（_stat_row）。"""
     row = dict(prev)
     row.update(status="保留", checked_by=AI_CHECKER, checked_at=day, trend="", trend_note="")
@@ -1795,7 +1800,6 @@ def _replace_all(writes: list[tuple[Path, str]]) -> None:
 LEAD_SKIP = "民間の調査・有料の論文はオーナーが確かめる"
 SHORT_SKIP = "短い言い方・先人は任せた確かめでは入れない"
 OWNER_SKIP = "オーナーが確かめた行は書き換えない"
-TREND_SKIP = "増え方のある行はオーナーが確かめる"
 HELD_SKIP = "保留・下書きに戻った行は任せた確かめでは入れない（オーナーが確かめる）"
 FIX_SKIP = "任せた確かめでは直さない（違うを押し、下書きを直してから確かめ直す）"
 _LEDGER_ID = {"stat": "stat_id", "finding": "finding_id", "series": "series_id"}
@@ -1816,7 +1820,7 @@ def _delegated_refusal(
     順に：民間の調査・有料の論文（lead）、短い言い方・先人、オーナーの行（owner は種類ごとの
     オーナーの行の ID。確かめが外れたオーナーの系列も）、保留・下書きに戻った行（held は種類ごとの
     台帳の行の ID：保留の統計・系列と、draft の研究。M3）、本文を読めない研究（CC BY・CC0 でない。
-    有料の論文と同じくオーナー）、増え方の印が出る統計・系列（trend_offered）。"""
+    有料の論文と同じくオーナー）。増え方のある行は断らない（押しに増え方の印があるときだけ増え方を書く）。"""
     if kind in ("private_survey", "paid_paper"):
         return LEAD_SKIP
     if kind in ("short", "senjin"):
@@ -1829,8 +1833,6 @@ def _delegated_refusal(
         return HELD_SKIP
     if kind == "finding" and d.get("license") not in OPEN_LICENSES:
         return LEAD_SKIP
-    if trend_offered(kind, d):
-        return TREND_SKIP
     return ""
 
 
@@ -1863,10 +1865,11 @@ def merge_checks(
     2026-12-10 オーナー。独立した Opus の確かめ）。任せた確かめで入れるのは、事実・あらすじ・
     人物の状況・的・この回の筋と、統計・統計の系列・CC BY の研究（2026-12-11 オーナー）。
     オーナーの行は書き換えない（skipped「{ID}：オーナーが確かめた行は書き換えない」。確かめが
-    外れたオーナーの系列も）。民間の調査・有料の論文・増え方の印が出る統計と系列・短い言い方・
+    外れたオーナーの系列も）。民間の調査・有料の論文・短い言い方・
     先人の押しと、保留・下書きに戻った行（台帳の保留の統計・系列と draft の研究）の押しは入れない
     （_delegated_refusal の文を skipped に）。任せた確かめの「合っている」にも
-    オーナーと同じ印が要り（研究は read・retr、系列のつないだ境は joins）、増え方は書かない。
+    オーナーと同じ印が要り（研究は read・retr、系列のつないだ境は joins、増え方は trend）、
+    増え方は印があり、コードが出したときだけ書く。
     任せた確かめの「合っている」は、自分の直し（fix・entry にカードと違う文）を入れない
     （FIX_SKIP）。
     オーナーの統計を replaces で外す任せた確かめの「合っている」も入れない（OWNER_SKIP）。
@@ -2140,7 +2143,7 @@ def merge_checks(
                 # どのつなぎも使っていなければ、カードに印は出なかった（別に知らせる）
                 lost = res.series_joins_dropped if _joins_used(d) else res.series_joins_unused
                 lost.append(d["series_id"])
-            if checker == HUMAN_CHECKER and _trend_lost(d, c):  # 任せた確かめは増え方を書かない
+            if _trend_lost(d, c):
                 res.series_trend_dropped.append(d["series_id"])
         elif kind == "stat":
             new_stats.append(_stat_row(d, c, from_lead=False, by=checker, day=day))

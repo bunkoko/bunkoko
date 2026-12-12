@@ -420,14 +420,15 @@ TRENDS = ("増加", "減少")
 HUMAN_CHECKER = "オーナー"
 AI_CHECKER = "AI（調べ役と見直し役）"
 # オーナーが任せた確かめ（2026-12-09 オーナー）：Claude が元の資料と比べて確かめた行。
-# オーナーの印とは分けて書き、どちらも確かめ済みに数える。増え方（trend）だけはオーナーの行に限る
+# オーナーの印とは分けて書き、どちらも確かめ済みに数える。増え方（trend）も、どちらの行にも書ける
+# （2026-12-12 オーナー「はい」。押しに「増え方も確かめた」の印があるときだけ。AI の行には書かない）
 DELEGATED_CHECKER = "Claude（オーナーが任せた）"
 CHECKERS = (HUMAN_CHECKER, DELEGATED_CHECKER)
-# 増え方のある行の直し方は、増え方を消すか、オーナーが確かめのページで増え方に印を付けるか
+# 増え方のある行の直し方は、増え方を消すか、確かめのページで増え方に印を付けるか
 # （checked_by を手でオーナーにさせない。オーナーが押していない行にオーナーの印を書かない）
 TREND_OWNER_PROBLEM = (
-    "増え方（trend・trend_from・trend_to・trend_note）はオーナーが確かめた行だけ。消すか、"
-    "確かめのページでオーナーが増え方に印を付ける（checked_by は手で書き換えない）"
+    "増え方（trend・trend_from・trend_to・trend_note）はオーナーか任せた確かめが確かめた行だけ。"
+    "消すか、確かめのページで増え方に印を付ける（checked_by は手で書き換えない）"
 )
 
 
@@ -476,7 +477,7 @@ def stats_problems(rows: list[dict[str, str]]) -> list[str]:
         trend = (r.get("trend") or "").strip()
         if trend and trend not in TRENDS:
             problems.append(f"{i}行目：trend は {'・'.join(TRENDS)} か空にする（{trend}）")
-        if trend and (r.get("checked_by") or "").strip() != HUMAN_CHECKER:
+        if trend and (r.get("checked_by") or "").strip() not in CHECKERS:
             problems.append(f"{i}行目：{TREND_OWNER_PROBLEM}")
         if trend and not (r.get("trend_note") or "").strip():
             # 「増え続けています」と語らせる根拠。年の範囲と、同じ調査・同じ設問であることを人が書く
@@ -559,11 +560,11 @@ def load_series(conn: sqlite3.Connection, config_dir: Path, meta_dir: Path) -> t
             meta = metas.get(s.series_id)
         sha = ss.check_sha(s, pts, meta)
         numeric = [p.period for p in pts if ss.value_num(p) is not None]
-        # 増え方を言えるのは、オーナーが確かめたままで、数でも言えるときだけ（L12）
+        # 増え方を言えるのは、オーナーか任せた確かめが確かめたままで、数でも言えるときだけ（L12）
         trend_ok = (
             bool(s.trend)
             and ss.owner_ok(s, sha)
-            and ss.trend_owner(s)
+            and ss.trend_checked(s)
             and ss.verify_trend(s, pts)[0]
         )
         raw = {

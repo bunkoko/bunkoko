@@ -868,7 +868,7 @@ def test_owner_press_replaces_a_delegated_row(config_dir):
 
 def test_delegated_enters_stats_and_findings_with_the_story_rows(config_dir):
     # 任せた確かめ（2026-12-11 オーナー）：増え方の無い統計と CC BY の研究も、あらすじと一緒に入る。
-    # 増え方の印が出る統計はオーナーが確かめる（tests/test_sources.py の任せた確かめの節）
+    # 増え方の印が出る統計も、押しに印があれば増え方ごと入る（tests/test_sources.py）
     write_findings(config_dir)
     plain = {**STAT, "trend": "", "trend_note": "", "replaces": ""}
     drafts = {**drafts_now(config_dir), "stats": [plain, {**STAT, "stat_id": "with_trend"}],
@@ -881,15 +881,20 @@ def test_delegated_enters_stats_and_findings_with_the_story_rows(config_dir):
         keys[("synopsis", SID)]: {"v": "ok", "at": _at()},
     }
     res = merge_checks(drafts, checks, config_dir, checker=DELEGATED_CHECKER)
-    assert res.stats_added == [STAT["stat_id"]] and res.findings_added == [FINDING["finding_id"]]
+    assert res.stats_added == [STAT["stat_id"], "with_trend"]
+    assert res.findings_added == [FINDING["finding_id"]]
     assert res.synopses_verified == [SID]
-    assert res.skipped == ["with_trend：増え方のある行はオーナーが確かめる"]
+    assert res.skipped == []
     with (config_dir / "stats.csv").open(encoding="utf-8") as f:
         rows = {r["stat_id"]: r for r in csv.DictReader(f)}
-    assert set(rows) == {STAT["stat_id"]}
+    assert set(rows) == {STAT["stat_id"], "with_trend"}
     assert (rows[STAT["stat_id"]]["checked_by"], rows[STAT["stat_id"]]["trend"]) == (
         DELEGATED_CHECKER,
         "",
+    )
+    assert (rows["with_trend"]["checked_by"], rows["with_trend"]["trend"]) == (
+        DELEGATED_CHECKER,
+        STAT["trend"],
     )
     assert "FN-lonely-2021,孤独" in file_text(config_dir, "findings.csv")
     assert read_synopses(config_dir)[SID].checked_by == DELEGATED_CHECKER

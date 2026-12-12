@@ -886,7 +886,7 @@ def series_problems(
         by = r.get("checked_by", "").strip()
         if by not in ("", AI_CHECKER, HUMAN_CHECKER, DELEGATED_CHECKER):
             out.append(f"{p}checked_by は空・{AI_CHECKER}・{HUMAN_CHECKER}・{DELEGATED_CHECKER}")
-        if trend and by != HUMAN_CHECKER:
+        if trend and by not in CHECKERS:
             out.append(f"{p}{TREND_OWNER_PROBLEM}")
         if by and not _is_date(r.get("checked_at", "").strip()):
             out.append(f"{p}checked_by を書いたら checked_at（YYYY-MM-DD、実在する日）も要る")
@@ -1575,6 +1575,6 @@ def owner_ok(s: Series, sha: str) -> bool:
     return s.checked_by in CHECKERS and s.checked_sha == sha
 
 
-def trend_owner(s: Series) -> bool:
-    """増え方（trend）を語ってよい確かめか。オーナーの行だけ。"""
-    return s.checked_by == HUMAN_CHECKER
+def trend_checked(s: Series) -> bool:
+    """増え方（trend）を語ってよい確かめか。オーナーか任せた確かめの行（AI の行は語れない）。"""
+    return s.checked_by in CHECKERS

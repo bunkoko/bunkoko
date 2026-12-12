@@ -189,16 +189,22 @@ def test_owner_ok_lapses_after_a_refetch(conn, cfg, meta_dir):
     assert conn.execute("SELECT owner_ok FROM stat_series").fetchone()[0] == 0
 
 
-def test_delegated_series_is_owner_ok_but_not_trend_ok(conn, cfg, meta_dir):
-    s = parse_series([srow()])[0]
+def test_delegated_trend_series_loads_with_trend_ok(conn, cfg, meta_dir):
+    trend = dict(trend="増加", trend_from="2020", trend_to="2022", trend_note="同じ調査")
+    s = parse_series([srow(**trend)])[0]
     sha = check_sha(s, parse_points(GOOD_POINTS), load_meta(meta_dir, "work_rate"))
-    deleg = srow(checked_by=DELEGATED_CHECKER, checked_at="2026-12-11", checked_sha=sha)
+    deleg = srow(**trend, checked_by=DELEGATED_CHECKER, checked_at="2026-12-11", checked_sha=sha)
     write_csv(cfg / SERIES_FILE, SERIES_COLUMNS, [deleg])
     load_series(conn, cfg, meta_dir)
+    assert conn.execute("SELECT owner_ok, trend_ok FROM stat_series").fetchone()[:] == (1, 1)
+    # 増え方の無い任せた確かめの行は、増え方を言えない
+    plain = srow(checked_by=DELEGATED_CHECKER, checked_at="2026-12-11", checked_sha=sha)
+    write_csv(cfg / SERIES_FILE, SERIES_COLUMNS, [plain])
+    load_series(conn, cfg, meta_dir)
     assert conn.execute("SELECT owner_ok, trend_ok FROM stat_series").fetchone()[:] == (1, 0)
-    # 増え方のある行は、任せた確かめでは読み込めない
-    trend = dict(trend="増加", trend_from="2020", trend_to="2022", trend_note="同じ調査")
-    write_csv(cfg / SERIES_FILE, SERIES_COLUMNS, [{**deleg, **trend}])
+    # AI の行の増え方は、今までどおり台帳の問題
+    ai = {**deleg, "checked_by": AI_CHECKER, "checked_sha": ""}
+    write_csv(cfg / SERIES_FILE, SERIES_COLUMNS, [ai])
     with pytest.raises(StatsError, match=re.escape(TREND_OWNER_PROBLEM)):
         load_series(conn, cfg, meta_dir)
 
@@ -207,21 +213,22 @@ def test_trend_owner_hint_never_asks_to_rewrite_checked_by():
     # 増え方はオーナーが確かめた行だけ。直し方は、増え方を消すか、オーナーが確かめのページで印を
     # 付けるか（checked_by を手でオーナーにするよう誘わない。最終見直し I1）
     assert TREND_OWNER_PROBLEM == (
-        "増え方（trend・trend_from・trend_to・trend_note）はオーナーが確かめた行だけ。消すか、"
-        "確かめのページでオーナーが増え方に印を付ける（checked_by は手で書き換えない）"
+        "増え方（trend・trend_from・trend_to・trend_note）はオーナーか任せた確かめが確かめた行だけ。"
+        "消すか、確かめのページで増え方に印を付ける（checked_by は手で書き換えない）"
     )
     assert "オーナーにする" not in TREND_OWNER_PROBLEM
 
 
-def test_stats_trend_needs_an_owner_row():
+def test_stats_trend_needs_a_checked_row():
     base = dict(
         stat_id="a", theme="仕事", label="x", value="1", url="https://x.example/",
         trend="増加", trend_note="同じ設問", checked_at="2026-12-11",
     )  # fmt: skip
-    for by in ("", AI_CHECKER, DELEGATED_CHECKER):
+    for by in ("", AI_CHECKER):
         got = stats_problems([{**base, "checked_by": by}])
         assert any(TREND_OWNER_PROBLEM in m for m in got), (by, got)
-    assert stats_problems([{**base, "checked_by": HUMAN_CHECKER}]) == []
+    for by in (HUMAN_CHECKER, DELEGATED_CHECKER):
+        assert stats_problems([{**base, "checked_by": by}]) == []
     assert (
         stats_problems([{**base, "trend": "", "trend_note": "", "checked_by": DELEGATED_CHECKER}])
         == []

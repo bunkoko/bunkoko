@@ -257,14 +257,14 @@ def test_series_problems_accepts_the_delegated_checker(env):
     assert series_problems([row(checked_by=DELEGATED_CHECKER)], [], **env)  # 日付が要る
 
 
-def test_series_trend_needs_an_owner_row(env):
+def test_series_trend_needs_a_checked_row(env):
     full = dict(trend="増加", trend_from="2015", trend_to="2020", trend_note="同じ設問")
-    for by in (AI_CHECKER, DELEGATED_CHECKER):
-        got = series_problems([row(**full, checked_by=by, checked_at="2026-12-11")], [], **env)
-        assert any(TREND_OWNER_PROBLEM in m for m in got), (by, got)
+    got = series_problems([row(**full, checked_by=AI_CHECKER, checked_at="2026-12-11")], [], **env)
+    assert any(TREND_OWNER_PROBLEM in m for m in got), got
     assert not series_problems([row(**full)], [], **env) == []  # 確かめの無い行も同じ
-    owner = row(**full, checked_by=HUMAN_CHECKER, checked_at="2026-12-11")
-    assert series_problems([owner], [], **env) == []
+    for by in (HUMAN_CHECKER, DELEGATED_CHECKER):
+        ok = row(**full, checked_by=by, checked_at="2026-12-11")
+        assert series_problems([ok], [], **env) == [], by
 
 
 def test_value_and_mark_are_exclusive(env):
