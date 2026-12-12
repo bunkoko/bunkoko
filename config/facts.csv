@@ -1,4 +1,4 @@
 fact_id,subject_type,subject_id,scope,kind,text_ja,slots,date,sensitive,interest,checked_by,checked_at,links
-F-w289-001,work,aozora:000289,work,first_pub,『虚構の春』は、1936年7月の「文学界」に最初に載った。,"{""title"": ""虚構の春"", ""year"": ""1936"", ""month"": ""7"", ""periodical"": ""文学界""}",1936-07,none,2,AI（調べ役と見直し役）,2026-12-10,"[""aozora:person:000035""]"
 F-p35-001,person,aozora:person:000035,person,lifespan,太宰治は、1909年6月19日に生まれた。,"{""person"": ""太宰治"", ""year"": ""1909"", ""month"": ""6"", ""number"": ""19日""}",1909-06-19,none,2,AI（調べ役と見直し役）,2026-12-10,"[""aozora:000289""]"
-F-w289-002,work,aozora:000289,work,work_origin,青空文庫の『虚構の春』は、1988年に初版が出たちくま文庫の『太宰治全集1』を底本にしている。,"{""title"": ""虚構の春"", ""year"": ""1988"", ""title2"": ""太宰治全集1""}",1988,none,1,AI（調べ役と見直し役）,2026-12-10,"[""aozora:person:000035""]"
+F-w289-001,work,aozora:000289,work,first_pub,『虚構の春』は、1936年7月の「文学界」に最初に載った。,"{""title"": ""虚構の春"", ""year"": ""1936"", ""month"": ""7"", ""periodical"": ""文学界""}",1936-07,none,2,Claude（オーナーが任せた）,2026-12-12,"[""aozora:person:000035""]"
+F-w289-002,work,aozora:000289,work,work_origin,青空文庫の『虚構の春』は、1988年に初版が出たちくま文庫の『太宰治全集1』を底本にしている。,"{""title"": ""虚構の春"", ""year"": ""1988"", ""title2"": ""太宰治全集1""}",1988,none,1,Claude（オーナーが任せた）,2026-12-12,"[""aozora:person:000035""]"
