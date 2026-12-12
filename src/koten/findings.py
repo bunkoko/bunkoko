@@ -30,6 +30,7 @@ from typing import Any
 
 import yaml
 
+from koten.db import DELEGATED_CHECKER
 from koten.worries.master import keyword_block, load_blocked_keywords
 
 FINDINGS_FILE = "findings.csv"
@@ -500,6 +501,16 @@ def read_findings(config_dir: Path) -> list[Finding]:
             problems.append(
                 f"{where}：AI が確かめた行（ai_checked）にできるのは CC BY・CC0 の論文だけ"
                 "（有料の論文は人が本文を読んで verified にする）"
+            )
+        if (
+            v["status"] == "verified"
+            and v["checked_by"] == DELEGATED_CHECKER
+            and v["license"] not in OPEN_LICENSES
+        ):
+            # 任せた確かめ（クラウドの Opus）は CC BY・CC0 でない論文の本文も要旨も読まない（D-034）
+            problems.append(
+                f"{where}：任せた確かめ（{DELEGATED_CHECKER}）の verified にできるのは"
+                " CC BY・CC0 の論文だけ（ほかの論文はオーナーが本文を読んで確かめる）"
             )
         if v["status"] in USABLE_STATUSES:
             if v["verified_from"] != "full_text":

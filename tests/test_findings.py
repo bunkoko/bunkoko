@@ -197,6 +197,24 @@ def test_read_findings_rules(tmp_path):
     assert not d.usable
 
 
+def test_delegated_verified_rows_need_an_open_license(tmp_path):
+    # 任せた確かめ（クラウドの Opus）が本文を読めるのは CC BY・CC0 の論文だけ（D-034。M4）
+    from koten.db import DELEGATED_CHECKER
+
+    deleg = {**GOOD, "finding_id": "FN-test-2", "checked_by": DELEGATED_CHECKER}
+    for lic in ("CC_BY", "CC0"):
+        write(tmp_path, GOOD, {**deleg, "license": lic})
+        assert [f.finding_id for f in read_findings(tmp_path)] == ["FN-test-1", "FN-test-2"]
+    write(tmp_path, GOOD, deleg)  # COPYRIGHTED
+    with pytest.raises(FindingsError, match="3行目：任せた確かめ") as e:
+        read_findings(tmp_path)
+    assert "CC BY・CC0" in str(e.value)
+    # 下書きに戻った行（AI の行）は、ライセンスを問わない（本文は読み直さない）
+    write(tmp_path, {**deleg, "status": "draft", "checked_by": "AI（調べ役と見直し役）"})
+    (f,) = read_findings(tmp_path)
+    assert not f.usable
+
+
 def test_findings_list_marks_delegated_rows(tmp_path):
     from typer.testing import CliRunner
 
@@ -208,7 +226,7 @@ def test_findings_list_marks_delegated_rows(tmp_path):
     write(
         cfg,
         GOOD,
-        {**GOOD, "finding_id": "FN-test-2", "checked_by": DELEGATED_CHECKER},
+        {**GOOD, "finding_id": "FN-test-2", "checked_by": DELEGATED_CHECKER, "license": "CC_BY"},
         {**GOOD, "finding_id": "FN-test-3", "status": "ai_checked", "license": "CC_BY",
          "checked_by": "AI（調べ役と見直し役）"},
         {**GOOD, "finding_id": "FN-test-4", "status": "draft", "verified_from": "abstract"},
