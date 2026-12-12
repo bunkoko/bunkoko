@@ -1,4 +1,4 @@
-"""形式 S の台本の書き手（koten.script.s_writer と prompts/script_v6.md）。
+"""形式 S の台本の書き手（koten.script.s_writer と prompts/script_v7.md）。
 
 企画と鍵は tests/test_placeholders_s.py の s_data（ch0 opening・ch1 stats_past・ch2 stats_now・
 ch3 study・ch4 coping：t_after・ch5 coping_extra：t_other・ch6 recap・ch7 story・ch8 ending）。
@@ -30,6 +30,7 @@ from koten.script.run import schema_errors
 from koten.script.s_checks import (
     CALL_TO_TRY,
     NARRATOR,
+    PARABLE_INTRO,
     SLEEP_WORDS,
     STILL,
     s_chapter_issues,
@@ -51,7 +52,7 @@ from tests.test_placeholders_s import _targets_by_tier, load, planned, s_data, s
 from tests.test_s_checks import GOOD, QUOTE, chapter_with
 
 PROMPTS = REPO_ROOT / "prompts"
-SYSTEM = load_prompt(PROMPTS, "script_v6")[0]  # プロンプトの決まり（system）
+SYSTEM = load_prompt(PROMPTS, "script_v7")[0]  # プロンプトの決まり（system）
 CID = "aozora:101#1/q1"  # 物語の候補（QUOTE の鍵）
 TITLES = {  # 見本 5 版の見出し（偽の書き手が返す）
     "opening": "仕事が終わらないのはなぜか",
@@ -367,7 +368,7 @@ def test_written_chapters_pass_the_checks(s_data):
 
 def examples(text):
     """書き方の中の手本の文：「。」で終わるか、記号を含む「」（書かない言い方の例は「。」で終えず、
-    記号を含めない。prompts/script_v6.md の頭の注）。"""
+    記号を含めない。prompts/script_v7.md の頭の注）。"""
     return [
         ex
         for ex in EXAMPLE.findall(text)
@@ -430,7 +431,8 @@ def test_prompt_and_guide_examples_pass_the_checks(s_data):
     通る（手本が検査に止められる書き方へ導かない）。手本の文を、その役の章（GOOD）の新しい段落に
     して検査する。記号は、その章の本当の鍵に置き換え、置けない記号のある章では見ない。決まりの
     手本はどの章でも、書き方の手本はその役の章で。「試してみてほしい」はおわりの章だけ、語り手の
-    考えは研究の章を除く（どちらもプロンプトが決めている）。coping_work は ch4 の役を替えて見る。"""
+    考えは研究の章を除く・例え話の断りはいまの数字の章だけ（どれもプロンプトが決めている）。
+    coping_work は ch4 の役を替えて見る。"""
     system = examples(SYSTEM)
     worlds = {role: s_data for role in GOOD} | {"coping_work": coping_work_data(s_data)}
     base = {**GOOD, "coping_work": GOOD["coping"]}
@@ -439,8 +441,10 @@ def test_prompt_and_guide_examples_pass_the_checks(s_data):
         ch = chapter(data, role)
         allowed = allowed_marks(ch, data)
         for ex in dict.fromkeys(system + examples(S_ROLE_GUIDE[role])):
-            if (CALL_TO_TRY.search(ex) and role != "ending") or (
-                NARRATOR.search(ex) and role == "study"
+            if (
+                (CALL_TO_TRY.search(ex) and role != "ending")
+                or (NARRATOR.search(ex) and role == "study")
+                or (PARABLE_INTRO.search(ex) and role != "stats_now")
             ):
                 continue
             text = with_real_keys(ex, ch, data.plan["thesis"]["target_id"])
@@ -576,3 +580,20 @@ def test_title_and_comment_examples_pass_the_headline_rules(s_data):
     assert headline_issues("週60時間でも仕事が終わらないのはなぜか", "タイトル") == [
         "タイトルに数字を書かない（「週60時間でも仕事が終わらないのはなぜか」）"
     ]
+
+
+def test_writer_senjin_template_is_one_subject(s_data):
+    """先人のしたことの記号は「名前は、〜」で始まる一文。書き手の手本は、その前に名前を置かない。"""
+    from koten.script import s_writer
+    from koten.script.s_checks import _senjin_lead_issues
+    from koten.script.s_marks import sentences
+
+    assert "}}は、{{senjin:" not in s_writer._COPING
+    assert "}}は、{{senjin:" not in SYSTEM
+    resolver = resolver_for(s_data)
+    for ex in examples(s_writer._COPING):
+        if "{{senjin:" not in ex:
+            continue
+        text = ex.replace("ID", "SJ-m")
+        assert [i for s in sentences(text, resolver) for i in _senjin_lead_issues(s)] == []
+    assert "{{senjin:" in s_writer._COPING

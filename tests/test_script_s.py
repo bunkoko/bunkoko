@@ -692,7 +692,7 @@ def plan_paragraphs(ch, prompt, main):
         if sid and "昔の人の話は無い" not in prompt:
             paras.append(
                 f"ここで、{{{{senjin_name:{sid}}}}}という人の話をしよう。{{{{senjin_who:{sid}}}}}"
-                f"{{{{senjin_name:{sid}}}}}は、{{{{senjin:{sid}}}}}。"
+                f"{{{{senjin:{sid}}}}}"
             )
         paras += [say(tested)] if tested else []
         return [*paras, PROPOSAL_FORMS[role].format(t=t)]

@@ -1,4 +1,4 @@
-"""形式 S の判定役（koten.script.s_judge と prompts/judge_v5.md）。"""
+"""形式 S の判定役（koten.script.s_judge と prompts/judge_v6.md）。"""
 
 # ruff: noqa: F811
 from __future__ import annotations
@@ -153,11 +153,11 @@ def test_problems_match_schema():
     ["研究でも確かめられた", "漱石は見抜いていた", "興味深い研究だ", "それでも", "私の考え"],
 )
 def test_system_prompt_has_stop_examples(word):
-    assert word in load_prompt(PROMPTS, "judge_v5")[0]
+    assert word in load_prompt(PROMPTS, "judge_v6")[0]
 
 
 def test_system_prompt_has_broader_group_example():
-    s = load_prompt(PROMPTS, "judge_v5")[0]
+    s = load_prompt(PROMPTS, "judge_v6")[0]
     assert "見出しが" in s and "多くの日本人" in s
 
 
@@ -209,7 +209,7 @@ def test_judge_prompt_lists_scene_mismatch(s_data):
     assert PROBLEMS["scene_mismatch"] == (
         "例え話の人物の場所・時・したことが、前の章で描いたことと食い違う"
     )
-    system = load_prompt(PROMPTS, "judge_v5")[0]
+    system = load_prompt(PROMPTS, "judge_v6")[0]
     assert "- scene_mismatch：例え話の人物の場所・時・したことが、前の章で描いたことと食い違う" in (
         system
     )

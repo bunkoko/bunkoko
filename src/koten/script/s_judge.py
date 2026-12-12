@@ -1,4 +1,4 @@
-"""形式 S の台本の判定役（prompts/judge_v5.md）。
+"""形式 S の台本の判定役（prompts/judge_v6.md）。
 
 プログラムの検査（s_checks）が止める機械的な問題のあと、意味の問題を LLM に 1 文ずつ見せる：
 提案に無い行いの足し・効き目の約束・研究の言い過ぎと感想・例えの中の数・記号の外の事実・
@@ -122,7 +122,7 @@ def s_verdict(
 
 
 class SJudge:
-    def __init__(self, llm: ChatLLM, prompts_dir: Path, prompt: str = "judge_v5"):
+    def __init__(self, llm: ChatLLM, prompts_dir: Path, prompt: str = "judge_v6"):
         self.llm = llm
         self.system, self.user_tpl = load_prompt(prompts_dir, prompt)
 

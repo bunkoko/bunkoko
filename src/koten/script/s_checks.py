@@ -66,6 +66,10 @@ if TYPE_CHECKING:
     from koten.script.data import EpisodeData
 
 CHECK = "検査："  # 問題の頭
+# 先人のしたこと {{senjin:ID}} は「名前は、〜」で始まる一文。前に記号か「〜は、」を置くと主語が二重
+SENJIN_LEAD = re.compile(r"(?:\{\{|(?<!で)[はがも]、?\s*$)")
+INFERENCE = re.compile(r"(?:た|ていた|でいた)、?と言える")  # 昔の人のしたことの言い直し
+PARABLE_INTRO = re.compile(r"例え話|たとえ話|実在しない|がいるとしよう")  # 例え話の人物の断り
 CALL_TO_TRY = re.compile(r"試して(?:みて)?ほしい")  # おわりの章で一度だけの呼びかけ
 
 DIGIT = re.compile(r"[0-9０-９]")
@@ -249,6 +253,39 @@ def _name_issues(
     here = facts | {key.partition(".")[0].strip() for kind, key in s.marks if kind == "fact"}
     out += [f"{CHECK}{x}{q}" for x in fact_leaks(s.raw, data, passage, here)]
     return out
+
+
+def _senjin_lead_issues(s: Sentence) -> list[str]:
+    """{{senjin:ID}} の前に、名前の記号や「〜は、」を置かない（主語が二重になる）。"""
+    for m in re.finditer(r"\{\{senjin:", s.raw):
+        if SENJIN_LEAD.search(s.raw[: m.start()]):
+            return [
+                f"{CHECK}昔の人の行い：{{{{senjin:…}}}} は「名前は、〜」で始まる一文なので、"
+                f"文の頭に置く（前に名前の記号や「〜は、」を置くと主語が二重になる）{_q(s.raw)}"
+            ]
+    return []
+
+
+def _inference_issues(s: Sentence) -> list[str]:
+    """「〜た、と言える」で、昔の人のしたことを記号の外で言い直さない。"""
+    if INFERENCE.search(s.ai):
+        return [
+            f"{CHECK}昔の人：したことを記号の外で言い直さない（「〜た、と言える」と書かない。昔の人の"
+            f"したことは {{{{senjin:…}}}} の文だけで言い、"
+            f"そのあとは今の私たちの話にする）{_q(s.raw)}"
+        ]
+    return []
+
+
+def _parable_issues(s: Sentence, role: str) -> list[str]:
+    """例え話の人物の断りは、いまの数字の章（stats_now）で一度だけ。"""
+    m = PARABLE_INTRO.search(s.ai)
+    if m and role != "stats_now":
+        return [
+            f"{CHECK}例え話：例え話の人物の断り（「{m.group(0)}」）は、いまの数字の章で一度だけ言う"
+            f"（この章では書かない）{_q(s.raw)}"
+        ]
+    return []
 
 
 def _mark_issues(text: str, role: str, allowed: dict[str, str], resolver: Resolver) -> list[str]:
@@ -555,6 +592,9 @@ def s_chapter_issues(chapter: dict[str, Any], data: EpisodeData) -> list[str]:
                 allowed=allowed,
             )
             issues += _name_issues(s, data, names, passage, facts)
+            issues += _senjin_lead_issues(s)
+            issues += _inference_issues(s)
+            issues += _parable_issues(s, role)
             issues += _story_sentence_issues(s)
         issues += _say_issues(text)
         issues += _story_after_issues(text)

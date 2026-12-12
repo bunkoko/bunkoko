@@ -16,7 +16,17 @@ from dataclasses import replace
 
 import pytest
 
-from koten.script.s_checks import CALL_TO_TRY, CHECK, s_chapter_issues, s_script_issues
+from koten.script.gates import resolver_for
+from koten.script.s_checks import (
+    CALL_TO_TRY,
+    CHECK,
+    _inference_issues,
+    _parable_issues,
+    _senjin_lead_issues,
+    s_chapter_issues,
+    s_script_issues,
+)
+from koten.script.s_marks import sentences
 from tests.s_fixture import T_AFTER
 from tests.test_placeholders_s import _targets_by_tier, load, planned, s_data, s_env  # noqa: F401
 
@@ -69,7 +79,7 @@ COPING_PRE = (
     "{{finding_src:FN-s-why}}の研究によると、{{finding_say:FN-s-why}}\n"
     "私の答えはこうだ。{{answer:t_after}}。\n"
     "ここで、{{senjin_name:SJ-m}}という人の話をしよう。{{senjin_who:SJ-m}}"
-    "{{senjin_name:SJ-m}}は、{{senjin:SJ-m}}。\n"
+    "{{senjin:SJ-m}}\n"
     "{{finding_src:FN-s-try}}の研究によると、{{finding_say:FN-s-try}}"
 )
 PROPOSAL = "これは私の考えだが、{{proposal:t_after}}のがいいのではないだろうか。"
@@ -158,7 +168,7 @@ BAD = [  # (役, 段落, 問題に含まれる言葉)。止めるべき文は 1�
     (
         "coping",
         "{{finding_src:FN-s-why}}の研究によると、{{finding_say:FN-s-why}}\n{{answer:t_after}}。\n"
-        "{{senjin_name:SJ-m}}は、{{senjin:SJ-m}}。\n"
+        "{{senjin_name:SJ-m}}という人だ。{{senjin_who:SJ-m}}{{senjin:SJ-m}}\n"
         "{{finding_src:FN-s-try}}の研究によると、{{finding_say:FN-s-try}}\n"
         "{{proposal:t_after}}。\n{{question:t_after}}。",
         "順",
@@ -341,7 +351,8 @@ EXTRA = [  # (役, 段落, 決まりの頭)。どれも GOOD に 1 つだけ足�
     (
         "coping",
         "{{question:t_after}}。\n{{finding_src:FN-s-why}}の研究によると、{{finding_say:FN-s-why}}\n"
-        "{{answer:t_after}}。\n{{senjin_name:SJ-m}}は、{{senjin:SJ-m}}。\n" + PROPOSAL + "\n"
+        "{{answer:t_after}}。\n{{senjin_name:SJ-m}}という人だ。{{senjin_who:SJ-m}}"
+        "{{senjin:SJ-m}}\n" + PROPOSAL + "\n"
         "{{finding_src:FN-s-try}}の研究によると、{{finding_say:FN-s-try}}",
         "順",
     ),
@@ -541,3 +552,77 @@ def test_quantity_words_with_only_a_move_mark_are_an_issue(s_data):
     )
     ch = chapter_with(s_data, "stats_past", GOOD["stats_past"] + "\n" + line)
     assert heads(s_chapter_issues(ch, s_data)) == {"調査"}
+
+
+# --- 2026-12-12 Mac の報告：先人の主語・「〜た、と言える」・例え話の断り -------------------------
+
+
+def _sents(data, text):
+    return sentences(text, resolver_for(data))
+
+
+def _lead(data, text):
+    return [i for s in _sents(data, text) for i in _senjin_lead_issues(s)]
+
+
+def test_senjin_after_its_name_is_a_double_subject(s_data):
+    issues = _lead(s_data, "{{senjin_name:SJ-m}}は、{{senjin:SJ-m}}")
+    assert len(issues) == 1 and "主語が二重" in issues[0]
+
+
+def test_senjin_after_a_subject_word_is_a_double_subject(s_data):
+    assert any("主語が二重" in i for i in _lead(s_data, "フランクリンは、{{senjin:SJ-m}}"))
+
+
+@pytest.mark.parametrize(
+    "text", ["{{senjin:SJ-m}}", "たとえば、{{senjin:SJ-m}}", "では、{{senjin:SJ-m}}"]
+)
+def test_senjin_at_the_head_or_after_a_lead_in_passes(s_data, text):
+    assert not any("主語が二重" in i for i in _lead(s_data, text))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "片づいたかどうかではなく、時刻のほうで、その日の仕事の終わりを決めていた、と言える。",
+        "手を動かす前に考える時間を、はじめから一日の中に取っていた、と言える。",
+        "失敗を、書き留めて正すものとして扱った、と言える。",
+    ],
+)
+def test_past_inference_about_a_person_is_stopped(s_data, text):
+    issues = [i for s in _sents(s_data, text) for i in _inference_issues(s)]
+    assert len(issues) == 1 and "と言える" in issues[0]
+
+
+def test_present_inference_passes(s_data):
+    text = "これは、今の私たちの一日にも同じことが言える。"
+    assert [i for s in _sents(s_data, text) for i in _inference_issues(s)] == []
+
+
+def _parable(data, text, role):
+    return [i for s in _sents(data, text) for i in _parable_issues(s, role)]
+
+
+def test_parable_intro_only_in_stats_now(s_data):
+    text = "たとえば、Aさんという会社員がいるとしよう。"
+    assert _parable(s_data, text, "stats_now") == []
+    issues = _parable(s_data, text, "opening")
+    assert len(issues) == 1 and "いまの数字の章で一度だけ" in issues[0]
+    assert _parable(s_data, "実在しない一人の会社員を例え話として思い浮かべてみる。", "opening")
+
+
+def test_shall_we_is_not_a_parable_intro(s_data):
+    assert _parable(s_data, "では、数字を見ていくとしよう。", "opening") == []
+
+
+def test_chapter_check_calls_the_three_new_checks(s_data):
+    text = (
+        GOOD["opening"]
+        + "\n実在しない会社員を思い浮かべる。\n仕事の終わりを決めていた、と言える。"
+    )
+    heads_ = heads(s_chapter_issues(chapter_with(s_data, "opening", text), s_data))
+    assert {"例え話", "昔の人"} <= heads_
+    coping = GOOD["coping"] + "\n{{senjin_name:SJ-m}}は、{{senjin:SJ-m}}"
+    assert any(
+        "主語が二重" in i for i in s_chapter_issues(chapter_with(s_data, "coping", coping), s_data)
+    )

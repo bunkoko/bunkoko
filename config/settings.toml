@@ -70,8 +70,8 @@ timeout_sec = 1200
 prompt = "script_v5"          # prompts/<prompt>.md（v5：調査・研究・数字の作り話を止める。D-035）
 judge_prompt = "judge_v1"
 judge_facts_prompt = "judge_v4"  # 背景の事実・語釈・解釈・研究の一文を使った章の判定（1文ずつ。v4：研究と統計の文。D-034）
-s_prompt = "script_v6"        # 形式 S（統計から考える回）の書き手（v6：AI はつなぎの文・例え話・見出しだけ。数・研究・問い・答え・提案は記号）
-s_judge_prompt = "judge_v5"   # 形式 S の判定役
+s_prompt = "script_v7"        # 形式 S（統計から考える回）の書き手（v7：先人のしたことは文の頭・昔の人を「〜た、と言える」で言い直さない・例え話の断りは数字の章で一度だけ。v6：AI はつなぎの文・例え話・見出しだけ。数・研究・問い・答え・提案は記号）
+s_judge_prompt = "judge_v6"   # 形式 S の判定役（v6：記号の外の言い直しを fact_unsupported に・つかみの例え話の予告は問題にしない）
 retries = 2                   # G1・G3・長さで章を書き直す回数
 length_tolerance = 0.3        # 章の文字数が目安から ±30% を超えたら書き直させる
 
