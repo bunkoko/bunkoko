@@ -25,7 +25,7 @@ from koten.story.ledger import StoryError
 from koten.story.material import Block, StoryMaterial, Window
 
 PROMPTS = DEFAULT_CONFIG_DIR.parent / "prompts"
-PROMPT_NAMES = ("story_draft_v1", "story_notes_v1", "story_judge_v1")
+PROMPT_NAMES = ("story_draft_v2", "story_notes_v1", "story_judge_v1")
 CFG = StoryFlowConfig()
 
 B1 = "港町の坂の上に古い下宿があり、若い男がひとりで住んでいた。男は毎朝、坂を下りて役所へ通った。"
@@ -180,6 +180,23 @@ def test_good_text_has_no_issues(material):
 def test_story_issues_catch_each_rule(material, text, word):
     issues = check(text, material)
     assert any(word in x for x in issues), issues
+
+
+def test_first_person_in_a_story_row_is_stopped(material):
+    text = "若い作家の名をかたっていた二十一歳の私は、女を連れて鎌倉をめぐっていた。男は歩く。"
+    issues = check(text, material)
+    assert any("一人称の「私」" in x for x in issues), issues
+
+
+def test_words_containing_watashi_kanji_pass(material):
+    for text in ("男は私立の学校に通う。男は働く。", "男は私的な手紙を書く。男は働く。"):
+        assert not any("一人称" in x for x in check(text, material)), text
+
+
+def test_story_draft_v2_rules():
+    system = load_prompt(PROMPTS, "story_draft_v2")[0]
+    assert "一人称の「私」" in system and "誰がしたことか" in system
+    assert "すぐ前後" in system and "心中" in system
 
 
 def test_limits_follow_the_kind(material):
@@ -368,7 +385,7 @@ def test_flow_passes_and_records_models(material):
     assert out.evidence == [[B2[:EVIDENCE_MAX]], [B2[:EVIDENCE_MAX]]]
     assert all(len(x) <= EVIDENCE_MAX for ev in out.evidence for x in ev)
     assert out.drafter == "claude-cli:opus@xhigh" and out.judge == "claude-cli:sonnet@high"
-    assert d.prompts_used == ["story_draft_v1"] and j.prompts_used == ["story_judge_v1"]
+    assert d.prompts_used == ["story_draft_v2"] and j.prompts_used == ["story_judge_v1"]
     # 区切りが 1 つなら本文をまるごと渡す。判定役には区切りの本文と、番号つきの文と根拠
     assert material.windows[0].text in d.seen[0][1]
     user = j.seen[0][1]
@@ -440,7 +457,7 @@ def test_long_work_notes_then_combine_and_judge_per_window(two_windows):
     d = drafter(notes1, notes2, draft(text, [[1], [3]]))
     j = judge(answer(n=1), answer(n=2, evidence=["郷里の村へ戻った"]))
     out = run(two_windows, d, j)
-    assert d.prompts_used == ["story_notes_v1", "story_notes_v1", "story_draft_v1"]
+    assert d.prompts_used == ["story_notes_v1", "story_notes_v1", "story_draft_v2"]
     assert j.prompts_used == ["story_judge_v1", "story_judge_v1"]
     assert all(w.text in j.seen[i][1] for i, w in enumerate(two_windows.windows))
     w1, w2 = (w.text for w in two_windows.windows)

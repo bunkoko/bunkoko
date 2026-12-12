@@ -163,7 +163,7 @@ class PlanConfig:
     query_prefix: str = "query: "
     passage_prefix: str = "passage: "
     story_query_prompt: str = "story_query_v1"  # 形式 S の物語の検索（設計 §6.5）
-    story_select_prompt: str = "story_select_v1"
+    story_select_prompt: str = "story_select_v2"
     story_shortlist: int = 6  # 物語の選び役に見せる候補の数（R2-10）
     # 形式 S：統計の系列・的・研究を後ろに回す「最近」の回の数（R2-7・R2-30・R2-32）
     stat_episodes: int = 5

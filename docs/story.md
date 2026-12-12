@@ -1,6 +1,6 @@
 # 物語の章の材料（あらすじ・人物の状況）
 
-段3-4 で作った。コード：src/koten/story/ の ledger.py・material.py・checks.py・flow.py・draft.py・thesis.py。AI の指示文は prompts/story_draft_v1.md・story_notes_v1.md・story_judge_v1.md。計画：docs/superpowers/plans/2026-12-10-stage3-story-materials.md。決めた理由は docs/decisions.md の「2026-12-10 段3-4 で決めたこと」。もとの設計は設計書（docs/superpowers/specs/2026-11-26-stats-first-episodes-design.md）の §7。
+段3-4 で作った。コード：src/koten/story/ の ledger.py・material.py・checks.py・flow.py・draft.py・thesis.py。AI の指示文は prompts/story_draft_v2.md（v1 に、作中の「私」を書かない・誰がしたことか分かるように書く・自死・心中・自傷の場面は safety に理由を書く、を足した。2026-12-12）・story_notes_v1.md・story_judge_v1.md。計画：docs/superpowers/plans/2026-12-10-stage3-story-materials.md。決めた理由は docs/decisions.md の「2026-12-10 段3-4 で決めたこと」。もとの設計は設計書（docs/superpowers/specs/2026-11-26-stats-first-episodes-design.md）の §7。
 
 形式 S の物語の章（なぜ読むかの文 → あらすじ → 人物の状況 → 物語の一節）で語る「あらすじ」と「人物の状況」は、AI が自由に書かない。AI が本文から下書きし、別の AI が 1 文ずつ本文と照らし、コードが合否を決めた文を台帳に入れる。台本は台帳の文を記号で差し込む。
 
@@ -75,6 +75,7 @@ story/checks.py。どれかに当たれば判定役の前に書き直させる�
 - 本文に無い数字
 - 今の本（S4）の書名
 - 本文に無い人名（人名の表の名前）。作品の本文に出てくる実在の人の名前は書いてよい（2026-12-10 オーナー「はい」）。作者の名前でも、本文に無ければ止まる。作者や実在の人の話は、確かめた事実の記号で話す（R6）
+- 作中の一人称の「私」（私・わたしのあとに は・が・を・に・の・も・と・へ・、・たち・ども が続く形。「私立」「私的」は当たらない。動画の語り手の「私」と紛れるため、「語り手の男」のように呼ばせる。2026-12-12）
 - 死因・亡くなり方の言葉と、除外カテゴリの言葉（頭は「安全：」）
 - 本文の言い回しに近すぎる：渡した本文のどこかと 12 字以上同じ並びが続く。または、文の 4 字の並びの 35% 以上が、その文が根拠にしたチャンクの本文にある（文ごとに比べる。長い作品の本文のまるごとと比べると、自分の言葉でまとめた文でも並びの多くがどこかにあるため）
 - 根拠：文ごとにチャンクの番号がある・渡した本文の番号である（作品の終わりは渡していない）・1 つの文の根拠が 2 つの区切りにまたがらない

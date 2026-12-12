@@ -120,7 +120,7 @@ extra_args = ["--safe-mode"]
 timeout_sec = 1200
 
 [story_ledger]                # koten.story.flow.StoryFlowConfig の鍵
-draft_prompt = "story_draft_v1"
+draft_prompt = "story_draft_v2"        # v2：作中の「私」を書かない・誰がしたことか分かる・自死の場面は避ける（2026-12-12）
 notes_prompt = "story_notes_v1"
 judge_prompt = "story_judge_v1"
 retries = 2                   # コードの確かめと判定役で書き直す回数
@@ -161,7 +161,7 @@ rrf_k = 60
 fused_top = 50                # RRF で統合したあとに残す件数
 shortlist = 10                # LLM に最終選択させる候補の数
 story_query_prompt = "story_query_v1"    # 形式 S の物語の検索（統計の要約と回の的の文で。設計 §6.5）
-story_select_prompt = "story_select_v1"  # 形式 S の物語の選び役（system と user で 3,500 字まで。R2-10）
+story_select_prompt = "story_select_v2"  # 形式 S の物語の選び役（system と user で 3,500 字まで。R2-10）
 story_shortlist = 6           # 物語の選び役に見せる候補の数
 
 [llm.grader]                  # 検索の評価の grader（2値）。Mac の Claude Code を呼ぶ（API キーは使わない）

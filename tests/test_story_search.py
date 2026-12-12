@@ -132,7 +132,8 @@ def test_story_select_prompt_shows_the_brief_target_and_answer_and_fits(s_env, m
     p.story_pick(w, long_line, long_t, q)
     system, user = llm.seen[-1]  # 選ぶ呼び出し
     assert "この場面が見せること" in system
-    assert "増え・減り・上がり・下がり・変わらない・続け・年々" in system  # story_select_v1
+    assert "増え・減り・上がり・下がり・変わらない・続け・年々" in system  # story_select_v1 から
+    assert "自死・心中・自傷" in system  # story_select_v2（2026-12-12）
     assert "統計で見たこと：\n" + long_line.brief in user
     assert f"この回で考える状態：{long_t.target}\nこの回の答え：{long_t.answer}" in user
     assert "{brief}" not in user and "{target}" not in user and "{answer}" not in user

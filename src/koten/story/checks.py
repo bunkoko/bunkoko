@@ -2,6 +2,7 @@
 
 - 空・長さ・文の数（LIMITS）／です・ますの文末／「」『』（語りの文としてそのまま読む。§8.2）
 - 記号や注／本文に無い数字／今の本（S4）の書名／本文に無い人名（R6。2026-12-10 オーナー「はい」）
+- 作中の一人称の「私」（動画の語り手の「私」と紛れる。2026-12-12）
 - 死因の言葉・除外カテゴリの言葉（「安全：」で始まる問題）
 - 本文の言い回しに近すぎる：同じ並びが 12 字以上続く（渡した本文のどこと比べても）か、文の
   4 字の並びの 35% 以上が、その文が根拠にしたチャンクの本文にある（文ごと。本文のまるごとと
@@ -30,6 +31,7 @@ from koten.worries.master import keyword_block
 QUOTES = re.compile(r"[「」『』]")
 NOT_IN_TEXT = re.compile(r"\{\{|\}\}|※|（注|\(注|AI|ＡＩ")
 DIGITS = re.compile(r"[0-9]+")
+FIRST_PERSON = re.compile(r"(?:私|わたし)(?:は|が|を|に|の|も|と|へ|、|たち|ども)")
 
 
 def body_text(material: StoryMaterial) -> str:
@@ -63,6 +65,11 @@ def story_issues(
         out.append("「」『』を使わない（語りの文としてそのまま読む）")
     if marks := list(dict.fromkeys(NOT_IN_TEXT.findall(text))):
         out.append(f"記号や注を書かない（{'・'.join(marks)}）")
+    if FIRST_PERSON.search(text):
+        out.append(
+            "作中の一人称の「私」を書かない（動画の語り手の私と紛れる。"
+            "「語り手の男」「手紙の書き手」のように、どんな人かで呼ぶ）"
+        )
     body = body_text(material)
     known = normalize_for_match(body)
     for d in dict.fromkeys(DIGITS.findall(normalize_for_match(text))):

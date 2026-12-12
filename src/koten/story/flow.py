@@ -106,7 +106,7 @@ NONE = "（なし）"
 
 @dataclass
 class StoryFlowConfig:
-    draft_prompt: str = "story_draft_v1"
+    draft_prompt: str = "story_draft_v2"
     notes_prompt: str = "story_notes_v1"
     judge_prompt: str = "story_judge_v1"
     retries: int = 2
