@@ -273,6 +273,57 @@ def test_unsafe_work_is_reported(s_env, eid):
     assert r.unsafe_works == [row.work_id]
 
 
+SOURCE_SAFETY = "安全：一節のすぐあとが、二人で毒を呑んで死のうとする場面（人が本文で確かめた）"
+
+
+def mark_scene_unsafe(s, eid):
+    """企画の一節の人物の状況の行に、人（か任せた確かめ）が本文で確かめた安全の理由を付ける。"""
+    run(s, eid)
+    rows = read_scenes(s.config_dir)
+    rid = scene_id(story_ch(plan_of(s, eid))["candidate_ids"][0])
+    rows[rid] = replace(
+        rows[rid],
+        status="draft",
+        issues=["Claude（オーナーが任せた）：違う（誰が誘ったか分からない）", SOURCE_SAFETY],
+        note="Claude（オーナーが任せた）：誰が誘ったか分からない",
+    )
+    write_story(s.config_dir, "scene", rows)
+    return rid, rows[rid]
+
+
+def test_unsafe_draft_row_is_not_redrafted_and_is_reported(s_env, eid):
+    rid, before = mark_scene_unsafe(s_env, eid)
+    d = RouterLLM()
+    r = run(s_env, eid, d)
+    assert not any("書くもの：人物の状況" in user for _, user in d.seen)  # 作り直さない
+    assert read_scenes(s_env.config_dir)[rid] == before  # 行はそのまま
+    assert r.unsafe_works == [before.work_id] and rid not in r.made and rid not in r.kept
+    assert any(x.startswith(rid) and SOURCE_SAFETY in x for x in r.left), r.left
+
+
+def test_redo_redrafts_an_unsafe_row_and_keeps_the_safety_reason(s_env, eid):
+    rid, before = mark_scene_unsafe(s_env, eid)
+    d = RouterLLM()
+    r = run(s_env, eid, d, redo=True)
+    assert any("書くもの：人物の状況" in user for _, user in d.seen)  # 作り直した
+    row = read_scenes(s_env.config_dir)[rid]
+    assert row.text_ja == SCENE_TEXT
+    assert SOURCE_SAFETY in row.issues and row.unsafe and row.status == "draft"
+    assert rid not in r.made and r.unsafe_works == [row.work_id]
+    assert any(rid in n and "安全の理由を残した" in n for n in r.notes), r.notes
+
+
+def test_redo_keeps_both_safety_reasons_when_the_new_draft_is_unsafe(s_env, eid):
+    run(s_env, eid)
+    rows = read_synopses(s_env.config_dir)
+    sid, row = next(iter(rows.items()))
+    rows[sid] = replace(row, status="draft", issues=[SOURCE_SAFETY])
+    write_story(s_env.config_dir, "synopsis", rows)
+    run(s_env, eid, RouterLLM(safety="作中で人が亡くなる"), redo=True, ids=[sid])
+    got = read_synopses(s_env.config_dir)[sid]
+    assert got.issues == ["安全：作中で人が亡くなる", SOURCE_SAFETY] and got.status == "draft"
+
+
 def test_not_a_format_s_plan_is_refused(s_env, eid):
     conn = connect(s_env.ssd_root)
     with conn:
@@ -310,6 +361,12 @@ def test_rows_to_make():
     ]
     dr = {"SY-aozora-1": replace(row, status="draft")}
     assert rows_to_make(["SY-aozora-1"], dr, m, redo=False) == ["SY-aozora-1"]
+    # 安全の理由のある行は、redo のときだけ作り直す（本文の指紋が変わっても作らない）
+    unsafe = {"SY-aozora-1": replace(row, status="draft", issues=["安全：心中の場面"])}
+    assert rows_to_make(["SY-aozora-1"], unsafe, m, redo=False) == []
+    changed = {"SY-aozora-1": mat("s9")}
+    assert rows_to_make(["SY-aozora-1"], unsafe, changed, redo=False) == []
+    assert rows_to_make(["SY-aozora-1"], unsafe, m, redo=True) == ["SY-aozora-1"]
 
 
 def test_cli_story_draft_needs_hdd(s_env, eid, tmp_path):
@@ -378,3 +435,15 @@ def test_cli_story_draft_runs_and_prints_next(s_env, eid, monkeypatch):
     assert "作った（AI が確かめた）：" in r.output
     assert "次：uv run koten script --episode latest" in r.output
     assert len(ledger(s_env)) == 2
+
+
+def test_cli_story_draft_still_prints_the_safety_line_for_a_kept_row(s_env, eid, monkeypatch):
+    mark_scene_unsafe(s_env, eid)
+    llms = iter([RouterLLM(), JudgeLLM()])
+    monkeypatch.setattr("koten.llm.make_llm", lambda conf, model=None: next(llms))
+    r = CliRunner().invoke(
+        app, ["story", "draft", "--episode", "latest", "--settings", str(s_env.path)]
+    )
+    assert r.exit_code == 0, r.output
+    assert "は使えない。uv run koten plan --worry W0007 --force" in r.output
+    assert "下書きのまま：SC-" in r.output and SOURCE_SAFETY in r.output

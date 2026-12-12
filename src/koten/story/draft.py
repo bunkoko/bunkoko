@@ -4,6 +4,11 @@ HDD の本文を読む）。
 行ごとに材料 → 下書き → コードの確かめ → 判定役（story/flow.py）。台帳は 1 行作るたびに書く
 （あとの行の失敗で、使った利用枠を捨てない）。verified（オーナーか任せた Claude が確かめた）行で
 本文の指紋が同じものは作り直さない（ほかの回でも使う）。
+
+「安全：」の問題のある行は、--redo のときだけ作り直す（ほかのときは、そのまま残して安全の理由で
+使えない行として知らせる）。作り直しても、前の行の「安全：」の問題はみな残す（人や確かめ役が
+本文で確かめた理由を、AI の新しい下書きで黙って消さない）。外すのは、人が台帳の issues から
+消したときだけ。
 """
 
 from __future__ import annotations
@@ -25,6 +30,7 @@ from koten.story.ledger import (
     CANON,
     DELEGATED_NOTE,
     OWNER_NOTE,
+    SAFETY,
     StoryError,
     StoryRow,
     build_story,
@@ -64,14 +70,21 @@ def rows_to_make(
     redo: bool,
 ) -> list[str]:
     """作る行：行が無い・draft・材料の指紋が変わった・redo のどれか。
-    verified で指紋が同じ行は作らない。"""
+    verified で指紋が同じ行は作らない。「安全：」の問題のある行は、redo のときだけ作る
+    （draft でも、材料の指紋が変わっても作らない。安全の理由は本文のその場所のことなので）。"""
     out = []
     for rid in ids:
         row = ledger.get(rid)
         m = materials[rid]
-        if redo or row is None or row.status == "draft" or m.source_sha != row.source_sha:
+        if redo or row is None:
+            out.append(rid)
+        elif not row.unsafe and (row.status == "draft" or m.source_sha != row.source_sha):
             out.append(rid)
     return out
+
+
+def _safety(row: StoryRow) -> list[str]:
+    return [i for i in row.issues if i.startswith(SAFETY)]
 
 
 def reset_story(config_dir: Path, work_ids: Collection[str], *, day: str) -> list[str]:
@@ -152,9 +165,18 @@ def _owner_feedback(row: StoryRow | None) -> list[str]:
     return []
 
 
+def _kept_safety(d: Drafted, prior: StoryRow | None) -> list[str]:
+    """前の行の「安全：」の問題のうち、新しい下書きの問題に無いもの（作り直しても残す）。"""
+    return [i for i in (_safety(prior) if prior is not None else []) if i not in d.issues]
+
+
 def _to_row(m: StoryMaterial, d: Drafted, prior: StoryRow | None) -> StoryRow:
+    # 前の行の「安全：」の問題は、新しい下書きが安全でも危なくても残す（人や確かめ役が本文で確かめた
+    # 理由を黙って消さない）。残した行は draft（使えない）
+    kept = _kept_safety(d, prior)
+    status = "draft" if kept else d.status
     # 作れなかった行は、オーナーのひとことを残す（次の下書きに渡すため）。作れた行は空にする
-    note = prior.note if prior is not None and d.status == "draft" else ""
+    note = prior.note if prior is not None and status == "draft" else ""
     return StoryRow(
         row_id=m.row_id,
         part=m.part,
@@ -169,8 +191,8 @@ def _to_row(m: StoryMaterial, d: Drafted, prior: StoryRow | None) -> StoryRow:
         windows=len(m.windows) if m.part == "synopsis" else 1,
         drafter=d.drafter,
         judge=d.judge,
-        status=d.status,
-        issues=d.issues,
+        status=status,
+        issues=[*d.issues, *kept],
         checked_by="",
         checked_at="",
         checked_sha="",
@@ -238,7 +260,15 @@ def run_story_draft(
     ledger = {"synopsis": read_synopses(config_dir), "scene": read_scenes(config_dir)}
     existing = {**ledger["synopsis"], **ledger["scene"]}
     todo = rows_to_make([r for r in row_ids if r in materials], existing, materials, redo=redo)
-    report.kept = [r for r in row_ids if r in materials and r not in todo]
+    for rid in (r for r in row_ids if r in materials and r not in todo):
+        row = existing[rid]
+        if not row.unsafe:
+            report.kept.append(rid)
+            continue
+        # 安全の理由で作らなかった行：draft のまま残し、使えない作品として知らせる
+        report.left.append(f"{rid}（{'、'.join(_safety(row))[:120]}）")
+        if row.work_id not in report.unsafe_works:
+            report.unsafe_works.append(row.work_id)
     for rid in todo:
         prior = existing.get(rid)
         m = materials[rid]
@@ -262,6 +292,10 @@ def run_story_draft(
             report.failed.append(f"{rid}：{e}")
             continue
         row = _to_row(m, d, prior)
+        if _kept_safety(d, prior):
+            report.notes.append(
+                f"{rid}：前の安全の理由を残した（外すのは、人が台帳の issues から消したときだけ）"
+            )
         ledger[m.part][rid] = row
         write_story(config_dir, m.part, ledger[m.part])  # 1 行ずつ書く
         if row.status == "ai_checked":

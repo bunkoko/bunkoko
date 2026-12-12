@@ -2705,7 +2705,10 @@ def story_build(settings: SettingsOpt = None) -> None:
 @story_app.command("draft")
 def story_draft(
     episode: Annotated[str, typer.Option(help="回の ID（latest でいちばん新しい回）")],
-    redo: Annotated[bool, typer.Option(help="確かめ済みの行も含め、作り直す")] = False,
+    redo: Annotated[
+        bool,
+        typer.Option(help="確かめ済みの行・「安全：」のある行も含め、作り直す（安全の理由は残る）"),
+    ] = False,
     id: Annotated[
         list[str] | None, typer.Option(help="この行（SY-…・SC-…）だけ作る（くり返し指定できる）")
     ] = None,
