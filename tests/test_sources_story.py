@@ -59,6 +59,7 @@ from tests.s_fixture import (
     T_OTHER,
     TRY_TEXT,
     config_copy,
+    header_only,
     settings_in,
     write_findings,
     write_targets,
@@ -152,6 +153,7 @@ def story_conf(tmp_path):
     d.mkdir()
     for name in ("themes.yaml", "blocked_keywords.yaml", EPISODE_CHECKS_FILE):
         shutil.copy(DEFAULT_CONFIG_DIR / name, d / name)
+    header_only(d / EPISODE_CHECKS_FILE)  # 実の台帳に回の行が増えても、列の行だけから始める
     write_findings(d)
     write_targets(d, [T_AFTER, T_OTHER, T_LONELY], owner=["t_after"])
     evidence = json.dumps(SYN_EVIDENCE, ensure_ascii=False)

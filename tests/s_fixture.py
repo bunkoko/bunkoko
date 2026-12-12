@@ -277,7 +277,20 @@ def config_copy(tmp_path: Path) -> Path:
     write_targets(config_dir, [T_AFTER, T_OTHER, T_LONELY], owner=["t_after"])
     with (config_dir / SENJIN_FILE).open("w", encoding="utf-8", newline="") as f:
         csv.DictWriter(f, fieldnames=list(SENJIN_COLUMNS)).writeheader()
+    for name in LEDGERS_HEADER_ONLY:
+        header_only(config_dir / name)
     return config_dir
+
+
+# 回ごとに増える実の台帳（あらすじ・人物の状況・この回の筋）。テストは列の行だけから始める
+# （Mac の回や任せた確かめで行が増えても、テストの答えが変わらないように）
+LEDGERS_HEADER_ONLY = ("synopses.csv", "scenes.csv", "episode_checks.csv")
+
+
+def header_only(path: Path) -> None:
+    """CSV を列の行だけにする。"""
+    head = path.read_text("utf-8").splitlines()[0]
+    path.write_text(head + "\n", "utf-8")
 
 
 def settings_in(config_dir: Path, settings_file: Path) -> Path:
