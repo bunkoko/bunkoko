@@ -159,3 +159,28 @@ def test_schema_accepts_layers(s_script, s_data):
 
 def test_schema_keeps_older_versions_valid(s_script):
     assert schema_errors({**s_script, "schema_version": "1.4"}) == []
+
+
+def test_source_line_names_a_survey_once_when_two_series_share_it():
+    """同じ調査（調査名と作成者が同じ）の系列が 2 つ → 出典の記号は 1 つ。"""
+    anzen = {"survey": "労働安全衛生調査（実態調査）", "publisher": "厚生労働省"}
+    data = SimpleNamespace(
+        stats={
+            "a@2020": dict(anzen),
+            "b@2020": dict(anzen),
+            "c@2020": {"survey": "労働力調査", "publisher": "総務省"},
+        },
+        plan={},
+    )
+    chapter = {
+        "chapter_id": "ch2",
+        "role": "stats_now",
+        "segments": [
+            {"seg_id": f"ch2-s{i}", "kind": "say", "text": f"{{{{stat_value:{k}@2020}}}}"}
+            for i, k in enumerate("abc", 1)
+        ],
+    }
+    items = screen_items(chapter, data)
+    last = items[-1]
+    assert last["kind"] == "source"
+    assert last["text"] == "出典：{{stat_src:a@2020}}・{{stat_src:c@2020}}"

@@ -115,6 +115,7 @@ def screen_items(chapter: dict[str, Any], data: EpisodeData) -> list[dict[str, s
         items.append({"seg_id": seg_id, "kind": kind, "text": text})
 
     stat_src: list[str] = []
+    src_seen: set[tuple[str, str]] = set()  # 画面の出典は同じ調査（調査名・作成者）を 1 度だけ
     last_stat_seg = ""
     quote_seg = ""
     cands = _plan_chapter(chapter, data).get("candidate_ids") or chapter.get("sources") or []
@@ -127,7 +128,14 @@ def screen_items(chapter: dict[str, Any], data: EpisodeData) -> list[dict[str, s
             seen.add((kind, ck))
             for line in _stat_lines(kind, key, ck, data):
                 items.append({"seg_id": sid, "kind": "stat", "text": line})
-            stat_src.append(mark("stat_src", ck))
+            entry = data.stats.get(ck)
+            if entry is None:  # 記号は残す（解決のときに、いつもの誤りで止まる）
+                stat_src.append(mark("stat_src", ck))
+            else:
+                pair = (entry.get("survey") or "", entry.get("publisher") or "")
+                if pair not in src_seen:
+                    src_seen.add(pair)
+                    stat_src.append(mark("stat_src", ck))
             last_stat_seg = sid
         for fid in dict.fromkeys(k for kind, k in found if kind in ("finding_say", "finding_src")):
             if ("finding", fid) in seen:
