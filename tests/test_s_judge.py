@@ -1,4 +1,4 @@
-"""形式 S の判定役（koten.script.s_judge と prompts/judge_v6.md）。"""
+"""形式 S の判定役（koten.script.s_judge と prompts/judge_v7.md）。"""
 
 # ruff: noqa: F811
 from __future__ import annotations
@@ -153,18 +153,18 @@ def test_problems_match_schema():
     ["研究でも確かめられた", "漱石は見抜いていた", "興味深い研究だ", "それでも", "私の考え"],
 )
 def test_system_prompt_has_stop_examples(word):
-    assert word in load_prompt(PROMPTS, "judge_v6")[0]
+    assert word in load_prompt(PROMPTS, "judge_v7")[0]
 
 
 def test_system_prompt_has_broader_group_example():
-    s = load_prompt(PROMPTS, "judge_v6")[0]
+    s = load_prompt(PROMPTS, "judge_v7")[0]
     assert "見出しが" in s and "多くの日本人" in s
 
 
 def test_nameless_people_around_the_parable_person_are_not_a_problem():
     """あとの章で初めて出す人物には断りを足せない（検査が、いまの数字の章のほかで止める）。
     書き手は例え話の人物のまわりの名前の無い人で描くので、判定役はそれを止めない。"""
-    s = load_prompt(PROMPTS, "judge_v6")[0]
+    s = load_prompt(PROMPTS, "judge_v7")[0]
     allowed = s.split("問題としないもの")[1].split("迷うときは")[0]
     assert (
         "- いまの数字の章で出した例え話の人物のまわりの、名前の無い人（上司・同僚・家族など）"
@@ -220,7 +220,7 @@ def test_judge_prompt_lists_scene_mismatch(s_data):
     assert PROBLEMS["scene_mismatch"] == (
         "例え話の人物の場所・時・したことが、前の章で描いたことと食い違う"
     )
-    system = load_prompt(PROMPTS, "judge_v6")[0]
+    system = load_prompt(PROMPTS, "judge_v7")[0]
     assert "- scene_mismatch：例え話の人物の場所・時・したことが、前の章で描いたことと食い違う" in (
         system
     )
@@ -243,3 +243,14 @@ def test_scene_mismatch_is_an_issue(s_data):
         f"{JUDGE}1文目「Aさんの次の月曜日は、紙に書き出すところから始まる。」："
         "例え話の人物の場所・時・したことが、前の章で描いたことと食い違う"
     ]
+
+
+def test_judge_v7_stops_a_hypothetical_retold_as_done():
+    """前の章の「Aさんなら〜」をその日にしたことのように書く文は scene_mismatch、提案で物事が
+    うまく運んだと書く文は promise（Mac の報告 2026-12-14）。"""
+    s = load_prompt(PROMPTS, "judge_v7")[0]
+    mismatch = next(line for line in s.splitlines() if line.startswith("- scene_mismatch"))
+    assert "Aさんなら" in mismatch and "おわりの章の次の日の場面は問題にしない" in mismatch
+    promise = next(line for line in s.splitlines() if line.startswith("- promise"))
+    assert "手が動いた" in promise and "仕事が片づいた" in promise
+    assert "プログラムの検査が止める" in s.split("問題としないもの")[1]

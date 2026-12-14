@@ -119,7 +119,7 @@ GOOD = {  # 役 → 段落（通すべき文は見本 5 版の語りから）
     ),
     "recap": (
         "ここまでを、まとめておく。\n"
-        "この回の問いは、「{{question:t_after}}」だった。私の答えは、{{answer:t_after}}。"
+        "この回の問いは、「{{question:t_after}}」だった。私の答えはこうだ。{{answer:t_after}}。"
         "そして、{{answer:t_other}}。"
     ),
     "story": (
@@ -668,7 +668,7 @@ def test_parable_intro_only_in_stats_now(s_data):
     assert _parable(s_data, text, "stats_now") == []
     issues = _parable(s_data, text, "opening")
     assert len(issues) == 1 and "いまの数字の章で一度だけ" in issues[0]
-    # あとの章で初めて出す人物は、断りを足すのではなく、出さずに描かせる（判定役 judge_v6 と同じ）
+    # あとの章で初めて出す人物は、断りを足すのではなく、出さずに描かせる（判定役 judge_v7 と同じ）
     assert (
         "この章で初めて出す人物がいるなら、その人を出さず、いまの数字の章の人物と、"
         "そのまわりの名前の無い人（上司・同僚・家族）で描く"
@@ -691,3 +691,64 @@ def test_chapter_check_calls_the_three_new_checks(s_data):
     assert any(
         "主語が二重" in i for i in s_chapter_issues(chapter_with(s_data, "coping", coping), s_data)
     )
+
+
+def prev_chapter(data, role, text, cid):
+    """前の章（chapter_id を差し替えた章）。"""
+    ch = chapter_with(data, role, text)
+    return {**ch, "chapter_id": cid}
+
+
+BRIDGE = "これは、今の私たちの一日にも重なるところがある。"
+
+
+def test_a_bridge_ending_repeated_from_an_earlier_chapter_is_stopped(s_data):
+    before = prev_chapter(s_data, "stats_now", BRIDGE, "ch4")
+    text = GOOD["coping"] + "\nこれは、Aさんの朝にも重なるところがある。"
+    now = chapter_with(s_data, "coping", text)
+    issues = [i for i in s_chapter_issues(now, s_data, previous=[before]) if "繰り返し" in i]
+    assert len(issues) == 1 and "検査：繰り返し" in issues[0] and "ch4" in issues[0]
+    assert "重なるところがある" in issues[0]
+
+
+def test_repeat_check_ignores_marks_quotes_headings_and_short_endings(s_data):
+    def repeats(prev_text, text, title="見出し", prev_title="見出し"):
+        before = prev_chapter(s_data, "stats_now", prev_text, "ch4")
+        before["segments"][0]["text"] = prev_title
+        now = chapter_with(s_data, "coping", GOOD["coping"] + "\n" + text, title=title)
+        return [i for i in s_chapter_issues(now, s_data, previous=[before]) if "繰り返し" in i]
+
+    mark_end = "これは、{{finding_say:FN-s-why}}。"
+    assert repeats(mark_end, mark_end) == []  # 記号で終わる文は比べない
+    tail = "{{quote:aozora:101#1/q1}}"
+    assert repeats(tail + "\nあの夜の机に残した仕事を考えている。", tail) == []
+    long_head = "遠い昔の話だが今の職場から遠い話でもない"
+    assert repeats("関係のない話。", "あ。", title=long_head, prev_title=long_head) == []
+    assert repeats("Aさんは考える。", "Aさんは考える。") == []  # 10 字に満たない
+    now = chapter_with(s_data, "coping", GOOD["coping"] + "\n" + BRIDGE)
+    assert [i for i in s_chapter_issues(now, s_data) if "繰り返し" in i] == []
+    twice = chapter_with(s_data, "coping", GOOD["coping"] + "\n" + BRIDGE + "\n" + BRIDGE)
+    assert [i for i in s_chapter_issues(twice, s_data) if "繰り返し" in i] == []  # 同じ章の中
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["私の答えは、{{answer:t_after}}。", "答えは、{{answer:t_after}}だ。"],
+)
+def test_an_answer_mark_right_after_kotae_wa_is_stopped(s_data, text):
+    now = chapter_with(s_data, "recap", GOOD["recap"] + "\n" + text)
+    issues = [i for i in s_chapter_issues(now, s_data) if "答えの文" in i]
+    assert len(issues) == 1 and issues[0].startswith("検査：答えの文：")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "私の答えはこうだ。{{answer:t_after}}。",
+        "まず、{{answer:t_after}}。",
+        "私の答えは、{{answer:t_after}}、ということだ。",
+    ],
+)
+def test_other_answer_sentences_pass(s_data, text):
+    now = chapter_with(s_data, "recap", GOOD["recap"] + "\n" + text)
+    assert [i for i in s_chapter_issues(now, s_data) if "答えの文" in i] == []

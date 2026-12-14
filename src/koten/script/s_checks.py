@@ -4,7 +4,9 @@ AI が書くのは、語りのつなぎの文・例え話・章の見出しだ�
 行いは記号（{{種類:鍵}}）でプログラムが入れる。ここでは、AI の文（記号の外。s_marks.sentences の
 Sentence.ai）がそれを持ち込んでいないか、要る記号がそろい、決まった順と場所にあるかを見る。
 
-- s_chapter_issues：1 章の問題（見出し・語りの段落・物語の一節の段落）
+- s_chapter_issues：1 章の問題（見出し・語りの段落・物語の一節の段落）。前の章を渡すと、前の章と
+  同じ言い方で文を終えていないか（繰り返し）も見る。「答えは、」のすぐあとに答えの記号を置いて
+  文を終えていないか（答えの文）は、どの章でも見る
 - s_script_issues：回をまたぐ決まり（「試してみてほしい」の呼びかけは、回で一度だけ、おわりの章で）
 
 問題は 1 つにつき直し方の分かる 1 行で、頭は CHECK と決まりの名前（「検査：数字：…」）。決まりは
@@ -149,6 +151,8 @@ STORY_BANNED = frozenset((*FINDING_KINDS, *STAT_KINDS, *THESIS_KINDS))  # 物語
 NO_PROPOSAL = {"recap": "答えをまとめる章", "ending": "おわりの章"}
 QUOTE_MAX = 40
 END_TRIM = "。．. ？?！!」』）) 　"
+REPEAT_TAIL = 10  # 記号のあとの AI の言葉が、これだけ続けて前の章と同じ文末なら繰り返しとみなす
+ANSWER_ONLY = re.compile(r"答えは[、，,]?\s*\{\{answer:[^{}]+\}\}(?:だ|です)?[。．]?$")
 
 
 def _q(text: str) -> str:
@@ -181,6 +185,56 @@ def _outside_brackets(text: str) -> str:
 
 def _plain(text: str) -> str:
     return COPY_PUNCT.sub("", normalize_for_match(text))
+
+
+def _tails(chapter: dict[str, Any], resolver: Resolver) -> list[str]:
+    """章の語りの文の、AI の言葉の文末（最後の記号のあと。句読点を除く末尾 REPEAT_TAIL 字）。
+    見出し（transition）と物語の一節（quote）は見ない。記号で終わる文や、短い文末は出さない。"""
+    out = []
+    for seg in chapter.get("segments") or []:
+        if seg.get("kind") in ("transition", "quote"):
+            continue
+        for s in sentences(seg.get("text") or "", resolver):
+            tail = _plain(PLACEHOLDER.split(s.raw)[-1])
+            if len(tail) >= REPEAT_TAIL:
+                out.append(tail[-REPEAT_TAIL:])
+    return out
+
+
+def _repeat_issues(
+    chapter: dict[str, Any], previous: Sequence[dict[str, Any]], resolver: Resolver
+) -> list[str]:
+    """この章の文が、前の章のどれかと同じ言い方で終わっていないか（同じ章の中は見ない）。"""
+    if not previous:
+        return []
+    earlier = [(p.get("chapter_id"), t) for p in previous for t in _tails(p, resolver)]
+    issues = []
+    for seg in chapter.get("segments") or []:
+        if seg.get("kind") in ("transition", "quote"):
+            continue
+        for s in sentences(seg.get("text") or "", resolver):
+            tail = _plain(PLACEHOLDER.split(s.raw)[-1])
+            if len(tail) < REPEAT_TAIL:
+                continue
+            ending = tail[-REPEAT_TAIL:]
+            cid = next((c for c, t in earlier if t == ending), None)
+            if cid is not None:
+                issues.append(
+                    f"{CHECK}繰り返し：前の章（{cid}）と同じ言い方で文を終えている（…{ending}）。"
+                    f"同じつなぎを繰り返さず、言い方を変える{_q(s.raw)}"
+                )
+    return issues
+
+
+def _answer_sentence_issues(s: Sentence) -> list[str]:
+    """「答えは、」のすぐあとに答えの記号を置いて文を終えると、主語と文末がかみ合わない。"""
+    if not ANSWER_ONLY.search(s.raw.strip()):
+        return []
+    return [
+        f"{CHECK}答えの文：「答えは、」のすぐあとに答えの記号を置いて文を終えると、主語と文末が"
+        "かみ合わない。「私の答えはこうだ。{{answer:鍵}}。」や「私の答えは、三つある。まず、"
+        f"{{{{answer:鍵}}}}。」のように文を切る{_q(s.raw)}"
+    ]
 
 
 def _copy_sources(data: EpisodeData, resolver: Resolver) -> list[tuple[str, str, str]]:
@@ -595,8 +649,11 @@ def _call_count(chapter: dict[str, Any]) -> int:
     )
 
 
-def s_chapter_issues(chapter: dict[str, Any], data: EpisodeData) -> list[str]:
-    """1 章の語りの問題（空なら通る）。chapter は台本の章（segments の narration と quote）。"""
+def s_chapter_issues(
+    chapter: dict[str, Any], data: EpisodeData, previous: Sequence[dict[str, Any]] = ()
+) -> list[str]:
+    """1 章の語りの問題（空なら通る）。chapter は台本の章（segments の narration と quote）。
+    previous は書き終えた前の章（繰り返しの検査に使う。空なら見ない）。"""
     ch = _planned(chapter, data)
     role = ch.get("role") or ""
     resolver = resolver_for(data)
@@ -627,8 +684,10 @@ def s_chapter_issues(chapter: dict[str, Any], data: EpisodeData) -> list[str]:
             issues += _inference_issues(s)
             issues += _parable_issues(s, role)
             issues += _story_sentence_issues(s)
+            issues += _answer_sentence_issues(s)
         issues += _say_issues(text)
         issues += _story_after_issues(text)
+    issues += _repeat_issues(chapter, previous, resolver)
     issues += _need_issues(ch, data, body)
     if role in COPING_ROLES:
         issues += _order_issues(ch, body)

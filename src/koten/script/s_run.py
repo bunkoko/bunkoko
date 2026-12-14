@@ -213,7 +213,7 @@ def run_s_script(
         for n in range(cfg.retries + 1):
             draft = writer.write_chapter(chapter, data, previous=list(done), feedback=feedback)
             # 読めなかった答えは、その問題だけを伝える（要る記号が無いなどの話にしない）
-            checks = draft.issues or s_chapter_issues(draft.chapter, data)
+            checks = draft.issues or s_chapter_issues(draft.chapter, data, previous=list(done))
             length = None if draft.issues else chapter_length_issue(draft.chapter, resolver, cfg)
             judged = [] if checks else judge.judge(draft.chapter, data, previous_text=previous_text)
             if not checks and not judged:

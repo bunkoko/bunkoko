@@ -43,7 +43,7 @@ from tests.test_placeholders_s import (  # noqa: F401
     write_shorts,
 )
 from tests.test_plan_s import ROLES
-from tests.test_s_checks import BAD
+from tests.test_s_checks import BAD, GOOD
 from tests.test_s_writer import FakeSLLM
 from tests.test_senjin import write_senjin
 
@@ -690,8 +690,9 @@ def plan_paragraphs(ch, prompt, main):
         paras.append(f"私の答えはこうだ。{{{{answer:{t}}}}}。")
         sid = ch.get("senjin_id")
         if sid and "昔の人の話は無い" not in prompt:
+            go = ("をしよう", "に移ろう")[int(ch["chapter_id"][2:]) % 2]  # 章ごとに言い方を変える
             paras.append(
-                f"ここで、{{{{senjin_name:{sid}}}}}という人の話をしよう。{{{{senjin_who:{sid}}}}}"
+                f"ここで、{{{{senjin_name:{sid}}}}}という人の話{go}。{{{{senjin_who:{sid}}}}}"
                 f"{{{{senjin:{sid}}}}}"
             )
         paras += [say(tested)] if tested else []
@@ -702,7 +703,7 @@ def plan_paragraphs(ch, prompt, main):
         first, *more = ch["target_ids"]
         line = (
             f"この回の問いは、「{{{{question:{main}}}}}」だった。"
-            f"私の答えは、{{{{answer:{first}}}}}。"
+            f"私の答えはこうだ。{{{{answer:{first}}}}}。"
         )
         return [
             "ここまでを、まとめておく。",
@@ -818,3 +819,18 @@ def test_work_mind_and_extra_coping_reach_script_done(s_env):
     assert "{{question:mind_a}}" in said and "{{question:work_a}}" not in said
     assert "{{senjin_name:SJ-w}}" in texts and "{{senjin_name:SJ-m}}" in texts
     assert r.verification["G1"]["ok"] and r.verification["G3"]["ok"]
+
+
+def test_repeated_ending_across_chapters_triggers_a_rewrite(s_env, eid):
+    """前の章と同じ言い方で終える文は、次の章の書き直しの指示になり、直せば通る。"""
+    bridge = "これは、今の私たちの一日にも重なるところがある。"
+
+    def coping(n):
+        return GOOD["coping"] + "\n" + (bridge if n == 1 else "Aさんの机の上にも、似た迷いがある。")
+
+    w = Writer(over={"study": GOOD["study"] + "\n" + bridge, "coping": coping})
+    r, _ = run(s_env, eid, writer=w)
+    assert r.state == "script_done"
+    prompts = w.prompts_for("ch4")
+    assert "検査：繰り返し" in prompts[1] and "ch3" in prompts[1]
+    assert "検査：繰り返し" not in prompts[-1]
