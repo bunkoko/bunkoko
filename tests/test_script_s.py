@@ -690,9 +690,8 @@ def plan_paragraphs(ch, prompt, main):
         paras.append(f"私の答えはこうだ。{{{{answer:{t}}}}}。")
         sid = ch.get("senjin_id")
         if sid and "昔の人の話は無い" not in prompt:
-            go = ("をしよう", "に移ろう")[int(ch["chapter_id"][2:]) % 2]  # 章ごとに言い方を変える
             paras.append(
-                f"ここで、{{{{senjin_name:{sid}}}}}という人の話{go}。{{{{senjin_who:{sid}}}}}"
+                f"ここで、{{{{senjin_name:{sid}}}}}の話をしよう。{{{{senjin_who:{sid}}}}}"
                 f"{{{{senjin:{sid}}}}}"
             )
         paras += [say(tested)] if tested else []

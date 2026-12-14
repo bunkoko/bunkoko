@@ -37,6 +37,7 @@ from koten.script.s_checks import (
 )
 from koten.script.s_marks import allowed_marks, mark, needs
 from koten.script.s_writer import (
+    _COPING,
     FIRST_SCENES,
     OWN_SCENES,
     S_FALLBACK_QUESTION,
@@ -602,3 +603,29 @@ def test_writer_senjin_template_is_one_subject(s_data):
         text = ex.replace("ID", "SJ-m")
         assert [i for s in sentences(text, resolver) for i in _senjin_lead_issues(s)] == []
     assert "{{senjin:" in s_writer._COPING
+
+
+# 章ごとに変える決まりの手本（今に引き寄せる一文）と、別の回の場面の手本（そのまま使わない）
+BRIDGES = ("重なるところがある", "似た迷いがある", "遠い話でもない", "Aさんなら")
+
+
+def test_fixed_coping_examples_do_not_repeat_across_coping_chapters(s_data):
+    """対処法の 3 つの役が共有する書き方の手本のうち、章ごとに変える決まりの無いもの（前置きなど）
+    を、前の対処法の章でも同じに使っても、繰り返しの検査に止められない。"""
+    ch = chapter(s_data, "coping")
+    allowed = allowed_marks(ch, s_data)
+    fixed = [ex for ex in examples(_COPING) if not any(b in ex for b in BRIDGES)]
+    n = 0
+    for ex in fixed:
+        text = with_real_keys(ex, ch, s_data.plan["thesis"]["target_id"])
+        if text is None or any(mark(k, v) not in allowed for k, v in marks(text)):
+            continue
+        if CALL_TO_TRY.search(ex) or NARRATOR.search(ex):
+            continue
+        earlier = chapter_with(s_data, "coping_extra", text)
+        earlier["chapter_id"] = "ch3"
+        now = chapter_with(s_data, "coping", GOOD["coping"] + "\n" + text)
+        issues = s_chapter_issues(now, s_data, previous=[earlier])
+        assert [i for i in issues if "繰り返し" in i] == [], ex
+        n += 1
+    assert n >= 3
