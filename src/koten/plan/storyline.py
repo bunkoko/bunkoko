@@ -11,6 +11,9 @@
 - 「6 年以内」＝最新の年 ≥ 企画の年 − 6。昔の点は最新の点の 5 年以上前（R2-5）
 - 調査ごとの上限（組 1・今の値 2）は norm_survey の名前で、2 つの台帳をまたいで数える（R2-6）
 - brief に値・期（年・年度）を入れない（R2-9）
+- 単位が「指数」で始まる系列は今の値に選ばない（値そのものが基準年との比べで、基準年が区切りの
+  手前だと区切りをまたぐ比べになる。昔と比べる組には使える。
+  2026-12-14 Claude の判断。Mac の報告 E20261214-02）
 """
 
 from __future__ import annotations
@@ -221,6 +224,7 @@ class _Cand:
     points: tuple[Point, ...] = ()
     close: float = 0.0  # 悩みの文との近さ（同点を分けるだけ）
     small: bool = False  # 組の 2 点の動きが始めの値の 5% 未満（small_move）
+    index: bool = False  # 単位が「指数」で始まる（今の値には選ばない）
 
 
 @dataclass(frozen=True)
@@ -327,6 +331,7 @@ def _series_cands(
                 series=s,
                 points=tuple(points),
                 small=bool(p1) and small_move(by[p1], by[p2]),
+                index=norm_unit(row["unit"] or "").startswith("指数"),
             )
         )
     return out
@@ -459,7 +464,9 @@ def choose(
     近さは悩みの文と label の埋め込みの内積（1 回で埋め込む）。
     組を既定の数まで選び、組に使わなかった系列の最新の点、そのあと stats.csv の行を、今の値の既定の
     数まで選ぶ。数字が既定に届かなければ、今の値が既定より少ないときだけ組を最大まで、組が既定より
-    少ないときだけ今の値を最大まで足す（R2-4）。"""
+    少ないときだけ今の値を最大まで足す（R2-4）。
+    単位が「指数」で始まる系列は今の値に選ばない（基準年との比べで、区切りをまたぎうる。組には使える。
+    2026-12-14 Claude の判断）。"""
     themes = list(themes)
     floor = now.year - WINDOW_YEARS
     series = _series_cands(
@@ -487,7 +494,7 @@ def choose(
         return (c.rank, not c.trend_ok, c.recent, not c.owner, give, c.small, -c.close, c.source_id)
 
     pairs = sorted((c for c in series if c.pair_key), key=pair_order)
-    nows = sorted(series, key=now_order) + sorted(rows, key=now_order)
+    nows = sorted((c for c in series if not c.index), key=now_order) + sorted(rows, key=now_order)
 
     picked: list[_Pick] = []
 

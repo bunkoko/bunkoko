@@ -528,6 +528,35 @@ def test_storyline_never_picks_a_tens_unit_alone(tmp_path):  # 2026-12-04 Claude
         assert "a_tens" not in picked(f"tens{i}", unit)
 
 
+def test_storyline_never_picks_an_index_as_a_now_value(tmp_path):  # 2026-12-14 Claude の判断
+    # 基準年つきの指数は、値そのものが基準年との比べ。基準年が区切りの手前にあると、「今の値」と
+    # して読むだけで区切りをまたぐ比べになる。今の値には選ばず、同じ区切りの中の組には使える
+    only = {"s_long", "s_deno", "s_leave", "s_over", "s_stress"}
+    args = {"encoder": HashEncoder(), "query_prefix": "query: ", "recent": set(), "blocked": {}}
+    args |= {"skip_series": set(), "now": NOW}
+    row = {
+        "series_id": "a_index",
+        "themes": "仕事の量",
+        "label": "週60時間以上働いて仕事が終わらない人の残業時間",
+        "survey": "架空の調査I",
+        "publisher": "架空の役所",
+        "checked_by": HUMAN_CHECKER,
+    }
+
+    def picked(name, unit, years):
+        conn = connect(tmp_path / name / "ssd")
+        pts = [("a_index", y, "110.5") for y in years]
+        load_s(
+            conn, tmp_path / name, only=only, extra_series=[{**row, "unit": unit}], extra_points=pts
+        )
+        line = choose(conn, "週60時間以上働いて仕事が終わらない", ["仕事の量"], **args)
+        return {k for k in line.stats if parse_key(k).ident == "a_index"}
+
+    assert "a_index@2025" in picked("hours", "時間", ("2024", "2025"))
+    assert not picked("idx", "指数（2020年平均＝100）", ("2024", "2025"))
+    assert picked("pair", "指数（2020年平均＝100）", ("2018", "2025")) == {"a_index@2018~2025"}
+
+
 def test_storyline_never_picks_a_denominator_alone(tmp_path):
     def picked(conn) -> set[str]:
         line = choose(
