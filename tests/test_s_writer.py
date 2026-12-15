@@ -1,4 +1,4 @@
-"""形式 S の台本の書き手（koten.script.s_writer と prompts/script_v9.md）。
+"""形式 S の台本の書き手（koten.script.s_writer と prompts/script_v10.md）。
 
 企画と鍵は tests/test_placeholders_s.py の s_data（ch0 opening・ch1 stats_past・ch2 stats_now・
 ch3 study・ch4 coping：t_after・ch5 coping_extra：t_other・ch6 recap・ch7 story・ch8 ending）。
@@ -30,6 +30,7 @@ from koten.script.run import schema_errors
 from koten.script.s_checks import (
     CALL_TO_TRY,
     NARRATOR,
+    OLD_TIME,
     PARABLE_INTRO,
     SLEEP_WORDS,
     STILL,
@@ -53,7 +54,7 @@ from tests.test_placeholders_s import _targets_by_tier, load, planned, s_data, s
 from tests.test_s_checks import GOOD, QUOTE, chapter_with
 
 PROMPTS = REPO_ROOT / "prompts"
-SYSTEM = load_prompt(PROMPTS, "script_v9")[0]  # プロンプトの決まり（system）
+SYSTEM = load_prompt(PROMPTS, "script_v10")[0]  # プロンプトの決まり（system）
 CID = "aozora:101#1/q1"  # 物語の候補（QUOTE の鍵）
 TITLES = {  # 見本 5 版の見出し（偽の書き手が返す）
     "opening": "仕事が終わらないのはなぜか",
@@ -416,7 +417,7 @@ def test_written_chapters_pass_the_checks(s_data):
 
 def examples(text):
     """書き方の中の手本の文：「。」で終わるか、記号を含む「」（書かない言い方の例は「。」で終えず、
-    記号を含めない。prompts/script_v9.md の頭の注）。"""
+    記号を含めない。prompts/script_v10.md の頭の注）。"""
     return [
         ex
         for ex in EXAMPLE.findall(text)
@@ -654,7 +655,7 @@ def test_writer_senjin_template_is_one_subject(s_data):
 
 # 章ごとに変える決まりの手本（今に引き寄せる一文）と、別の回の場面の手本（そのまま使わない）
 BRIDGES = (
-    *("重なるところがある", "似た迷いがある", "遠い話でもない"),
+    *("重なるところがある", "似た迷いがある", "身に覚えのある迷い"),
     *("Aさんなら", "もう少し見てみる"),
 )
 
@@ -699,3 +700,14 @@ def test_ending_examples_do_not_restate_the_coping_scene_ending(s_data):
         assert [i for i in issues if "繰り返し" in i] == [], ex
         n += 1
     assert n >= 1
+
+
+def test_prompt_names_every_old_time_word():
+    for w in OLD_TIME.pattern.split("|"):
+        assert w in SYSTEM, w
+
+
+def test_coping_guide_has_no_era_bridge_example():
+    assert "遠い昔の話だが" not in _COPING
+    assert "Aさんにも、身に覚えのある迷いだと思う。" in _COPING
+    assert "前置きとこの一文では、昔の人の時代" in _COPING

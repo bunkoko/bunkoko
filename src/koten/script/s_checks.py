@@ -68,6 +68,8 @@ if TYPE_CHECKING:
     from koten.script.data import EpisodeData
 
 CHECK = "検査："  # 問題の頭
+# 昔の人の時代は {{senjin_who}}・{{senjin}} だけが言う（Mac の報告 2026-12-15）
+OLD_TIME = re.compile(r"遠い昔|ずいぶん昔|大昔|昔に生き|当時|何百年|世紀")
 # 先人のしたこと {{senjin:ID}} は「名前は、〜」で始まる一文。前に記号か「〜は、」を置くと
 # 主語が二重。ただし、前の「、」で区切った最後の言葉が下のつなぎの言葉なら通す（「だが、」など）
 SENJIN_LEAD = re.compile(r"(?:\{\{|[はがも]、?\s*$)")
@@ -363,6 +365,21 @@ def _inference_issues(s: Sentence) -> list[str]:
             f"のしたことは記号の文だけで言い、そのあとは今の私たちの話にする）{_q(s.raw)}"
         ]
     return []
+
+
+def _old_time_issues(s: Sentence, role: str) -> list[str]:
+    """対処の章で、昔の人の時代の言葉を記号の外（s.ai）で書かない。"""
+    if role not in COPING_ROLES:
+        return []
+    m = OLD_TIME.search(s.ai)
+    if not m:
+        return []
+    return [
+        f"{CHECK}昔の人の時代：時代の言葉（「{m.group(0)}」）を記号の外で書かない。どんな人かは "
+        f"{{{{senjin_who:…}}}}、したことは {{{{senjin:…}}}} が言う。前置きは「ここで、"
+        f"{{{{senjin_name:…}}}}の話をしよう。」のように名前の記号で出し、そのあとの一文は今の私たちか"
+        f"例え話の人物のことだけを言う{_q(s.raw)}"
+    ]
 
 
 def _parable_issues(s: Sentence, role: str) -> list[str]:
@@ -686,6 +703,7 @@ def s_chapter_issues(
             issues += _name_issues(s, data, names, passage, facts)
             issues += _senjin_lead_issues(s)
             issues += _inference_issues(s)
+            issues += _old_time_issues(s, role)
             issues += _parable_issues(s, role)
             issues += _story_sentence_issues(s)
             issues += _answer_sentence_issues(s)

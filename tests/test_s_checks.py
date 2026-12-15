@@ -20,7 +20,9 @@ from koten.script.gates import resolver_for
 from koten.script.s_checks import (
     CALL_TO_TRY,
     CHECK,
+    OLD_TIME,
     _inference_issues,
+    _old_time_issues,
     _parable_issues,
     _senjin_lead_issues,
     s_chapter_issues,
@@ -753,3 +755,42 @@ def test_an_answer_mark_right_after_kotae_wa_is_stopped(s_data, text):
 def test_other_answer_sentences_pass(s_data, text):
     now = chapter_with(s_data, "recap", GOOD["recap"] + "\n" + text)
     assert [i for i in s_chapter_issues(now, s_data) if "答えの文" in i] == []
+
+
+# --- 2026-12-15 Mac の報告：昔の人の前置き・橋渡しの文は時代を言わない --------------------------
+
+
+def _era(data, role, text):
+    issues = s_chapter_issues(chapter_with(data, role, text), data)
+    return [i for i in issues if "昔の人の時代" in i]
+
+
+@pytest.mark.parametrize(
+    "role,text,word",
+    [
+        ("coping", "ここで、ずいぶん昔に生きた一人の名前を挙げたい。", "ずいぶん昔"),
+        ("coping", "Aさんが開く手帳と、どこか似た紙が、遠い昔の机の上にもあった。", "遠い昔"),
+    ],
+)
+def test_era_words_outside_marks_stop_in_coping(s_data, role, text, word):
+    issues = _era(s_data, role, text)
+    assert issues and word in issues[0]
+
+
+def test_era_word_only_inside_a_mark_passes(s_data):
+    from koten.script.s_marks import sentences as _sentences
+
+    row = replace(s_data.senjin["SJ-m"], text_ja="名前は、当時の町で、毎晩書き留めた。")
+    data = replace(s_data, senjin={**s_data.senjin, "SJ-m": row})
+    ss = _sentences("{{senjin_who:SJ-m}}{{senjin:SJ-m}}", resolver_for(data))
+    assert [i for s in ss for i in _old_time_issues(s, "coping_work")] == []
+
+
+def test_era_word_in_the_story_chapter_passes(s_data):
+    ss = _sents(s_data, "当時の庄造は、猫を手放せなかった。")
+    assert all(_old_time_issues(s, "story") == [] for s in ss)
+    assert any(_old_time_issues(s, "coping_work") for s in ss)
+
+
+def test_old_time_pattern_words():
+    assert OLD_TIME.pattern == "遠い昔|ずいぶん昔|大昔|昔に生き|当時|何百年|世紀"
