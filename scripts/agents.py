@@ -2318,41 +2318,47 @@ def cmd_buyback(args):
     lines, warns = B.check(disc, read, close, rawclose, volume, splits, prep=prep)
     for line in lines + warns:
         print(line, flush=True)
-    lost = "受け取った出力が欠けていたら（途中で切れた・まん中が省かれた）"   # 長い出力は、終わりだけでなく、まん中が省かれて届くことがある
-    kept_dir = Path(args.out) / datetime.now().strftime("%Y%m%d-%H%M")     # 点検の控え（output/ はコミットしない）
-    check_at = kept_dir / "buyback_check.txt"                   # 書き写す行（「値段:」の行から、例の見出しの前まで。数と ⚠ だけで、例の文は入らない）
-    kept_dir.mkdir(parents=True, exist_ok=True)
-    check_at.write_text("\n".join(lines + warns) + "\n", encoding="utf-8")
     shown, odd = B.examples(prep), B.suspects(prep)
     head, more = "読めなかった開示の例", "読み違いの疑いのある開示の例"   # 文書に書き写すのは、head の見出しの前まで（下の「点検だけ」の行が、同じ言葉で言う）
-    kept_at = None                                              # 例を書いたファイル（受け取った出力が欠けても、ここから読める）
+    # 点検の控え（点検だけの回に書く。output/ はコミットしない。1 回だけの計算の道は、変えない）: 長い出力は、終わりが切れたり、まん中が省かれたりして
+    # 届くことがある。欠けたかどうかを見分けさせずに、書き写す行と例は、いつも、ファイルから読めるようにする
+    why = "受け取った出力は、途中で切れたり、まん中が省かれたりする"
+    kept_dir = Path(args.out) / datetime.now().strftime("%Y%m%d-%H%M")
+    check_at, kept_at = kept_dir / "buyback_check.txt", kept_dir / "buyback_examples.txt"
+    if only_check:
+        kept_dir.mkdir(parents=True, exist_ok=True)
+        check_at.write_text("\n".join(lines + warns) + "\n", encoding="utf-8")   # 書き写す行（「値段:」の行から、例の見出しの前まで。数と ⚠ だけで、例の文は入らない）
+        kept_at.unlink(missing_ok=True)                         # 同じ分のうちに動かし直して、例が無くなったとき、前の回の例を残さない
     if shown or odd:                                            # 題名と本文の出る行は、どれも、この見出しの後ろにだけ出す
-        kept_at = kept_dir / "buyback_examples.txt"
-        also = f"同じものを {kept_at} にも書いた: {lost}、そのファイルを読んで見せる"
-        block = [f"{head}（本文の、数字のありそうな所。読み取り方を直す材料。利用者には、画面のまま見せる。文書には書き写さない・コミットしない。{also}）:",
+        also = f"。同じものを {kept_at} に書いた: 利用者に見せるときは、いつも、そのファイルを読んで見せる（{why}）" if only_check else ""
+        block = [f"{head}（本文の、数字のありそうな所。読み取り方を直す材料。利用者には、画面のまま見せる。文書には書き写さない・コミットしない{also}）:",
                  *(f"- {line}" for line in shown or ["（読めなかった開示は無い）"])]
         if odd:
             block += ["", f"{more}（数字を読めた開示から。道具がその数字を読んだ場所のあたり。これも、画面のまま見せる。文書には書き写さない・コミットしない）:",
                       *(f"- {line}" for line in odd)]
-        kept_at.write_text("\n".join(block) + "\n", encoding="utf-8")
+        if only_check:
+            kept_at.write_text("\n".join(block) + "\n", encoding="utf-8")
         print("\n" + "\n".join(block), flush=True)
     if only_check:                                              # 最後の 1 行は、いつも新しい伝え道（Mac の Claude が、古い手順を覚えたまま動かしても届く）
         row = "CLAUDE.md の「自社株買いの検証をして」の行"
+        none = "例は 1 件も無い（例のファイルは無い。利用者には「例は 1 件も無い」と伝える）"
         copy = (f"「値段:」の行から、「{head}」の見出しの前まで（見出しが無ければ、この行の前まで）を docs/buyback.md 7 章に書き写して push し、指令役に見せる"
-                f"（同じ行を {check_at} にも書いた: {lost}、そのファイルから書き写す。例の文は、文書に書き写さない。書き写す範囲の行が、どれも、7 章のいちばん新しい Mac の記録と同じ数なら、書き写さずに、日付つきで「前の記録と同じ」と 1 行だけ書く。"
+                f"（書き写すのは、いつも、同じ行を書いたファイル {check_at} から: {why}。例の文は、文書に書き写さない。"
+                f"書き写す範囲の行が、どれも、7 章のいちばん新しい Mac の記録と同じ数なら、書き写さずに、日付つきで「前の記録と同じ」と 1 行だけ書く。"
                 f"前の記録に無い行（「…の見張り」など）が 1 つでもあれば、全部書き写す）。"
-                f"「{head}」と、その下の「{more}」は、画面のまま利用者に見せる（⚠ が無くても。利用者が、指令役に貼る"
-                + (f"。同じものが {kept_at} にもある: {lost}、そのファイルを読んで見せる。コミットしない" if kept_at else "")
+                f"「{head}」と、その下の「{more}」は、画面のまま利用者に見せる（⚠ が無くても。利用者が、指令役に貼る。"
+                + (f"見せるのは、いつも、同じものを書いたファイル {kept_at} から。コミットしない" if shown or odd else none)
                 + f"）。手順は {row}（2026-12-15 に変わった。読み直す）")
+        files = f"点検の控えのファイル（コミットしない）: 数の行 {check_at}" + (f"・2 つの例 {kept_at}" if shown or odd else f"・{none}")   # 書き写しの要らない形でも、場所は言う
         early = not (P.RESULT or P.MARKER.exists())             # 決算を選んでまたぐ検証が、まだ（合図があっても、計算のコマンドは止まる）
         done = bool(B.RESULT or B.MARKER.exists())              # 1 回だけの計算は、もう済んだ
         print("\n点検だけ。成績は出していない・何も計算していない。" + (
             f"⚠ の行を、そのまま指令役に見せる（計算しない）。{'計算は、もう済んでいる（動かし直さない）。' if done else ''}{copy}" if warns else
-            "⚠ は無い。計算は、もう済んでいる（1 回だけ。動かし直さない。結果は docs/buyback.md の記録）" if done else
+            f"⚠ は無い。計算は、もう済んでいる（1 回だけ。動かし直さない。結果は docs/buyback.md の記録）。{files}" if done else
             f"⚠ は無い。まだ計算しない: {copy}。計算は、指令役の合図が道具に入った後だけ" if B.waiting() else
             f"⚠ は無い。指令役の合図は入っているが、決算を選んでまたぐ検証（通し番号 {P.TRIALS - 2}〜{P.TRIALS}）が、まだ済んでいないので、まだ計算しない（動かしても、道具が止まる）。"
-            f"利用者に伝える（決算の検証を、勝手に始めない）。数の行の書き写しは要らない。手順は {row}" if early else
-            f"⚠ は無い。計算は ./cfd agents buyback（1 回だけ）。その前に、{row}の ⑤ を読む（決算を選んでまたぐ検証が済んでいるか・利用者への確かめ）"), flush=True)
+            f"利用者に伝える（決算の検証を、勝手に始めない）。数の行の書き写しは要らない。手順は {row}。{files}" if early else
+            f"⚠ は無い。計算は ./cfd agents buyback（1 回だけ）。その前に、{row}の ⑤ を読む（決算を選んでまたぐ検証が済んでいるか・利用者への確かめ）。{files}"), flush=True)
         return None
     if warns and not getattr(args, "warnings_seen", False):
         sys.exit("自社株買いの検証: 点検に ⚠ があるので、計算しない。\n" + "\n".join(warns)
