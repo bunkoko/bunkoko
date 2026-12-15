@@ -789,6 +789,27 @@ def test_opinion_end_after_mark(s_data):
     assert len(issues) == 1
 
 
+def test_opinion_end_dearoka_repeat_across_chapters(s_data):
+    prev = ["遅くてもよいのではないだろうか。"]
+    issues = _opinion(s_data, prev, "記録は判決ではないのではないだろうか。")
+    assert len(issues) == 1 and "のではないだろうか" in issues[0]
+
+
+def test_opinion_end_dewanaika_repeat_across_chapters(s_data):
+    prev = ["遅くてもよいのではないか。"]
+    issues = _opinion(s_data, prev, "記録は判決ではないのではないか。")
+    assert len(issues) == 1 and "のではないか" in issues[0]
+
+
+def test_opinion_end_dewanaika_then_dodarouka_passes(s_data):
+    prev = ["遅くてもよいのではないか。"]
+    assert _opinion(s_data, prev, "記録を見返すのは、どうだろうか。") == []
+
+
+def test_opinion_end_futo_omou_not_counted(s_data):
+    assert _opinion(s_data, ["遅くないとふと思う。"], "記録は判決ではないと私は思う。") == []
+
+
 @pytest.mark.parametrize(
     "text",
     ["私の答えは、{{answer:t_after}}。", "答えは、{{answer:t_after}}だ。"],
