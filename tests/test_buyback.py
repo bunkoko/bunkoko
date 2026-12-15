@@ -1076,7 +1076,7 @@ def test_tool_waits_for_the_commanders_go_ahead(tmp_path, monkeypatch, capsys, g
     assert "画面のまま利用者に見せる（⚠ が無くても" in last and "CLAUDE.md の「自社株買いの検証をして」の行" in last and "読み直す" in last   # 古い手順を覚えたままでも、ここで届く
     assert "「読めなかった開示の例」と、その下の「読み違いの疑いのある開示の例」は、画面のまま" in last                   # 例は 2 つの見出しで出る。どちらも、画面のまま見せる
     assert "書き写す範囲の行が、どれも、7 章のいちばん新しい Mac の記録と同じ数なら、書き写さずに、日付つきで「前の記録と同じ」と 1 行だけ書く" in last   # 同じ数を、何度も書き写さない
-    assert "前の記録に無い行（「…の見張り」など）が 1 つでもあれば、全部書き写す" in last and "2026-12-11 に変わった" in last
+    assert "前の記録に無い行（「…の見張り」など）が 1 つでもあれば、全部書き写す" in last and "2026-12-15 に変わった" in last
     assert said.rstrip().splitlines()[-2] == "" and not B.MARKER.exists()           # 例の行の後ろに、1 行あけて言う
 
 
@@ -1260,6 +1260,10 @@ def test_what_goes_into_the_document_ends_before_the_examples(tmp_path, monkeypa
     assert not any(d in before for d in picked["id"]) and STATUS not in before and "作り物" not in before   # 見出しの前には、番号も題名も本文も出ない
     assert "利用者には、画面のまま見せる" in said[head] and "文書には書き写さない・コミットしない" in said[head]
     assert "「読めなかった開示の例」の見出しの前まで" in said[-1]                    # 最後の 1 行が言う見出しの言葉は、実際の見出しと同じ
+    files = list(Path(args.out).glob("*/buyback_examples.txt"))                      # 例は、ファイルにも書く（画面が長くて途中で切れても、読めるように。output/ はコミットしない）
+    assert len(files) == 1 and str(files[0]) in said[head] and str(files[0]) in said[-1] and "画面が途中で切れていたら、そのファイルを読んで見せる" in said[-1]
+    assert files[0].read_text(encoding="utf-8").splitlines() == said[head:-2]        # 画面の例と、同じ中身（見出しから、最後の例まで）
+    assert not any(q.suffix == ".md" for q in Path(args.out).rglob("*"))             # 報告（計算の結果）は、作っていない
 
 
 def test_suspect_readings_are_shown_only_below_the_heading(tmp_path, monkeypatch, capsys):
@@ -1708,20 +1712,25 @@ def test_the_examples_of_cap_ratio_outliers_show_the_high_side_first():
 
 def test_a_used_up_share_cap_and_a_frame_that_started_again_are_counted_among_the_held():
     """残りが大きく見えすぎる状態を、もう 2 つ、数だけで見張る: 株数の枠は使い切ったのに金額の残りがある・終わった枠が、決議ではない開示で始まり直した（終わり方ごとに）。"""
-    _, t, close, volume = flat()
+    _, t, close, volume = flat(firms=10)
     first, second = "2023年11月13日～2024年4月30日", "2024年5月1日～2024年10月31日"
     last = notice(4e8, 25e8, end="2024年4月30日", own="2024年4月1日～2024年4月30日", since="2023年11月13日")           # 前の枠の、最後の月の開示
     may = notice(3e8, 3e8, cap=5e9, own="2024年5月1日～2024年5月31日", since="2024年5月1日")                           # 次の枠の、最初の月の開示
     note = " （注）上限に達した時点で、取得を終了いたします"
-    spent = PAD + " 決議日以降の累計 取得した株式の総数 1,200,000株 株式の取得価額の総額 2,400,000,000円"             # 株数の枠（120 万株）を使い切った。金額は 6 億円残る
-    most = PAD + " 決議日以降の累計 取得した株式の総数 1,100,000株 株式の取得価額の総額 2,400,000,000円"              # 株数の枠の 92%: 使い切っていない
-    rows = [("u0", "2024-05-10 15:30:00", t[0], DECIDE, frame()), ("u1", "2024-07-02 15:30:00", t[0], STATUS, spent),
-            ("v0", "2024-05-10 15:30:00", t[1], DECIDE, frame()), ("v1", "2024-07-02 15:30:00", t[1], STATUS, most),
+
+    def total(shares):                                                                                            # 累計だけの開示（金額は 24 億円: 6 億円残る）
+        return PAD + f" 決議日以降の累計 取得した株式の総数 {shares:,}株 株式の取得価額の総額 2,400,000,000円"
+
+    rows = [("u0", "2024-05-10 15:30:00", t[0], DECIDE, frame()), ("u1", "2024-07-02 15:30:00", t[0], STATUS, total(1_200_000)),   # 株数の枠（120 万株）を使い切った
+            ("v0", "2024-05-10 15:30:00", t[1], DECIDE, frame()), ("v1", "2024-07-02 15:30:00", t[1], STATUS, total(1_176_000)),   # 株数の枠の 100 分の 98: 使い切っていない
+            ("q0", "2024-05-10 15:30:00", t[9], DECIDE, frame()), ("q1", "2024-07-02 15:30:00", t[9], STATUS, total(1_194_000)),   # 100 分の 99.5: 使い切ったと数える（端数のゆとり）
             ("a0", "2023-11-10 15:30:00", t[2], DECIDE, frame(period=first)), ("a1", "2024-04-26 15:30:00", t[2], DECIDE, frame(cap=5e9, period=second)),
             ("a2", "2024-05-01 15:30:00", t[2], FINISH, last), ("a3", "2024-06-04 15:30:00", t[2], STATUS, may),         # 期間の違う終わりの開示で消えた枠が、次の月に始まり直す
             ("c0", "2024-05-10 15:30:00", t[3], DECIDE, frame()), ("c1", "2024-07-10 15:30:00", t[3], FINISH, notice(4e8, 29e8)),
             ("c2", "2024-07-12 15:30:00", t[3], STATUS, notice(3e8, 29e8)),                                            # 題名の終わりの後の、いつもの月の開示で、終わった枠が始まり直す
             ("c3", "2024-08-02 15:30:00", t[3], STATUS, notice(5e7, 295e7, own="2024年7月1日～2024年7月31日")),          # 始まり直した枠の、次の月の開示（始まり直しの回数には、数えない）
+            ("e0", "2024-05-10 15:30:00", t[8], DECIDE, frame()), ("e1", "2024-07-10 15:30:00", t[8], FINISH, notice(4e8, 29e8)),
+            ("e2", "2024-07-12 15:30:00", t[8], STATUS, notice(3e8, 29e8)),                                            # 題名の終わりの後の始まり直しが、もう 1 社
             ("m0", "2024-05-10 15:30:00", t[4], DECIDE, frame()), ("m1", "2024-06-04 15:30:00", t[4], STATUS, notice(3e8, 3e8) + note),
             ("m2", "2024-07-02 15:30:00", t[4], STATUS, notice(3e8, 6e8)),                                             # 本文の言い方だけの終わりの後に、始まり直す
             ("w0", "2024-05-10 15:30:00", t[5], DECIDE, frame()), ("w1", "2024-06-04 15:30:00", t[5], STATUS, notice(3e8, 3e8)),
@@ -1731,36 +1740,74 @@ def test_a_used_up_share_cap_and_a_frame_that_started_again_are_counted_among_th
     prep = B.prepare(disc, texts.get, close, close, volume)
     seen = B.watch(prep)
     docs = prep.docs.set_index("id")
-    assert seen["reopened"] == 3 and list(docs.loc[["a3", "c2", "m2"], "reopened_after"]) == [1, 3, 2]             # 1 ＝ 期間の違う終わりの開示の後・2 ＝ 本文の言い方だけの終わりの後・3 ＝ 題名の終わりの後
-    assert list(docs.loc[["c2", "c3"], "revived"]) == [3, 3] and docs.loc["c3", "reopened_after"] == 0             # 枠の間は、印が続く。始まり直した回数は、1 回だけ
-    assert seen["reopened_after"] == {"wrong": 1, "text": 1, "title": 1} and int((docs["reopened_after"] > 0).sum()) == 3
+    # 1 ＝ 同じ期間の、題名の終わりの後・2 ＝ 同じ期間の、本文の言い方だけの終わりの後・3 ＝ 期間の違う終わりの開示（題名）の後・4 ＝ 期間の違う終わりの開示（本文の言い方だけ）の後
+    assert seen["reopened"] == 4 and list(docs.loc[["a3", "c2", "e2", "m2"], "reopened_after"]) == [3, 1, 1, 2]
+    assert list(docs.loc[["c2", "c3"], "revived"]) == [1, 1] and docs.loc["c3", "reopened_after"] == 0             # 枠の間は、印が続く。始まり直した回数は、1 回だけ
+    assert seen["reopened_after"] == {"title": 2, "text": 1, "title_wrong": 1, "text_wrong": 0} and int((docs["reopened_after"] > 0).sum()) == 4
     months = [f"{d:%Y-%m}" for d in prep.index[prep.days]]
+    code = {"title": 1, "text": 2, "title_wrong": 3, "text_wrong": 4}
     where = {k: {m: sorted(prep.cc.columns[j] for j in np.flatnonzero(row)) for m, row in zip(months, mark) if row.any()}
-             for k, mark in (("spent", prep.extra["spent"]), ("wrong", prep.extra["revived"] == 1), ("text", prep.extra["revived"] == 2), ("title", prep.extra["revived"] == 3))}
-    assert where["spent"] == {m: [t[0]] for m in ("2024-07", "2024-08", "2024-09")}                                # 使い切った開示の後の、月の終わり（t[1] は、数えない）
-    assert where["wrong"] == {m: [t[2]] for m in ("2024-06", "2024-07", "2024-08", "2024-09")}
-    assert where["text"] == {m: [t[4]] for m in ("2024-07", "2024-08", "2024-09")} and where["title"] == {m: [t[3]] for m in ("2024-07", "2024-08", "2024-09")}
+             for k, mark in (("spent", prep.extra["spent"]), *((k, prep.extra["revived"] == n) for k, n in code.items()))}
+    late = ("2024-07", "2024-08", "2024-09")
+    assert where["spent"] == {m: [t[0], t[9]] for m in late}                                                      # 使い切った開示の後の、月の終わり（t[1] は、数えない）
+    assert where["title_wrong"] == {m: [t[2]] for m in ("2024-06", *late)} and where["text_wrong"] == {}
+    assert where["text"] == {m: [t[4]] for m in late} and where["title"] == {m: [t[3], t[8]] for m in late}
     assert not (prep.extra["spent"] & ~prep.pool).any() and not ((prep.extra["revived"] > 0) & ~prep.pool).any()   # 数えるのは、点数のある会社だけ
-    held = {k: int((mark & prep.chosen).sum()) for k, mark in (("spent", prep.extra["spent"]), ("revived", prep.extra["revived"] > 0), ("wrong", prep.extra["revived"] == 1),
-                                                              ("text", prep.extra["revived"] == 2), ("title", prep.extra["revived"] == 3))}
-    assert seen["more"]["spent"] == (3, held["spent"], 0, 0) and seen["more"]["revived"] == (10, held["revived"], 0, 0)
-    assert seen["revived_after"] == {"wrong": (4, held["wrong"]), "text": (3, held["text"]), "title": (3, held["title"])}
-    assert held["wrong"] >= 1                                                                                     # 50 億円の枠が、ほぼ丸ごと残って見える: 選ばれやすい
+    held = {k: int((mark & prep.chosen).sum()) for k, mark in (("spent", prep.extra["spent"]), ("revived", prep.extra["revived"] > 0),
+                                                              *((k, prep.extra["revived"] == n) for k, n in code.items()))}
+    assert seen["more"]["spent"] == (6, held["spent"], 0, 0) and seen["more"]["revived"] == (13, held["revived"], 0, 0)
+    assert seen["revived_after"] == {"title": (6, held["title"]), "text": (3, held["text"]), "title_wrong": (4, held["title_wrong"]), "text_wrong": (0, 0)}
+    assert held["title_wrong"] >= 1                                                                               # 50 億円の枠が、ほぼ丸ごと残って見える: 選ばれやすい
+    stale = prep.marks["stale"]                                                                                   # どれか 1 つでも: ⑥⑦ も入る（手で作ったものと同じ）
+    every = stale | prep.extra["spent"] | (prep.extra["revived"] > 0)
+    strict = prep.extra["spent"] | (prep.extra["revived"] == 1)                                                    # ① を除き、⑦ は「同じ期間の、題名の終わり」の後のものだけ
+    assert not any(prep.marks[k].any() for k in B.MARKS[1:]) and not (prep.extra["gap"] > B.NEAR[1]).any() and not prep.extra["thin"].any()
+    assert seen["any"] == (int(every.sum()), int((every & prep.chosen).sum()), 0, 0) and int(every.sum()) >= 19
+    assert seen["any_but_stale"] == (19, int(((every & ~stale) | (prep.extra["spent"] | (prep.extra["revived"] > 0))) [prep.chosen].sum()), 0, 0)   # 6 ＋ 13
+    assert seen["any_strict"] == (12, int((strict & prep.chosen).sum()), 0, 0)                                    # 6 ＋ 6
     lines, warns = B.check(disc, texts.get, close, close, volume, prep=prep)
     line = next(x for x in lines if x.startswith("終わりと始まり直しの見張りの内わけ"))
     assert line.startswith("終わりと始まり直しの見張りの内わけ（数だけ。⚠ にはしない）: ")
-    assert "始まり直した 3 回の、その前の終わり方: 期間の違う終わりの開示 1 回・本文の言い方だけの終わり 1 回・題名の終わり（取得終了・買付終了）1 回" in line
+    assert ("始まり直した 4 回の、その前の終わり方: 同じ期間の、題名の終わり（取得終了・買付終了）2 回・同じ期間の、本文の言い方だけの終わり 1 回・"
+            "期間の違う終わりの開示 1 回（うち、本文の言い方だけで「終わり」と読んだもの 0 回）") in line
     assert seen["text_end_kinds"] == {"all": (0, 2, 0), "went_on": (0, 1, 0)}                                      # 決議・取得状況・ほか（m1 と y1。続いたのは m1 だけ）
     assert "本文の言い方だけで「終わり」と読んだ 2 回の、開示の種類: 決議 0・取得状況 2・ほか 0（うち、同じ期間の枠で買った分の開示が続いた 1 回: 決議 0・取得状況 1・ほか 0）" in line
     line = next(x for x in lines if x.startswith("月の終わりの時点の、足した見張り"))
     assert line.startswith("月の終わりの時点の、足した見張り（残りが大きく見えすぎているかもしれない会社。数だけ。⚠ にはしない）: 点数のある 延べ ")
-    assert f"⑥株数の枠は使い切った（累計の株数が、枠の株数の 100 分の 99 以上）のに、金額の残りがある 延べ 3 社（持つ会社では {held['spent']} 社）" in line
-    assert (f"⑦終わった枠が、決議ではない開示で始まり直した 延べ 10 社（持つ会社では {held['revived']} 社。その前の終わり方: 期間の違う終わりの開示 4 社（持つ会社 {held['wrong']} 社）・"
-            f"本文の言い方だけの終わり 3 社（持つ会社 {held['text']} 社）・題名の終わり 3 社（持つ会社 {held['title']} 社））") in line
+    assert f"⑥株数の枠は使い切った（累計の株数が、枠の株数の 100 分の 99 以上）のに、金額の残りがある 延べ 6 社（持つ会社では {held['spent']} 社）" in line
+    assert (f"⑦終わった枠が、30 営業日のうちに、決議ではない開示で、同じ期間のまま始まり直した 延べ 13 社（持つ会社では {held['revived']} 社。その前の終わり方: "
+            f"同じ期間の、題名の終わり 6 社（持つ会社 {held['title']} 社）・同じ期間の、本文の言い方だけの終わり 3 社（持つ会社 {held['text']} 社）・"
+            f"期間の違う終わりの開示 4 社（持つ会社 {held['title_wrong']} 社））") in line
+    assert (f"① だけの会社を除くと 延べ 19 社（持つ会社では {seen['any_but_stale'][1]} 社）。さらに、⑦ を「同じ期間の、題名の終わり」の後のものだけにすると "
+            f"延べ 12 社（持つ会社では {seen['any_strict'][1]} 社）") in line
     assert "うち、2017 年までの月では、⑥ 0 社（持つ会社 0 社）・⑦ 0 社（持つ会社 0 社）・⑧ 0 社" in line
     state = next(x for x in lines if x.startswith("状態の見張り"))
-    assert sum(x.startswith("状態の見張り") for x in lines) == 1 and "同じ期間のまま始まり直した 3 回" in state      # もとの行は、そのまま
+    assert sum(x.startswith("状態の見張り") for x in lines) == 1 and "同じ期間のまま始まり直した 4 回" in state      # もとの行は、そのまま
     assert not any("内わけ" in w or "足した見張り" in w for w in warns) and "%" not in "\n".join(lines)            # 割合の記号は、成績に見えるので、点検の行には出さない
+
+
+def test_an_end_read_from_the_wording_of_a_notice_of_another_period_is_told_apart():
+    """前の枠の取得状況の開示にある言い方（上限に達した時点で…）だけで、今の枠を終わらせた後の始まり直しは、「期間の違う終わり」のうちの「本文の言い方だけ」に数える。"""
+    _, t, close, volume = flat()
+    first, second = "2023年11月13日～2024年4月30日", "2024年5月1日～2024年10月31日"
+    note = " （注）上限に達した時点で、取得を終了いたします"
+    last = notice(4e8, 25e8, end="2024年4月30日", own="2024年4月1日～2024年4月30日", since="2023年11月13日") + note    # 前の枠の、最後の月の開示（題名は、いつもの取得状況）
+    may = notice(3e8, 3e8, cap=5e9, own="2024年5月1日～2024年5月31日", since="2024年5月1日")
+    rows = [("a0", "2023-11-10 15:30:00", t[0], DECIDE, frame(period=first)), ("a1", "2024-04-26 15:30:00", t[0], DECIDE, frame(cap=5e9, period=second)),
+            ("a2", "2024-05-01 15:30:00", t[0], STATUS, last), ("a3", "2024-06-04 15:30:00", t[0], STATUS, may)]
+    rows += [(f"r{k}", "2024-05-10 15:30:00", t[k], DECIDE, frame()) for k in range(1, 8)]
+    disc, texts = table(rows)
+    prep = B.prepare(disc, texts.get, close, close, volume)
+    seen = B.watch(prep)
+    docs = prep.docs.set_index("id")
+    assert bool(docs.loc["a2", "text_end"]) and bool(docs.loc["a2", "wrong_end"]) and docs.loc["a3", "reopened_after"] == 4
+    assert seen["reopened_after"] == {"title": 0, "text": 0, "title_wrong": 0, "text_wrong": 1} and seen["revived_after"]["text_wrong"][0] == 4   # 6〜9 月の末
+    lines, _ = B.check(disc, texts.get, close, close, volume, prep=prep)
+    line = next(x for x in lines if x.startswith("終わりと始まり直しの見張りの内わけ"))
+    assert ("始まり直した 1 回の、その前の終わり方: 同じ期間の、題名の終わり（取得終了・買付終了）0 回・同じ期間の、本文の言い方だけの終わり 0 回・"
+            "期間の違う終わりの開示 1 回（うち、本文の言い方だけで「終わり」と読んだもの 1 回）") in line
+    line = next(x for x in lines if x.startswith("月の終わりの時点の、足した見張り"))
+    assert "同じ期間の、題名の終わり 0 社（持つ会社 0 社）・同じ期間の、本文の言い方だけの終わり 0 社（持つ会社 0 社）・期間の違う終わりの開示 4 社（持つ会社 " in line
 
 
 def test_a_frame_that_started_again_is_no_longer_counted_once_a_new_resolution_replaces_it():
@@ -1779,7 +1826,7 @@ def test_a_frame_that_started_again_is_no_longer_counted_once_a_new_resolution_r
     col = {x: j for j, x in enumerate(prep.cc.columns)}
     revived = {m for m, row in zip(months, prep.extra["revived"]) if row[col[t[0]]] > 0}
     assert revived == {"2024-02"} and prep.pool[months.index("2024-04"), col[t[0]]]                                # 2 月の末だけ（3 月の末からは、新しい枠）
-    assert list(prep.docs.set_index("id").loc[["c2", "c3"], "revived"]) == [3, 0]
+    assert list(prep.docs.set_index("id").loc[["c2", "c3"], "revived"]) == [1, 0]
     assert not prep.extra["spent"].any() and not prep.pool[months.index("2024-03"), col[t[1]]]                     # 株数の残りが 0: 点数が付かない
     seen = B.watch(prep)
     assert seen["more"]["revived"][0] == 1 and seen["revived_after"]["title"][0] == 1 and seen["more"]["spent"] == (0, 0, 0, 0)
@@ -1789,9 +1836,9 @@ def test_a_falling_total_and_a_month_above_the_total_are_counted_and_every_mark_
     """いちばん新しい開示で、累計が小さくなった・その月の分が累計より大きい会社を、月の終わりの時点で数える。印が 1 つでも付いた会社は、重ねて数えずに、1 回だけ数える。"""
     _, t, close, volume = flat()
     shares = PAD + " 取得した株式の総数 100,000株 取得金額 250,000,000円"                                             # 金額を読めない: 株数の累計だけが進む（②）
-    rows = [("c0", "2024-05-10 15:30:00", t[0], DECIDE, frame()), ("c1", "2024-06-04 15:30:00", t[0], STATUS, notice(3e8, 9e8)),
-            ("c2", "2024-07-02 15:30:00", t[0], STATUS, notice(3e8, 6e8)),                                            # 累計が減った（⑧）。その後、開示が無い
-            ("c3", "2024-09-03 15:30:00", t[0], STATUS, notice(3e8, 12e8)),                                           # 次の開示で、累計が戻る: 9 月の末は、数えない
+    rows = [("c0", "2024-05-10 15:30:00", t[0], DECIDE, frame(cap=4e9)), ("c1", "2024-06-04 15:30:00", t[0], STATUS, notice(3e8, 9e8, cap=4e9)),   # 枠が少し大きい: 7・8 月の末は、持つ会社に入る
+            ("c2", "2024-07-02 15:30:00", t[0], STATUS, notice(3e8, 6e8, cap=4e9)),                                   # 累計が減った（⑧）。その後、開示が無い
+            ("c3", "2024-09-03 15:30:00", t[0], STATUS, notice(3e8, 12e8, cap=4e9)),                                  # 次の開示で、累計が戻る: 9 月の末は、数えない
             ("d0", "2024-05-10 15:30:00", t[1], DECIDE, frame()), ("d1", "2024-06-04 15:30:00", t[1], STATUS, notice(5e8, 3e8)),   # その月の分 > 累計（⑨）
             ("d2", "2024-07-02 15:30:00", t[1], STATUS, notice(3e8, 6e8)),
             ("e0", "2024-05-10 15:30:00", t[2], DECIDE, frame()), ("e1", "2024-06-04 15:30:00", t[2], STATUS, shares),   # ② で、しかも、その後は開示が無い
@@ -1819,13 +1866,22 @@ def test_a_falling_total_and_a_month_above_the_total_are_counted_and_every_mark_
     line = next(x for x in lines if x.startswith("月の終わりの時点の、足した見張り"))
     assert f"⑧いちばん新しい開示で、累計が前の開示より小さくなった 延べ 2 社（持つ会社では {seen['more']['shrunk'][1]} 社）" in line
     assert f"⑨いちばん新しい開示で、その月の分が累計より大きい 延べ 1 社（持つ会社では {seen['more']['bigger'][1]} 社）" in line
-    assert (f"①〜⑨ と「金額 ÷ 株数が 3 倍より大きい」の、どれか 1 つでも当てはまる 延べ 12 社（持つ会社では {seen['any'][1]} 社）。"
-            f"① を除くと 延べ 12 社（持つ会社では {seen['any_but_stale'][1]} 社）") in line
-    assert "うち、2017 年までの月では、⑥ 0 社（持つ会社 0 社）・⑦ 0 社（持つ会社 0 社）・⑧ 0 社（持つ会社 0 社）・⑨ 0 社（持つ会社 0 社）・どれか 1 つでも 0 社（持つ会社 0 社）" in line
+    assert (f"①〜⑩ と「金額 ÷ 株数が 3 倍より大きい」の、どれか 1 つでも当てはまる 延べ 12 社（持つ会社では {seen['any'][1]} 社）。"
+            f"① だけの会社を除くと 延べ 12 社（持つ会社では {seen['any_but_stale'][1]} 社）。さらに、⑦ を「同じ期間の、題名の終わり」の後のものだけにすると "
+            f"延べ 12 社（持つ会社では {seen['any_strict'][1]} 社）") in line
+    assert ("うち、2017 年までの月では、⑥ 0 社（持つ会社 0 社）・⑦ 0 社（持つ会社 0 社）・⑧ 0 社（持つ会社 0 社）・⑨ 0 社（持つ会社 0 社）・⑩ 0 社（持つ会社 0 社）・"
+            "どれか 1 つでも 0 社（持つ会社 0 社）・① だけの会社を除くと 0 社（持つ会社 0 社）") in line
+    firms = {k: int((m & prep.chosen).any(axis=0).sum()) for k, m in (("stale", stale), ("lopsided", lopsided), ("high", high), ("shrunk", prep.extra["shrunk"]),
+                                                                       ("bigger", prep.extra["bigger"]), ("rest", rest))}
+    assert seen["held_firms"]["stale"] == firms["stale"] and seen["held_firms"]["lopsided"] == firms["lopsided"] and seen["held_firms"]["gap_high"] == firms["high"] == 1
+    assert seen["held_firms"]["any_but_stale"] == firms["rest"] <= seen["any_but_stale"][1] and seen["held_firms"]["blind"] == 0   # 同じ会社は、何か月あっても 1 社
+    assert firms["shrunk"] == 1 and firms["bigger"] == 0 and seen["more"]["shrunk"][1] == 2                         # ⑧ の会社は、2 か月持つ（会社の数は 1）。⑨ の会社は、持たない
+    assert (f"持つ会社の中の、会社の数（同じ会社は、何か月あっても 1 社と数える）: ① {firms['stale']} 社・② {firms['lopsided']} 社・③ 0 社・④ 0 社・⑤ 0 社・⑥ 0 社・⑦ 0 社・"
+            f"⑧ {firms['shrunk']} 社・⑨ {firms['bigger']} 社・⑩ 0 社・金額 ÷ 株数が 3 倍より大きい 1 社・① だけの会社を除く、どれか 1 つでも {firms['rest']} 社／") in line
 
 
 def test_the_union_of_the_marks_leaves_out_what_only_the_first_mark_covers():
-    """「① を除くと」は、① だけが付いた会社を数えない（① と、ほかの印の両方が付いた会社は、残る）。"""
+    """「① だけの会社を除くと」は、① だけが付いた会社を数えない（① と、ほかの印の両方が付いた会社は、残る）。"""
     _, t, close, volume = flat()
     rows = [(f"r{k}", "2024-05-10 15:30:00", t[k], DECIDE, frame()) for k in range(8)]                               # t[0]〜t[2] は、取得状況が 1 つも無い（① だけ）
     rows += [(f"s{k}", "2024-06-04 15:30:00", t[k], STATUS, notice(3e8, 3e8)) for k in range(3, 8)]
@@ -1835,21 +1891,41 @@ def test_the_union_of_the_marks_leaves_out_what_only_the_first_mark_covers():
     assert seen["held"]["stale"][0] == 12 and seen["any"][0] == 12 and seen["any_but_stale"] == (0, 0, 0, 0)           # 3 社 × 6〜9 月の末
     lines, _ = B.check(disc, texts.get, close, close, volume, prep=prep)
     line = next(x for x in lines if x.startswith("月の終わりの時点の、足した見張り"))
-    assert f"どれか 1 つでも当てはまる 延べ 12 社（持つ会社では {seen['any'][1]} 社）。① を除くと 延べ 0 社（持つ会社では 0 社）／" in line and seen["any"][1] > 0
+    assert f"どれか 1 つでも当てはまる 延べ 12 社（持つ会社では {seen['any'][1]} 社）。① だけの会社を除くと 延べ 0 社（持つ会社では 0 社）。さらに、" in line and seen["any"][1] > 0
+
+
+def test_the_union_of_the_marks_takes_in_the_third_and_the_fourth_mark():
+    """「どれか 1 つでも」には、③（決議ではない開示から始まった）・④（途中の月が読めない）も入る。"""
+    _, t, close, volume = flat()
+    got = " 取得した株式の総数 100,000株 株式の取得価額の総額 250,000,000円"
+    rows = [("b0", "2024-05-10 15:30:00", t[0], STATUS, frame() + got),                                             # 決議の開示が無いまま、その月の分だけ書いた開示から始まる（③）
+            ("h0", "2024-05-10 15:30:00", t[1], DECIDE, frame()), ("h1", "2024-06-04 15:30:00", t[1], STATUS, PAD)]   # 読めない取得状況の開示（④）
+    rows += [(f"r{k}", "2024-05-10 15:30:00", t[k], DECIDE, frame()) for k in range(2, 8)]
+    rows += [(f"s{k}", "2024-06-04 15:30:00", t[k], STATUS, notice(3e8, 3e8)) for k in range(2, 8)]
+    disc, texts = table(rows)
+    prep = B.prepare(disc, texts.get, close, close, volume)
+    seen = B.watch(prep)
+    blind, holed, stale = prep.marks["blind"], prep.marks["holed"], prep.marks["stale"]
+    assert int(blind.sum()) == 5 and int(holed.sum()) == 4 and not (blind & holed).any()                            # t[0] は 5〜9 月の末・t[1] は 6〜9 月の末
+    rest = blind | holed
+    assert seen["any_but_stale"] == (9, int((rest & prep.chosen).sum()), 0, 0) == seen["any_strict"]
+    assert seen["any"] == (int((rest | stale).sum()), int(((rest | stale) & prep.chosen).sum()), 0, 0)
+    assert seen["held_firms"]["blind"] == int((blind & prep.chosen).any(axis=0).sum()) and seen["held_firms"]["holed"] == int((holed & prep.chosen).any(axis=0).sum())
 
 
 def test_the_added_watches_count_the_months_of_the_first_year_apart():
-    """足した見張りは、2017 年までの月（始めの 1 年）の数も、別に見せる（印ごとに、取り違えずに）。"""
-    _, t, close, volume = flat(start="2016-01-04", end="2019-06-28")
+    """足した見張りは、2017 年までの月（始めの 1 年）の数も、別に見せる（印ごとに・持つ会社の数も、取り違えずに）。"""
+    _, t, close, volume = flat(firms=9, start="2016-01-04", end="2019-06-28")
     old, new = "2017年5月15日～2017年10月31日", "2018年5月14日～2018年10月31日"
 
     def month(got, cum, year, m):                                                                                  # その年の枠の、m 月の分の開示
         return notice(got, cum, end=f"{year}年10月31日", own=f"{year}年{m}月1日～{year}年{m}月28日", since=old[:10] if year == 2017 else new[:10])
 
-    rows = [("h0", "2017-05-12 15:30:00", t[0], DECIDE, frame(cap=23e9, shares=1_200_000, period=old)),             # 2017 年: 金額 ÷ 株数が 7.7 倍
-            ("l0", "2018-05-11 15:30:00", t[1], DECIDE, frame(cap=3e9, shares=3_000_000, period=new)),              # 2018 年: 0.4 倍
+    rows = [("h0", "2017-05-12 15:30:00", t[0], DECIDE, frame(cap=23e9, shares=1_200_000, period=old)),             # 2017 年: 金額 ÷ 株数が 7.7 倍（いつも、持つ会社）
+            ("k0", "2017-05-12 15:30:00", t[8], DECIDE, frame(cap=3e9, shares=3_000_000, period=old)),              # 2017 年: 0.4 倍（持たない）
+            ("l0", "2018-05-11 15:30:00", t[1], DECIDE, frame(cap=33e8, shares=3_300_000, period=new)),             # 2018 年: 0.4 倍（枠が少し大きいので、いつも、持つ会社）
             ("c0", "2017-05-12 15:30:00", t[2], DECIDE, frame(period=old)), ("c1", "2017-06-02 15:30:00", t[2], STATUS, month(3e8, 9e8, 2017, 5)),
-            ("c2", "2017-07-04 15:30:00", t[2], STATUS, month(3e8, 6e8, 2017, 6)),                                  # 2017 年: 累計が減った（⑧）
+            ("c2", "2017-07-04 15:30:00", t[2], STATUS, month(3e8, 6e8, 2017, 6)),                                  # 2017 年: 累計が減った（⑧。持たない）
             ("d0", "2018-05-11 15:30:00", t[3], DECIDE, frame(period=new)), ("d1", "2018-06-04 15:30:00", t[3], STATUS, month(5e8, 3e8, 2018, 5))]   # 2018 年: その月の分 > 累計（⑨）
     for k in range(4, 8):                                                                                           # 印の付かない会社（両方の年）
         rows += [(f"f{k}", "2017-05-12 15:30:00", t[k], DECIDE, frame(period=old)), (f"g{k}", "2017-06-02 15:30:00", t[k], STATUS, month(3e8, 3e8, 2017, 5)),
@@ -1857,24 +1933,98 @@ def test_the_added_watches_count_the_months_of_the_first_year_apart():
     disc, texts = table(rows)
     prep = B.prepare(disc, texts.get, close, close, volume)
     seen = B.watch(prep)
-    assert seen["early"][0] == 30 and int(prep.pool.sum()) == 60                                                    # 6 社 × 5 か月が、2 年分
+    col = {x: j for j, x in enumerate(prep.cc.columns)}
+    assert seen["early"] == (35, 5) and int(prep.pool.sum()) == 65 and int(prep.chosen.sum()) == 10                 # 2017 年は 7 社 × 5 か月・2018 年は 6 社 × 5 か月。持つのは、月に 1 社
+    assert prep.chosen[:, col[t[0]]].sum() == 5 and prep.chosen[:, col[t[1]]].sum() == 5
     gap, more = seen["gap"], seen["more"]
-    assert gap["high"][::2] == (5, 5) and gap["low"][::2] == (5, 0) and gap["high"][1] == gap["high"][3] > 0         # 大きい側は 2017 年だけ・小さい側は 2018 年だけ
-    assert more["shrunk"][::2] == (3, 3) and more["bigger"][::2] == (4, 0) and more["spent"] == more["revived"] == (0, 0, 0, 0)
-    assert seen["any"][::2] == (16, 8) and seen["any_but_stale"][::2] == (12, 8)                                    # 2017 年: 5（金額 ÷ 株数）＋ 3（⑧）
+    assert gap["high"] == (5, 5, 5, 5) and gap["low"] == (10, 5, 5, 0)                                              # 延べ・持つ会社・2017 年までの延べ・その持つ会社
+    assert more["shrunk"] == (3, 0, 3, 0) and more["bigger"] == (4, 0, 0, 0) and more["spent"] == more["revived"] == more["thin"] == (0, 0, 0, 0)
+    assert seen["held"]["stale"] == (12, 8, 8, 4)                                                                   # t[0]・t[8]（2017 年）と t[1]（2018 年）の、6〜9 月の末
+    assert seen["any"] == (20, 9, 12, 5) and seen["any_but_stale"] == (12, 5, 8, 5) == seen["any_strict"]
     lines, _ = B.check(disc, texts.get, close, close, volume, prep=prep)
     line = next(x for x in lines if x.startswith("枠の金額 ÷ 株数の見張りの内わけ"))
-    assert f"うち、2017 年までの月では、3 倍より大きい 5 社（持つ会社 {gap['high'][3]} 社）・0.5 倍より小さい 0 社（持つ会社 0 社）" in line
+    assert "うち、2017 年までの月では、3 倍より大きい 5 社（持つ会社 5 社）・0.5 倍より小さい 5 社（持つ会社 0 社）" in line
     line = next(x for x in lines if x.startswith("月の終わりの時点の、足した見張り"))
-    assert (f"うち、2017 年までの月では、⑥ 0 社（持つ会社 0 社）・⑦ 0 社（持つ会社 0 社）・⑧ 3 社（持つ会社 {more['shrunk'][3]} 社）・⑨ 0 社（持つ会社 0 社）・"
-            f"どれか 1 つでも 8 社（持つ会社 {seen['any'][3]} 社）") in line
+    assert ("うち、2017 年までの月では、⑥ 0 社（持つ会社 0 社）・⑦ 0 社（持つ会社 0 社）・⑧ 3 社（持つ会社 0 社）・⑨ 0 社（持つ会社 0 社）・⑩ 0 社（持つ会社 0 社）・"
+            "どれか 1 つでも 12 社（持つ会社 5 社）・① だけの会社を除くと 8 社（持つ会社 5 社）") in line
+
+
+def test_a_total_in_yen_that_does_not_fit_the_total_in_shares_is_counted():
+    """⑩: 金額の累計 ÷ 株数の累計（買った値段の平均）が、枠の始まりからの値段と、かけ離れて小さい会社を数える（金額の累計を小さく読みすぎたら、残りが大きく見える）。"""
+    _, t, close, volume = flat()
+    close = close.copy()
+    close.loc["2024-07-01":, t[3]] = 6250.0                                                                        # 買った後で、値段が 2.5 倍になった会社（読み違いではない）
+
+    def total(shares, yen=None):                                                                                   # 累計だけの開示（金額の見出しを変えると、株数だけが読める）
+        return PAD + f" 決議日以降の累計 取得した株式の総数 {shares:,}株 " + ("取得金額 1円" if yen is None else f"株式の取得価額の総額 {int(yen):,}円")
+
+    rows = [("a0", "2024-05-10 15:30:00", t[0], DECIDE, frame()), ("a1", "2024-06-04 15:30:00", t[0], STATUS, total(400_000, 1e8)),    # 平均 250 円: 値段の 0.1 倍
+            ("b0", "2024-05-10 15:30:00", t[1], DECIDE, frame()), ("b1", "2024-06-04 15:30:00", t[1], STATUS, total(100_000, 1e9)),    # 平均 1 万円: 値段の 4 倍（残りは小さく見える向き）
+            ("c0", "2024-05-10 15:30:00", t[2], DECIDE, frame()), ("c1", "2024-06-04 15:30:00", t[2], STATUS, total(120_000, 3e8)),
+            ("c2", "2024-07-02 15:30:00", t[2], STATUS, total(600_000)),                                                               # 次の月は、株数の累計だけ読めた: 金額の累計が、置いていかれる
+            ("d0", "2024-05-10 15:30:00", t[3], DECIDE, frame()), ("d1", "2024-06-04 15:30:00", t[3], STATUS, total(120_000, 3e8)),
+            ("d2", "2024-08-02 15:30:00", t[3], STATUS, total(120_000, 3e8)),                                                          # 値段が上がった後の開示（累計は同じ）
+            ("s0", "2024-05-10 15:30:00", t[4], DECIDE, "取得し得る株式の総数 1,200,000株（上限） 取得期間 2024年5月13日～2024年10月31日"),
+            ("s1", "2024-06-04 15:30:00", t[4], STATUS, total(400_000, 1e8))]                                                          # 金額の枠が無い: 残りは株数で数えるので、数えない
+    rows += [(f"r{k}", "2024-05-10 15:30:00", t[k], DECIDE, frame()) for k in range(5, 8)]
+    rows += [(f"q{k}", "2024-06-04 15:30:00", t[k], STATUS, total(120_000, 3e8)) for k in range(5, 8)]
+    disc, texts = table(rows)
+    prep = B.prepare(disc, texts.get, close, close, volume)
+    seen = B.watch(prep)
+    docs = prep.docs.set_index("id")
+    assert docs.loc["a1", "cum_ratio"] == pytest.approx(0.1) and docs.loc["b1", "cum_ratio"] == pytest.approx(4.0) and np.isnan(docs.loc["c2", "cum_ratio"])
+    assert docs.loc["d2", "cum_ratio"] == pytest.approx(0.4) and docs.loc["s1", "cum_ratio"] == pytest.approx(0.1)   # 開示ごとの数は、その開示の前の営業日の値段で割る
+    assert seen["cum_ratio"] == (9, 3, 1)                                                                          # 両方読めた開示・0.5 倍より小さい・3 倍より大きい
+    months = [f"{d:%Y-%m}" for d in prep.index[prep.days]]
+    where = {k: {m: sorted(prep.cc.columns[j] for j in np.flatnonzero(row)) for m, row in zip(months, prep.extra[k]) if row.any()} for k in ("thin", "thick")}
+    assert where["thin"] == {"2024-06": [t[0]], "2024-07": [t[0], t[2]], "2024-08": [t[0], t[2]], "2024-09": [t[0], t[2]]}   # t[3]（値上がり）・t[4]（株数の枠だけ）は、数えない
+    assert where["thick"] == {m: [t[1]] for m in ("2024-06", "2024-07", "2024-08", "2024-09")}
+    thin, thick = prep.extra["thin"], prep.extra["thick"]
+    assert seen["more"]["thin"] == (7, int((thin & prep.chosen).sum()), 0, 0) and seen["more"]["thick"] == (4, int((thick & prep.chosen).sum()), 0, 0)
+    assert seen["any_but_stale"][0] == 7 and seen["held_firms"]["thin"] == int((thin & prep.chosen).any(axis=0).sum())   # ⑩ は「どれか 1 つでも」に入る。大きい側は、入らない
+    lines, warns = B.check(disc, texts.get, close, close, volume, prep=prep)
+    line = next(x for x in lines if x.startswith("月の終わりの時点の、足した見張り"))
+    assert (f"⑩金額の枠があり、累計の金額 ÷ 累計の株数が、枠の始まりからの値段のいちばん安い日の 0.5 倍より小さい 延べ 7 社（持つ会社では {seen['more']['thin'][1]} 社。"
+            f"逆に、いちばん高い日の 3 倍より大きい 延べ 4 社〈持つ会社では {seen['more']['thick'][1]} 社〉は、残りが小さく見える向きで、「どれか 1 つでも」には入れない。"
+            "開示ごとに見ると、累計の金額と株数の両方を読めた 9 件のうち、その開示の前の営業日の値段の 0.5 倍より小さい 3 件・3 倍より大きい 1 件）") in line
+    assert not any("足した見張り" in w for w in warns) and "%" not in line and not re.search(r"\d{4}\.T|a1|b1", line)
+    odd = [x for x in B.suspects(prep) if x.startswith("読み違いの疑い（累計の金額 ÷ 株数が、値段の")]
+    assert [x.split(": ")[1].split("「")[0] for x in odd] == ["a1", "s1", "d2"] and "0.10 倍" in odd[0] and "0.40 倍" in odd[2]   # 小さい側だけを、画面に見せる（古い順）
+
+
+def test_more_kinds_of_doubtful_notices_are_shown_on_the_screen():
+    """数だけ見せていた 5 つの疑い（上限の金額が 2 つ以上・間に 1〜2 桁の数字・形の整っていない数字・期間の終わりが前すぎる／先すぎる）にも、画面の例を出す（文書には書かない）。"""
+    _, t, close, volume = flat()
+    two = "変更前 株式の取得価額の総額 2,000,000,000円（上限） 変更後 " + frame()
+    wedge = "取得し得る株式の総数 1,200,000株（上限）\n株式の取得価額の総額 1\n3,000,000,000円（上限）\n取得期間 2024年5月13日～2024年10月31日"
+    ragged = "取得し得る株式の総数 1,200,000株（上限） 株式の取得価額の総額 3000,000,000円（上限） 取得期間 2024年5月13日～2024年10月31日"
+    rows = [("two", "2024-05-10 15:30:00", t[0], DECIDE, two), ("wdg", "2024-05-10 15:30:00", t[1], DECIDE, wedge), ("rag", "2024-05-10 15:30:00", t[2], DECIDE, ragged),
+            ("far", "2024-05-10 15:30:00", t[3], DECIDE, frame(period="2024年5月13日～2026年10月31日")),
+            ("old", "2024-05-10 15:30:00", t[4], STATUS, notice(3e8, 3e8, end="2023年10月31日", own="2023年6月1日～2023年6月30日", since="2023年5月13日"))]
+    rows += [(f"r{k}", "2024-05-10 15:30:00", t[k], DECIDE, frame()) for k in range(5, 8)]
+    disc, texts = table(rows)
+    prep = B.prepare(disc, texts.get, close, close, volume)
+    seen = B.watch(prep)
+    assert (seen["caps"], seen["wedged"], seen["ragged"], seen["end_past"], seen["end_far"]) == (1, 1, 1, 1, 1)
+    odd = B.suspects(prep)
+    kinds = [x.split(": ")[0] for x in odd]
+    labels = ["読み違いの疑い（違う「上限」の金額が、2 つ以上ある）", "読み違いの疑い（見出しと数字の間に、空白をはさんで 1〜2 桁の数字がある）", "読み違いの疑い（形の整っていない数字を読んだ）",
+              "読み違いの疑い（読んだ期間の終わりが、開示の日よりずっと前）", "読み違いの疑い（読んだ期間の終わりが、開示の日から 1 年より先）"]
+    assert [k for k in kinds if k in labels] == labels                                                             # この順で、1 件ずつ
+    by = {x.split(": ")[0]: x for x in odd}
+    assert "two「" in by[labels[0]] and "2,000,000,000円(上限)" in by[labels[0]] and "3,000,000,000円(上限)" in by[labels[0]]   # 「上限」の字のあたりを、全部（全角半角は、そろえてある）
+    assert "wdg「" in by[labels[1]] and "総額 1 3,000,000,000円" in by[labels[1]]                                    # 空白を残して見せる（つながって読まれた所が分かる）
+    assert "rag「" in by[labels[2]] and "3000,000,000円" in by[labels[2]] and "far「" in by[labels[4]] and "2026年10月31日" in by[labels[4]]
+    assert "old「" in by[labels[3]] and "2023年10月31日" in by[labels[3]]
+    lines, _ = B.check(disc, texts.get, close, close, volume, prep=prep)
+    assert not any(k in x for x in lines for k in ("two「", "wdg「", "変更前"))                                       # 点検の行（文書に書き写す行）には、出さない
 
 
 def test_the_added_watches_change_nothing_that_is_calculated(monkeypatch):
     """足した見張り（_more）を空にしても、点数・持つ会社・もとの点検の行・⚠ は同じ。足した行は、もとの行の後ろに、決まった順で 1 つずつ出る。"""
     disc, texts, close, volume = world(seed=5)
     full = B.prepare(disc, texts.get, close, close, volume)
-    assert set(full.extra) == {"gap", "spent", "revived", "shrunk", "bigger"} and all(v.shape == full.score.shape for v in full.extra.values())
+    assert set(full.extra) == {"gap", "spent", "revived", "shrunk", "bigger", "thin", "thick"} and all(v.shape == full.score.shape for v in full.extra.values())
     lines, warns = B.check(disc, texts.get, close, close, volume, prep=full)
     added = ("枠の金額 ÷ 株数の見張りの内わけ", "終わりと始まり直しの見張りの内わけ", "月の終わりの時点の、足した見張り")
     place = [next(i for i, x in enumerate(lines) if x.startswith(k)) for k in added]
@@ -1882,7 +2032,7 @@ def test_the_added_watches_change_nothing_that_is_calculated(monkeypatch):
     assert all(sum(x.startswith(k) for x in lines) == 1 for k in added) and place == sorted(place) and place[0] > max(old)
     assert place == list(range(len(lines) - 3, len(lines)))                                                       # 足した行は、いちばん後ろ（もとの行の並びは、変えない）
     monkeypatch.setattr(B, "_more", lambda docs, days, pool, columns, then: {"gap": np.full(pool.shape, np.nan), "revived": np.zeros(pool.shape, dtype=int),
-                                                                               **{k: np.zeros(pool.shape, dtype=bool) for k in ("spent", "shrunk", "bigger")}})
+                                                                               **{k: np.zeros(pool.shape, dtype=bool) for k in ("spent", "shrunk", "bigger", "thin", "thick")}})
     bare = B.prepare(disc, texts.get, close, close, volume)
     for name in ("days", "score", "alt", "days_left", "chosen", "pool", "waiting"):
         assert np.array_equal(getattr(full, name), getattr(bare, name), equal_nan=True), name

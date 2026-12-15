@@ -58,7 +58,8 @@ WILD = (0.1, 10.0)                   # 点検（見張り）: 同じ倍率が、
 SMALL_SHARES, SMALL_YEN = 1_000, 1_000_000   # 点検（見張り）: 枠が、これより小さければ数える（単位や桁の読み違いの見張り）
 BRIEF = 300                          # 点検（見張り）: 本文が、この字数より短い（画像だけの PDF など）
 HEAVY = 5                            # 点検（見張り）: 読めなかった開示が、同じ会社にこの数以上あれば「かたまっている」と数える
-ODD_SHOWN = 5                        # 点検（見張り）: 読み違いの疑いのある開示を、それぞれ、いくつまで見せるか（画面だけ）
+ODD_SHOWN = 5                        # 点検（見張り）: 読み違いの疑いのある開示を、疑いの種類ごとに、いくつまで見せるか（画面だけ。金額 ÷ 株数の外れは、向きごとに）
+CAPS_SHOWN = 4                       # 点検（見張り）: 違う「上限」の金額が 2 つ以上ある開示の例で、「上限」の字を、始めのいくつまで見せるか（画面だけ）
 SPOT = 70                            # 点検（見張り）: 読み違いの疑いの例で、数字を読んだ場所（見出しの頭）から、何字後ろまで見せるか（前は LEAD 字。画面だけ）
 PAST, FAR = 31, 366                  # 点検（見張り）: 読んだ期間の終わりが、開示の日より、この日数を超えて前（終わりの開示を除く）・この日数を超えて先（取得期間は、法律で 1 年まで）なら数える
 EARLY = "2017-12-31"                 # 点検（見張り）: 持つ会社の少ない、始めの 1 年（この日までの月を、別にも数える）
@@ -382,7 +383,9 @@ def _trail(d: pd.DataFrame) -> dict[str, np.ndarray]:
     lopsided ＝ 金額の枠があるのに、金額の累計は 0 のまま、株数の累計だけが進んでいる（残りは金額で数えるので、枠が丸ごと残って見える）。
     blind ＝ 枠が、決議ではない開示（買った分のある開示・題名に「決定」の無い開示）から始まり、その後、累計を 1 度も読めていない（始まる前に買った分が、抜けているかもしれない）。
     holed ＝ 枠が始まった後に、読めない取得状況の開示があり、その後、累計を 1 度も読めていない（その月に買った分が、抜けているかもしれない）。
-    reopened_after ＝ 始まり直した開示（reopened）の、その前の終わり方（1 ＝ 期間の違う終わりの開示・2 ＝ 本文の言い方だけの終わり・3 ＝ 題名の終わり。0 ＝ 始まり直していない）。
+    reopened_after ＝ 始まり直した開示（reopened）の、その前の終わり方（1 ＝ 同じ期間の、題名の終わり・2 ＝ 同じ期間の、本文の言い方だけの終わり・
+    3 ＝ 期間の違う終わりの開示〈題名の終わり〉・4 ＝ 期間の違う終わりの開示〈本文の言い方だけ〉。0 ＝ 始まり直していない）。期間の違う終わりの開示の後の始まり直しは、
+    消えていた枠が戻ったもの（残りは、読んだ数字のとおり）。同じ期間の、題名の終わりの後のものは、本当に終わった枠が、また途中に見えているかもしれない。
     revived ＝ その開示の後の枠が、始まり直した枠なら、同じ番号（その枠の間だけ。新しく数え始めた枠・枠が無いときは 0）。
     """
     out = {k: np.zeros(len(d), dtype=bool) for k in ("reborn", "reborn_empty", "text_end", "went_on", "shrank", "idle", "lopsided", "blind", "holed", "alien_born",
@@ -419,7 +422,7 @@ def _trail(d: pd.DataFrame) -> dict[str, np.ndarray]:
                 out["reopened_after"][i] = back = ended[2]
             if f.finished and new is None and prog is not None:
                 differs = prog.end is not None and f.end is not None and f.end != prog.end           # 期間の違う終わりの開示（wrong_end と同じ見方）
-                ended = (int(pos), prog.end, 1 if differs else 2 if out["text_end"][i] else 3)
+                ended = (int(pos), prog.end, (2 if out["text_end"][i] else 1) + (2 if differs else 0))
             out["over"][i] = _over(new) and not _over(prog)                                       # 累計が枠を超えた状態になった（超えたままの間は、数え直さない。新しく数え始めた枠は、累計が 0 から）
             if anew and prog is not None and not f.finished and not f.decided:
                 out["swapped"][i] = True                                                           # 決議ではない開示（買った分の無い、別の期間の枠）が、途中の枠を置き替えた
@@ -492,8 +495,12 @@ def _more(docs: pd.DataFrame, days: np.ndarray, pool: np.ndarray, columns: list,
     3 ＝ 題名の終わりの後。0 ＝ 違う）。
     shrunk ＝ いちばん新しい開示で、累計が、前の開示より小さくなった（_trail の shrank。どちらかの開示が読み違い: 今の累計が小さすぎるなら、残りは大きく見える）。
     bigger ＝ いちばん新しい開示で、その月の分が、累計より大きい（_documents の odd_month。累計を小さく読みすぎた印かもしれない）。
+    thin ＝ 金額の枠があり、累計の金額 ÷ 累計の株数（買った値段の平均）が、枠の始まった開示の前の営業日から、いちばん新しい開示の前の営業日までの、実際の値段の
+    いちばん安い日の NEAR の下より小さい（金額の累計を小さく読みすぎたか、金額の累計だけが置いていかれた: 残りは金額で数えるので、大きく見える）。
+    thick ＝ 同じ平均が、いちばん高い日の NEAR の上より大きい（残りは、小さく見える向き。「どれか 1 つでも」には入れない）。
     """
-    out = {"gap": np.full(pool.shape, np.nan), "revived": np.zeros(pool.shape, dtype=int), **{k: np.zeros(pool.shape, dtype=bool) for k in ("spent", "shrunk", "bigger")}}
+    out = {"gap": np.full(pool.shape, np.nan), "revived": np.zeros(pool.shape, dtype=int),
+           **{k: np.zeros(pool.shape, dtype=bool) for k in ("spent", "shrunk", "bigger", "thin", "thick")}}
     col = {t: j for j, t in enumerate(columns)}
     for ticker, g in docs.groupby("ticker", sort=False):
         j, pos, born, revived = col[ticker], g["pos"].to_numpy(int), g["born"].to_numpy(int), g["revived"].to_numpy(int)
@@ -508,6 +515,12 @@ def _more(docs: pd.DataFrame, days: np.ndarray, pool: np.ndarray, columns: list,
                 continue
             prog = states[k]
             out["revived"][m, j], out["shrunk"][m, j], out["bigger"][m, j] = revived[k], shrank[k], bigger[k]
+            if prog.cap_yen is not None and prog.cum_yen > 0 and prog.cum_shares > 0 and born[k] >= 0:
+                seen = then[max(born[k] - 1, 0):max(pos[k], 0), j]                # 枠の始まった開示の前の営業日 〜 いちばん新しい開示の前の営業日
+                seen = seen[np.isfinite(seen) & (seen > 0)]
+                if len(seen):
+                    mean = prog.cum_yen / prog.cum_shares
+                    out["thin"][m, j], out["thick"][m, j] = bool(mean < NEAR[0] * seen.min()), bool(mean > NEAR[1] * seen.max())
             if prog.cap_yen is None or not prog.cap_shares:
                 continue
             out["spent"][m, j] = bool(prog.cum_shares * SLACK >= prog.cap_shares)
@@ -561,6 +574,11 @@ def _documents(disc: pd.DataFrame, read_text: Callable[[str], str | None], index
     d["alien"] = [bool(_ALIEN.search(h) and (f.has_cap or f.has_got)) for h, f in zip(heads, facts)]   # ほかの会社の自社株買いかもしれない題名で、数字を読めた
     d["shown_any"] = [_around(c, f.at.values()) if a else "" for f, c, a in zip(facts, clean, d["alien"])]   # ほかの会社かもしれない題名の開示: 読んだ数字と期間の場所の、全部
     d["shown_frame"] = [_around(c, _read_at(f, "cap_shares", "cap_yen", "end")) for f, c in zip(facts, clean)]   # 枠の数字と、期間を読んだ場所のあたり（枠を置き替えた開示の例に見せる）
+    d["shown_caps"] = [_around(c, [m.start() for m in re.finditer("上限", c)][:CAPS_SHOWN], lead=SPOT, after=LEAD) if n >= 2 else ""
+                       for c, n in zip(clean, d["caps"])]                         # 違う「上限」の金額が 2 つ以上ある開示: 「上限」の字の前の数字を、始めのいくつか
+    d["shown_wedge"] = [re.sub(r"\s+", " ", w[max(m.start() - LEAD, 0):m.end() + LEAD]) if wedged and (m := _WEDGE.search(w)) else ""
+                        for w, wedged in zip(whole, d["wedged"])]                # 見出しと数字の間に 1〜2 桁の数字がある開示: 空白を残して見せる（つながって読まれた所が分かる）
+    d["shown_all"] = [_around(c, f.at.values()) if f.ragged else "" for f, c in zip(facts, clean)]   # 形の整っていない数字を読んだ開示: 読んだ数字と期間の場所の、全部
     d["few"] = [bool(any(v is not None and 0 < v < FEW for v in (f.got_shares, f.cum_shares))) for f in facts]   # 買った株数が、FEW 株より少ない
     d["quiet"] = [bool(_IDLE.search(c)) for c in clean]                                # 「該当事項」「ありません」などの字がある（その月は買っていない、の言い方）
     d["ragged"] = [f.ragged for f in facts]
@@ -626,6 +644,8 @@ def prepare(disc: pd.DataFrame, read_text: Callable[[str], str | None], close: p
     before = [then[p - 1, col[t]] if 1 <= p <= len(index) else np.nan for p, t in zip(docs["pos"].to_numpy(int), docs["ticker"])]   # 開示の前の営業日の、実際の値段
     docs["ratio"] = [f.cap_yen / f.cap_shares / v if f.cap_yen is not None and f.cap_shares and np.isfinite(v) and v > 0 else np.nan
                      for f, v in zip(docs["facts"], before)]      # 枠の金額 ÷ 枠の株数 ÷ 値段（点検の見張りだけが使う。点数には使わない）
+    docs["cum_ratio"] = [f.cum_yen / f.cum_shares / v if f.cum_yen and f.cum_shares and np.isfinite(v) and v > 0 else np.nan
+                         for f, v in zip(docs["facts"], before)]  # 累計の金額 ÷ 累計の株数 ÷ 値段（同じく、見張りだけ）
     for ticker, g in docs.groupby("ticker", sort=False):
         j, pos = col[ticker], g["pos"].to_numpy(int)
         states, prog = [], None
@@ -790,20 +810,27 @@ def watch(prep: Prepared) -> dict:
     scored = prep.score[np.isfinite(prep.score)]
     sides = {"high": ok & (ratio > NEAR[1]), "low": ok & (ratio < NEAR[0])}                         # 金額 ÷ 株数の外れを、向きで分ける（残りを大きく見せるのは、大きい側だけ）
     firms = {k: d.loc[m, "ticker"].value_counts() for k, m in sides.items()}
-    gap, revived = prep.extra["gap"], prep.extra["revived"]
+    gap, revived, thin = prep.extra["gap"], prep.extra["revived"], prep.extra["thin"]
+    cum = d["cum_ratio"].to_numpy(float) if len(d) else np.zeros(0)                                # 累計の金額 ÷ 累計の株数 ÷ 値段（開示ごと）
 
     def tally(mask: np.ndarray) -> tuple[int, int, int, int]:                                       # 延べ・持つ会社・始めの 1 年の延べ・持つ会社（held と同じ並び）
         return (int(mask.sum()), int((mask & prep.chosen).sum()), int(mask[early].sum()), int((mask & prep.chosen)[early].sum()))
 
-    after = {"wrong": 1, "text": 2, "title": 3}                                                     # 始まり直す前の終わり方（_trail の番号）
-    doubts = [prep.marks[k] for k in MARKS] + [prep.extra["spent"], revived > 0, prep.extra["shrunk"], prep.extra["bigger"], gap > NEAR[1]]   # ①〜⑨ と、金額 ÷ 株数の大きい側。頭が ①
+    after = {"title": 1, "text": 2, "title_wrong": 3, "text_wrong": 4}                              # 始まり直す前の終わり方（_trail の番号）
+    named = {**{k: prep.marks[k] for k in MARKS}, "spent": prep.extra["spent"], "revived": revived > 0, "shrunk": prep.extra["shrunk"], "bigger": prep.extra["bigger"],
+             "thin": thin, "gap_high": gap > NEAR[1]}                                              # ①〜⑩ と、金額 ÷ 株数の大きい側。頭が ①
+    doubts = list(named.values())
+    strict = [m for k, m in named.items() if k not in (MARKS[0], "revived")] + [revived == after["title"]]   # ① を除き、⑦ は「同じ期間の、題名の終わり」の後のものだけ
     added = {"far_high": int(sides["high"].sum()), "far_low": int(sides["low"].sum()),
              "far_wild": (int((ok & (ratio > WILD[1])).sum()), int((ok & (ratio < WILD[0])).sum())),
              "far_kinds": {k: tuple(int((m & kind.to_numpy(bool)).sum()) for kind in kinds) for k, m in sides.items()},
              "far_firms": {k: (len(per), int(per.max()) if len(per) else 0) for k, per in firms.items()},
              "gap": {"both": tally(np.isfinite(gap)), "high": tally(gap > NEAR[1]), "low": tally(gap < NEAR[0])},
-             "more": {"spent": tally(prep.extra["spent"]), "revived": tally(revived > 0), "shrunk": tally(prep.extra["shrunk"]), "bigger": tally(prep.extra["bigger"])},
-             "any": tally(np.logical_or.reduce(doubts)), "any_but_stale": tally(np.logical_or.reduce(doubts[1:])),
+             "more": {"spent": tally(prep.extra["spent"]), "revived": tally(revived > 0), "shrunk": tally(prep.extra["shrunk"]), "bigger": tally(prep.extra["bigger"]),
+                      "thin": tally(thin), "thick": tally(prep.extra["thick"])},
+             "cum_ratio": (int(np.isfinite(cum).sum()), int((cum < NEAR[0]).sum()), int((cum > NEAR[1]).sum())),   # 両方読めた開示・小さい側・大きい側
+             "any": tally(np.logical_or.reduce(doubts)), "any_but_stale": tally(np.logical_or.reduce(doubts[1:])), "any_strict": tally(np.logical_or.reduce(strict)),
+             "held_firms": {k: int((m & prep.chosen).any(axis=0).sum()) for k, m in (*named.items(), ("any_but_stale", np.logical_or.reduce(doubts[1:])))},   # 同じ会社は、何か月あっても 1 社
              "revived_after": {k: tally(revived == n)[:2] for k, n in after.items()},
              "reopened_after": {k: int((d["reopened_after"] == n).sum()) for k, n in after.items()},
              "text_end_kinds": {"all": tuple(int((d["text_end"] & kind).sum()) for kind in kinds), "went_on": tuple(int((d["went_on"] & kind).sum()) for kind in kinds)}}
@@ -831,6 +858,7 @@ def suspects(prep: Prepared, shown: int = ODD_SHOWN) -> list[str]:
     d = prep.docs[prep.docs["inside"]]
     ratio = d["ratio"].to_numpy(float) if len(d) else np.zeros(0)
     high, low = d[np.isfinite(ratio) & (ratio > NEAR[1])], d[np.isfinite(ratio) & (ratio < NEAR[0])]   # 大きい側（残りを大きく見せる側）を先に、それぞれ shown 件まで
+    thin = d[d["cum_ratio"].to_numpy(float) < NEAR[0]] if len(d) else d                                # 累計の金額 ÷ 累計の株数が、値段とかけ離れて小さい（残りを大きく見せる側だけ）
     out = []
     status = d["kind"] == STATUS
     for g, label, column in ((high, None, "shown"), (low, None, "shown"), (d[d["reborn"]], "状態の疑い（終わりの開示なのに、枠が残った）", "shown"),
@@ -840,11 +868,23 @@ def suspects(prep: Prepared, shown: int = ODD_SHOWN) -> list[str]:
                              (d[status & d["cum_only"] & ~d["quiet"]], "読み違いの疑い（累計だけを読めた）", "shown_only"),
                              (d[status & d["cum_only"] & d["quiet"]], "読み違いの疑い（累計だけを読めた・「ありません」などの字がある）", "shown_idle"),
                              (d[d["swapped"]], "状態の疑い（決議ではない開示が、途中の枠を置き替えた）", "shown_frame"),
-                             (d[d["alien"]], "題名の疑い（ほかの会社の自社株買いかもしれない）", "shown_any")):
+                             (d[d["alien"]], "題名の疑い（ほかの会社の自社株買いかもしれない）", "shown_any"),
+                             (d[d["caps"] >= 2], "読み違いの疑い（違う「上限」の金額が、2 つ以上ある）", "shown_caps"),      # ここから下は、2026-12-15 に足した種類
+                             (d[d["wedged"]], "読み違いの疑い（見出しと数字の間に、空白をはさんで 1〜2 桁の数字がある）", "shown_wedge"),
+                             (d[d["ragged"] > 0], "読み違いの疑い（形の整っていない数字を読んだ）", "shown_all"),
+                             (d[d["end_past"]], "読み違いの疑い（読んだ期間の終わりが、開示の日よりずっと前）", "shown_frame"),
+                             (d[d["end_far"]], "読み違いの疑い（読んだ期間の終わりが、開示の日から 1 年より先）", "shown_frame"),
+                             (thin, "", "shown_cum")):
         pick = np.unique(np.linspace(0, len(g) - 1, min(len(g), shown)).round().astype(int)) if len(g) else []
-        out += [f"{label or f'読み違いの疑い（金額 ÷ 株数が、値段の {r.ratio:.2f} 倍）'}: {r.id}「{r.title}」: {getattr(r, column) or '（数字のあたりが無い）'}"
-                for r in g.iloc[pick].itertuples(index=False)]
+        out += [f"{_label(label, r)}: {r.id}「{r.title}」: {getattr(r, column) or '（数字のあたりが無い）'}" for r in g.iloc[pick].itertuples(index=False)]
     return out
+
+
+def _label(label: str | None, r) -> str:
+    """例の頭の言葉。None ＝ 枠の金額 ÷ 株数の外れ・"" ＝ 累計の金額 ÷ 株数の外れ（どちらも、倍率を見せる）。"""
+    if label is None:
+        return f"読み違いの疑い（金額 ÷ 株数が、値段の {r.ratio:.2f} 倍）"
+    return label or f"読み違いの疑い（累計の金額 ÷ 株数が、値段の {r.cum_ratio:.2f} 倍）"
 
 
 def _watch_lines(seen: dict, prep: Prepared) -> list[str]:
@@ -906,20 +946,33 @@ def _more_lines(seen: dict, prep: Prepared) -> list[str]:
     ends, back = seen["text_end_kinds"], seen["reopened_after"]
     out.append(f"終わりと始まり直しの見張りの内わけ（数だけ。⚠ にはしない）: 本文の言い方だけで「終わり」と読んだ {seen['ended_by_text']:,} 回の、開示の種類: {kinds(ends['all'])}"
                f"（うち、同じ期間の枠で買った分の開示が続いた {seen['went_on']:,} 回: {kinds(ends['went_on'])}）／終わった枠が、同じ期間のまま始まり直した {seen['reopened']:,} 回の、"
-               f"その前の終わり方: 期間の違う終わりの開示 {back['wrong']:,} 回・本文の言い方だけの終わり {back['text']:,} 回・題名の終わり（取得終了・買付終了）{back['title']:,} 回")
-    spent, revived, by = seen["more"]["spent"], seen["more"]["revived"], seen["revived_after"]
-    shrunk, bigger, every, rest = seen["more"]["shrunk"], seen["more"]["bigger"], seen["any"], seen["any_but_stale"]
+               f"その前の終わり方: 同じ期間の、題名の終わり（取得終了・買付終了）{back['title']:,} 回・同じ期間の、本文の言い方だけの終わり {back['text']:,} 回・"
+               f"期間の違う終わりの開示 {back['title_wrong'] + back['text_wrong']:,} 回（うち、本文の言い方だけで「終わり」と読んだもの {back['text_wrong']:,} 回）")
+    more, by, firms = seen["more"], seen["revived_after"], seen["held_firms"]
+    spent, revived, shrunk, bigger, thin, thick = (more[k] for k in ("spent", "revived", "shrunk", "bigger", "thin", "thick"))
+    every, rest, strict, both = seen["any"], seen["any_but_stale"], seen["any_strict"], seen["cum_ratio"]
+    wrong = tuple(a + b for a, b in zip(by["title_wrong"], by["text_wrong"]))
+    order = (*MARKS, "spent", "revived", "shrunk", "bigger", "thin")                                # ①〜⑩ の順
     out.append(f"月の終わりの時点の、足した見張り（残りが大きく見えすぎているかもしれない会社。数だけ。⚠ にはしない）: 点数のある 延べ {pool:,} 社（持つ会社 延べ {held:,} 社）のうち、"
                f"⑥株数の枠は使い切った（累計の株数が、枠の株数の 100 分の {100 / SLACK:.0f} 以上）のに、金額の残りがある 延べ {spent[0]:,} 社（持つ会社では {spent[1]:,} 社）・"
-               f"⑦終わった枠が、決議ではない開示で始まり直した 延べ {revived[0]:,} 社（持つ会社では {revived[1]:,} 社。その前の終わり方: "
-               f"期間の違う終わりの開示 {by['wrong'][0]:,} 社（持つ会社 {by['wrong'][1]:,} 社）・本文の言い方だけの終わり {by['text'][0]:,} 社（持つ会社 {by['text'][1]:,} 社）・"
-               f"題名の終わり {by['title'][0]:,} 社（持つ会社 {by['title'][1]:,} 社））・"
+               f"⑦終わった枠が、{SOON} 営業日のうちに、決議ではない開示で、同じ期間のまま始まり直した 延べ {revived[0]:,} 社（持つ会社では {revived[1]:,} 社。その前の終わり方: "
+               f"同じ期間の、題名の終わり {by['title'][0]:,} 社（持つ会社 {by['title'][1]:,} 社）・同じ期間の、本文の言い方だけの終わり {by['text'][0]:,} 社（持つ会社 {by['text'][1]:,} 社）・"
+               f"期間の違う終わりの開示 {wrong[0]:,} 社（持つ会社 {wrong[1]:,} 社））・"
                f"⑧いちばん新しい開示で、累計が前の開示より小さくなった 延べ {shrunk[0]:,} 社（持つ会社では {shrunk[1]:,} 社）・"
-               f"⑨いちばん新しい開示で、その月の分が累計より大きい 延べ {bigger[0]:,} 社（持つ会社では {bigger[1]:,} 社）／"
-               f"①〜⑨ と「金額 ÷ 株数が {NEAR[1]:g} 倍より大きい」の、どれか 1 つでも当てはまる 延べ {every[0]:,} 社（持つ会社では {every[1]:,} 社）。"
-               f"① を除くと 延べ {rest[0]:,} 社（持つ会社では {rest[1]:,} 社）／うち、{EARLY[:4]} 年までの月では、"
+               f"⑨いちばん新しい開示で、その月の分が累計より大きい 延べ {bigger[0]:,} 社（持つ会社では {bigger[1]:,} 社）・"
+               f"⑩金額の枠があり、累計の金額 ÷ 累計の株数が、枠の始まりからの値段のいちばん安い日の {NEAR[0]:g} 倍より小さい 延べ {thin[0]:,} 社（持つ会社では {thin[1]:,} 社。"
+               f"逆に、いちばん高い日の {NEAR[1]:g} 倍より大きい 延べ {thick[0]:,} 社〈持つ会社では {thick[1]:,} 社〉は、残りが小さく見える向きで、「どれか 1 つでも」には入れない。"
+               f"開示ごとに見ると、累計の金額と株数の両方を読めた {both[0]:,} 件のうち、その開示の前の営業日の値段の {NEAR[0]:g} 倍より小さい {both[1]:,} 件・"
+               f"{NEAR[1]:g} 倍より大きい {both[2]:,} 件）／"
+               f"①〜⑩ と「金額 ÷ 株数が {NEAR[1]:g} 倍より大きい」の、どれか 1 つでも当てはまる 延べ {every[0]:,} 社（持つ会社では {every[1]:,} 社）。"
+               f"① だけの会社を除くと 延べ {rest[0]:,} 社（持つ会社では {rest[1]:,} 社）。さらに、⑦ を「同じ期間の、題名の終わり」の後のものだけにすると "
+               f"延べ {strict[0]:,} 社（持つ会社では {strict[1]:,} 社）／"
+               f"持つ会社の中の、会社の数（同じ会社は、何か月あっても 1 社と数える）: " + "・".join(f"{mark} {firms[k]:,} 社" for mark, k in zip("①②③④⑤⑥⑦⑧⑨⑩", order))
+               + f"・金額 ÷ 株数が {NEAR[1]:g} 倍より大きい {firms['gap_high']:,} 社・① だけの会社を除く、どれか 1 つでも {firms['any_but_stale']:,} 社／"
+               f"うち、{EARLY[:4]} 年までの月では、"
                f"⑥ {spent[2]:,} 社（持つ会社 {spent[3]:,} 社）・⑦ {revived[2]:,} 社（持つ会社 {revived[3]:,} 社）・⑧ {shrunk[2]:,} 社（持つ会社 {shrunk[3]:,} 社）・"
-               f"⑨ {bigger[2]:,} 社（持つ会社 {bigger[3]:,} 社）・どれか 1 つでも {every[2]:,} 社（持つ会社 {every[3]:,} 社）")
+               f"⑨ {bigger[2]:,} 社（持つ会社 {bigger[3]:,} 社）・⑩ {thin[2]:,} 社（持つ会社 {thin[3]:,} 社）・どれか 1 つでも {every[2]:,} 社（持つ会社 {every[3]:,} 社）・"
+               f"① だけの会社を除くと {rest[2]:,} 社（持つ会社 {rest[3]:,} 社）")
     return out
 
 
