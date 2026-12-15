@@ -475,8 +475,10 @@ class Planner:
                 continue
             if len({p["candidate_id"] for p in picks}) != len(picks):
                 continue
-            if check(picks) is None:
+            why = check(picks)
+            if why is None:
                 return picks, str(d.get("question") or "").strip(), True
+            self.log(f"  選び直し：{why}")
         self.log("  LLM の選択が条件を満たさなかったので、検索の順位で選びます")
         return fallback, "", False
 
@@ -1165,7 +1167,8 @@ class Planner:
                 return f"理由に数か増え方の言葉（「{m.group(0)}」）"
             # 選び役が見た一節と前後の文（要旨は証拠にしない）に無い気持ちの言葉は書かせない
             seen = next((x for x in shortlist if x.candidate_id == picks[0]["candidate_id"]), None)
-            source = seen.row["quote_text"] + "".join(context_window(seen.row)) if seen else None
+            # 一覧に無い候補は llm_select が先に退けるので来ないが、来ても気持ちの検査を飛ばさない
+            source = seen.row["quote_text"] + "".join(context_window(seen.row)) if seen else ""
             return shows_problem(picks[0]["shows"], blocked=blocked, source=source)
 
         fallback = [self._auto_pick(shortlist[0], worry["worry_id"])]

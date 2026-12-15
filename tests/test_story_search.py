@@ -238,8 +238,16 @@ def test_shows_feeling_word_must_be_in_the_text():  # Mac の報告 2026-12-15
     good = "日が暮れる前に片づけようと、手を休めずに目の前の作業に打ち込む様子"
     assert shows_problem(good, blocked=B, source=src) is None
     assert shows_problem("淋しさを抱えて歩く姿", blocked=B, source="淋しい夜道を歩く") is None
-    odd = shows_problem("寂しさを抱えて歩く姿", blocked=B, source="淋しい夜道を歩く")
-    assert "寂し" in (odd or "")
+    # 表記ゆれは同じ言葉
+    assert shows_problem("寂しさを抱えて歩く姿", blocked=B, source="淋しい夜道を歩く") is None
+    assert shows_problem("焦燥", blocked=B, source="焦躁") is None
+    assert shows_problem("焦って", blocked=B, source="焦つて") is None
+    # 気持ちの言葉でない語
+    assert shows_problem("不安定な足場で働く様子", blocked=B, source="足場で働く") is None
+    assert shows_problem("満足に休めない様子", blocked=B, source="休めない") is None
+    # E20261210-02
+    caught = shows_problem("失敗を悔やみ、自分を軽蔑する心の葛藤", blocked=B, source="失敗した")
+    assert "悔や" in (caught or "")
 
 
 class FeelingThenClean(FakePlanLLM):
@@ -266,8 +274,11 @@ def test_story_pick_retries_a_shows_with_a_feeling_the_text_lacks(s_env, monkeyp
     for c in cands:
         c.row["summary_ja"] = "焦燥感の中で働く人"  # 要旨は証拠にしない
     monkeypatch.setattr(p, "search", lambda q, flt, **kw: cands)
+    logs: list[str] = []
+    p.log = logs.append
     pick, by_llm = p.story_pick(w, line, t, q)
     assert by_llm and "焦燥" not in pick["shows"] and llm.calls["select"] == 2
+    assert any("選び直し" in x and "焦燥" in x for x in logs)
 
 
 def test_story_pick_without_context_uses_the_quote_alone(s_env, monkeypatch):

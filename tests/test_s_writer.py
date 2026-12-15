@@ -290,9 +290,9 @@ def test_story_notes_list_the_episode_answers(s_data):
 def test_story_guide_ties_the_last_line_to_an_answer():
     g = S_ROLE_GUIDE["story"]
     assert "この回の答え」のどれか一つ" in g
+    assert "答えのどれにもつながらない感想" in g
     assert (
-        "窓の外の小さな出来事が、あの男の一日を区切ったように、私は、自分の一日の終わりも、"
-        "自分で決めていいと思う。"
+        "あの人の疲れを忘れさせたのは窓の外の出来事だったが、Aさんの一日の終わりは、Aさん自身が決めていい。"
     ) in examples(g)
 
 

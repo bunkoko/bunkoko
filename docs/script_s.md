@@ -1,6 +1,6 @@
 # 形式 S（統計から考える回）の台本の作り
 
-段3-2 で作った（物語の章のあらすじ・人物の状況は段3-4。docs/story.md）。コード：src/koten/script/ の s_marks.py・s_checks.py・s_writer.py・s_judge.py・s_layers.py・s_run.py。AI の指示文は prompts/script_v8.md（書き手）と prompts/judge_v7.md（判定役）。決めた理由は docs/decisions.md の「2026-12-09 段3-2 で決めたこと」、もとの決まりは設計書 §8。
+段3-2 で作った（物語の章のあらすじ・人物の状況は段3-4。docs/story.md）。コード：src/koten/script/ の s_marks.py・s_checks.py・s_writer.py・s_judge.py・s_layers.py・s_run.py。AI の指示文は prompts/script_v9.md（書き手）と prompts/judge_v7.md（判定役）。決めた理由は docs/decisions.md の「2026-12-09 段3-2 で決めたこと」、もとの決まりは設計書 §8。
 
 ## 1. 3 つの層
 
