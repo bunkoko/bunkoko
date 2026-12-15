@@ -1,4 +1,4 @@
-"""形式 S の台本の書き手（koten.script.s_writer と prompts/script_v10.md）。
+"""形式 S の台本の書き手（koten.script.s_writer と prompts/script_v11.md）。
 
 企画と鍵は tests/test_placeholders_s.py の s_data（ch0 opening・ch1 stats_past・ch2 stats_now・
 ch3 study・ch4 coping：t_after・ch5 coping_extra：t_other・ch6 recap・ch7 story・ch8 ending）。
@@ -54,7 +54,7 @@ from tests.test_placeholders_s import _targets_by_tier, load, planned, s_data, s
 from tests.test_s_checks import GOOD, QUOTE, chapter_with
 
 PROMPTS = REPO_ROOT / "prompts"
-SYSTEM = load_prompt(PROMPTS, "script_v10")[0]  # プロンプトの決まり（system）
+SYSTEM = load_prompt(PROMPTS, "script_v11")[0]  # プロンプトの決まり（system）
 CID = "aozora:101#1/q1"  # 物語の候補（QUOTE の鍵）
 TITLES = {  # 見本 5 版の見出し（偽の書き手が返す）
     "opening": "仕事が終わらないのはなぜか",
@@ -417,7 +417,7 @@ def test_written_chapters_pass_the_checks(s_data):
 
 def examples(text):
     """書き方の中の手本の文：「。」で終わるか、記号を含む「」（書かない言い方の例は「。」で終えず、
-    記号を含めない。prompts/script_v10.md の頭の注）。"""
+    記号を含めない。prompts/script_v11.md の頭の注）。"""
     return [
         ex
         for ex in EXAMPLE.findall(text)

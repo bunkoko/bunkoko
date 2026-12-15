@@ -234,6 +234,52 @@ def _repeat_issues(
     return issues
 
 
+OPINION_ENDS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("と私は思う", re.compile(r"と(?:私は)?思う$")),
+    ("と私は考えている", re.compile(r"と(?:私は)?考え(?:る|ている)$")),
+    ("のではないだろうか", re.compile(r"の?ではないだろうか$")),
+    ("のではないか", re.compile(r"の?ではないか$")),
+)
+
+
+def _opinion_form(s: Sentence) -> str | None:
+    """文の、語り手の考えを言う文末の形の名前（最後の記号のあとの AI の言葉。「」『』の外）。"""
+    plain = _plain(_outside_brackets(PLACEHOLDER.split(s.raw)[-1])).rstrip(END_TRIM)
+    return next((name for name, pat in OPINION_ENDS if pat.search(plain)), None)
+
+
+def _opinion_repeat_issues(
+    chapter: dict[str, Any], previous: Sequence[dict[str, Any]], resolver: Resolver
+) -> list[str]:
+    """語り手の考えを言う文末（〜と私は思う など）が、前の章・この章の前の文と同じ形でないか。"""
+    used: dict[str, str] = {}  # 形の名前 -> どこで使ったか
+    for p in previous:
+        for seg in p.get("segments") or []:
+            if seg.get("kind") in ("transition", "quote"):
+                continue
+            for s in sentences(seg.get("text") or "", resolver):
+                if form := _opinion_form(s):
+                    used.setdefault(form, f"前の章（{p.get('chapter_id')}）")
+    issues = []
+    for seg in chapter.get("segments") or []:
+        if seg.get("kind") in ("transition", "quote"):
+            continue
+        for s in sentences(seg.get("text") or "", resolver):
+            form = _opinion_form(s)
+            if not form:
+                continue
+            if form in used:
+                issues.append(
+                    f"{CHECK}考えの言い方の繰り返し：「〜{form}」は{used[form]}でも使った。"
+                    "語り手の考えを言う文末は、回の中で同じ形を繰り返さない（「〜と私は思う」"
+                    "「〜と私は考えている」「〜のではないだろうか」「〜のではないか」「私なら、〜」"
+                    f"のうち、まだ使っていない言い方にする）{_q(s.raw)}"
+                )
+            else:
+                used[form] = "この章の前の文"
+    return issues
+
+
 def _answer_sentence_issues(s: Sentence) -> list[str]:
     """「答えは、」のすぐあとに答えの記号を置いて文を終えると、主語と文末がかみ合わない。"""
     if not ANSWER_ONLY.search(s.raw.strip()):
@@ -712,6 +758,7 @@ def s_chapter_issues(
         issues += _say_issues(text)
         issues += _story_after_issues(text)
     issues += _repeat_issues(chapter, previous, resolver)
+    issues += _opinion_repeat_issues(chapter, previous, resolver)
     issues += _need_issues(ch, data, body)
     if role in COPING_ROLES:
         issues += _order_issues(ch, body)

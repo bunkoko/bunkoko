@@ -734,6 +734,62 @@ def test_repeat_check_ignores_marks_quotes_headings_and_short_endings(s_data):
     assert [i for i in s_chapter_issues(twice, s_data) if "繰り返し" in i] == []  # 同じ章の中
 
 
+def _opinion(data, prev_texts, text):
+    prev = [prev_chapter(data, "stats_now", t, f"ch{4 + i}") for i, t in enumerate(prev_texts)]
+    now = chapter_with(data, "coping", GOOD["coping"] + "\n" + text)
+    return [i for i in s_chapter_issues(now, data, previous=prev) if "考えの言い方" in i]
+
+
+def test_opinion_end_repeat_across_chapters(s_data):
+    issues = _opinion(
+        s_data,
+        ["早めに切り上げても遅くないと私は思う。"],
+        "その記録は判決ではなく記録だと私は思う。",
+    )
+    assert len(issues) == 1 and "と私は思う" in issues[0] and "前の章（" in issues[0]
+
+
+def test_opinion_end_repeat_same_chapter(s_data):
+    text = "朝の記録は判決ではないと私は思う。\n夜の記録も判決ではないと私は思う。"
+    issues = _opinion(s_data, [], text)
+    assert len(issues) == 1 and "この章の前の文" in issues[0] and "夜の記録" in issues[0]
+
+
+def test_opinion_end_without_watashi_counts(s_data):
+    prev = ["早めに切り上げても遅くないと思う。"]
+    issues = _opinion(s_data, prev, "記録は判決ではないと私は思う。")
+    assert len(issues) == 1
+
+
+def test_opinion_end_kangaeru_family(s_data):
+    issues = _opinion(s_data, ["遅くないと私は考える。"], "記録は判決ではないと私は考えている。")
+    assert len(issues) == 1 and "と私は考えている" in issues[0]
+
+
+def test_opinion_end_different_forms_pass(s_data):
+    prev = [
+        "遅くないと私は思う。",
+        "切り上げてよいのではないか。",
+    ]
+    # 「のではないだろうか」は手本の GOOD["coping"] が使う形
+    text = "私なら、早めに帰ってみたい。\n記録を見返すのは、どうだろうか。"
+    assert _opinion(s_data, prev, text) == []
+
+
+def test_opinion_end_inside_quote_ignored(s_data):
+    prev = ["彼は「遅くないと思う」と言った。"]
+    assert _opinion(s_data, prev, "記録は判決ではないと私は思う。") == []
+
+
+def test_opinion_end_after_mark(s_data):
+    issues = _opinion(
+        s_data,
+        ["私の答えはこうだ。{{answer:t_after}}と私は思う。"],
+        "記録は判決ではないと私は思う。",
+    )
+    assert len(issues) == 1
+
+
 @pytest.mark.parametrize(
     "text",
     ["私の答えは、{{answer:t_after}}。", "答えは、{{answer:t_after}}だ。"],
