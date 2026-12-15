@@ -164,7 +164,7 @@ class PlanConfig:
     query_prefix: str = "query: "
     passage_prefix: str = "passage: "
     story_query_prompt: str = "story_query_v1"  # 形式 S の物語の検索（設計 §6.5）
-    story_select_prompt: str = "story_select_v2"
+    story_select_prompt: str = "story_select_v3"
     story_shortlist: int = 6  # 物語の選び役に見せる候補の数（R2-10）
     # 形式 S：統計の系列・的・研究を後ろに回す「最近」の回の数（R2-7・R2-30・R2-32）
     stat_episodes: int = 5
@@ -1163,7 +1163,10 @@ class Planner:
             reason = picks[0]["reason"]
             if m := STORY_REASON_WORDS.search(reason) or STORY_REASON_NUMBER.search(reason):
                 return f"理由に数か増え方の言葉（「{m.group(0)}」）"
-            return shows_problem(picks[0]["shows"], blocked=blocked)
+            # 選び役が見た一節と前後の文（要旨は証拠にしない）に無い気持ちの言葉は書かせない
+            seen = next((x for x in shortlist if x.candidate_id == picks[0]["candidate_id"]), None)
+            source = seen.row["quote_text"] + "".join(context_window(seen.row)) if seen else None
+            return shows_problem(picks[0]["shows"], blocked=blocked, source=source)
 
         fallback = [self._auto_pick(shortlist[0], worry["worry_id"])]
         stats = getattr(self.llm, "stats", None)

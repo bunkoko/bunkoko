@@ -40,6 +40,7 @@ from koten.findings import (
     read_themes,
 )
 from koten.number_words import KANJI_NUM, NUM, NUMBER_CLAIM
+from koten.textnorm import normalize_for_match
 from koten.worries.master import keyword_block
 
 TARGETS_FILE = "coping_targets.yaml"
@@ -141,6 +142,16 @@ AIM_WORDS = (  # 作者のねらいの言い方（物語の「この場面が見
     "込め",
     "見抜",
 )
+# 選び役が、本文に書かれていないのに足しやすい気持ちの言葉（Mac の報告 2026-12-15 と、
+# E20261210-02・E20261214-02・E20261215-01 の任せた確かめ）。「この場面が見せること」に使うなら、
+# 一節か前後の文にも同じ言葉が要る（shows_problem の source）
+FEELING_WORDS = (
+    "焦燥", "焦り", "焦っ", "苛立", "いらだ", "苛々", "いらいら", "不安", "孤独", "寂し", "淋し",
+    "さびし", "悲し", "哀し", "怒り", "憤", "絶望", "虚し", "むなし", "後悔", "罪悪感", "劣等感",
+    "嫉妬", "憂鬱", "恐怖", "怯え", "安堵", "喜び", "嬉し", "うれし", "満足", "充実", "達成感",
+    "疲労感", "無力感", "諦め", "あきらめ",
+)  # fmt: skip
+
 SHOWS_MAX = 60  # 物語の「この場面が見せること」（R2-35）
 POLITE_END = re.compile(
     r"(?:です|ます|でした|ました|ません|ましょう|でしょう)(?:か|ね|よ|よね|かね)?$"
@@ -229,12 +240,17 @@ def text_problem(
     return None
 
 
-def shows_problem(text: str, *, blocked: dict[str, list[str]]) -> str | None:
+def shows_problem(
+    text: str, *, blocked: dict[str, list[str]], source: str | None = None
+) -> str | None:
     """物語の選び役が返す「この場面が見せること」に書かない言葉があれば、直し方を返す（R2-35）。
 
     空・60 字を超える・数と年（一覧の文と同じ NUMBER_WORDS。「一人」「一日」も）・移り変わり・
     研究と調査・作者のねらいの言葉・除外カテゴリの言葉（blocked_keywords.yaml）。この文は段3 で
-    台本の書き手に渡るので、的の一覧の文（text_problem）と同じ並びで見る。"""
+    台本の書き手に渡るので、的の一覧の文（text_problem）と同じ並びで見る。
+    source（選び役が見た一節と前後の文。要旨は含めない）があれば、FEELING_WORDS の気持ちの言葉は
+    source にも同じ言葉があるときだけ通す（本文に無い気持ちを足さない）。
+    source が None なら見ない。"""
     text = text.strip()
     if not text:
         return "この場面が見せることが空"
@@ -251,6 +267,10 @@ def shows_problem(text: str, *, blocked: dict[str, list[str]]) -> str | None:
             return f"{label}の言葉（「{hit}」）を書かない"
     if found := keyword_block(text, blocked):
         return f"除外カテゴリの言葉（「{found[1]}」。{found[0]}）を書かない"
+    if source is not None:
+        norm, src = normalize_for_match(text), normalize_for_match(source)
+        if hit := next((w for w in FEELING_WORDS if w in norm and w not in src), None):
+            return f"本文に無い気持ちの言葉（「{hit}」）を書かない"
     return None
 
 

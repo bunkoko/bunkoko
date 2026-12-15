@@ -131,9 +131,10 @@ def test_story_select_prompt_shows_the_brief_target_and_answer_and_fits(s_env, m
     )
     p.story_pick(w, long_line, long_t, q)
     system, user = llm.seen[-1]  # 選ぶ呼び出し
-    assert "この場面が見せること" in system
+    assert "shows：本文にある行い・様子" in system  # v3 から（v2 までは「この場面が見せること」）
     assert "増え・減り・上がり・下がり・変わらない・続け・年々" in system  # story_select_v1 から
     assert "自死・心中・自傷" in system  # story_select_v2（2026-12-12）
+    assert "本文に無い気持ち" in system  # story_select_v3（2026-12-15）
     assert "統計で見たこと：\n" + long_line.brief in user
     assert f"この回で考える状態：{long_t.target}\nこの回の答え：{long_t.answer}" in user
     assert "{brief}" not in user and "{target}" not in user and "{answer}" not in user
@@ -227,6 +228,66 @@ def test_what_the_scene_shows_is_checked():  # R2-35・裁き R6-6
     ):
         assert word in (shows_problem(bad, blocked=B) or ""), bad
     assert shows_problem("あ" * 60, blocked=B) is None
+
+
+def test_shows_feeling_word_must_be_in_the_text():  # Mac の報告 2026-12-15
+    src = "日が暮れぬ間に仕事を片附けてしまはうと、手は休めずに畳を刺した。夢中で働いてゐる。"
+    bad = "終わらせたいという焦燥感と、目の前の作業に没頭する様子"
+    assert "焦燥" in (shows_problem(bad, blocked=B, source=src) or "")
+    assert shows_problem(bad, blocked=B) is None  # source が無ければ前と同じ
+    good = "日が暮れる前に片づけようと、手を休めずに目の前の作業に打ち込む様子"
+    assert shows_problem(good, blocked=B, source=src) is None
+    assert shows_problem("淋しさを抱えて歩く姿", blocked=B, source="淋しい夜道を歩く") is None
+    odd = shows_problem("寂しさを抱えて歩く姿", blocked=B, source="淋しい夜道を歩く")
+    assert "寂し" in (odd or "")
+
+
+class FeelingThenClean(FakePlanLLM):
+    """1 回目の shows は本文に無い気持ち（焦燥感）、2 回目からは書かない。"""
+
+    def __init__(self, first="終わらせたいという焦燥感の中で手を動かす人"):
+        super().__init__()
+        self.first = first
+
+    def complete(self, system, user, schema=None):
+        out = super().complete(system, user, schema)
+        if "候補：" not in user or self.calls["select"] != 1:
+            return out
+        d = json.loads(out)
+        d["selected"][0]["shows"] = self.first
+        return json.dumps(d, ensure_ascii=False)
+
+
+def test_story_pick_retries_a_shows_with_a_feeling_the_text_lacks(s_env, monkeypatch):
+    llm = FeelingThenClean()
+    p, _, w, line, t = parts(s_env, llm)
+    q = p.story_queries(w, line, t)
+    cands = six(title=3, author=2, section="第1章", cid="aozora:90{i}#1/q1")
+    for c in cands:
+        c.row["summary_ja"] = "焦燥感の中で働く人"  # 要旨は証拠にしない
+    monkeypatch.setattr(p, "search", lambda q, flt, **kw: cands)
+    pick, by_llm = p.story_pick(w, line, t, q)
+    assert by_llm and "焦燥" not in pick["shows"] and llm.calls["select"] == 2
+
+
+def test_story_pick_without_context_uses_the_quote_alone(s_env, monkeypatch):
+    llm = FeelingThenClean()
+    p, _, w, line, t = parts(s_env, llm)
+    q = p.story_queries(w, line, t)
+    cands = six(title=3, author=2, section="第1章", cid="aozora:90{i}#1/q1")
+    for c in cands:
+        c.row["context_text"] = ""
+        c.row["quote_text"] = "焦燥感に駆られて" + "引" * 100
+    monkeypatch.setattr(p, "search", lambda q, flt, **kw: cands)
+    pick, by_llm = p.story_pick(w, line, t, q)  # 一節に書いてあるので 1 回目で通る
+    assert by_llm and "焦燥感" in pick["shows"] and llm.calls["select"] == 1
+    for c in cands:
+        c.row["quote_text"] = "引" * 120
+    llm2 = FeelingThenClean()
+    p2 = make_planner(s_env, llm=llm2)
+    monkeypatch.setattr(p2, "search", lambda q, flt, **kw: cands)
+    pick, by_llm = p2.story_pick(w, line, t, q)  # 前後の文が空でも落ちずに聞き直す
+    assert by_llm and "焦燥" not in pick["shows"] and llm2.calls["select"] == 2
 
 
 def test_story_kinds_of_ndc():  # R2-37
