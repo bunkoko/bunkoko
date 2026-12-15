@@ -84,7 +84,7 @@ COPING_PRE = (
     "{{senjin:SJ-m}}\n"
     "{{finding_src:FN-s-try}}の研究によると、{{finding_say:FN-s-try}}"
 )
-PROPOSAL = "これは私の考えだが、{{proposal:t_after}}のがいいのではないだろうか。"
+PROPOSAL = "{{proposal:t_after}}のは、どうだろうか。"
 PAST_LEAVE = (
     "{{stat_name:s_leave@2015~2025}}は、{{stat_year:s_leave@2015}}の{{stat_value:s_leave@2015}}"
     "から、{{stat_year:s_leave@2025}}には{{stat_value:s_leave@2025}}に"
@@ -127,7 +127,7 @@ GOOD = {  # 役 → 段落（通すべき文は見本 5 版の語りから）
     "story": (
         "最後に、小説の一場面を読む。{{title:aozora:101#1/q1}}という短い小説だ。\n"
         + QUOTE
-        + "\n夜の机に残した仕事を考えてしまう、あの夜のAさんと同じ向きの話だと私は思う。\n"
+        + "\n夜の机に残した仕事を考えてしまう、あの夜のAさんと同じ向きの話に、私には見える。\n"
         "もちろん、これは小説で、何かを確かめたものではない。"
     ),
     "ending": (
@@ -771,7 +771,6 @@ def test_opinion_end_different_forms_pass(s_data):
         "遅くないと私は思う。",
         "切り上げてよいのではないか。",
     ]
-    # 「のではないだろうか」は手本の GOOD["coping"] が使う形
     text = "私なら、早めに帰ってみたい。\n記録を見返すのは、どうだろうか。"
     assert _opinion(s_data, prev, text) == []
 
