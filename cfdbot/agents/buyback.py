@@ -54,6 +54,7 @@ LEAD = 30                            # 読めなかった開示の例: 手がか
 AGE = 30                             # 点検（見張り）: 枠ができてから、この営業日を過ぎても、買った分が 0 のままなら数える（毎月の取得状況が 1 回は出ているはずの長さ）
 SOON = 30                            # 点検（見張り）: 本文の言い方だけで「終わり」と読んだ後、この営業日のうちに、同じ期間の枠で買った分の開示が続いたら数える
 NEAR = (0.5, 3.0)                    # 点検（見張り）: 枠の金額 ÷ 枠の株数（会社が見込む 1 株の値段）が、その日の値段のこの倍の外なら数える
+WILD = (0.1, 10.0)                   # 点検（見張り）: 同じ倍率が、この外なら、別にも数える（桁や単位の読み違いでなければ、まず出ない大きさ）
 SMALL_SHARES, SMALL_YEN = 1_000, 1_000_000   # 点検（見張り）: 枠が、これより小さければ数える（単位や桁の読み違いの見張り）
 BRIEF = 300                          # 点検（見張り）: 本文が、この字数より短い（画像だけの PDF など）
 HEAVY = 5                            # 点検（見張り）: 読めなかった開示が、同じ会社にこの数以上あれば「かたまっている」と数える
@@ -308,6 +309,7 @@ class Prepared:
     cc: pd.DataFrame
     index: pd.DatetimeIndex
     marks: dict                      # 月 × 株の印（点検の見張りだけが使う。_marks）: 点数のある会社のうち、残りが大きく見えすぎているかもしれないもの
+    extra: dict = field(default_factory=dict)   # 月 × 株の、足した見張り（点検だけが使う。_more）: gap・spent・revived
 
 
 def month_ends(index: pd.DatetimeIndex) -> np.ndarray:
@@ -380,12 +382,15 @@ def _trail(d: pd.DataFrame) -> dict[str, np.ndarray]:
     lopsided ＝ 金額の枠があるのに、金額の累計は 0 のまま、株数の累計だけが進んでいる（残りは金額で数えるので、枠が丸ごと残って見える）。
     blind ＝ 枠が、決議ではない開示（買った分のある開示・題名に「決定」の無い開示）から始まり、その後、累計を 1 度も読めていない（始まる前に買った分が、抜けているかもしれない）。
     holed ＝ 枠が始まった後に、読めない取得状況の開示があり、その後、累計を 1 度も読めていない（その月に買った分が、抜けているかもしれない）。
+    reopened_after ＝ 始まり直した開示（reopened）の、その前の終わり方（1 ＝ 期間の違う終わりの開示・2 ＝ 本文の言い方だけの終わり・3 ＝ 題名の終わり。0 ＝ 始まり直していない）。
+    revived ＝ その開示の後の枠が、始まり直した枠なら、同じ番号（その枠の間だけ。新しく数え始めた枠・枠が無いときは 0）。
     """
     out = {k: np.zeros(len(d), dtype=bool) for k in ("reborn", "reborn_empty", "text_end", "went_on", "shrank", "idle", "lopsided", "blind", "holed", "alien_born",
                                                      "wrong_end", "older_frame", "reopened", "over", "swapped", "swapped_past")}
     out["born"] = np.full(len(d), -1, dtype=int)
+    out["reopened_after"], out["revived"] = np.zeros(len(d), dtype=int), np.zeros(len(d), dtype=int)
     for _, g in d.groupby("ticker", sort=False):
-        prog, start, pending, blind, holed, ended, foreign = None, -1, [], False, False, None, False
+        prog, start, pending, blind, holed, ended, foreign, again = None, -1, [], False, False, None, False, 0
         for i, f, pos, title, kind, alien, when in zip(g.index, g["facts"], g["pos"].to_numpy(int), g["title"], g["kind"], g["alien"], g["time"]):
             new = step(prog, f)
             moved = f.end is not None and (prog is None or f.end != prog.end)
@@ -408,18 +413,21 @@ def _trail(d: pd.DataFrame) -> dict[str, np.ndarray]:
                 out["wrong_end"][i] = f.finished and new is None                                   # 終わりの開示の期間が、持っている枠の期間と違うのに、枠を終わらせた（前の枠の終わりの開示かもしれない）
                 out["older_frame"][i] = (not f.finished and not anew and new is not None and f.end < prog.end and (     # 持っている枠より前に終わる期間の開示が、枠の大きさを書き替えた
                     (f.cap_yen is not None and f.cap_yen != prog.cap_yen) or (f.cap_shares is not None and f.cap_shares != prog.cap_shares)))
+            back = 0
             if anew and prog is None and not f.decided and ended is not None and int(pos) - ended[0] <= SOON and f.end is not None and f.end == ended[1]:
                 out["reopened"][i] = True                                                          # 終わった枠が、すぐ後の、決議ではない開示で、同じ期間のまま始まり直した
+                out["reopened_after"][i] = back = ended[2]
             if f.finished and new is None and prog is not None:
-                ended = (int(pos), prog.end)
+                differs = prog.end is not None and f.end is not None and f.end != prog.end           # 期間の違う終わりの開示（wrong_end と同じ見方）
+                ended = (int(pos), prog.end, 1 if differs else 2 if out["text_end"][i] else 3)
             out["over"][i] = _over(new) and not _over(prog)                                       # 累計が枠を超えた状態になった（超えたままの間は、数え直さない。新しく数え始めた枠は、累計が 0 から）
             if anew and prog is not None and not f.finished and not f.decided:
                 out["swapped"][i] = True                                                           # 決議ではない開示（買った分の無い、別の期間の枠）が、途中の枠を置き替えた
                 out["swapped_past"][i] = (day := _day(when)) is not None and (f.end - day).days <= DAYS_SHORT   # その新しい期間は、開示の日から数日で終わる（その日だけの買い付けの知らせ）
             if anew:
-                start, blind, holed, foreign = int(pos), (f.has_got or not f.decided) and not total, False, bool(alien)
+                start, blind, holed, foreign, again = int(pos), (f.has_got or not f.decided) and not total, False, bool(alien), back
             elif new is None:
-                start, blind, holed, foreign = -1, False, False, False
+                start, blind, holed, foreign, again = -1, False, False, False, 0
             elif total:
                 blind, holed = False, False
             elif kind == STATUS and not f.has_got:
@@ -427,6 +435,7 @@ def _trail(d: pd.DataFrame) -> dict[str, np.ndarray]:
             out["born"][i], out["idle"][i] = start, new is not None and new.cum_yen == 0 and new.cum_shares == 0
             out["lopsided"][i] = new is not None and new.cap_yen is not None and new.cum_yen == 0 and new.cum_shares > 0
             out["blind"][i], out["holed"][i], out["alien_born"][i] = new is not None and blind, new is not None and holed, new is not None and foreign
+            out["revived"][i] = again if new is not None else 0
             prog = new
     return out
 
@@ -470,6 +479,38 @@ def _marks(docs: pd.DataFrame, days: np.ndarray, pool: np.ndarray, columns: list
             out["stale"][m, j] = bool(flag["idle"][k] and p - born[k] > AGE)
             for name in MARKS[1:]:
                 out[name][m, j] = bool(flag[name][k])
+    return out
+
+
+def _more(docs: pd.DataFrame, days: np.ndarray, pool: np.ndarray, columns: list, then: np.ndarray) -> dict[str, np.ndarray]:
+    """月 × 株: 3 回目の点検の後に足した見張り（2026-12-12。点検で数えるだけ。点数のある会社だけ）。点数・持つ会社には使わない。
+
+    gap ＝ 今の枠の金額 ÷ 枠の株数 ÷ 枠の始まった開示の前の営業日の、実際の値段（金額と株数の両方の枠と、その値段があるときだけ。無ければ NaN）。
+    大きい（NEAR の上）なら、金額の枠を大きく読みすぎたか、株数の枠を小さく読みすぎたかもしれない（残りは金額で数えるので、大きく見える）。
+    spent ＝ 金額の枠と残りがあるのに、株数の枠は使い切っている（累計の株数が、枠の株数の 1 / SLACK 以上。会社は、もう買えないはず）。
+    revived ＝ 今の枠が、終わった後に、決議ではない開示で始まり直したもの（_trail の revived。1 ＝ 期間の違う終わりの開示の後・2 ＝ 本文の言い方だけの終わりの後・
+    3 ＝ 題名の終わりの後。0 ＝ 違う）。
+    """
+    out = {"gap": np.full(pool.shape, np.nan), "spent": np.zeros(pool.shape, dtype=bool), "revived": np.zeros(pool.shape, dtype=int)}
+    col = {t: j for j, t in enumerate(columns)}
+    for ticker, g in docs.groupby("ticker", sort=False):
+        j, pos, born, revived = col[ticker], g["pos"].to_numpy(int), g["born"].to_numpy(int), g["revived"].to_numpy(int)
+        states, prog = [], None
+        for f in g["facts"]:                                       # 開示を 1 つ読むごとの状態（prepare と同じ）
+            prog = step(prog, f)
+            states.append(prog)
+        for m, p in enumerate(days):
+            k = int(np.searchsorted(pos, p, side="right")) - 1     # P の 13:00 までに出ていた、いちばん新しい開示（prepare と同じ）
+            if k < 0 or not pool[m, j] or states[k] is None:
+                continue
+            prog = states[k]
+            out["revived"][m, j] = revived[k]
+            if prog.cap_yen is None or not prog.cap_shares:
+                continue
+            out["spent"][m, j] = bool(prog.cum_shares * SLACK >= prog.cap_shares)
+            price = then[born[k] - 1, j] if 1 <= born[k] <= len(then) else np.nan
+            if np.isfinite(price) and price > 0:
+                out["gap"][m, j] = prog.cap_yen / prog.cap_shares / price
     return out
 
 
@@ -607,7 +648,8 @@ def prepare(disc: pd.DataFrame, read_text: Callable[[str], str | None], close: p
             usual = float(np.nanmean(window))
             score[m, j], alt[m, j] = money / ahead / usual, money / usual
     pool = np.isfinite(score)
-    return Prepared(days, score, alt, left, E.top_k(score, TOP, MIN_NAMES) & pool, pool, waiting, docs, cc, index, _marks(docs, days, pool, columns))
+    return Prepared(days, score, alt, left, E.top_k(score, TOP, MIN_NAMES) & pool, pool, waiting, docs, cc, index, _marks(docs, days, pool, columns),
+                    _more(docs, days, pool, columns, then))
 
 
 def days_ahead(index: pd.DatetimeIndex, p: int, end: date) -> int:
@@ -743,7 +785,24 @@ def watch(prep: Prepared) -> dict:
     per = d.loc[d["odd"], "ticker"].value_counts()
     alien = d[d["alien"]]
     scored = prep.score[np.isfinite(prep.score)]
-    return {"spread": spread, "titles": titles, "clues": clues, "dropped": prep.docs.attrs.get("dropped", (0, 0)),
+    sides = {"high": ok & (ratio > NEAR[1]), "low": ok & (ratio < NEAR[0])}                         # 金額 ÷ 株数の外れを、向きで分ける（残りを大きく見せるのは、大きい側だけ）
+    firms = {k: d.loc[m, "ticker"].value_counts() for k, m in sides.items()}
+    gap, revived = prep.extra["gap"], prep.extra["revived"]
+
+    def tally(mask: np.ndarray) -> tuple[int, int, int, int]:                                       # 延べ・持つ会社・始めの 1 年の延べ・持つ会社（held と同じ並び）
+        return (int(mask.sum()), int((mask & prep.chosen).sum()), int(mask[early].sum()), int((mask & prep.chosen)[early].sum()))
+
+    after = {"wrong": 1, "text": 2, "title": 3}                                                     # 始まり直す前の終わり方（_trail の番号）
+    added = {"far_high": int(sides["high"].sum()), "far_low": int(sides["low"].sum()),
+             "far_wild": (int((ok & (ratio > WILD[1])).sum()), int((ok & (ratio < WILD[0])).sum())),
+             "far_kinds": {k: tuple(int((m & kind.to_numpy(bool)).sum()) for kind in kinds) for k, m in sides.items()},
+             "far_firms": {k: (len(per), int(per.max()) if len(per) else 0) for k, per in firms.items()},
+             "gap": {"both": tally(np.isfinite(gap)), "high": tally(gap > NEAR[1]), "low": tally(gap < NEAR[0])},
+             "more": {"spent": tally(prep.extra["spent"]), "revived": tally(revived > 0)},
+             "revived_after": {k: tally(revived == n)[:2] for k, n in after.items()},
+             "reopened_after": {k: int((d["reopened_after"] == n).sum()) for k, n in after.items()},
+             "text_end_kinds": {"all": tuple(int((d["text_end"] & kind).sum()) for kind in kinds), "went_on": tuple(int((d["went_on"] & kind).sum()) for kind in kinds)}}
+    return {**added, "spread": spread, "titles": titles, "clues": clues, "dropped": prep.docs.attrs.get("dropped", (0, 0)),
             "both": int(ok.sum()), "far": int((ok & ((ratio < NEAR[0]) | (ratio > NEAR[1]))).sum()), "ratio_mid": float(np.median(ratio[ok])) if ok.any() else np.nan,
             "tiny": int(d["tiny"].sum()), "caps": int((d["caps"] >= 2).sum()), "wedged": int(d["wedged"].sum()), "ragged": int((d["ragged"] > 0).sum()),
             "end_past": int(d["end_past"].sum()), "end_far": int(d["end_far"].sum()),
@@ -766,10 +825,10 @@ def suspects(prep: Prepared, shown: int = ODD_SHOWN) -> list[str]:
     """読み違いの疑いのある開示の例（題名と、数字のあたり）。読み取り方を見るための材料で、画面に見せるだけ（文書に書き写さない）。"""
     d = prep.docs[prep.docs["inside"]]
     ratio = d["ratio"].to_numpy(float) if len(d) else np.zeros(0)
-    far = d[np.isfinite(ratio) & ((ratio < NEAR[0]) | (ratio > NEAR[1]))]
+    high, low = d[np.isfinite(ratio) & (ratio > NEAR[1])], d[np.isfinite(ratio) & (ratio < NEAR[0])]   # 大きい側（残りを大きく見せる側）を先に、それぞれ shown 件まで
     out = []
     status = d["kind"] == STATUS
-    for g, label, column in ((far, None, "shown"), (d[d["reborn"]], "状態の疑い（終わりの開示なのに、枠が残った）", "shown"),
+    for g, label, column in ((high, None, "shown"), (low, None, "shown"), (d[d["reborn"]], "状態の疑い（終わりの開示なのに、枠が残った）", "shown"),
                              (d[d["shrank"]], "読み違いの疑い（累計が、前の開示より小さくなった）", "shown_cum"),
                              (d[d["odd_month"]], "読み違いの疑い（その月の分が、累計より大きい）", "shown_cum"),
                              (d[status & d["shares_only"] & d["read_got"]], "読み違いの疑い（買った分を、株数だけ読めた）", "shown_cum"),
@@ -820,6 +879,36 @@ def _watch_lines(seen: dict, prep: Prepared) -> list[str]:
                f"最後の 2 回の入れ替えの日のもの {seen['long_last']:,} 社（値段の表より先の日は、暦の平日で数えるので、長めに出る）／点数のいちばん大きい値 {top}")
     lost, firms = seen["dropped"]
     out.append(f"値段の表に無い会社の、自社株買いの開示（{TEXT_FROM[:7]} から。数えていない）: {lost:,} 件（{firms:,} 社）")
+    return out + _more_lines(seen, prep)
+
+
+def _more_lines(seen: dict, prep: Prepared) -> list[str]:
+    """3 回目の点検の後に足した行（2026-12-12。数だけ。もとの行の後ろに、この順で出す。もとの行は変えない）。"""
+    def kinds(v: tuple) -> str:
+        return f"決議 {v[0]:,}・取得状況 {v[1]:,}・ほか {v[2]:,}"
+
+    pool, held = int(prep.pool.sum()), int(prep.chosen.sum())
+    wild = dict(zip(("high", "low"), seen["far_wild"]))
+    words = {"high": (f"{NEAR[1]:g} 倍より大きい", f"{WILD[1]:g} 倍より大きい"), "low": (f"{NEAR[0]:g} 倍より小さい", f"{WILD[0]:g} 倍より小さい")}
+    side = {k: (f"{words[k][0]} {seen['far_' + k]:,} 件（{kinds(seen['far_kinds'][k])}。{seen['far_firms'][k][0]:,} 社の開示・いちばん多い会社 {seen['far_firms'][k][1]:,} 件。"
+                f"うち、{words[k][1]} {wild[k]:,} 件）") for k in ("high", "low")}
+    gap = seen["gap"]
+    out = [(f"枠の金額 ÷ 株数の見張りの内わけ（数だけ。⚠ にはしない）: 金額 ÷ 株数が、その日の値段の {side['high']}／{side['low']}／"
+            f"月の終わりの時点: 点数のある 延べ {pool:,} 社（持つ会社 延べ {held:,} 社）のうち、今の枠に金額と株数の両方があり、枠の始まった開示の前の営業日の値段のある "
+            f"延べ {gap['both'][0]:,} 社（持つ会社 延べ {gap['both'][1]:,} 社）。そのうち、{words['high'][0]} 延べ {gap['high'][0]:,} 社（持つ会社では {gap['high'][1]:,} 社）・"
+            f"{words['low'][0]} 延べ {gap['low'][0]:,} 社（持つ会社では {gap['low'][1]:,} 社）／うち、{EARLY[:4]} 年までの月では、"
+            f"{words['high'][0]} {gap['high'][2]:,} 社（持つ会社 {gap['high'][3]:,} 社）・{words['low'][0]} {gap['low'][2]:,} 社（持つ会社 {gap['low'][3]:,} 社）")]
+    ends, back = seen["text_end_kinds"], seen["reopened_after"]
+    out.append(f"終わりと始まり直しの見張りの内わけ（数だけ。⚠ にはしない）: 本文の言い方だけで「終わり」と読んだ {seen['ended_by_text']:,} 回の、開示の種類: {kinds(ends['all'])}"
+               f"（うち、同じ期間の枠で買った分の開示が続いた {seen['went_on']:,} 回: {kinds(ends['went_on'])}）／終わった枠が、同じ期間のまま始まり直した {seen['reopened']:,} 回の、"
+               f"その前の終わり方: 期間の違う終わりの開示 {back['wrong']:,} 回・本文の言い方だけの終わり {back['text']:,} 回・題名の終わり（取得終了・買付終了）{back['title']:,} 回")
+    spent, revived, by = seen["more"]["spent"], seen["more"]["revived"], seen["revived_after"]
+    out.append(f"月の終わりの時点の、足した見張り（残りが大きく見えすぎているかもしれない会社。数だけ。⚠ にはしない）: 点数のある 延べ {pool:,} 社（持つ会社 延べ {held:,} 社）のうち、"
+               f"⑥株数の枠は使い切った（累計の株数が、枠の株数の 100 分の {100 / SLACK:.0f} 以上）のに、金額の残りがある 延べ {spent[0]:,} 社（持つ会社では {spent[1]:,} 社）・"
+               f"⑦終わった枠が、決議ではない開示で始まり直した 延べ {revived[0]:,} 社（持つ会社では {revived[1]:,} 社。その前の終わり方: "
+               f"期間の違う終わりの開示 {by['wrong'][0]:,} 社（持つ会社 {by['wrong'][1]:,} 社）・本文の言い方だけの終わり {by['text'][0]:,} 社（持つ会社 {by['text'][1]:,} 社）・"
+               f"題名の終わり {by['title'][0]:,} 社（持つ会社 {by['title'][1]:,} 社））／うち、{EARLY[:4]} 年までの月では、"
+               f"⑥ {spent[2]:,} 社（持つ会社 {spent[3]:,} 社）・⑦ {revived[2]:,} 社（持つ会社 {revived[3]:,} 社）")
     return out
 
 
