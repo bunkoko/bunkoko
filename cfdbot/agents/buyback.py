@@ -309,7 +309,7 @@ class Prepared:
     cc: pd.DataFrame
     index: pd.DatetimeIndex
     marks: dict                      # 月 × 株の印（点検の見張りだけが使う。_marks）: 点数のある会社のうち、残りが大きく見えすぎているかもしれないもの
-    extra: dict = field(default_factory=dict)   # 月 × 株の、足した見張り（点検だけが使う。_more）: gap・spent・revived
+    extra: dict = field(default_factory=dict)   # 月 × 株の、足した見張り（点検だけが使う。_more）: gap・spent・revived・shrunk・bigger
 
 
 def month_ends(index: pd.DatetimeIndex) -> np.ndarray:
@@ -490,11 +490,14 @@ def _more(docs: pd.DataFrame, days: np.ndarray, pool: np.ndarray, columns: list,
     spent ＝ 金額の枠と残りがあるのに、株数の枠は使い切っている（累計の株数が、枠の株数の 1 / SLACK 以上。会社は、もう買えないはず）。
     revived ＝ 今の枠が、終わった後に、決議ではない開示で始まり直したもの（_trail の revived。1 ＝ 期間の違う終わりの開示の後・2 ＝ 本文の言い方だけの終わりの後・
     3 ＝ 題名の終わりの後。0 ＝ 違う）。
+    shrunk ＝ いちばん新しい開示で、累計が、前の開示より小さくなった（_trail の shrank。どちらかの開示が読み違い: 今の累計が小さすぎるなら、残りは大きく見える）。
+    bigger ＝ いちばん新しい開示で、その月の分が、累計より大きい（_documents の odd_month。累計を小さく読みすぎた印かもしれない）。
     """
-    out = {"gap": np.full(pool.shape, np.nan), "spent": np.zeros(pool.shape, dtype=bool), "revived": np.zeros(pool.shape, dtype=int)}
+    out = {"gap": np.full(pool.shape, np.nan), "revived": np.zeros(pool.shape, dtype=int), **{k: np.zeros(pool.shape, dtype=bool) for k in ("spent", "shrunk", "bigger")}}
     col = {t: j for j, t in enumerate(columns)}
     for ticker, g in docs.groupby("ticker", sort=False):
         j, pos, born, revived = col[ticker], g["pos"].to_numpy(int), g["born"].to_numpy(int), g["revived"].to_numpy(int)
+        shrank, bigger = g["shrank"].to_numpy(bool), g["odd_month"].to_numpy(bool)
         states, prog = [], None
         for f in g["facts"]:                                       # 開示を 1 つ読むごとの状態（prepare と同じ）
             prog = step(prog, f)
@@ -504,7 +507,7 @@ def _more(docs: pd.DataFrame, days: np.ndarray, pool: np.ndarray, columns: list,
             if k < 0 or not pool[m, j] or states[k] is None:
                 continue
             prog = states[k]
-            out["revived"][m, j] = revived[k]
+            out["revived"][m, j], out["shrunk"][m, j], out["bigger"][m, j] = revived[k], shrank[k], bigger[k]
             if prog.cap_yen is None or not prog.cap_shares:
                 continue
             out["spent"][m, j] = bool(prog.cum_shares * SLACK >= prog.cap_shares)
@@ -793,12 +796,14 @@ def watch(prep: Prepared) -> dict:
         return (int(mask.sum()), int((mask & prep.chosen).sum()), int(mask[early].sum()), int((mask & prep.chosen)[early].sum()))
 
     after = {"wrong": 1, "text": 2, "title": 3}                                                     # 始まり直す前の終わり方（_trail の番号）
+    doubts = [prep.marks[k] for k in MARKS] + [prep.extra["spent"], revived > 0, prep.extra["shrunk"], prep.extra["bigger"], gap > NEAR[1]]   # ①〜⑨ と、金額 ÷ 株数の大きい側。頭が ①
     added = {"far_high": int(sides["high"].sum()), "far_low": int(sides["low"].sum()),
              "far_wild": (int((ok & (ratio > WILD[1])).sum()), int((ok & (ratio < WILD[0])).sum())),
              "far_kinds": {k: tuple(int((m & kind.to_numpy(bool)).sum()) for kind in kinds) for k, m in sides.items()},
              "far_firms": {k: (len(per), int(per.max()) if len(per) else 0) for k, per in firms.items()},
              "gap": {"both": tally(np.isfinite(gap)), "high": tally(gap > NEAR[1]), "low": tally(gap < NEAR[0])},
-             "more": {"spent": tally(prep.extra["spent"]), "revived": tally(revived > 0)},
+             "more": {"spent": tally(prep.extra["spent"]), "revived": tally(revived > 0), "shrunk": tally(prep.extra["shrunk"]), "bigger": tally(prep.extra["bigger"])},
+             "any": tally(np.logical_or.reduce(doubts)), "any_but_stale": tally(np.logical_or.reduce(doubts[1:])),
              "revived_after": {k: tally(revived == n)[:2] for k, n in after.items()},
              "reopened_after": {k: int((d["reopened_after"] == n).sum()) for k, n in after.items()},
              "text_end_kinds": {"all": tuple(int((d["text_end"] & kind).sum()) for kind in kinds), "went_on": tuple(int((d["went_on"] & kind).sum()) for kind in kinds)}}
@@ -903,12 +908,18 @@ def _more_lines(seen: dict, prep: Prepared) -> list[str]:
                f"（うち、同じ期間の枠で買った分の開示が続いた {seen['went_on']:,} 回: {kinds(ends['went_on'])}）／終わった枠が、同じ期間のまま始まり直した {seen['reopened']:,} 回の、"
                f"その前の終わり方: 期間の違う終わりの開示 {back['wrong']:,} 回・本文の言い方だけの終わり {back['text']:,} 回・題名の終わり（取得終了・買付終了）{back['title']:,} 回")
     spent, revived, by = seen["more"]["spent"], seen["more"]["revived"], seen["revived_after"]
+    shrunk, bigger, every, rest = seen["more"]["shrunk"], seen["more"]["bigger"], seen["any"], seen["any_but_stale"]
     out.append(f"月の終わりの時点の、足した見張り（残りが大きく見えすぎているかもしれない会社。数だけ。⚠ にはしない）: 点数のある 延べ {pool:,} 社（持つ会社 延べ {held:,} 社）のうち、"
                f"⑥株数の枠は使い切った（累計の株数が、枠の株数の 100 分の {100 / SLACK:.0f} 以上）のに、金額の残りがある 延べ {spent[0]:,} 社（持つ会社では {spent[1]:,} 社）・"
                f"⑦終わった枠が、決議ではない開示で始まり直した 延べ {revived[0]:,} 社（持つ会社では {revived[1]:,} 社。その前の終わり方: "
                f"期間の違う終わりの開示 {by['wrong'][0]:,} 社（持つ会社 {by['wrong'][1]:,} 社）・本文の言い方だけの終わり {by['text'][0]:,} 社（持つ会社 {by['text'][1]:,} 社）・"
-               f"題名の終わり {by['title'][0]:,} 社（持つ会社 {by['title'][1]:,} 社））／うち、{EARLY[:4]} 年までの月では、"
-               f"⑥ {spent[2]:,} 社（持つ会社 {spent[3]:,} 社）・⑦ {revived[2]:,} 社（持つ会社 {revived[3]:,} 社）")
+               f"題名の終わり {by['title'][0]:,} 社（持つ会社 {by['title'][1]:,} 社））・"
+               f"⑧いちばん新しい開示で、累計が前の開示より小さくなった 延べ {shrunk[0]:,} 社（持つ会社では {shrunk[1]:,} 社）・"
+               f"⑨いちばん新しい開示で、その月の分が累計より大きい 延べ {bigger[0]:,} 社（持つ会社では {bigger[1]:,} 社）／"
+               f"①〜⑨ と「金額 ÷ 株数が {NEAR[1]:g} 倍より大きい」の、どれか 1 つでも当てはまる 延べ {every[0]:,} 社（持つ会社では {every[1]:,} 社）。"
+               f"① を除くと 延べ {rest[0]:,} 社（持つ会社では {rest[1]:,} 社）／うち、{EARLY[:4]} 年までの月では、"
+               f"⑥ {spent[2]:,} 社（持つ会社 {spent[3]:,} 社）・⑦ {revived[2]:,} 社（持つ会社 {revived[3]:,} 社）・⑧ {shrunk[2]:,} 社（持つ会社 {shrunk[3]:,} 社）・"
+               f"⑨ {bigger[2]:,} 社（持つ会社 {bigger[3]:,} 社）・どれか 1 つでも {every[2]:,} 社（持つ会社 {every[3]:,} 社）")
     return out
 
 
