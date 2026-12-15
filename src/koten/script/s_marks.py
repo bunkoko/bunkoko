@@ -317,6 +317,16 @@ def episode_proposals(data: EpisodeData) -> list[str]:
     ]
 
 
+def episode_answers(data: EpisodeData) -> list[str]:
+    """回の答えの文（対処法の章の的の答え。章の順。episode_proposals と同じ章だけ）。物語の章の
+    材料で、最後の私の考えをどの答えにつなげるかを示すために使う。"""
+    return [
+        data.targets[c["target_id"]]["answer"]
+        for c in data.plan.get("chapters", [])
+        if c.get("role") in COPING_ROLES and c.get("target_id") in data.targets
+    ]
+
+
 def _finding_needs(chapter: dict[str, Any]) -> list[Need]:
     out: list[Need] = []
     for fid in chapter.get("finding_ids") or []:

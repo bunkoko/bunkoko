@@ -1,4 +1,4 @@
-"""形式 S の台本の書き手（koten.script.s_writer と prompts/script_v8.md）。
+"""形式 S の台本の書き手（koten.script.s_writer と prompts/script_v9.md）。
 
 企画と鍵は tests/test_placeholders_s.py の s_data（ch0 opening・ch1 stats_past・ch2 stats_now・
 ch3 study・ch4 coping：t_after・ch5 coping_extra：t_other・ch6 recap・ch7 story・ch8 ending）。
@@ -35,7 +35,7 @@ from koten.script.s_checks import (
     STILL,
     s_chapter_issues,
 )
-from koten.script.s_marks import allowed_marks, mark, needs
+from koten.script.s_marks import allowed_marks, episode_answers, mark, needs
 from koten.script.s_writer import (
     _COPING,
     FIRST_SCENES,
@@ -48,12 +48,12 @@ from koten.script.s_writer import (
 )
 from koten.script.writer import ScriptConfig
 from koten.shortlines import CHANGE_WORDS
-from tests.s_fixture import T_OTHER, TRY_TEXT
+from tests.s_fixture import T_LONELY, T_OTHER, TRY_TEXT
 from tests.test_placeholders_s import _targets_by_tier, load, planned, s_data, s_env  # noqa: F401
 from tests.test_s_checks import GOOD, QUOTE, chapter_with
 
 PROMPTS = REPO_ROOT / "prompts"
-SYSTEM = load_prompt(PROMPTS, "script_v8")[0]  # プロンプトの決まり（system）
+SYSTEM = load_prompt(PROMPTS, "script_v9")[0]  # プロンプトの決まり（system）
 CID = "aozora:101#1/q1"  # 物語の候補（QUOTE の鍵）
 TITLES = {  # 見本 5 版の見出し（偽の書き手が返す）
     "opening": "仕事が終わらないのはなぜか",
@@ -255,6 +255,53 @@ def test_chapter_notes(s_data):
     assert "（なし。記号を使わずに書く）" in p
 
 
+def test_story_notes_list_the_episode_answers(s_data):
+    """物語の章の材料に、この回の答え（対処法の章の的の答え）を、章の順に並べる。答えが二つの回は
+    その二つだけ。三つの回は三つとも。"""
+    story = chapter(s_data, "story")
+    coping = [
+        c for c in s_data.plan["chapters"] if c["role"] in ("coping_work", "coping", "coping_extra")
+    ]
+    assert len(coping) == 2
+    answers = [s_data.targets[c["target_id"]]["answer"] for c in coping]
+    assert episode_answers(s_data) == answers
+    three = replace(
+        s_data,
+        plan={
+            **s_data.plan,
+            "chapters": [*s_data.plan["chapters"], {**coping[0], "role": "coping_extra"}],
+        },
+    )
+    assert episode_answers(three) == [*answers, answers[0]]
+    fake = FakeSLLM()
+    w = writer(fake)
+    w.write_chapter(story, s_data, previous=[], feedback=[])
+    p = fake.prompts[-1]
+    assert "- この回の答え" in p
+    head, tail = p.split("- この回の答え", 1)
+    for a in answers:
+        assert f"  ・{a}" in tail
+    w.write_chapter(story, three, previous=[], feedback=[])
+    p3 = fake.prompts[-1]
+    assert p3.count(f"  ・{answers[0]}") == 2
+    assert T_LONELY["answer"] not in p  # 回に無い的の答えは載せない
+
+
+def test_story_guide_ties_the_last_line_to_an_answer():
+    g = S_ROLE_GUIDE["story"]
+    assert "この回の答え」のどれか一つ" in g
+    assert (
+        "窓の外の小さな出来事が、あの男の一日を区切ったように、私は、自分の一日の終わりも、"
+        "自分で決めていいと思う。"
+    ) in examples(g)
+
+
+def test_opening_guide_forbids_process_words():
+    g = S_ROLE_GUIDE["opening"]
+    bad = [e for e in re.findall(r"「([^「」]*)」", g) if "年と数まで読んでいく" in e]
+    assert bad and all("。" not in e and not marks(e) for e in bad)
+
+
 def test_length_from_seconds(s_data):
     """目安の字数は target_sec × 1 分あたりの字数 / 60。範囲は、秒が数なら長さの検査と同じ ±30%、
     [下, 上] ならその範囲。"""
@@ -369,7 +416,7 @@ def test_written_chapters_pass_the_checks(s_data):
 
 def examples(text):
     """書き方の中の手本の文：「。」で終わるか、記号を含む「」（書かない言い方の例は「。」で終えず、
-    記号を含めない。prompts/script_v8.md の頭の注）。"""
+    記号を含めない。prompts/script_v9.md の頭の注）。"""
     return [
         ex
         for ex in EXAMPLE.findall(text)
