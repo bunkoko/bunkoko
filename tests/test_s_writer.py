@@ -606,7 +606,10 @@ def test_writer_senjin_template_is_one_subject(s_data):
 
 
 # 章ごとに変える決まりの手本（今に引き寄せる一文）と、別の回の場面の手本（そのまま使わない）
-BRIDGES = ("重なるところがある", "似た迷いがある", "遠い話でもない", "Aさんなら")
+BRIDGES = (
+    *("重なるところがある", "似た迷いがある", "遠い話でもない"),
+    *("Aさんなら", "もう少し見てみる"),
+)
 
 
 def test_fixed_coping_examples_do_not_repeat_across_coping_chapters(s_data):
@@ -629,3 +632,23 @@ def test_fixed_coping_examples_do_not_repeat_across_coping_chapters(s_data):
         assert [i for i in issues if "繰り返し" in i] == [], ex
         n += 1
     assert n >= 3
+
+
+def test_ending_examples_do_not_restate_the_coping_scene_ending(s_data):
+    """おわりの章の書き方の手本は、対処法の章の書き方の手本「Aさんなら〜」と同じ文末で終わらない
+    （前の章と同じ文末の文は検査が止める）。"""
+    coping = chapter(s_data, "coping")
+    scene = next(ex for ex in examples(_COPING) if "Aさんなら" in ex)
+    before = chapter_with(s_data, "coping", scene)
+    before["chapter_id"] = coping["chapter_id"]
+    ending = chapter(s_data, "ending")
+    n = 0
+    for ex in examples(S_ROLE_GUIDE["ending"]):
+        if "{{" in ex or CALL_TO_TRY.search(ex):
+            continue
+        now = chapter_with(s_data, "ending", GOOD["ending"] + "\n" + ex)
+        assert ending["chapter_id"] == now["chapter_id"]
+        issues = s_chapter_issues(now, s_data, previous=[before])
+        assert [i for i in issues if "繰り返し" in i] == [], ex
+        n += 1
+    assert n >= 1

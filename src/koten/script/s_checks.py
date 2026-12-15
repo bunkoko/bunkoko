@@ -187,6 +187,12 @@ def _plain(text: str) -> str:
     return COPY_PUNCT.sub("", normalize_for_match(text))
 
 
+def _tail(s: Sentence) -> str:
+    """文の、最後の記号のあとの AI の言葉（句読点を除く）の末尾 REPEAT_TAIL 字。足りなければ空。"""
+    plain = _plain(PLACEHOLDER.split(s.raw)[-1])
+    return plain[-REPEAT_TAIL:] if len(plain) >= REPEAT_TAIL else ""
+
+
 def _tails(chapter: dict[str, Any], resolver: Resolver) -> list[str]:
     """章の語りの文の、AI の言葉の文末（最後の記号のあと。句読点を除く末尾 REPEAT_TAIL 字）。
     見出し（transition）と物語の一節（quote）は見ない。記号で終わる文や、短い文末は出さない。"""
@@ -195,9 +201,8 @@ def _tails(chapter: dict[str, Any], resolver: Resolver) -> list[str]:
         if seg.get("kind") in ("transition", "quote"):
             continue
         for s in sentences(seg.get("text") or "", resolver):
-            tail = _plain(PLACEHOLDER.split(s.raw)[-1])
-            if len(tail) >= REPEAT_TAIL:
-                out.append(tail[-REPEAT_TAIL:])
+            if tail := _tail(s):
+                out.append(tail)
     return out
 
 
@@ -213,15 +218,14 @@ def _repeat_issues(
         if seg.get("kind") in ("transition", "quote"):
             continue
         for s in sentences(seg.get("text") or "", resolver):
-            tail = _plain(PLACEHOLDER.split(s.raw)[-1])
-            if len(tail) < REPEAT_TAIL:
+            ending = _tail(s)
+            if not ending:
                 continue
-            ending = tail[-REPEAT_TAIL:]
             cid = next((c for c, t in earlier if t == ending), None)
             if cid is not None:
                 issues.append(
                     f"{CHECK}繰り返し：前の章（{cid}）と同じ言い方で文を終えている（…{ending}）。"
-                    f"同じつなぎを繰り返さず、言い方を変える{_q(s.raw)}"
+                    f"前の章の文と同じ言い方で終えず、文の終わりを変える{_q(s.raw)}"
                 )
     return issues
 

@@ -718,8 +718,9 @@ def test_repeat_check_ignores_marks_quotes_headings_and_short_endings(s_data):
         now = chapter_with(s_data, "coping", GOOD["coping"] + "\n" + text, title=title)
         return [i for i in s_chapter_issues(now, s_data, previous=[before]) if "繰り返し" in i]
 
-    mark_end = "これは、{{finding_say:FN-s-why}}。"
+    mark_end = "今の私たちの一日にも重なる話として、{{finding_say:FN-s-why}}"
     assert repeats(mark_end, mark_end) == []  # 記号で終わる文は比べない
+    assert repeats(mark_end + "。", mark_end + "。") == []  # 記号と「。」で終わる文も
     tail = "{{quote:aozora:101#1/q1}}"
     assert repeats(tail + "\nあの夜の机に残した仕事を考えている。", tail) == []
     long_head = "遠い昔の話だが今の職場から遠い話でもない"

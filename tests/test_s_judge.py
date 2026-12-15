@@ -250,7 +250,8 @@ def test_judge_v7_stops_a_hypothetical_retold_as_done():
     うまく運んだと書く文は promise（Mac の報告 2026-12-14）。"""
     s = load_prompt(PROMPTS, "judge_v7")[0]
     mismatch = next(line for line in s.splitlines() if line.startswith("- scene_mismatch"))
-    assert "Aさんなら" in mismatch and "おわりの章の次の日の場面は問題にしない" in mismatch
+    assert "Aさんなら" in mismatch and "場所・時の食い違いは" in mismatch
+    assert "次の日にその提案を実際にする場面は、この仮の話の問題にはしない" in mismatch
     promise = next(line for line in s.splitlines() if line.startswith("- promise"))
     assert "手が動いた" in promise and "仕事が片づいた" in promise
     assert "プログラムの検査が止める" in s.split("問題としないもの")[1]
