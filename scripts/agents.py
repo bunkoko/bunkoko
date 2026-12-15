@@ -2318,27 +2318,31 @@ def cmd_buyback(args):
     lines, warns = B.check(disc, read, close, rawclose, volume, splits, prep=prep)
     for line in lines + warns:
         print(line, flush=True)
+    lost = "受け取った出力が欠けていたら（途中で切れた・まん中が省かれた）"   # 長い出力は、終わりだけでなく、まん中が省かれて届くことがある
+    kept_dir = Path(args.out) / datetime.now().strftime("%Y%m%d-%H%M")     # 点検の控え（output/ はコミットしない）
+    check_at = kept_dir / "buyback_check.txt"                   # 書き写す行（「値段:」の行から、例の見出しの前まで。数と ⚠ だけで、例の文は入らない）
+    kept_dir.mkdir(parents=True, exist_ok=True)
+    check_at.write_text("\n".join(lines + warns) + "\n", encoding="utf-8")
     shown, odd = B.examples(prep), B.suspects(prep)
     head, more = "読めなかった開示の例", "読み違いの疑いのある開示の例"   # 文書に書き写すのは、head の見出しの前まで（下の「点検だけ」の行が、同じ言葉で言う）
-    kept_at = None                                              # 例を書いたファイル（画面が長くて途中で切れても、ここから読める。output/ はコミットしない）
+    kept_at = None                                              # 例を書いたファイル（受け取った出力が欠けても、ここから読める）
     if shown or odd:                                            # 題名と本文の出る行は、どれも、この見出しの後ろにだけ出す
-        kept_at = Path(args.out) / datetime.now().strftime("%Y%m%d-%H%M") / "buyback_examples.txt"
-        also = f"同じものを {kept_at} にも書いた: 画面が途中で切れていたら、そのファイルを読んで見せる"
+        kept_at = kept_dir / "buyback_examples.txt"
+        also = f"同じものを {kept_at} にも書いた: {lost}、そのファイルを読んで見せる"
         block = [f"{head}（本文の、数字のありそうな所。読み取り方を直す材料。利用者には、画面のまま見せる。文書には書き写さない・コミットしない。{also}）:",
                  *(f"- {line}" for line in shown or ["（読めなかった開示は無い）"])]
         if odd:
             block += ["", f"{more}（数字を読めた開示から。道具がその数字を読んだ場所のあたり。これも、画面のまま見せる。文書には書き写さない・コミットしない）:",
                       *(f"- {line}" for line in odd)]
-        kept_at.parent.mkdir(parents=True, exist_ok=True)
         kept_at.write_text("\n".join(block) + "\n", encoding="utf-8")
         print("\n" + "\n".join(block), flush=True)
     if only_check:                                              # 最後の 1 行は、いつも新しい伝え道（Mac の Claude が、古い手順を覚えたまま動かしても届く）
         row = "CLAUDE.md の「自社株買いの検証をして」の行"
         copy = (f"「値段:」の行から、「{head}」の見出しの前まで（見出しが無ければ、この行の前まで）を docs/buyback.md 7 章に書き写して push し、指令役に見せる"
-                f"（例の文は、文書に書き写さない。書き写す範囲の行が、どれも、7 章のいちばん新しい Mac の記録と同じ数なら、書き写さずに、日付つきで「前の記録と同じ」と 1 行だけ書く。"
+                f"（同じ行を {check_at} にも書いた: {lost}、そのファイルから書き写す。例の文は、文書に書き写さない。書き写す範囲の行が、どれも、7 章のいちばん新しい Mac の記録と同じ数なら、書き写さずに、日付つきで「前の記録と同じ」と 1 行だけ書く。"
                 f"前の記録に無い行（「…の見張り」など）が 1 つでもあれば、全部書き写す）。"
                 f"「{head}」と、その下の「{more}」は、画面のまま利用者に見せる（⚠ が無くても。利用者が、指令役に貼る"
-                + (f"。同じものが {kept_at} にもある: 画面が途中で切れていたら、そのファイルを読んで見せる。コミットしない" if kept_at else "")
+                + (f"。同じものが {kept_at} にもある: {lost}、そのファイルを読んで見せる。コミットしない" if kept_at else "")
                 + f"）。手順は {row}（2026-12-15 に変わった。読み直す）")
         early = not (P.RESULT or P.MARKER.exists())             # 決算を選んでまたぐ検証が、まだ（合図があっても、計算のコマンドは止まる）
         done = bool(B.RESULT or B.MARKER.exists())              # 1 回だけの計算は、もう済んだ

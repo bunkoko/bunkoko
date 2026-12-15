@@ -1261,8 +1261,13 @@ def test_what_goes_into_the_document_ends_before_the_examples(tmp_path, monkeypa
     assert "利用者には、画面のまま見せる" in said[head] and "文書には書き写さない・コミットしない" in said[head]
     assert "「読めなかった開示の例」の見出しの前まで" in said[-1]                    # 最後の 1 行が言う見出しの言葉は、実際の見出しと同じ
     files = list(Path(args.out).glob("*/buyback_examples.txt"))                      # 例は、ファイルにも書く（画面が長くて途中で切れても、読めるように。output/ はコミットしない）
-    assert len(files) == 1 and str(files[0]) in said[head] and str(files[0]) in said[-1] and "画面が途中で切れていたら、そのファイルを読んで見せる" in said[-1]
+    lost = "受け取った出力が欠けていたら（途中で切れた・まん中が省かれた）"            # 長い出力は、終わりだけでなく、まん中が省かれて届くことがある
+    assert len(files) == 1 and str(files[0]) in said[head] and str(files[0]) in said[-1] and f"{lost}、そのファイルを読んで見せる" in said[-1] and lost in said[head]
     assert files[0].read_text(encoding="utf-8").splitlines() == said[head:-2]        # 画面の例と、同じ中身（見出しから、最後の例まで）
+    kept = list(Path(args.out).glob("*/buyback_check.txt"))                          # 書き写す行も、ファイルに書く（数の行が省かれて届いても、欠けずに書き写せるように）
+    assert len(kept) == 1 and kept[0].parent == files[0].parent and str(kept[0]) in said[-1] and f"{lost}、そのファイルから書き写す" in said[-1]
+    assert said[head - 1] == "" and kept[0].read_text(encoding="utf-8").splitlines() == said[at["値段:"][0]:head - 1]   # 「値段:」の行から、例の見出しの前まで（⚠ も）と、同じ中身
+    assert said[-1].index(str(kept[0])) < said[-1].index(str(files[0]))              # 最後の行は、書き写す行のファイルを先に言う
     assert not any(q.suffix == ".md" for q in Path(args.out).rglob("*"))             # 報告（計算の結果）は、作っていない
 
 
@@ -1282,6 +1287,22 @@ def test_suspect_readings_are_shown_only_below_the_heading(tmp_path, monkeypatch
     assert DECIDE not in before and "取得し得る株式の総数" not in before and not re.search(r"\br\d{5}\b", before)
     assert said[min(odd) - 1].startswith("読み違いの疑いのある開示の例（") and "文書には書き写さない・コミットしない" in said[min(odd) - 1]
     assert said[-1].startswith("点検だけ") and "「読み違いの疑いのある開示の例」" in said[-1]                          # 最後の 1 行が言う見出しの言葉は、実際の見出しと同じ
+
+
+def test_the_lines_to_copy_are_kept_in_a_file_even_without_examples(tmp_path, monkeypatch, capsys):
+    """例が 1 つも無い回も、書き写す行のファイルは書く（最後の行が、その場所を言う。例のファイルは、作らない・言わない）。"""
+    m, args = tool_world(tmp_path, monkeypatch)
+    monkeypatch.setattr(B, "GO", None)
+    monkeypatch.setattr(B, "examples", lambda prep: [])
+    monkeypatch.setattr(B, "suspects", lambda prep: [])
+    m.cmd_buyback(Namespace(**{**vars(args), "check": True}))
+    said = capsys.readouterr().out.splitlines()
+    kept = list(Path(args.out).glob("*/buyback_check.txt"))
+    first = [i for i, x in enumerate(said) if x.startswith("値段:")]
+    assert len(kept) == 1 and len(first) == 1 and said[-1].startswith("点検だけ") and said[-2] == ""
+    assert kept[0].read_text(encoding="utf-8").splitlines() == said[first[0]:-2]     # 見出しが無ければ、最後の行の前まで
+    assert str(kept[0]) in said[-1] and "そのファイルから書き写す" in said[-1]
+    assert not list(Path(args.out).glob("*/buyback_examples.txt")) and "buyback_examples.txt" not in said[-1] and not any(x.startswith("読めなかった開示の例（") for x in said)
 
 
 def test_tool_does_not_calculate_while_a_warning_stands(tmp_path, monkeypatch, capsys):
