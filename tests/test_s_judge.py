@@ -265,3 +265,5 @@ def test_judge_v8_names_era_additions_and_passes_word_reuse_bridges():
     assert "似た紙が、遠い昔の机の上にもあった" in fact
     allowed = s.split("問題としないもの")[1].split("迷うときは")[0]
     assert "Aさんの手元にも、よく似た帳面がある。" in allowed
+    assert "名前の記号で人を出すと言うだけの前置き" in s
+    assert "昔の人の時代・場所・持ち物・行いを、記号の文に無い言葉で足していれば" in s

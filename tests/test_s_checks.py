@@ -793,4 +793,15 @@ def test_era_word_in_the_story_chapter_passes(s_data):
 
 
 def test_old_time_pattern_words():
-    assert OLD_TIME.pattern == "遠い昔|ずいぶん昔|大昔|昔に生き|当時|何百年|世紀"
+    assert OLD_TIME.pattern == "遠い昔|ずいぶん昔|大昔|昔に生き|当時(?!間)|何百年|世紀"
+
+
+def test_aiming_time_words_like_soutou_jikan_are_not_era(s_data):
+    text = "Aさんなら、見積もりの直しに相当時間がかかりそうでも、昼までと決めて手を止める。"
+    assert _era(s_data, "coping", text) == []
+
+
+def test_tojin_still_stops_and_hints_at_parable_wording(s_data):
+    issues = _era(s_data, "coping", "入社した当時のことを思い出す。")
+    assert issues and "当時" in issues[0]
+    assert "入社したころ" in issues[0]

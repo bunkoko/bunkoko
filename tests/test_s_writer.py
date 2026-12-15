@@ -30,7 +30,7 @@ from koten.script.run import schema_errors
 from koten.script.s_checks import (
     CALL_TO_TRY,
     NARRATOR,
-    OLD_TIME,
+    OLD_TIME_WORDS,
     PARABLE_INTRO,
     SLEEP_WORDS,
     STILL,
@@ -655,7 +655,7 @@ def test_writer_senjin_template_is_one_subject(s_data):
 
 # 章ごとに変える決まりの手本（今に引き寄せる一文）と、別の回の場面の手本（そのまま使わない）
 BRIDGES = (
-    *("重なるところがある", "似た迷いがある", "身に覚えのある迷い"),
+    *("重なるところがある", "置きかえてみる", "どうなるだろうか"),
     *("Aさんなら", "もう少し見てみる"),
 )
 
@@ -703,11 +703,13 @@ def test_ending_examples_do_not_restate_the_coping_scene_ending(s_data):
 
 
 def test_prompt_names_every_old_time_word():
-    for w in OLD_TIME.pattern.split("|"):
+    for w in OLD_TIME_WORDS:
         assert w in SYSTEM, w
 
 
 def test_coping_guide_has_no_era_bridge_example():
     assert "遠い昔の話だが" not in _COPING
-    assert "Aさんにも、身に覚えのある迷いだと思う。" in _COPING
+    assert "Aさんの一日に置きかえてみる。" in _COPING
+    assert "では、Aさんの一日なら、どうなるだろうか。" in _COPING
+    assert "似た迷い" not in _COPING and "身に覚えのある迷い" not in _COPING
     assert "前置きとこの一文では、昔の人の時代" in _COPING
