@@ -33,7 +33,7 @@ from koten.script.s_marks import (
     needs,
     story_marks,
 )
-from koten.script.writer import ScriptConfig, _cut, featured_books
+from koten.script.writer import ScriptConfig, _cut, featured_books, read_as
 
 S_SCHEMA_VERSION = "1.5"  # 1.5：形式 S（章の screen・台本の description は Task 7）
 S_FALLBACK_QUESTION = "この中で、明日試してみたいものはあっただろうか"
@@ -358,11 +358,11 @@ class SWriter:
                 continue
             if isinstance(raw.get("paragraphs"), list):
                 return SChapterDraft(
-                    self.build(chapter, raw),
+                    self.build(chapter, raw, data.candidates),
                     episode_title=str(raw.get("episode_title") or "").strip(),
                     comment_prompt=str(raw.get("comment_prompt") or "").strip(),
                 )
-        return SChapterDraft(self.build(chapter, {}), issues=[UNREADABLE])
+        return SChapterDraft(self.build(chapter, {}, data.candidates), issues=[UNREADABLE])
 
     def user_prompt(
         self,
@@ -397,10 +397,15 @@ class SWriter:
             feedback=fb,
         )
 
-    def build(self, chapter: dict[str, Any], raw: dict[str, Any]) -> dict[str, Any]:
+    def build(
+        self,
+        chapter: dict[str, Any],
+        raw: dict[str, Any],
+        candidates: dict[str, dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
         """段落の並びを台本の章にする。段落がちょうど {{quote:候補}} なら物語の原文（quote）、ほかは
-        語り。画面は段落の記号のうち、最初の統計・研究・事実の記号の種類で決める（無ければ
-        photo）。"""
+        語り（一節の read_as は候補の仮名づかい）。画面は段落の記号のうち、最初の統計・研究・
+        事実の記号の種類で決める（無ければ photo）。"""
         cid, role = chapter["chapter_id"], chapter["role"]
         title = _cut(str(raw.get("title") or "").strip(), TITLE_CUT)
         title = title or S_ROLE_TITLES.get(role, "章")
@@ -420,7 +425,7 @@ class SWriter:
                     {
                         "kind": "quote",
                         "text": text,
-                        "read_as": "original",
+                        "read_as": read_as((candidates or {}).get(ref, {})),
                         "visual": {"type": "quote_card", "ref": ref},
                     }
                 )

@@ -221,6 +221,7 @@ def step_voice(
         ep.resolver,
         load_overrides(s.config_dir / "readings.csv"),
         load_word_readings(s.config_dir / "reading_words.csv"),
+        number_hold=float(s.section("video").get("number_screen_sec", 8)),
     )
     media = media_dir(s.require_hdd(), episode_id)  # HDD を先に確かめる（辞書を変える前に）
     if client is None:

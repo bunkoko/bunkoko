@@ -234,6 +234,7 @@ width = 1920
 height = 1080
 fps = 30
 bitrate = "8M"
+number_screen_sec = 8         # 形式 S：数字の画面を出す最低の秒（読み上げが短ければ無音で足す）
 
 [api]
 port = 8765                   # 127.0.0.1 だけで待ち受ける

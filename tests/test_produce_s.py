@@ -182,3 +182,31 @@ def test_s_g7_chapter_lengths_are_notes(s_produce):
     assert v["G7"]["notes"] and all("章" in x for x in v["G7"]["notes"])
     _, warnings = produce.blockers_for(p.s, p.episode(), holds=[], media=p.media())
     assert any(x.startswith("章の長さ：") for x in warnings)
+
+
+def test_old_kana_quote_read_modern(s_env, tmp_path):  # noqa: F811
+    """旧仮名の物語の一節：画面は原文のまま、読み上げは今の仮名（read_as は台本のときに決まる）。"""
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    from koten.index.build import cache_path
+
+    path = cache_path(s_env.ssd_root)
+    rows = pq.read_table(path).to_pylist()
+    for r in rows:  # 台本を書く前に、候補を旧仮名にする
+        r["kana_type"] = "新字旧仮名"
+        r["quote_text"] = r["quote_text"] + "思ふ。"
+    pq.write_table(pa.Table.from_pylist(rows), path)
+
+    eid = planned(s_env)
+    r, _ = run(s_env, eid)
+    assert r.state == "script_done", r.state_msg
+    s = _write_settings(s_env, tmp_path)
+    sp = SProduce(s, eid, connect(s.ssd_root))
+    script = sp.episode().script
+    quotes = [x for ch in script["chapters"] for x in ch["segments"] if x["kind"] == "quote"]
+    assert quotes and all(x["read_as"] == "modern" for x in quotes)
+
+    m = produce.step_voice(s, sp.conn, eid, client=sp.client(), log=lambda _: None)
+    seg = next(x for ch in m.chapters for x in ch.segments if x.kind == "quote")
+    assert seg.display.endswith("思ふ。") and seg.reading.endswith("思う。")

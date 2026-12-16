@@ -355,7 +355,7 @@ def test_build_quote_and_marks(s_data):
         "episode_title": "",
         "comment_prompt": "",
     }
-    ch = writer().build(story, raw)
+    ch = writer().build(story, raw, s_data.candidates)
     assert [s["kind"] for s in ch["segments"]] == ["transition", "narration", "quote"]
     assert ch["segments"][0] == {
         "seg_id": "ch7-s1",
@@ -713,3 +713,15 @@ def test_coping_guide_has_no_era_bridge_example():
     assert "では、Aさんの一日なら、どうなるだろうか。" in _COPING
     assert "似た迷い" not in _COPING and "身に覚えのある迷い" not in _COPING
     assert "前置きとこの一文では、昔の人の時代" in _COPING
+
+
+def test_quote_read_as_follows_kana_type(s_data):
+    story = chapter(s_data, "story")
+    raw = {"title": "", "paragraphs": [QUOTE]}
+
+    def read_as_with(**over):
+        cands = {CID: {**s_data.candidates[CID], **over}}
+        return writer().build(story, raw, cands)["segments"][-1]["read_as"]
+
+    assert read_as_with(kana_type="新字旧仮名") == "modern"
+    assert read_as_with(kana_type="新字新仮名", lang="ja") == "original"

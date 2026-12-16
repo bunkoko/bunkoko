@@ -523,3 +523,25 @@ def test_used_ids_count_the_s_marks():
     ids = used_ids(script)
     assert ids["stats"] == ["a@2018~2025", "a@2018", "a@2025", "b@2025"]
     assert ids["findings"] == ["FN-1"]
+
+
+def test_number_hold_only_for_s_stat_screens():
+    from koten.media.prepare import prepare_lines
+
+    script = _script()
+    ch = script["chapters"][1]  # 3 段落ある章
+    sid = [s["seg_id"] for s in ch["segments"]]
+    ch["screen"] = [
+        {"seg_id": sid[0], "kind": "stat", "text": "{{stat:x}}"},
+        {"seg_id": sid[1], "kind": "finding", "text": "{{finding:R1}}"},
+    ]
+    resolver = _resolver()
+    # A〜D：screen があっても（形式 A の台本に screen は無いが）どの段落も 0
+    assert {x.hold_sec for x in prepare_lines(script, resolver, number_hold=8.0)} == {0.0}
+    script["format"] = "S"
+    holds = {x.seg_id: x.hold_sec for x in prepare_lines(script, resolver, number_hold=8.0)}
+    assert holds[sid[0]] == 8.0
+    assert holds[sid[1]] == 0.0  # 研究だけ
+    assert all(v == 0.0 for k, v in holds.items() if k != sid[0])  # 項目の無い段落
+    # 秒を渡さなければ何もしない
+    assert {x.hold_sec for x in prepare_lines(script, resolver)} == {0.0}

@@ -83,6 +83,11 @@ def synthesize(
                 segments.append(_human_take(line, out_dir, track))
             else:
                 segments.append(_speak(line, pairs, track, cache, pause_sentence))
+            if line.hold_sec > 0:  # 数字の画面：次の段落の頭まで hold_sec 秒に足りなければ無音
+                following = pause_chapter if line is group[-1] else pause_segment
+                shortfall = line.hold_sec - (track.now - segments[-1].start) - following
+                if shortfall > 0:
+                    track.pause(shortfall)
         if not segments:
             log(f"{chapter_id}：読み上げる段落が無いので、章ごと飛ばしました")
             continue

@@ -322,3 +322,45 @@ def test_own_client_ignores_proxy_settings(monkeypatch):
         assert client._client.trust_env is False
     finally:
         client.close()
+
+
+def _held(*, hold: float, text: str = "一。", last: bool = False, second: str = "二。"):
+    from dataclasses import replace
+
+    first = replace(
+        _line("ch1", "ch1-s1", "narration", text, text, "chart", "章", "classic"), hold_sec=hold
+    )
+    lines = [first]
+    if not last:
+        lines.append(_line("ch1", "ch1-s2", "narration", second, second, "photo", "章", "classic"))
+    return lines
+
+
+def _synth(lines, out):
+    return synthesize(lines, out, _client(FakeEngine()), episode_id="E1", log=lambda _m: None)
+
+
+def test_hold_pads_short_segment(tmp_path):
+    m = _synth(_held(hold=8.0), tmp_path)
+    s1, s2 = m.chapters[0].segments
+    assert s2.start - s1.start >= 8.0 - 1 / 24000 * 2
+    assert s2.start - s1.start == pytest.approx(8.0)
+
+
+def test_hold_at_chapter_end(tmp_path):
+    m = _synth(_held(hold=8.0, last=True), tmp_path)
+    ch = m.chapters[0]
+    assert ch.duration - ch.segments[0].start == pytest.approx(8.0)
+
+
+def test_no_hold_unchanged(tmp_path):
+    m = _synth(_held(hold=0.0), tmp_path)
+    s1, s2 = m.chapters[0].segments
+    assert s1.start == 0 and s2.start == pytest.approx(0.2 + 0.6)
+
+
+def test_long_segment_not_padded(tmp_path):
+    long = "あ" * 100  # 10 秒
+    m = _synth(_held(hold=8.0, text=long), tmp_path)
+    s1, s2 = m.chapters[0].segments
+    assert s2.start - s1.start == pytest.approx(10.0 + 0.6)

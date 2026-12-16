@@ -64,6 +64,7 @@ class Line:
     chapter_title: str = ""
     role: str = ""  # 章の役（opening・classic・summary …）
     audio_path: str | None = None  # 人の一言を自分の声で録った wav（あれば合成しない）
+    hold_sec: float = 0.0  # 次の段落の頭までで最低この秒（0 なら何もしない）
 
 
 # 文の終わり。「」の中の句点では切らない（引用の途中で字幕が割れないように）

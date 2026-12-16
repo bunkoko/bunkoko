@@ -75,6 +75,8 @@ def prepare_lines(
     resolver: Resolver,
     overrides: dict[str, str] | None = None,
     words: list[tuple[str, str]] | None = None,
+    *,
+    number_hold: float = 0.0,
 ) -> list[Line]:
     """読み上げる段落の並び。
 
@@ -86,6 +88,8 @@ def prepare_lines(
       だけ）か候補の ID（どの回でも）。回の段落が先。sha の列があれば、画面の文がその sha のときだけ
     - 語ごとの読み（config/reading_words.csv。words）：段落の読みを丸ごと直していない段落で、
       読み違える語（層む→かさむ）を置き換える
+    - 形式 S：画面の層（screen）に数字（kind が stat）の項目がある段落は hold_sec = number_hold
+      （数字の画面を最低この秒出す。synthesize が無音で足す）。A〜D は 0
     - 人の一言（human_take）は、その章の最後に足す（文字なら読み上げ、録った声ならその wav）
     """
     from koten.voice.reading import apply_word_readings, modernize, override_for, speech_text
@@ -93,7 +97,13 @@ def prepare_lines(
     overrides = overrides or {}
     lines: list[Line] = []
     take = script.get("human_take") or {}
+    is_s = script.get("format") == "S"
     for ch in script["chapters"]:
+        number_segs = (
+            {x["seg_id"] for x in ch.get("screen") or [] if x.get("kind") == "stat"}
+            if is_s
+            else set()
+        )
         for seg in ch["segments"]:
             display = resolver.resolve(seg["text"])
             ref = (seg.get("visual") or {}).get("ref")
@@ -119,6 +129,7 @@ def prepare_lines(
                     visual=dict(seg.get("visual") or {}),
                     chapter_title=resolver.resolve(ch.get("title", "")),
                     role=ch.get("role", ""),
+                    hold_sec=number_hold if seg["seg_id"] in number_segs else 0.0,
                 )
             )
         if take.get("chapter_id") == ch["chapter_id"] and (
