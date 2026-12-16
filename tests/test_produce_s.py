@@ -210,3 +210,20 @@ def test_old_kana_quote_read_modern(s_env, tmp_path):  # noqa: F811
     m = produce.step_voice(s, sp.conn, eid, client=sp.client(), log=lambda _: None)
     seg = next(x for ch in m.chapters for x in ch.segments if x.kind == "quote")
     assert seg.display.endswith("思ふ。") and seg.reading.endswith("思う。")
+
+
+@needs_render
+def test_visuals_draw_s_screens(s_produce):
+    p = s_produce
+    log = lambda _: None  # noqa: E731
+    produce.step_voice(p.s, p.conn, p.eid, client=p.client(), log=log)
+    shots = produce.step_visuals(p.s, p.conn, p.eid, log=log)
+    media = p.media()
+    kinds = {s.image: s.kind for s in shots.shots}
+    motions = {s.image: s.motion for s in shots.shots}
+    for seg_id in ("ch3-s2", "ch2-s3", "ch1-s2"):  # 研究・数字 2 つ・数字 1 つ（折れ線）
+        rel = f"cards/{seg_id}.png"
+        assert (media / rel).is_file(), seg_id
+        assert motions[rel] == "still", seg_id
+    assert kinds["cards/ch1-s2.png"] in ("chart", "line_chart")
+    assert "cards/ch1-s4.png" not in kinds  # 項目の無い段落は写真

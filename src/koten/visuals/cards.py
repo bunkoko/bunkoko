@@ -34,6 +34,7 @@ CARD_TEMPLATES = {
     "title_card": "title_card.html",
     "chart": "chart_card.html",
     "line_chart": "line_chart_card.html",
+    "screen_card": "screen_card.html",
 }
 THUMB_TEMPLATES = {"a": "thumb_a.html", "b": "thumb_b.html", "c": "thumb_c.html"}
 
@@ -46,6 +47,8 @@ SIZES = {
     "chart": (52, 48, 44, 40, 36, 32, 28, 25),
     "thumb": (150, 136, 124, 112, 100, 90, 80, 72, 64, 56),
 }
+# 画面の文字のカード（stat の行の大きさ）
+SIZES["screen_card"] = (60, 54, 48, 43, 39, 35, 32, 29, 26, 23)
 SIZES["line_chart"] = SIZES["chart"]  # 折れ線のカードの見出しと出典（線と点の大きさは決まり）
 DESIGN_HEIGHT = 1080  # カードのテンプレートの基準の高さ
 THUMB_SIZE = (1280, 720)
@@ -81,9 +84,15 @@ class CardError(RuntimeError):
     """カードを作れないとき（Playwright・ブラウザが無い、テンプレートが無い、中身が足りない）。"""
 
 
-def fill(template: str, values: dict[str, Any]) -> str:
-    """テンプレートの $name に値を差し込む。値はすべてエスケープする。"""
-    safe = {k: html.escape("" if v is None else str(v), quote=True) for k, v in values.items()}
+def fill(template: str, values: dict[str, Any], *, raw: tuple[str, ...] = ()) -> str:
+    """テンプレートの $name に値を差し込む。値はすべてエスケープする。
+
+    raw に挙げた名前だけは、呼び出し側がエスケープして組んだ HTML としてそのまま入れる
+    （screen_card の行の並び。screen_lines が文を 1 つずつエスケープする）。"""
+    safe = {
+        k: str(v) if k in raw else html.escape("" if v is None else str(v), quote=True)
+        for k, v in values.items()
+    }
     try:
         return string.Template(template).substitute(safe)
     except (KeyError, ValueError) as e:
@@ -213,6 +222,23 @@ def line_chart_values(stat: dict[str, Any]) -> dict[str, str]:
     }
 
 
+SCREEN_KINDS = ("stat", "finding", "senjin", "thesis", "story", "fact", "source")
+
+
+def screen_lines(lines: list[dict[str, str]]) -> str:
+    """screen_card の行の並びの HTML。文はここで 1 つずつエスケープし、class に使うのは決まった
+    kind の名前だけ（知らない kind は text）。空の文の行は出さない。"""
+    out = []
+    for item in lines:
+        text = str(item.get("text") or "").strip()
+        if not text:
+            continue
+        kind = item.get("kind")
+        cls = kind if kind in SCREEN_KINDS else "text"
+        out.append(f'<div class="line {cls}">{html.escape(text, quote=True)}</div>')
+    return "\n".join(out)
+
+
 def card_page(spec: CardSpec, template: str) -> tuple[str, tuple[int, ...]]:
     """CardSpec から、差し込み済みの HTML と、試す文字の大きさの段を作る。"""
     if spec.type == "quote_card":
@@ -226,12 +252,18 @@ def card_page(spec: CardSpec, template: str) -> tuple[str, tuple[int, ...]]:
             "source": spec.source.strip(),
             "label": spec.label.strip(),
             "license": spec.license_note.strip(),
+            "note": spec.note.strip(),
         }
         return fill(template, values), SIZES[mode]
     if spec.type == "title_card":
         title = spec.title.strip()
         values = {"title": title, "mode": "" if title else "empty"}  # 空なら色だけの画像
         return fill(template, values), SIZES["title_card"]
+    if spec.type == "screen_card":
+        body = screen_lines(spec.lines)
+        if not body:
+            raise CardError(f"{spec.seg_id}：画面の文字のカードに行がありません")
+        return fill(template, {"lines": body}, raw=("lines",)), SIZES["screen_card"]
     if spec.type == "chart":
         stat = spec.stat or {}
         value = "" if stat.get("value") is None else str(stat["value"]).strip()

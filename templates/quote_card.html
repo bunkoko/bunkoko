@@ -55,6 +55,9 @@
   .source { color: var(--ink); font-size: 34px; }
   .label { color: var(--sub); font-size: 27px; }
   .license { font-size: 23px; }
+  /* 補足（形式 S の事実の項目）：一節の下に小さく。横書きは出典の下、縦書きは出典の左 */
+  .note { color: var(--muted); font-size: 24px; line-height: 1.6; letter-spacing: 0.06em; }
+  .note:empty { display: none; }
 
   /* 縦書き：一節が右、出典・訳の表示・ライセンスが左（下にそろえる） */
   .tate .text {
@@ -96,7 +99,7 @@
 <body class="${mode}">
 <main class="card">
   <div id="fit"><div class="text">${text}</div></div>
-  <div class="meta"><div class="source">${source}</div><div class="label">${label}</div><div class="license">${license}</div></div>
+  <div class="meta"><div class="source">${source}</div><div class="label">${label}</div><div class="license">${license}</div><div class="note">${note}</div></div>
 </main>
 </body>
 </html>

@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<!--
+  画面の文字のカード（形式 S。1920×1080 を基準に作る。koten.visuals.cards が値を差し込んで撮る）。
+  行は ${lines}（1 行ごとに <div class="line 種類">。文は cards.screen_lines がエスケープ済み）。
+  stat の行は大きく、source の行は下に小さく。外のフォント・画像・スクリプトは読まない。
+  #fit の中が枠に収まるまで --fs を下げる。
+-->
+<style>
+  :root {
+    --fs: 60px;
+    --bg: #1c2024;
+    --ink: #eee7d8;
+    --sub: #c4b58e;
+    --muted: #8e8c85;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 100vw; height: 100vh; overflow: hidden; }
+  body {
+    background: radial-gradient(ellipse at 50% 45%, #262b30 0%, var(--bg) 72%);
+    color: var(--ink);
+    font-family: "Hiragino Mincho ProN", "Hiragino Mincho Pro", "Yu Mincho", "YuMincho",
+      "Noto Serif CJK JP", "Noto Serif JP", "IPAexMincho", "IPAMincho",
+      "Noto Sans CJK JP", "IPAexGothic", "IPAGothic", serif;
+  }
+  .card {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 56px;
+  }
+  .rule { width: 160px; height: 2px; background: var(--sub); opacity: 0.7; }
+  #fit {
+    width: 1560px;
+    height: 760px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .lines {
+    max-width: 100%;
+    font-size: var(--fs);
+    text-align: center;
+    letter-spacing: 0.08em;
+    word-break: auto-phrase;
+    overflow-wrap: anywhere;
+  }
+  .line { line-height: 1.5; }
+  .line + .line { margin-top: 0.45em; }
+  .stat { font-size: 1em; font-weight: 600; }
+  .finding, .senjin, .thesis, .story, .fact { font-size: 0.78em; }
+  .finding:first-child, .senjin:first-child, .thesis:first-child, .story:first-child {
+    font-weight: 600;
+    font-size: 0.92em;
+    color: var(--sub);
+  }
+  .source { font-size: 0.5em; color: var(--muted); margin-top: 1.1em; }
+</style>
+</head>
+<body>
+<main class="card">
+  <div class="rule"></div>
+  <div id="fit"><div class="lines">${lines}</div></div>
+  <div class="rule"></div>
+</main>
+</body>
+</html>

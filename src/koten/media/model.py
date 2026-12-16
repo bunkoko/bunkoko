@@ -198,6 +198,10 @@ class CardSpec:
     source: str = ""  # quote_card：出典の1行（著者『作品』（訳者訳）「章」。R7）
     label: str = ""  # quote_card：訳の表示（「試訳」「ロングの英訳（1862）」）。無ければ空
     license_note: str = ""  # quote_card：ライセンスの表示（CC BY なら「CC BY 4.0・改変なし」など）
+    note: str = ""  # quote_card：一節の下に小さく出す補足（形式 S の事実の項目。無ければ空）
+    # screen_card（形式 S の画面の文字）：項目を層の順に。kind は stat・finding・senjin・thesis・
+    # story・fact・source、text は差し込み済みの文
+    lines: list[dict[str, str]] = field(default_factory=list)
     # chart：label・value・unit・survey・year（系列の1点は period_label も）。
     # line_chart：label・unit・survey・publisher・value1・value2・period_label1・period_label2・
     # year1・year2・points（同じ区切りの点。印の年は value ""）・cycle（数は DB の文字のまま）。

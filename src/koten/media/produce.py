@@ -40,6 +40,7 @@ from koten.media.prepare import (
     used_ids,
     uses_estat_api,
 )
+from koten.media.s_screens import s_card_specs
 from koten.stats.estat import ESTAT_API_CREDIT
 
 TEMPLATES = REPO_ROOT / "templates"
@@ -303,8 +304,13 @@ def step_visuals(
     video = s.section("video")
     width, height, fps = int(video["width"]), int(video["height"]), int(video["fps"])
     warnings: list[str] = []
+    specs = (
+        s_card_specs(ep.script, ep.resolver)
+        if ep.script.get("format") == "S"
+        else card_specs(ep.script, ep.resolver)
+    )
     cards = render_cards(
-        card_specs(ep.script, ep.resolver),
+        specs,
         media,
         width=width,
         height=height,

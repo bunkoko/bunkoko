@@ -325,6 +325,67 @@ def test_quote_card_page_is_vertical_and_escaped():
     assert "writing-mode: vertical-rl" in page
 
 
+def test_quote_card_note_escaped():
+    spec = CardSpec("s", "quote_card", text="一節", source="出典", note="<b>注</b>&　つづき")
+    page, _ = card_page(spec, (TEMPLATES / "quote_card.html").read_text("utf-8"))
+    assert '<div class="note">&lt;b&gt;注&lt;/b&gt;&amp;　つづき</div>' in page
+    assert "<b>" not in page
+    plain = CardSpec("s", "quote_card", text="一節", source="出典")
+    page, _ = card_page(plain, (TEMPLATES / "quote_card.html").read_text("utf-8"))
+    assert '<div class="note"></div>' in page  # A〜D は note を渡さなくても差し込める
+
+
+def test_screen_card_page_escapes_every_line():
+    spec = CardSpec(
+        "s",
+        "screen_card",
+        lines=[
+            {"kind": "stat", "text": "<b>40%</b>&（2025年）"},
+            {"kind": 'bogus" onload="x', "text": "<script>alert(1)</script>"},
+            {"kind": "source", "text": "出典：<i>調査</i>"},
+            {"kind": "fact", "text": "  "},
+        ],
+    )
+    page, sizes = card_page(spec, (TEMPLATES / "screen_card.html").read_text("utf-8"))
+    assert '<div class="line stat">&lt;b&gt;40%&lt;/b&gt;&amp;（2025年）</div>' in page
+    assert '<div class="line text">&lt;script&gt;alert(1)&lt;/script&gt;</div>' in page
+    assert '<div class="line source">出典：&lt;i&gt;調査&lt;/i&gt;</div>' in page
+    assert page.split("<main")[1].count('<div class="line ') == 3  # 空の行は出さない
+    assert "<script>" not in page and "onload" not in page.split("</style>")[1]
+    assert list(sizes) == sorted(sizes, reverse=True)
+    with pytest.raises(CardError):
+        card_page(CardSpec("s", "screen_card"), (TEMPLATES / "screen_card.html").read_text("utf-8"))
+
+
+def test_screen_card_renders_and_escapes(tmp_path, chromium):
+    specs = [
+        CardSpec(
+            "s1",
+            "screen_card",
+            lines=[
+                {"kind": "stat", "text": "週の労働時間　40.0時間（2018年）→ 39.1時間（2025年）"},
+                {"kind": "stat", "text": "<b>&</b>残業　12%（2025年）"},
+                {"kind": "source", "text": "出典：<調査>（総務省）"},
+            ],
+        ),
+        CardSpec("s2", "quote_card", text="一節", source="出典", note="<b>注</b>&　つづき"),
+    ]
+    warnings: list[str] = []
+    got = render_cards(
+        specs, tmp_path, templates_dir=TEMPLATES, warnings=warnings, log=lambda _: None
+    )
+    assert warnings == []
+    for rel in got.values():
+        assert _png_size(tmp_path / rel) == (1920, 1080)
+    out = Path(
+        "/tmp/claude-0/-home-user-bunkoko/f4a8cbb6-3e8a-5ed1-8d39-6a5a8186e619/scratchpad/s33-cards"
+    )
+    if out.parent.is_dir():
+        out.mkdir(exist_ok=True)
+        shutil.copy(tmp_path / got["s1"], out / "screen_card.png")
+        shutil.copy(tmp_path / got["s2"], out / "quote_card_note.png")
+
+
 def test_quote_card_latin_text_is_horizontal():
     assert is_yoko("Begin the morning by saying to thyself.")
     assert not is_yoko("吾輩は猫である。Name は無い。")

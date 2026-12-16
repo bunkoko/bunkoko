@@ -152,6 +152,42 @@ def prepare_lines(
     return lines
 
 
+def quote_card_spec(seg: dict[str, Any], c: dict[str, Any], note: str = "") -> CardSpec:
+    """一節の段落の引用カード。画面はいつも原文（訳の段落でも）。note は一節の下に小さく出す補足
+    （形式 S の事実の項目。A〜D は空）。"""
+    tr = seg.get("translation") or {}
+    return CardSpec(
+        seg_id=seg["seg_id"],
+        type="quote_card",
+        text=c["quote_text"],
+        source=format_source(c),
+        label=tr.get("label") or "",
+        license_note=LICENSE_NOTE.get(c.get("license") or "", ""),
+        note=note,
+    )
+
+
+def title_card_spec(seg: dict[str, Any], resolver: Resolver) -> CardSpec:
+    """章の頭（transition）の段落の章タイトルのカード。"""
+    return CardSpec(seg_id=seg["seg_id"], type="title_card", title=resolver.resolve(seg["text"]))
+
+
+def stat_card_spec(seg_id: str, s: dict[str, Any]) -> CardSpec:
+    """統計の答え s のカード：比べる2点（compare）は折れ線、ほかは今の統計のカード（系列の1点は期の
+    言い方 period_label も）。系列の答えの画面の注（screen_year_notes）はどちらにも渡す。"""
+    if s.get("kind") == "compare":
+        stat = {k: s.get(k) for k in LINE_CHART_KEYS}
+        card = "line_chart"
+    else:
+        stat = {k: s.get(k) for k in ("label", "value", "unit", "survey", "year")}
+        if s.get("kind") == "point":
+            stat["period_label"] = s.get("period_label")
+        card = "chart"
+    if s.get("kind") in SERIES_KINDS and s.get(SCREEN_NOTES):
+        stat[SCREEN_NOTES] = list(s[SCREEN_NOTES])
+    return CardSpec(seg_id=seg_id, type=card, stat=stat)
+
+
 def card_specs(script: dict[str, Any], resolver: Resolver) -> list[CardSpec]:
     """カードの中身。写真の段落には作らない。
 
@@ -164,37 +200,11 @@ def card_specs(script: dict[str, Any], resolver: Resolver) -> list[CardSpec]:
         visual = seg.get("visual") or {}
         kind, ref = visual.get("type"), visual.get("ref")
         if kind == "quote_card" and ref in resolver.candidates:
-            c = resolver.candidates[ref]
-            tr = seg.get("translation") or {}
-            out.append(
-                CardSpec(
-                    seg_id=seg["seg_id"],
-                    type="quote_card",
-                    text=c["quote_text"],  # 画面はいつも原文（訳の段落でも）
-                    source=format_source(c),
-                    label=tr.get("label") or "",
-                    license_note=LICENSE_NOTE.get(c.get("license") or "", ""),
-                )
-            )
+            out.append(quote_card_spec(seg, resolver.candidates[ref]))
         elif kind == "title_card":
-            out.append(
-                CardSpec(
-                    seg_id=seg["seg_id"], type="title_card", title=resolver.resolve(seg["text"])
-                )
-            )
+            out.append(title_card_spec(seg, resolver))
         elif kind == "chart" and ref in resolver.stats:
-            s = resolver.stats[ref]
-            if s.get("kind") == "compare":
-                stat = {k: s.get(k) for k in LINE_CHART_KEYS}
-                card = "line_chart"
-            else:
-                stat = {k: s.get(k) for k in ("label", "value", "unit", "survey", "year")}
-                if s.get("kind") == "point":
-                    stat["period_label"] = s.get("period_label")
-                card = "chart"
-            if s.get("kind") in SERIES_KINDS and s.get(SCREEN_NOTES):
-                stat[SCREEN_NOTES] = list(s[SCREEN_NOTES])
-            out.append(CardSpec(seg_id=seg["seg_id"], type=card, stat=stat))
+            out.append(stat_card_spec(seg["seg_id"], resolver.stats[ref]))
     return out
 
 
