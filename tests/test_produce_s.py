@@ -291,3 +291,24 @@ def test_review_page_without_thesis_has_no_section(s_produce, monkeypatch):
     monkeypatch.setattr("koten.story.thesis.has_thesis", lambda plan: False)
     out, _ = produce.step_review(p.s, p.conn, p.eid, holds=[], log=log)
     assert "この回の筋" not in out.read_text("utf-8")
+
+
+@needs_render
+def test_s_over_limit_description_blocks_approval_but_builds_review(s_produce, monkeypatch):
+    p = s_produce
+    log = lambda _: None  # noqa: E731
+    produce.step_voice(p.s, p.conn, p.eid, client=p.client(), log=log)
+    produce.step_visuals(p.s, p.conn, p.eid, log=log)
+    produce.step_render(p.s, p.conn, p.eid, log=log)
+    monkeypatch.setattr("koten.publish_kit.kit.DESCRIPTION_MAX", 100)
+    produce.step_kit(p.s, p.conn, p.eid, log=log)
+    assert (p.media() / "kit" / "description.txt").is_file()
+    out, blockers = produce.step_review(p.s, p.conn, p.eid, holds=[], log=log)
+    over = [b for b in blockers if "YouTube の上限 100 字を超えて" in b]
+    assert over and "くわしい説明" in over[0] and "調査・データ" in over[0]
+    assert "YouTube の上限 100 字" in out.read_text("utf-8")
+    # 収まる実行のあとは消える
+    monkeypatch.setattr("koten.publish_kit.kit.DESCRIPTION_MAX", 100000)
+    produce.step_kit(p.s, p.conn, p.eid, log=log)
+    _, blockers = produce.step_review(p.s, p.conn, p.eid, holds=[], log=log)
+    assert not [b for b in blockers if "YouTube の上限" in b]

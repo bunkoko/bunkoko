@@ -17,6 +17,7 @@ from koten.media.prepare import (
 )
 from koten.publish_kit.kit import DESCRIPTION_MAX, build_description
 from koten.script.placeholders import Resolver
+from koten.script.s_marks import endpoints
 from koten.stats.estat import ESTAT_API_CREDIT
 from koten.stats.keys import parse_key, series_entry
 from koten.stats.series import parse_points, parse_series, read_series_rows
@@ -305,6 +306,17 @@ def _narr_seg(seg_id: str, text: str) -> dict[str, Any]:
     return {"seg_id": seg_id, "kind": "narration", "text": text, "visual": {"type": "photo"}}
 
 
+def _screen_text(key: str) -> str:
+    ends = endpoints(key)
+    if ends:
+        e1, e2 = ends
+        return (
+            f"{{{{stat_name:{e2}}}}}　{{{{stat_value:{e1}}}}}（{{{{stat_year:{e1}}}}}）"
+            f"→ {{{{stat_value:{e2}}}}}（{{{{stat_year:{e2}}}}}）"
+        )
+    return f"{{{{stat_name:{key}}}}}　{{{{stat_value:{key}}}}}（{{{{stat_year:{key}}}}}）"
+
+
 def _series_script(*segments: dict[str, Any]) -> dict[str, Any]:
     """一節の段落（説明欄に要る古典）と、統計の段落 segments の台本。"""
     quote = {
@@ -315,6 +327,13 @@ def _series_script(*segments: dict[str, Any]) -> dict[str, Any]:
     }
     chapter = {"chapter_id": "ch1", "role": "stats_now", "title": "今の数", "segments": []}
     chapter["segments"] = [quote, *segments]
+    # 画面の文字の層：グラフの段落（visual が chart）に、その統計の数字の項目を 1 つ（形式 S は、
+    # 画面の文字の層から実際に描くグラフで「加工して作成」を決める）
+    chapter["screen"] = [
+        {"seg_id": seg["seg_id"], "kind": "stat", "text": _screen_text(seg["visual"]["ref"])}
+        for seg in segments
+        if (seg.get("visual") or {}).get("type") == "chart"
+    ]
     return {"episode_id": "E1", "format": "S", "title": "仕事の時間", "chapters": [chapter]}
 
 
@@ -581,13 +600,44 @@ def test_s_details_resolved_without_source_lines(s_env, tmp_path):  # noqa: F811
     ep = produce.load_episode(connect(s_env.ssd_root), s_env.ssd_root, eid, s_env.config_dir)
     raw = ep.script["description"]
     kit = kit_input(ep.script, ep.resolver, fact_sources={}, credits=[], hashtags=[])
-    assert kit.details and len(kit.details) == len(set(kit.details))
+    assert kit.details
     assert not any("{{" in x for x in kit.details)
-    assert any(x.startswith("調べた人：") for x in kit.details)
-    assert any(x.startswith("限界：") for x in kit.details)
+    # 研究ごとに、一文のすぐあとに自分の「調べた人：」と「限界：」の行が付く。同じ文の研究があっても
+    # 行を消さない
+    claims = [i for i, x in enumerate(raw) if x.startswith("{{finding_src:") and "{{finding:" in x]
+    assert len(claims) >= 3
+    texts = [x for x in raw if "{{source:" not in x]
+    assert len(kit.details) == len(texts)
+    for i in claims:
+        j = texts.index(raw[i])
+        assert kit.details[j] == ep.resolver.resolve(raw[i])
+        assert kit.details[j + 1].startswith("調べた人：")
+        assert kit.details[j + 1] == ep.resolver.resolve(raw[i + 1])
+        assert kit.details[j + 2].startswith("限界：")
+        assert kit.details[j + 2] == ep.resolver.resolve(raw[i + 2])
     skipped = [x for x in raw if "{{source:" in x]
     assert skipped, "the fixture should carry a quote source line"
     for line in skipped:
         assert ep.resolver.resolve(line) not in kit.details
     exact = [ep.resolver.resolve(x) for x in raw if x.startswith("{{stat:")]
     assert exact and all(x in kit.details for x in exact)
+
+
+def test_s_made_lines_follow_the_charts_drawn_from_the_screen_layer():
+    """段落の語りが統計の記号で始まらなくても、画面の文字の層で描くグラフの調査には
+    「加工して作成」が付く。描かない調査には付かない。"""
+    point = series_answer("hours_fy@2021", HOURS_POINTS, **HOURS)
+    script = _series_script(
+        _narr_seg("ch1-s1", "ここは数字ではない語り。{{stat_name:hours_fy@2021}}の話。")
+    )
+    script["chapters"][0]["screen"] = [
+        {"seg_id": "ch1-s1", "kind": "stat", "text": _screen_text("hours_fy@2021")},
+        {"seg_id": "ch1-s1", "kind": "source", "text": "出典：{{stat_src:hours_fy@2021}}"},
+    ]
+    resolver = _series_resolver({"hours_fy@2021": point})
+    kit = kit_input(script, resolver, fact_sources={}, credits=[], hashtags=[])
+    assert HOURS_MADE in kit.data_sources
+    script["chapters"][0]["screen"] = []  # グラフを描かないなら付けない
+    resolver = _series_resolver({"hours_fy@2021": point})
+    kit = kit_input(script, resolver, fact_sources={}, credits=[], hashtags=[])
+    assert HOURS_MADE not in kit.data_sources

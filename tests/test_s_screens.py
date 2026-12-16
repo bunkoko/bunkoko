@@ -162,7 +162,11 @@ def test_unused_screen_items_warn_without_stopping(cards):
     )
     warnings: list[str] = []
     assert s_card_specs(script, ep.resolver, warnings) == []
-    assert warnings == ["nowhere の画面の文字（finding）が、どの段落にも出ていません"]
+    assert warnings == [
+        "nowhere の画面の文字『"
+        + ep.resolver.resolve("{{finding_src:FN-s-study1}}の研究")
+        + "』が、どの画面にも出ていません（台本の画面の文字と段落の対応を見直す）"
+    ]
     # 章の頭の段落の項目も出ない
     script = _script(
         ["x1"], [{"seg_id": "x1", "kind": "thesis", "text": "{{answer:t_after}}"}], "transition"
@@ -186,4 +190,54 @@ def test_quote_paragraph_ignores_story_and_source_rows_silently(cards):
         {"seg_id": "ch7-s3", "kind": "finding", "text": "{{finding_src:FN-s-study1}}の研究"},
     ]
     s_card_specs(ep.script, ep.resolver, warnings)
-    assert warnings == ["ch7-s3 の画面の文字（finding）が、どの段落にも出ていません"]
+    (w,) = warnings
+    assert w.startswith("ch7-s3 の画面の文字『") and "の研究』が、どの画面にも出ていません" in w
+    assert "{{" not in w and "finding" not in w
+
+
+def _chapter_of(ep, seg_id):
+    return next(
+        c for c in ep.script["chapters"] if any(x["seg_id"] == seg_id for x in c["segments"])
+    )
+
+
+def test_two_stat_card_carries_its_own_sources_when_source_item_is_elsewhere(cards):
+    """二つの数字の段落が、章の出典の項目をもつ段落より前でも、画面に出典が出る。"""
+    ep, by = cards
+    ch = _chapter_of(ep, "ch2-s3")
+    later = next(
+        x["seg_id"] for x in ch["segments"] if x["seg_id"] > "ch2-s3" and x["kind"] != "transition"
+    )
+    for i in ch["screen"]:
+        if i["kind"] == "source" and i["seg_id"] == "ch2-s3":
+            i["seg_id"] = later  # 出典の項目を、あとの段落へ
+    c = {x.seg_id: x for x in s_card_specs(ep.script, ep.resolver)}["ch2-s3"]
+    assert [x["kind"] for x in c.lines] == ["stat", "stat", "source"]
+    want = [
+        ep.resolver.resolve(f"{{{{stat_src:{k}}}}}") for k in ("s_week@2025", "s_over@2025")
+    ]
+    src = c.lines[-1]["text"]
+    assert src.startswith("出典：") and "{{" not in src
+    for w in dict.fromkeys(want):
+        assert w in src
+
+
+def test_year_notes_go_under_the_source_in_small_type(cards):
+    ep, _ = cards
+    named = "{{stat_name:s_week@2025}}　{{stat_value:s_week@2025}}（{{stat_year:s_week@2025}}）"
+    script = _script(
+        ["x1"],
+        [
+            {"seg_id": "x1", "kind": "stat", "text": named},
+            {"seg_id": "x1", "kind": "stat", "text": "※2020年から質問が変わった"},
+            {"seg_id": "x1", "kind": "stat", "text": named.replace("week", "over")},
+            {"seg_id": "x1", "kind": "source", "text": "出典：{{stat_src:s_week@2025}}"},
+        ],
+    )
+    (c,) = s_card_specs(script, ep.resolver)
+    assert [x["kind"] for x in c.lines] == ["stat", "stat", "source", "note"]
+    assert c.lines[-1]["text"] == "※2020年から質問が変わった"
+    from koten.visuals.cards import screen_lines
+
+    html = screen_lines(c.lines)
+    assert html.rindex('class="line note"') > html.index('class="line source"')

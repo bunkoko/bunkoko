@@ -372,3 +372,20 @@ def test_hold_at_chapter_end_when_last_line_is_skipped(tmp_path):
     ch = m.chapters[0]
     assert len(ch.segments) == 1
     assert ch.duration - ch.segments[0].start == pytest.approx(8.0)
+
+
+def test_two_consecutive_held_paragraphs_each_get_the_hold(tmp_path):
+    from dataclasses import replace
+
+    lines = [
+        replace(
+            _line("ch1", f"ch1-s{i}", "narration", "一。", "一。", "chart", "章", "classic"),
+            hold_sec=8.0,
+        )
+        for i in (1, 2)
+    ]
+    lines.append(_line("ch1", "ch1-s3", "narration", "三。", "三。", "photo", "章", "classic"))
+    m = _synth(lines, tmp_path)
+    s1, s2, s3 = m.chapters[0].segments
+    assert s2.start - s1.start >= 8.0 - 1 / 24000 * 2
+    assert s3.start - s2.start >= 8.0 - 1 / 24000 * 2

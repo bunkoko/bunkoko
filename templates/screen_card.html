@@ -5,7 +5,7 @@
 <!--
   画面の文字のカード（形式 S。1920×1080 を基準に作る。koten.visuals.cards が値を差し込んで撮る）。
   行は ${lines}（1 行ごとに <div class="line 種類">。文は cards.screen_lines がエスケープ済み）。
-  stat の行は大きく、source の行は下に小さく。外のフォント・画像・スクリプトは読まない。
+  stat の行は大きく、source の行は下に小さく、note（年の注）はその下にもっと小さく。外のフォント・画像・スクリプトは読まない。
   #fit の中が枠に収まるまで --fs を下げる。
 -->
 <style>
@@ -60,6 +60,7 @@
     color: var(--sub);
   }
   .source { font-size: 0.5em; color: var(--muted); margin-top: 1.1em; }
+  .note { font-size: 0.42em; color: var(--muted); margin-top: 0.3em; }
 </style>
 </head>
 <body>

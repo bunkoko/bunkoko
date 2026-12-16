@@ -491,3 +491,49 @@ def test_details_over_limit():
     kit = _kit(details=[f"{DETAIL}{i}" + "あ" * 200 for i in range(30)])
     with pytest.raises(DescriptionError, match=str(DESCRIPTION_MAX)):
         build_description(kit, _manifest(CHAPTERS))
+
+
+# --- 形式 S：上限を超えたとき（段3-3 最終見直し） --------------------------------
+
+
+def _long_kit():
+    return _kit(
+        data_sources=["総務省『労働力調査』"],
+        details=[f"{DETAIL}{i}" + "あ" * 200 for i in range(30)],
+    )
+
+
+def test_write_kit_over_limit_still_raises_for_a_to_d(tmp_path):
+    with pytest.raises(DescriptionError, match="参考にした本を減らして"):
+        write_kit(_long_kit(), _manifest(CHAPTERS), tmp_path)
+    assert not (tmp_path / "kit").exists()
+
+
+def test_write_kit_over_limit_s_writes_and_records_message(tmp_path):
+    from koten.publish_kit.kit import over_limit_message
+
+    write_kit(_long_kit(), _manifest(CHAPTERS), tmp_path, allow_over_limit=True)
+    text = (tmp_path / "kit" / "description.txt").read_text("utf-8")
+    assert len(text) > DESCRIPTION_MAX
+    msg = over_limit_message(tmp_path)
+    assert msg and f"{len(text)} 字" in msg and "承認できません" in msg
+    details = len("\n".join(["▼数字と研究のくわしい説明", *_long_kit().details]))
+    assert f"くわしい説明 {details} 字" in msg
+    assert "この動画で使った調査・データ" in msg and "そのほか" in msg
+    # 収まる回を作り直すと、止めは消える
+    write_kit(_kit(), _manifest(CHAPTERS), tmp_path, allow_over_limit=True)
+    assert over_limit_message(tmp_path) is None
+
+
+def test_write_kit_s_other_errors_still_stop(tmp_path):
+    kit = _kit(details=[DETAIL], hook="週60時間以上働く人は51.6%います。")
+    with pytest.raises(DescriptionError, match="51.6%"):
+        write_kit(kit, _manifest(CHAPTERS), tmp_path, allow_over_limit=True)
+    assert not (tmp_path / "kit").exists()
+
+
+def test_details_keep_same_text_lines_of_different_studies():
+    same = "調べた人：同じ人たち"
+    kit = _kit(details=["研究A：一文A", same, "研究B：一文B", same])
+    text = build_description(kit, _manifest(CHAPTERS))
+    assert text.count("調べた人：同じ人たち") == 2

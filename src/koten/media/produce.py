@@ -516,7 +516,9 @@ def step_kit(
     if not (media / MANIFEST).exists():
         raise ProduceError(f"{episode_id} の音声がありません（koten voice が先）")
     manifest = VoiceManifest.load(media / MANIFEST)
-    paths = write_kit(_kit(s, ep, conn), manifest, media)
+    paths = write_kit(
+        _kit(s, ep, conn), manifest, media, allow_over_limit=ep.script.get("format") == "S"
+    )
     # サムネイル3枚（別々のテンプレート）：悩みの言葉・著者名・この回の写真
     shots = ShotList.load(media / SHOTS) if (media / SHOTS).exists() else None
     photos = sorted({x.image for x in shots.shots if x.kind == "photo"}) if shots else []
@@ -578,6 +580,10 @@ def blockers_for(
         )
     elif manifest.exists() and min(f.stat().st_mtime for f in kit_files) < manifest.stat().st_mtime:
         blockers.append(f"公開用キットが音声より古い（koten produce --episode {eid} --from kit）")
+    from koten.publish_kit.kit import over_limit_message
+
+    if over := over_limit_message(media):
+        blockers.append(over)
     for gate in BLOCKING_GATES:
         result = ep.verification.get(gate)
         if isinstance(result, dict) and result.get("ok") is False:

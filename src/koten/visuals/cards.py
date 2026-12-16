@@ -222,7 +222,7 @@ def line_chart_values(stat: dict[str, Any]) -> dict[str, str]:
     }
 
 
-SCREEN_KINDS = ("stat", "finding", "senjin", "thesis", "story", "fact", "source")
+SCREEN_KINDS = ("stat", "finding", "senjin", "thesis", "story", "fact", "source", "note")
 
 
 def screen_lines(lines: list[dict[str, str]]) -> str:

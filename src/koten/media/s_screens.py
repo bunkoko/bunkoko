@@ -21,6 +21,7 @@ from koten.media.prepare import (
     title_card_spec,
 )
 from koten.script.placeholders import Resolver, UnresolvedPlaceholder, marks
+from koten.script.s_layers import SOURCE_HEAD
 from koten.script.s_marks import endpoints
 
 
@@ -35,6 +36,12 @@ def _screen_by_seg(script: dict[str, Any]) -> dict[str, list[dict[str, str]]]:
 def _stat_answer(text: str, resolver: Resolver) -> tuple[dict[str, Any], str]:
     """数字の項目の文から、統計の答えと見出しの鍵。比べる行（→）は、2 つの年の鍵を端にもつ
     比べる記号の答え、1 点は {{stat_name:鍵}} の鍵の答え。"""
+    ck, name_key = _stat_keys(text, resolver)
+    return resolver.stats[ck], name_key
+
+
+def _stat_keys(text: str, resolver: Resolver) -> tuple[str, str]:
+    """数字の項目の文から、統計の鍵（比べる行は比べる記号の鍵）と見出しの鍵。"""
     found = marks(text)
     name_key = next((k for kind, k in found if kind == "stat_name"), None)
     if name_key is None:
@@ -43,13 +50,13 @@ def _stat_answer(text: str, resolver: Resolver) -> tuple[dict[str, Any], str]:
         ends = [k for kind, k in found if kind == "stat_value"][:2]
         for ck, s in resolver.stats.items():
             if len(ends) == 2 and s.get("kind") == "compare" and endpoints(ck) == ends:
-                return s, name_key
+                return ck, name_key
         raise UnresolvedPlaceholder(
             f"{text}：「→」で比べる2つの年に合う比べる記号が、この回の統計にありません"
         )
     if name_key not in resolver.stats:
         raise UnresolvedPlaceholder(f"{{{{stat_name:{name_key}}}}}：この回の統計にない鍵")
-    return resolver.stats[name_key], name_key
+    return name_key, name_key
 
 
 def _stat_card(seg_id: str, text: str, resolver: Resolver) -> CardSpec:
@@ -89,23 +96,86 @@ def s_card_specs(
                 if items:
                     out.append(_items_card(sid, items, resolver))
             for i in unused:
-                _warn(warnings, sid, i)
+                _warn(warnings, sid, i, resolver)
     for sid, items in screen.items():
         if sid not in seen:
             for i in items:
-                _warn(warnings, sid, i)
+                _warn(warnings, sid, i, resolver)
+    return out
+
+
+def _single_stat(items: list[dict[str, str]]) -> str | None:
+    """数字の項目が 1 つだけで、ほかが出典（と年の注）だけなら、その項目の文（グラフになる）。"""
+    named = [i for i in items if i["kind"] == "stat" and "{{stat_name:" in i["text"]]
+    others = [i for i in items if i["kind"] not in ("stat", "source")]
+    return named[0]["text"] if len(named) == 1 and not others else None
+
+
+def s_chart_answers(script: dict[str, Any], resolver: Resolver) -> list[dict[str, Any]]:
+    """画面でグラフになる統計の答え（s_card_specs の chart・line_chart と同じ段落）。
+    台本で出てきた順。説明欄の「を加工して作成」はこれから作る。"""
+    screen = _screen_by_seg(script)
+    out: list[dict[str, Any]] = []
+    for ch in script["chapters"]:
+        for seg in ch["segments"]:
+            items = screen.get(seg["seg_id"], [])
+            if seg["kind"] == "transition" or (
+                (seg.get("visual") or {}).get("type") == "quote_card"
+                and (seg.get("visual") or {}).get("ref") in resolver.candidates
+            ):
+                continue
+            if (text := _single_stat(items)) is not None:
+                out.append(_stat_answer(text, resolver)[0])
     return out
 
 
 def _items_card(sid: str, items: list[dict[str, str]], resolver: Resolver) -> CardSpec:
     named = [i for i in items if i["kind"] == "stat" and "{{stat_name:" in i["text"]]
-    others = [i for i in items if i["kind"] not in ("stat", "source")]
-    if len(named) == 1 and not others:
-        return _stat_card(sid, named[0]["text"], resolver)
-    lines = [{"kind": i["kind"], "text": resolver.resolve(i["text"])} for i in items]
+    if (text := _single_stat(items)) is not None:
+        return _stat_card(sid, text, resolver)
+    lines = []
+    notes = []
+    for i in items:
+        line = {"kind": i["kind"], "text": resolver.resolve(i["text"])}
+        # 年の注（{{stat_name:…}} の無い数字の項目）は、出典の下の小さい字
+        if i["kind"] == "stat" and "{{stat_name:" not in i["text"]:
+            line["kind"] = "note"
+            notes.append(line)
+        else:
+            lines.append(line)
+    if named and not any(i["kind"] == "source" for i in items):
+        src = _own_source(named, resolver)  # 出典の項目が別の段落にあるときも、この画面に出す
+        if src:
+            lines.append({"kind": "source", "text": resolver.resolve(src)})
+    at = max((n for n, x in enumerate(lines) if x["kind"] == "source"), default=len(lines) - 1)
+    lines[at + 1 : at + 1] = notes
     return CardSpec(seg_id=sid, type="screen_card", lines=lines)
 
 
-def _warn(warnings: list[str] | None, sid: str, item: dict[str, str]) -> None:
-    if warnings is not None:
-        warnings.append(f"{sid} の画面の文字（{item['kind']}）が、どの段落にも出ていません")
+def _own_source(named: list[dict[str, str]], resolver: Resolver) -> str:
+    """この画面の数字の統計の出典の行（記号のまま）。同じ調査（調査名・作成者）は 1 度だけ。"""
+    keys: list[str] = []
+    seen: set[tuple[str, str]] = set()
+    for i in named:
+        ck, _ = _stat_keys(i["text"], resolver)
+        entry = resolver.stats[ck]
+        pair = (entry.get("survey") or "", entry.get("publisher") or "")
+        if pair not in seen:
+            seen.add(pair)
+            keys.append(f"{{{{stat_src:{ck}}}}}")
+    return f"{SOURCE_HEAD}{'・'.join(keys)}" if keys else ""
+
+
+def _warn(
+    warnings: list[str] | None, sid: str, item: dict[str, str], resolver: Resolver
+) -> None:
+    if warnings is None:
+        return
+    try:
+        text = resolver.resolve(item["text"])
+    except UnresolvedPlaceholder:
+        text = item["text"]  # 警告のために止めない（記号のまま見せる）
+    warnings.append(
+        f"{sid} の画面の文字『{text}』が、どの画面にも出ていません"
+        "（台本の画面の文字と段落の対応を見直す）"
+    )

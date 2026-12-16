@@ -412,11 +412,12 @@ def kit_input(
 
 def _details(script: dict[str, Any], resolver: Resolver) -> list[str]:
     """形式 S の「くわしい説明」：台本の説明欄の層の各行を差し込んだ文。出典の記号の行（{{source:）
-    は入れない（R6）。同じ文は 1 回だけ。A〜D は台本に層が無いので空。"""
+    は入れない（R6）。同じ記号の行の繰り返しは台本の層（description_lines）が除いている。差し込んだ
+    文が同じでも、研究ごとの調べた人・限界は消さない。A〜D は台本に層が無いので空。"""
     if script.get("format") != "S":
         return []
     lines = (resolver.resolve(x) for x in script.get("description") or [] if "{{source:" not in x)
-    return list(dict.fromkeys(line for line in lines if line.strip()))
+    return [line for line in lines if line.strip()]
 
 
 def _survey_head(s: dict[str, Any]) -> str:
@@ -433,6 +434,21 @@ def _periods(s: dict[str, Any]) -> dict[str, str]:
     else:
         pairs = [(s.get("year"), s.get("period_label"))]
     return {str(y or ""): str(label or "") for y, label in pairs if label}
+
+
+def _charted_series(script: dict[str, Any], resolver: Resolver) -> list[dict[str, Any]]:
+    """グラフになった統計の答え。形式 S は、画面の文字の層から実際に描くグラフ（s_card_specs と同じ
+    段落）。A〜D は、visual が chart の段落の記号。"""
+    if script.get("format") == "S":
+        from koten.media.s_screens import s_chart_answers
+
+        return s_chart_answers(script, resolver)
+    out = []
+    for _, seg in _segments(script):
+        visual = seg.get("visual") or {}
+        if visual.get("type") == "chart" and (s := resolver.stats.get(visual.get("ref") or "")):
+            out.append(s)
+    return out
 
 
 def _data_lines(script: dict[str, Any], resolver: Resolver, used: list[str]) -> list[str]:
@@ -464,12 +480,8 @@ def _data_lines(script: dict[str, Any], resolver: Resolver, used: list[str]) -> 
             line = f"{s.get('survey') or s.get('label')}{year}　{s.get('url') or ''}".strip()
         if line not in lines:
             lines.append(line)
-    for _, seg in _segments(script):
-        visual = seg.get("visual") or {}
-        if visual.get("type") != "chart":
-            continue
-        s = resolver.stats.get(visual.get("ref") or "")
-        if s is not None and s.get("kind") in SERIES_KINDS:
+    for s in _charted_series(script, resolver):
+        if s.get("kind") in SERIES_KINDS:
             made = f"{_survey_head(s)}を加工して作成"
             if made not in lines:
                 lines.append(made)

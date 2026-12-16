@@ -11,6 +11,7 @@ docs/m6_design.md の koten.publish_kit・SPEC §8.11・D-007・D-027・D-036。
 
 from __future__ import annotations
 
+import json
 import math
 import re
 from pathlib import Path
@@ -59,6 +60,24 @@ _BREAK_AFTER = "、。！？!?」』）) 　"
 
 class DescriptionError(RuntimeError):
     """説明欄を作れないとき（長すぎる・古典の出典が無い・YouTube で使えない字がある など）。"""
+
+
+class DescriptionTooLong(DescriptionError):
+    """説明欄が上限を超えただけのとき。形式 S は、これだけなら止めずに承認の止めにする（段3-3）。
+    text は作った説明欄、sizes は節ごとの字数（くわしい説明・調査・データ・そのほか）。"""
+
+    def __init__(self, message: str, text: str, sizes: tuple[int, int, int]) -> None:
+        super().__init__(message)
+        self.text = text
+        self.sizes = sizes
+
+    def s_message(self) -> str:
+        a, b, c = self.sizes
+        return (
+            f"説明欄が {len(self.text)} 字で、YouTube の上限 {DESCRIPTION_MAX} 字を超えています"
+            f"（数字と研究のくわしい説明 {a} 字・この動画で使った調査・データ {b} 字・"
+            f"そのほか {c} 字。収め方が決まるまで承認できません）"
+        )
 
 
 # --- チャプター -----------------------------------------------------------------
@@ -134,7 +153,7 @@ def build_description(kit: KitInput, manifest: VoiceManifest) -> str:
         _section("▼目次", toc),
         _section("▼この動画で読んだ古典", _lines([_classic_line(c) for c in kit.classics])),
         _section("▼この動画で使った調査・データ", _bullets(kit.data_sources)),
-        _section(DETAILS_HEADING, _lines(kit.details)),
+        _section(DETAILS_HEADING, _plain_lines(kit.details)),
         _section("▼背景と昔の資料の出典", _bullets(kit.background_sources)),
         _books(kit),
         _lines(kit.credits),
@@ -143,7 +162,12 @@ def build_description(kit: KitInput, manifest: VoiceManifest) -> str:
         _lines([" ".join(_hashtags(kit.hashtags))]),
     ]
     text = "\n\n".join("\n".join(b) for b in blocks if b)
-    _check(text, kit, toc)
+    try:
+        _check(text, kit, toc)
+    except DescriptionTooLong as e:
+        a, b = len("\n".join(blocks[4])), len("\n".join(blocks[3]))
+        e.sizes = (a, b, max(0, len(text) - a - b))
+        raise
     return text
 
 
@@ -160,6 +184,11 @@ def _lines(items: list[str]) -> list[str]:
         if line and line not in out:
             out.append(line)
     return out
+
+
+def _plain_lines(items: list[str]) -> list[str]:
+    """空の行だけ除く。同じ文でも消さない（研究ごとの調べた人・限界は、同じ文でも研究ごとに出す）。"""
+    return [line for item in items if (line := _one_line(item))]
 
 
 def _bullets(items: list[str]) -> list[str]:
@@ -263,9 +292,11 @@ def _check(text: str, kit: KitInput, toc: list[str]) -> None:
             f"説明欄に YouTube で使えない字（{' '.join(bad)}）があります。元の行を直してください"
         )
     if len(text) > DESCRIPTION_MAX:
-        raise DescriptionError(
+        raise DescriptionTooLong(
             f"説明欄が {len(text)} 字で、上限の {DESCRIPTION_MAX} 字を超えています。"
-            "出典の行は削らずに、参考にした本を減らしてください"
+            "出典の行は削らずに、参考にした本を減らしてください",
+            text,
+            (0, 0, len(text)),
         )
 
 
@@ -377,20 +408,47 @@ def ad_break_seconds(manifest: VoiceManifest) -> list[float]:
 # --- 書き出し -------------------------------------------------------------------
 
 
-def write_kit(kit: KitInput, manifest: VoiceManifest, media: Path) -> dict[str, str]:
+OVER_LIMIT_FILE = "kit/over_limit.json"
+
+
+def over_limit_message(media: Path) -> str | None:
+    """形式 S で説明欄が上限を超えたときの、承認を止める理由（無ければ None）。"""
+    path = Path(media) / OVER_LIMIT_FILE
+    if not path.exists():
+        return None
+    return json.loads(path.read_text("utf-8")).get("message") or None
+
+
+def write_kit(
+    kit: KitInput, manifest: VoiceManifest, media: Path, *, allow_over_limit: bool = False
+) -> dict[str, str]:
     """kit/description.txt・kit/subtitles.srt・kit/chapters.txt を書く。
 
     返すのは media_dir からの相対パス。
     説明欄を作れなければ（DescriptionError）、どのファイルも書かない。
+    allow_over_limit（形式 S）：長さだけが問題なら、止めずに書き、承認の止めを
+    kit/over_limit.json に残す（次に収まれば消す）。
     """
     lines = chapter_lines(manifest)
+    over: str | None = None
+    try:
+        description = build_description(kit, manifest)
+    except DescriptionTooLong as e:
+        if not allow_over_limit:
+            raise
+        description, over = e.text, e.s_message()
     texts = {
-        "description": build_description(kit, manifest),
+        "description": description,
         "subtitles": build_srt(manifest),
         "chapters": "\n".join(lines) + "\n" if lines else "",
     }
     for key, text in texts.items():
         _write_text(Path(media) / KIT_FILES[key], text)
+    flag = Path(media) / OVER_LIMIT_FILE
+    if over:
+        _write_text(flag, json.dumps({"message": over}, ensure_ascii=False))
+    else:
+        flag.unlink(missing_ok=True)
     return dict(KIT_FILES)
 
 
