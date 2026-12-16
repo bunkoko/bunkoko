@@ -172,7 +172,7 @@ BAD = [  # (役, 段落, 問題に含まれる言葉)。止めるべき文は 1�
         "{{finding_src:FN-s-why}}の研究によると、{{finding_say:FN-s-why}}\n{{answer:t_after}}。\n"
         "{{senjin_name:SJ-m}}という人だ。{{senjin_who:SJ-m}}{{senjin:SJ-m}}\n"
         "{{finding_src:FN-s-try}}の研究によると、{{finding_say:FN-s-try}}\n"
-        "{{proposal:t_after}}。\n{{question:t_after}}。",
+        "{{proposal:t_after}}。\n{{question:t_after}}。{{question2:t_after}}。",
         "順",
     ),
     (
@@ -352,7 +352,8 @@ EXTRA = [  # (役, 段落, 決まりの頭)。どれも GOOD に 1 つだけ足�
     # 10 順：試した研究は提案より前
     (
         "coping",
-        "{{question:t_after}}。\n{{finding_src:FN-s-why}}の研究によると、{{finding_say:FN-s-why}}\n"
+        "{{question:t_after}}。{{question2:t_after}}。\n{{finding_src:FN-s-why}}の研究によると、"
+        "{{finding_say:FN-s-why}}\n"
         "{{answer:t_after}}。\n{{senjin_name:SJ-m}}という人だ。{{senjin_who:SJ-m}}"
         "{{senjin:SJ-m}}\n" + PROPOSAL + "\n"
         "{{finding_src:FN-s-try}}の研究によると、{{finding_say:FN-s-try}}",

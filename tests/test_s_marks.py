@@ -156,6 +156,7 @@ def test_coping_needs_and_why(s_data):
     got = {(n.kinds, n.key) for n in ns}
     assert {
         (("question",), "t_after"),
+        (("question2",), "t_after"),
         (("answer",), "t_after"),
         (("proposal",), "t_after"),
         (("finding_say",), "FN-s-why"),
@@ -168,6 +169,24 @@ def test_coping_needs_and_why(s_data):
     assert "{{finding_say:FN-s-why}}" in allowed_marks(chapter(s_data, "coping"), s_data)
     extra = needs(chapter(s_data, "coping_extra"), s_data)
     assert {n.key for n in extra} == {"t_other"}  # 先人も研究も無い章は、的の 3 つだけ
+
+
+def test_coping_needs_the_questions_second_half(s_data):
+    """答えは後半の問い（何ができるのか）への答えなので、対処法の章は問いの続きも読む
+    （Mac の報告 2026-12-16：ch6 が前半だけを読み、後半が抜けた）。"""
+    for role, tid in (("coping", "t_after"), ("coping_extra", "t_other")):
+        ns = needs(chapter(s_data, role), s_data)
+        q2 = [n for n in ns if n.kinds == ("question2",)]
+        assert [n.key for n in q2] == [tid]
+        assert f"{{{{question2:{tid}}}}}" in q2[0].why and "すぐあと" in q2[0].why
+
+
+def test_no_second_half_need_when_the_target_has_none(s_data):
+    import copy
+
+    data = copy.deepcopy(s_data)
+    data.targets["t_after"]["question_second"] = ""
+    assert not [n for n in needs(chapter(data, "coping"), data) if n.kinds == ("question2",)]
 
 
 def test_unchecked_senjin_is_not_offered_or_needed(s_data):

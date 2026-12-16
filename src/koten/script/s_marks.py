@@ -265,8 +265,20 @@ def needs(chapter: dict[str, Any], data: EpisodeData) -> list[Need]:
     elif role in COPING_ROLES:
         tid = chapter.get("target_id")
         if tid:
+            out.append(
+                Need(("question",), tid, f"この章の問い（{{{{question:{tid}}}}}）を語りに入れる")
+            )
+            # 答えは後半の問い（何ができるのか）への答えなので、続きも読む（Mac の報告 2026-12-16）
+            if (data.targets.get(tid) or {}).get("question_second"):
+                out.append(
+                    Need(
+                        ("question2",),
+                        tid,
+                        f"問いの続き（{{{{question2:{tid}}}}}）を、問いのすぐあとに入れる"
+                        "（答えは後半の問いへの答えなので、後半を抜かない）",
+                    )
+                )
             out += [
-                Need(("question",), tid, f"この章の問い（{{{{question:{tid}}}}}）を語りに入れる"),
                 Need(("answer",), tid, f"答え（{{{{answer:{tid}}}}}）をこの章の語りに入れる"),
                 Need(("proposal",), tid, f"提案（{{{{proposal:{tid}}}}}）を語りに入れる"),
             ]
