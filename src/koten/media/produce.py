@@ -888,6 +888,18 @@ def step_review(
     ep = load_episode(conn, s.ssd_root, episode_id, s.config_dir)
     hdd = s.require_hdd()
     media = media_dir(hdd, episode_id)
+    thesis: list[tuple[str, str]] = []
+    if ep.script.get("format") == "S":
+        from koten.findings import strength_label
+        from koten.script.s_run import render_s
+        from koten.story.thesis import has_thesis, thesis_card
+
+        script_lines = render_s(ep.script, ep.data)
+        if has_thesis(ep.data.plan):
+            strengths = {fid: strength_label(f) for fid, f in ep.data.findings.items()}
+            thesis = thesis_card(ep.data.plan, strengths).lines
+    else:
+        script_lines = render(ep.script, ep.resolver)
     manifest = VoiceManifest.load(media / MANIFEST) if (media / MANIFEST).exists() else None
     kit_dir = media / "kit"
     desc = kit_dir / "description.txt"
@@ -954,7 +966,7 @@ def step_review(
         episode_id=episode_id,
         title=ep.resolver.resolve(ep.script.get("title") or ""),
         state=ep.state,
-        script_lines=render(ep.script, ep.resolver),
+        script_lines=script_lines,
         quotes=quotes,
         sources=sources,
         gates=ep.verification,
@@ -967,6 +979,7 @@ def step_review(
         blockers=blockers,
         human_take=ep.script.get("human_take") or {},
         audio=audio,
+        thesis=thesis,
     )
     out = exports_dir(hdd, episode_id) / "review.html"
     build_review_html(bundle, out)

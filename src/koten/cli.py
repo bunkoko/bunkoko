@@ -2153,10 +2153,14 @@ def script(
     for issue in (r.verification.get("viewing") or {}).get("issues", []):
         typer.secho(f"視聴の注意：{issue}", fg="yellow")
     if r.review_required:
-        # 形式 S の確認画面は段3-3 で作る。それまでは --show で台本を読む
+        # 形式 S は、まず --show で台本を読む。確かめが済んだら produce で確認画面まで作る
         where = "確認画面で見る"
         if s_episode:
-            where = "uv run koten script --episode latest --show で台本を読む"
+            where = (
+                "uv run koten script --episode latest --show で台本を読む。"
+                "確かめが済んだら uv run koten produce --episode latest で"
+                "音声・画面・確認画面を作る"
+            )
         typer.secho(f"人の確認が要ります（{where}）", fg="yellow")
     if r.state != "script_done":
         raise typer.Exit(1)

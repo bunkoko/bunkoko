@@ -174,6 +174,7 @@ def build_review_html(bundle: ReviewBundle, out_path: Path) -> Path:
         _section("章ごとの音声", _audio(bundle.audio, base)),
         _section("動画", _video(bundle.video, base)),
         _section("サムネイル", _thumbs(bundle.thumbnails, base)),
+        _thesis(bundle.thesis),
         _section("台本の全文", _script(bundle.script_lines)),
         _section("一節の原文と読み上げ", _quotes(bundle.quotes)),
         _section("出典とライセンス", _sources(bundle.sources)),
@@ -269,6 +270,14 @@ def _status(b: ReviewBundle) -> str:
             f"<ul>{items}</ul>\n</div>"
         )
     return "\n".join(out)
+
+
+def _thesis(lines: list[tuple[str, str]]) -> str:
+    """この回の筋（形式 S）。無ければ節ごと出さない。"""
+    if not lines:
+        return ""
+    items = "".join(f"<li><b>{_e(head)}</b>：{_e(text)}</li>" for head, text in lines)
+    return _section("この回の筋", f"<ul>{items}</ul>")
 
 
 def _video(video: str | None, base: Path) -> str:

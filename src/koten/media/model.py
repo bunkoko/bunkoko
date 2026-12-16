@@ -319,6 +319,8 @@ class ReviewBundle:
     human_take: dict[str, Any] = field(default_factory=dict)
     # 音声の確かめ（画面の前に台本と音声だけで聞く）：title・path（絶対パス）・sec
     audio: list[dict[str, Any]] = field(default_factory=list)
+    # この回の筋（形式 S だけ）：（見出し, 文）の行。空なら節ごと出さない
+    thesis: list[tuple[str, str]] = field(default_factory=list)
 
 
 def _write_json(path: Path, data: Any) -> None:

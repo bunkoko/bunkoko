@@ -198,3 +198,21 @@ SPEC §8.8 G7・§8.9 音声・§8.10 映像・§8.11 公開用キット・§8.1
     のどちらか、または skip。
   - `class ReviewError(RuntimeError)`
 - テスト：HTML のエスケープ・相対パス・blockers の表示、approve・reject・set_human_take の状態の移り方。
+
+## 形式 S（段3-3）
+
+形式 S（統計から考える回）の台本は、語り・画面の文字（`screen`）・説明欄（`description`）の 3 つの層。M6 の段の並び（voice → visuals → render → kit → review）はそのままで、形式 S のときだけ次が違う（形式 A〜D の出力は変えない。分けるのは `script.get("format") == "S"`）。AI はどこでも呼ばない。
+
+- 読み込み：`load_episode` に config_dir を渡し、短い言い方・先人・的の記号を解く。台本のあとで台帳の行が消えた・変わった回は、traceback でなく直し方の文で止まる。
+- R1 数字の画面の長さ：settings の `[video] number_screen_sec = 8`。読み上げが 8 秒に足りない数字の段落は、段落のあとに無音を足して 8 秒にする（`Line.hold_sec`・`prepare_lines(..., number_hold=...)`）。読み上げが長ければ読み終わるまで出す。次の段落に画面を延ばす形は、次も数字の段落のときに守れないので採らない。
+- R2 画面：形式 S のカードは台本の `screen` の層から作る（`src/koten/media/s_screens.py` の `s_card_specs(script, resolver, warnings=None)`。段落の `visual` は使わない）。数字の項目が 1 つだけの段落は、今のグラフのカード（比べる鍵は折れ線 `line_chart`、1 点は `chart`）で、見出しは確かめた短い言い方（`{{stat_name:鍵}}`）。数字が 2 つ以上・数字とほかの項目が混ざる段落・数字の無い項目（研究・昔の人・問いと答え・物語の作品名・事実）の段落は、新しい文字のカード（templates/screen_card.html）に、項目を層の順に並べる。項目の無い段落は今までどおり写真。
+- R3 物語の一節：同じ段落に付いた事実の項目（時代の言葉の補足）は、一節のカード（quote_card）の下に小さく出す（`note`）。
+- R4 文字の項目は、写真に重ねず 1 枚のカードにする（v1）。
+- R5 G7（長さ）：全体の長さだけを承認の止めにする。章の長さが目安（章の `target_sec` × (1 ± `[script] length_tolerance`)）から外れたら注（`s_chapter_ranges`）。
+- R6 説明欄：台本の `description` の層を、⑤の下の新しい節「▼数字と研究のくわしい説明」に入れる（`KitInput.details`）。この節だけは数字を書いてよい（D-036 の置き換え）。物語の出典の行（`{{source:…}}`）は ④ に同じ出典があるので入れない。同じ行は 1 度だけ。5000 字の上限は今までどおり。
+- R7 つかみ（①）：最初の章の、統計・研究の記号（`S_NUMBER_PLACEHOLDERS`）の無い最初の語りの段落。無ければ節を出さない。
+- R8 台帳の問題：確かめた短い言い方が足りないのは承認の止め。先人の注（`senjin_issues`）と、企画のあとで変わった的（`target_issues`）は注。
+- R9 物語の一節の読み方：A〜D と同じ `writer.read_as(候補)`。
+- R10 やらないこと：VOICEVOX の辞書への人名の追加（読み違いは確認画面で聞いて config/readings.csv で直す）、BGM、棒グラフ、形式 S のサムネイルの作り直し。
+- 確認画面：「承認できない理由」の下に「この回の筋」の節（`ReviewBundle.thesis`。`thesis_card` の行。エスケープ）。「台本の全文」は `render_s` の行（語り・「画面：」・「説明欄：」）。画面に出ない項目は注（visuals warnings）として出る。
+

@@ -616,16 +616,17 @@ def test_changed_target_does_not_stop_but_needs_review(s_env, eid):  # M5
 
 
 def test_cli_review_hint_for_s_points_to_show(s_env, eid, monkeypatch):  # M9
-    """形式 S には段3-3 まで確認画面が無いので、人の確認は --show で台本を読むように言う。"""
+    """形式 S は、人の確認はまず --show で台本を読み、確かめが済んだら produce で作るように言う。"""
     sql(s_env, "UPDATE findings SET text_sha = 'old' WHERE finding_id = ?", "FN-s-why")
     monkeypatch.setattr("koten.llm.make_llm", lambda conf, model=None: BothLLM())
     st = ["--settings", str(s_env.path)]
     r = CliRunner().invoke(app, ["script", "--episode", "latest", *st])
     assert r.exit_code == 0, r.output
-    assert "確認画面" not in r.output
-    assert "人の確認が要ります（uv run koten script --episode latest --show で台本を読む）" in (
+    assert "確認画面で見る" not in r.output
+    assert "人の確認が要ります（uv run koten script --episode latest --show で台本を読む。" in (
         r.output
     )
+    assert "確かめが済んだら uv run koten produce --episode latest で" in r.output
 
 
 def test_short_todo_skips_senjin_rows_the_owner_has_not_checked(s_env, tmp_path):  # M8

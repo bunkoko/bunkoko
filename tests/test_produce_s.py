@@ -261,3 +261,19 @@ def test_kit_has_details(s_produce):
     text = (p.media() / "kit" / "description.txt").read_text("utf-8")
     assert "▼数字と研究のくわしい説明" in text
     assert any(x.startswith("限界：") for x in text.splitlines())
+
+
+@needs_render
+def test_review_page_shows_s_layers(s_produce):
+    p = s_produce
+    log = lambda _: None  # noqa: E731
+    produce.step_voice(p.s, p.conn, p.eid, client=p.client(), log=log)
+    produce.step_visuals(p.s, p.conn, p.eid, log=log)
+    produce.step_render(p.s, p.conn, p.eid, log=log)
+    produce.step_kit(p.s, p.conn, p.eid, log=log)
+    out, _ = produce.step_review(p.s, p.conn, p.eid, holds=[], log=log)
+    html = out.read_text("utf-8")
+    assert "この回の筋" in html
+    assert "画面：" in html
+    assert "説明欄：" in html
+    assert "{{" not in html

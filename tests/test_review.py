@@ -72,6 +72,23 @@ def out_path(tmp_path):
 # --- 確認画面 -------------------------------------------------------------------
 
 
+def test_thesis_section_escaped(tmp_path):
+    out = build_review_html(
+        bundle(tmp_path, thesis=[("問い", "<b>仕事は</b>"), ("答え", "A & B")]),
+        out_path(tmp_path),
+    )
+    html = out.read_text("utf-8")
+    assert "この回の筋" in html
+    assert "&lt;b&gt;仕事は" in html
+    assert "<b>仕事は" not in html
+    assert html.index("承認できません") < html.index("この回の筋") < html.index("台本の全文")
+
+
+def test_no_thesis_no_section(tmp_path):
+    html = build_review_html(bundle(tmp_path), out_path(tmp_path)).read_text("utf-8")
+    assert "この回の筋" not in html
+
+
 def test_page_escapes_every_text(tmp_path):
     evil = '<script>alert("x")</script>&'
     b = bundle(
