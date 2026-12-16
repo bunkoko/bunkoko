@@ -45,7 +45,7 @@ def _playwright_ok() -> bool:
         return False
 
 
-pytestmark = pytest.mark.skipif(
+needs_render = pytest.mark.skipif(
     shutil.which("ffmpeg") is None or not _playwright_ok(),
     reason="ffmpeg か Playwright（Chromium）が無い",
 )
@@ -76,7 +76,7 @@ class SProduce:
 def _write_settings(env: Settings, tmp_path: Path) -> Settings:
     photos = tmp_path / "photos"
     photos.mkdir(parents=True)
-    for i, color in enumerate(("navy", "olive", "maroon")):
+    for i, color in enumerate(("navy", "olive", "maroon") if shutil.which("ffmpeg") else ()):
         subprocess.run(
             ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"color={color}:s=640x480",
              "-frames:v", "1", str(photos / f"p{i}.jpg")],
@@ -149,14 +149,25 @@ def test_blockers_list_missing_short_line(s_produce):
     assert any("short todo" in b for b in blockers), blockers
 
 
-def test_s_g7_chapter_lengths_are_notes(s_produce):
-    p = s_produce
+def test_s_chapter_ranges():
     assert s_chapter_ranges({"chapters": [{"chapter_id": "ch0", "target_sec": 100}]}, 0.3) == {
         "ch0": (70.0, 130.0)
     }
     assert s_chapter_ranges({"chapters": [{"chapter_id": "ch0", "target_sec": [60, 90]}]}, 0.3) == {
         "ch0": (60.0, 90.0)
     }
+
+
+def test_visuals_report_stops_on_broken_ledger(s_produce):
+    (s_produce.s.config_dir / "coping_targets.yaml").write_text("{ここは: [読めない", "utf-8")
+    res = s_produce.cli("episode", "visuals")
+    assert res.exit_code == 1, res.output
+    assert "台帳を読めない" in res.output and "Traceback" not in res.output
+
+
+@needs_render
+def test_s_g7_chapter_lengths_are_notes(s_produce):
+    p = s_produce
     log = lambda _: None  # noqa: E731
     produce.step_voice(p.s, p.conn, p.eid, client=p.client(), log=log)
     produce.step_visuals(p.s, p.conn, p.eid, log=log)

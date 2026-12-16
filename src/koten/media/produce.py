@@ -99,7 +99,9 @@ def load_episode(
     try:
         data = EpisodeData.load(conn, ssd_root, episode_id, config_dir=config_dir)
     except TargetsError as e:
-        raise ProduceError(ledger_read_error(config_dir, e)) from e  # config_dir が無ければ来ない
+        if config_dir is None:
+            raise ProduceError(f"台帳を読めない：{e}") from e
+        raise ProduceError(ledger_read_error(config_dir, e)) from e
     except (ShortLinesError, SenjinError) as e:
         raise ProduceError(f"台帳を読めない：{e}") from e
     return Episode(

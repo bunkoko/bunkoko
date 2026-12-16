@@ -4937,9 +4937,12 @@ def episode_visuals_cmd(
     import os
 
     from koten.db import connect
+    from koten.plan.targets import TargetsError
     from koten.script import gates
     from koten.script.data import EpisodeData
     from koten.script.visuals import count_photos, episode_visuals
+    from koten.senjin import SenjinError
+    from koten.shortlines import ShortLinesError
 
     s = _settings(settings)
     conn = connect(s.ssd_root)
@@ -4964,7 +4967,11 @@ def episode_visuals_cmd(
     }
     per_seg, per_every = [], []
     for r in rows:
-        data = EpisodeData.load(conn, s.ssd_root, r["episode_id"], config_dir=s.config_dir)
+        try:
+            data = EpisodeData.load(conn, s.ssd_root, r["episode_id"], config_dir=s.config_dir)
+        except (ShortLinesError, SenjinError, TargetsError) as e:
+            typer.secho(f"{r['episode_id']}：台帳を読めない：{e}", fg="red", err=True)
+            raise typer.Exit(1) from e
         v = episode_visuals(
             r["episode_id"],
             json.loads(r["script_json"]),
