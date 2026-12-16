@@ -21,6 +21,7 @@ from koten.script.gates import NUMBER_CLAIM
 
 # YouTube の説明欄の上限（字）。D-036 で確かめる
 DESCRIPTION_MAX = 5000
+DETAILS_HEADING = "▼数字と研究のくわしい説明"
 # YouTube のチャプターの条件（D-007）：00:00 から・昇順・どれも10秒以上・3つ以上
 CHAPTER_MIN_SEC = 10
 CHAPTER_MIN_COUNT = 3
@@ -108,7 +109,8 @@ def build_description(kit: KitInput, manifest: VoiceManifest) -> str:
     """説明欄（SPEC §8.11 の①〜⑪の順）。空の節は見出しごと出さない。
 
     ①つかみ ②約束（この2つで最初の2行） ③▼目次 ④▼この動画で読んだ古典
-    ⑤▼この動画で使った調査・データ ⑥▼背景と昔の資料の出典
+    ⑤▼この動画で使った調査・データ（形式 S は、その下に▼数字と研究のくわしい説明）
+    ⑥▼背景と昔の資料の出典
     ⑦（広告）・Amazon アソシエイトの文言・▼参考にした本 ⑧クレジット ⑨注意書き
     ⑩問いかけ ⑪ハッシュタグ（3つまで）
     """
@@ -132,6 +134,7 @@ def build_description(kit: KitInput, manifest: VoiceManifest) -> str:
         _section("▼目次", toc),
         _section("▼この動画で読んだ古典", _lines([_classic_line(c) for c in kit.classics])),
         _section("▼この動画で使った調査・データ", _bullets(kit.data_sources)),
+        _section(DETAILS_HEADING, _lines(kit.details)),
         _section("▼背景と昔の資料の出典", _bullets(kit.background_sources)),
         _books(kit),
         _lines(kit.credits),
@@ -239,7 +242,7 @@ def _check(text: str, kit: KitInput, toc: list[str]) -> None:
         "調査・データ": kit.data_sources,
         "背景と昔の資料の出典": kit.background_sources,
         "問いかけ": [kit.question],
-    }
+    }  # 形式 S の「くわしい説明」（kit.details）は正確な数字の節なのでここに入れない（R6）
     for where, lines in parts.items():
         for line in lines:
             if m := SURVEY_NUMBER.search(_URL.sub("", line or "")):

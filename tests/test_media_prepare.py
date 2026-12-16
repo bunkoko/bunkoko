@@ -22,6 +22,8 @@ from koten.stats.keys import parse_key, series_entry
 from koten.stats.series import parse_points, parse_series, read_series_rows
 from koten.visuals.cards import stat_source
 from tests.stat_keys_fixture import point_row, series_row
+from tests.test_placeholders_s import _targets_by_tier, planned, s_env  # noqa: F401
+from tests.test_script_s import run
 
 CAND = {
     "candidate_id": "aozora:001#1/q1",
@@ -545,3 +547,43 @@ def test_number_hold_only_for_s_stat_screens():
     assert all(v == 0.0 for k, v in holds.items() if k != sid[0])  # 項目の無い段落
     # 秒を渡さなければ何もしない
     assert {x.hold_sec for x in prepare_lines(script, resolver)} == {0.0}
+
+
+# --- 形式 S：説明欄のくわしい説明とつかみ ---------------------------------------
+
+
+def test_s_hook_skips_stat_paragraphs():
+    script = {
+        "episode_id": "E1",
+        "format": "S",
+        "chapters": [
+            {
+                "chapter_id": "ch0",
+                "role": "opening",
+                "title": "はじめに",
+                "segments": [
+                    _narr_seg("ch0-s1", "{{stat_name:a@2018~2025}}が減った。"),
+                    _narr_seg("ch0-s2", "ある会社員の話。次の文。三つ目。"),
+                ],
+            }
+        ],
+    }
+    kit = kit_input(script, _resolver(), fact_sources={}, credits=[], hashtags=[])
+    assert kit.hook == "ある会社員の話。次の文。"
+
+
+def test_s_details_resolved_without_source_lines(s_env, tmp_path):  # noqa: F811
+    from koten.db import connect
+
+    eid = planned(s_env)
+    r, _ = run(s_env, eid)
+    assert r.state == "script_done", r.state_msg
+    ep = produce.load_episode(connect(s_env.ssd_root), s_env.ssd_root, eid, s_env.config_dir)
+    raw = ep.script["description"]
+    kit = kit_input(ep.script, ep.resolver, fact_sources={}, credits=[], hashtags=[])
+    assert kit.details and len(kit.details) == len(set(kit.details))
+    assert not any("{{" in x for x in kit.details)
+    assert any(x.startswith("調べた人：") for x in kit.details)
+    assert any(x.startswith("限界：") for x in kit.details)
+    skipped = [x for x in raw if "{{source:" in x]
+    assert len(kit.details) <= len(raw) - len(skipped)

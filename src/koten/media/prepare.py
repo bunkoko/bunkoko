@@ -260,12 +260,12 @@ def _hook(script: dict[str, Any], resolver: Resolver) -> str:
     """①つかみ：冒頭の章の最初の語りの、最初の1〜2文（検査を通った文）。
 
     統計・研究の記号が入った語りは使わない（説明欄に調査の数値を書かない。D-036）。
+    形式 S の記号は {{stat_name:…}} のように {{stat や {{finding で始まる（R7）。
     """
+    numbers = ("{{stat", "{{finding") if script.get("format") == "S" else NUMBER_PLACEHOLDERS
     for ch in script["chapters"]:
         for seg in ch["segments"]:
-            if seg["kind"] == "narration" and not any(
-                p in seg["text"] for p in NUMBER_PLACEHOLDERS
-            ):
+            if seg["kind"] == "narration" and not any(p in seg["text"] for p in numbers):
                 return "".join(split_sentences(resolver.resolve(seg["text"]))[:2])
         break
     return ""
@@ -405,7 +405,17 @@ def kit_input(
         # 問いかけ：検査を通った文。{{author:}}・{{title:}}・{{worry:}} は使ってよい（script_v5）
         question=resolver.resolve((script.get("comment_prompt") or "").strip()),
         hashtags=hashtags[:3],
+        details=_details(script, resolver),
     )
+
+
+def _details(script: dict[str, Any], resolver: Resolver) -> list[str]:
+    """形式 S の「くわしい説明」：台本の説明欄の層の各行を差し込んだ文。出典の記号の行（{{source:）
+    は入れない（R6）。同じ文は 1 回だけ。A〜D は台本に層が無いので空。"""
+    if script.get("format") != "S":
+        return []
+    lines = (resolver.resolve(x) for x in script.get("description") or [] if "{{source:" not in x)
+    return list(dict.fromkeys(line for line in lines if line.strip()))
 
 
 def _survey_head(s: dict[str, Any]) -> str:

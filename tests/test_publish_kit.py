@@ -459,3 +459,35 @@ def test_write_kit_writes_nothing_when_description_fails(tmp_path):
     with pytest.raises(DescriptionError):
         write_kit(_kit(classics=[]), _manifest(CHAPTERS), tmp_path)
     assert not (tmp_path / "kit").exists()
+
+
+# --- 形式 S：くわしい説明 -------------------------------------------------------
+
+DETAIL = "週60時間以上働いた人は、2018年の12.0%から2025年の8.0%に減った。"
+
+
+def test_details_section_after_data():
+    kit = _kit(
+        data_sources=["総務省『労働力調査』"], background_sources=["青空文庫"], details=[DETAIL]
+    )
+    text = build_description(kit, _manifest(CHAPTERS))
+    data, head = "▼この動画で使った調査・データ", "▼数字と研究のくわしい説明"
+    assert text.index(data) < text.index(head) < text.index("▼背景と昔の資料の出典")
+    assert f"{head}\n{DETAIL}" in text
+
+
+def test_numbers_still_blocked_in_hook():
+    kit = _kit(details=[DETAIL], hook="週60時間以上働く人は51.6%います。")
+    with pytest.raises(DescriptionError, match="51.6%"):
+        build_description(kit, _manifest(CHAPTERS))
+
+
+def test_no_details_no_section():
+    text = build_description(_kit(), _manifest(CHAPTERS))
+    assert "くわしい説明" not in text
+
+
+def test_details_over_limit():
+    kit = _kit(details=[f"{DETAIL}{i}" + "あ" * 200 for i in range(30)])
+    with pytest.raises(DescriptionError, match=str(DESCRIPTION_MAX)):
+        build_description(kit, _manifest(CHAPTERS))

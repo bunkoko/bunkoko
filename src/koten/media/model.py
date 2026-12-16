@@ -290,6 +290,9 @@ class KitInput:
     notices: list[str] = field(default_factory=list)  # ⑨決まった注意書き
     question: str = ""  # ⑩コメントへの問いかけ（G1 を通った文）
     hashtags: list[str] = field(default_factory=list)  # ⑪人が書いた対応表から（3つまで）
+    details: list[str] = field(
+        default_factory=list
+    )  # ⑤の下「▼数字と研究のくわしい説明」の行（差し込み済み。形式 S だけ）
 
 
 # --- 6. 確認画面 ---------------------------------------------------------------

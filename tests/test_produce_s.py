@@ -249,3 +249,15 @@ def test_visuals_draw_s_screens(s_produce):
         assert by_image[rel].motion == "still", sid
     assert by_image[f"cards/{one_stat}.png"].kind in ("chart", "line_chart")
     assert f"cards/{bare}.png" not in by_image  # 項目の無い段落は写真
+
+
+@needs_render
+def test_kit_has_details(s_produce):
+    p = s_produce
+    log = lambda _: None  # noqa: E731
+    produce.step_voice(p.s, p.conn, p.eid, client=p.client(), log=log)
+    produce.step_visuals(p.s, p.conn, p.eid, log=log)
+    produce.step_kit(p.s, p.conn, p.eid, log=log)
+    text = (p.media() / "kit" / "description.txt").read_text("utf-8")
+    assert "▼数字と研究のくわしい説明" in text
+    assert any(x.startswith("限界：") for x in text.splitlines())
