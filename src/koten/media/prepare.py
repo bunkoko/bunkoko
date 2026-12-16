@@ -254,6 +254,7 @@ def used_ids(script: dict[str, Any]) -> dict[str, list[str]]:
 
 
 NUMBER_PLACEHOLDERS = ("{{stat:", "{{finding")
+S_NUMBER_PLACEHOLDERS = ("{{stat", "{{finding")  # 形式 S の記号は {{stat_name:… など（R7）
 
 
 def _hook(script: dict[str, Any], resolver: Resolver) -> str:
@@ -262,7 +263,7 @@ def _hook(script: dict[str, Any], resolver: Resolver) -> str:
     統計・研究の記号が入った語りは使わない（説明欄に調査の数値を書かない。D-036）。
     形式 S の記号は {{stat_name:…}} のように {{stat や {{finding で始まる（R7）。
     """
-    numbers = ("{{stat", "{{finding") if script.get("format") == "S" else NUMBER_PLACEHOLDERS
+    numbers = S_NUMBER_PLACEHOLDERS if script.get("format") == "S" else NUMBER_PLACEHOLDERS
     for ch in script["chapters"]:
         for seg in ch["segments"]:
             if seg["kind"] == "narration" and not any(p in seg["text"] for p in numbers):

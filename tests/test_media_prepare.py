@@ -586,4 +586,8 @@ def test_s_details_resolved_without_source_lines(s_env, tmp_path):  # noqa: F811
     assert any(x.startswith("調べた人：") for x in kit.details)
     assert any(x.startswith("限界：") for x in kit.details)
     skipped = [x for x in raw if "{{source:" in x]
-    assert len(kit.details) <= len(raw) - len(skipped)
+    assert skipped, "the fixture should carry a quote source line"
+    for line in skipped:
+        assert ep.resolver.resolve(line) not in kit.details
+    exact = [ep.resolver.resolve(x) for x in raw if x.startswith("{{stat:")]
+    assert exact and all(x in kit.details for x in exact)
