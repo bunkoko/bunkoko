@@ -1,0 +1,173 @@
+"""段3-3：形式 S の回を音声・画面・動画・説明欄・確認画面まで作る。
+
+VOICEVOX は偽物、写真は ffmpeg で作った色の画像。ffmpeg と Playwright（Chromium）が無ければ飛ばす。
+"""
+
+from __future__ import annotations
+
+import csv
+import json
+import shutil
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+from typer.testing import CliRunner
+
+from koten.cli import app
+from koten.config import Settings, load_settings
+from koten.db import connect
+from koten.media import produce
+from koten.media.model import media_dir
+from koten.media.prepare import s_chapter_ranges
+from koten.voice.voicevox import VoicevoxClient
+from tests.test_placeholders_s import (  # noqa: F401
+    SERIES_SAY,
+    _targets_by_tier,
+    planned,
+    s_env,
+)
+from tests.test_script_s import run
+from tests.test_voice_synth import ENDPOINT, FakeEngine
+
+
+def _playwright_ok() -> bool:
+    try:
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as p:
+            p.chromium.launch().close()
+        return True
+    except Exception:
+        return False
+
+
+pytestmark = pytest.mark.skipif(
+    shutil.which("ffmpeg") is None or not _playwright_ok(),
+    reason="ffmpeg か Playwright（Chromium）が無い",
+)
+
+
+@dataclass
+class SProduce:
+    s: Settings
+    eid: str
+    conn: Any
+
+    def client(self) -> VoicevoxClient:
+        engine = FakeEngine()
+        return VoicevoxClient(
+            ENDPOINT, 3, client=httpx.Client(transport=httpx.MockTransport(engine))
+        )
+
+    def cli(self, *args: str):
+        return CliRunner().invoke(app, [*args, "--settings", str(self.s.path)])
+
+    def episode(self):
+        return produce.load_episode(self.conn, self.s.ssd_root, self.eid, self.s.config_dir)
+
+    def media(self) -> Path:
+        return media_dir(self.s.require_hdd(), self.eid)
+
+
+def _write_settings(env: Settings, tmp_path: Path) -> Settings:
+    photos = tmp_path / "photos"
+    photos.mkdir(parents=True)
+    for i, color in enumerate(("navy", "olive", "maroon")):
+        subprocess.run(
+            ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"color={color}:s=640x480",
+             "-frames:v", "1", str(photos / f"p{i}.jpg")],
+            check=True,
+        )  # fmt: skip
+    text = env.path.read_text("utf-8").replace(
+        "[paths]\n", f'[paths]\nphotos_dir = "{photos}"\n', 1
+    )
+    text = text.replace(
+        '[voicevox]\nendpoint = "http://127.0.0.1:9"\n',
+        f'[voicevox]\nendpoint = "{ENDPOINT}"\nspeaker_id = 3\ncredit = ""\n',
+    )
+    text += '\n[video]\nwidth = 320\nheight = 180\nfps = 10\nbitrate = "200k"\n'
+    text += "\n[episode]\nmin_sec = 1\nmax_sec = 10000\nchars_per_min = 300\n"
+    env.path.write_text(text, "utf-8")  # 写しの config の settings.toml（config_dir はそのまま）
+    return load_settings(env.path)
+
+
+@pytest.fixture
+def s_produce(s_env, tmp_path):  # noqa: F811
+    """台本（script_done）まで済んだ形式 S の回と、偽の VOICEVOX を使う settings。"""
+    eid = planned(s_env)
+    r, _ = run(s_env, eid)
+    assert r.state == "script_done", r.state_msg
+    s = _write_settings(s_env, tmp_path)
+    return SProduce(s, eid, connect(s.ssd_root))
+
+
+def _drop_short(s: Settings, short_id: str) -> None:
+    path = s.config_dir / "short_lines.csv"
+    with path.open(encoding="utf-8", newline="") as f:
+        reader = csv.DictReader(f)
+        cols, rows = reader.fieldnames, list(reader)
+    with path.open("w", encoding="utf-8", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=cols)
+        w.writeheader()
+        w.writerows(r for r in rows if r["short_id"] != short_id)
+
+
+def test_voice_resolves_s_marks(s_produce):
+    m = produce.step_voice(
+        s_produce.s, s_produce.conn, s_produce.eid, client=s_produce.client(), log=lambda _: None
+    )
+    shown = [seg.display for ch in m.chapters for seg in ch.segments]
+    assert shown and all("{{" not in x for x in shown)
+    assert any(SERIES_SAY["s_long"] in x for x in shown)
+
+
+def test_short_line_removed_after_script_blocks(s_produce):
+    _drop_short(s_produce.s, "series:s_long")
+    res = s_produce.cli("produce", "--episode", s_produce.eid, "--to", "voice")
+    assert res.exit_code == 1, res.output
+    assert "短い言い方" in res.output and "short todo" in res.output
+    assert "Traceback" not in res.output
+
+
+def test_broken_ledger_is_a_message(s_produce):
+    (s_produce.s.config_dir / "coping_targets.yaml").write_text("{ここは: [読めない", "utf-8")
+    res = s_produce.cli("produce", "--episode", s_produce.eid, "--to", "voice")
+    assert res.exit_code == 1, res.output
+    assert "coping_targets.yaml を読めません" in res.output
+    assert "Traceback" not in res.output
+
+
+def test_blockers_list_missing_short_line(s_produce):
+    p = s_produce
+    produce.step_voice(p.s, p.conn, p.eid, client=p.client(), log=lambda _: None)
+    _drop_short(p.s, "series:s_long")
+    blockers, _ = produce.blockers_for(p.s, p.episode(), holds=[], media=p.media())
+    assert any("short todo" in b for b in blockers), blockers
+
+
+def test_s_g7_chapter_lengths_are_notes(s_produce):
+    p = s_produce
+    assert s_chapter_ranges({"chapters": [{"chapter_id": "ch0", "target_sec": 100}]}, 0.3) == {
+        "ch0": (70.0, 130.0)
+    }
+    assert s_chapter_ranges({"chapters": [{"chapter_id": "ch0", "target_sec": [60, 90]}]}, 0.3) == {
+        "ch0": (60.0, 90.0)
+    }
+    log = lambda _: None  # noqa: E731
+    produce.step_voice(p.s, p.conn, p.eid, client=p.client(), log=log)
+    produce.step_visuals(p.s, p.conn, p.eid, log=log)
+    _, issues = produce.step_render(p.s, p.conn, p.eid, log=log)
+    v = json.loads(
+        p.conn.execute(
+            "SELECT verification_json FROM episodes WHERE episode_id = ?", (p.eid,)
+        ).fetchone()[0]
+    )
+    # 台本の段落は短いので章は目安から外れる。それは注で、G7 は全体の長さ（1〜10000 秒）だけで決まる
+    assert issues == [] and v["G7"]["ok"] is True
+    assert v["G7"]["notes"] and all("章" in x for x in v["G7"]["notes"])
+    _, warnings = produce.blockers_for(p.s, p.episode(), holds=[], media=p.media())
+    assert any(x.startswith("章の長さ：") for x in warnings)

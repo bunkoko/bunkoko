@@ -36,6 +36,7 @@ from koten.media.prepare import (
     chapter_ranges,
     kit_input,
     prepare_lines,
+    s_chapter_ranges,
     used_ids,
     uses_estat_api,
 )
@@ -70,9 +71,15 @@ def _take_decided(take: dict[str, Any]) -> bool:
     return bool(take.get("text") or take.get("audio_path") or take.get("skip"))
 
 
-def load_episode(conn: sqlite3.Connection, ssd_root: Path, episode_id: str) -> Episode:
+def load_episode(
+    conn: sqlite3.Connection, ssd_root: Path, episode_id: str, config_dir: Path | None = None
+) -> Episode:
+    """回を読む。config_dir を渡すと、形式 S の回は短い言い方・先人・的の台帳も読む。"""
+    from koten.plan.targets import TargetsError
     from koten.script import gates
     from koten.script.data import EpisodeData
+    from koten.senjin import SenjinError
+    from koten.shortlines import ShortLinesError
 
     row = conn.execute(
         "SELECT state, script_json, verification_json, human_take FROM episodes "
@@ -89,7 +96,12 @@ def load_episode(conn: sqlite3.Connection, ssd_root: Path, episode_id: str) -> E
     take = script.get("human_take") or {}
     if not _take_decided(take) and isinstance(saved, dict) and _take_decided(saved):
         script["human_take"] = {**take, **saved}
-    data = EpisodeData.load(conn, ssd_root, episode_id)
+    try:
+        data = EpisodeData.load(conn, ssd_root, episode_id, config_dir=config_dir)
+    except TargetsError as e:
+        raise ProduceError(ledger_read_error(config_dir, e)) from e  # config_dir が無ければ来ない
+    except (ShortLinesError, SenjinError) as e:
+        raise ProduceError(f"台帳を読めない：{e}") from e
     return Episode(
         episode_id,
         row["state"],
@@ -98,6 +110,20 @@ def load_episode(conn: sqlite3.Connection, ssd_root: Path, episode_id: str) -> E
         data,
         gates.resolver_for(data, script),
     )
+
+
+def s_ledger_problems(ep: Episode) -> list[str]:
+    """形式 S の回で、確かめた短い言い方が足りない理由（直し方つき）。A〜D は無い。"""
+    if ep.script.get("format") != "S":
+        return []
+    from koten.script.s_run import short_problems
+
+    return short_problems(ep.data)
+
+
+def _require_ledgers(ep: Episode) -> None:
+    if problems := s_ledger_problems(ep):
+        raise ProduceError(f"{ep.episode_id} の台帳に問題があります：{'／'.join(problems)}")
 
 
 def _require(ep: Episode, states: set[str], what: str) -> None:
@@ -183,9 +209,10 @@ def step_voice(
     from koten.voice.synth import synthesize
     from koten.voice.voicevox import VoicevoxClient
 
-    ep = load_episode(conn, s.ssd_root, episode_id)
+    ep = load_episode(conn, s.ssd_root, episode_id, s.config_dir)
     if ep.state not in VOICE_STATES:
         raise ProduceError(f"{episode_id} は {ep.state}。台本（script_done）のあとで作ります")
+    _require_ledgers(ep)
     conf = s.section("voicevox")
     lines = prepare_lines(
         ep.script,
@@ -263,8 +290,9 @@ def step_visuals(
     from koten.visuals.photos import PhotoError, list_photos, pick_photos, prepare_photo
     from koten.visuals.shots import build_shots
 
-    ep = load_episode(conn, s.ssd_root, episode_id)
+    ep = load_episode(conn, s.ssd_root, episode_id, s.config_dir)
     _require(ep, AFTER_VOICE, "画面")
+    _require_ledgers(ep)
     media = media_dir(s.require_hdd(), episode_id)
     if not (media / MANIFEST).exists():
         raise ProduceError(f"{episode_id} の音声がありません（koten voice が先）")
@@ -373,7 +401,7 @@ def step_render(
 ) -> tuple[Path, list[str]]:
     from koten.render.ffmpeg import g7_issues, render_episode
 
-    ep = load_episode(conn, s.ssd_root, episode_id)
+    ep = load_episode(conn, s.ssd_root, episode_id, s.config_dir)
     _require(ep, AFTER_VOICE, "動画")
     media = media_dir(s.require_hdd(), episode_id)
     if not (media / SHOTS).exists():
@@ -387,13 +415,25 @@ def step_render(
     video = s.section("video")
     out = render_episode(media, manifest, shots, bitrate=str(video.get("bitrate", "8M")), log=log)
     ep_conf = s.section("episode")
-    issues = g7_issues(
-        manifest,
-        chapter_ranges(ep.script, load_formats(s)),
-        total=(float(ep_conf.get("min_sec", 600)), float(ep_conf.get("max_sec", 900))),
-    )
+    total = (float(ep_conf.get("min_sec", 600)), float(ep_conf.get("max_sec", 900)))
     verification = dict(ep.verification)
-    verification["G7"] = {"ok": not issues, "issues": issues, "total_sec": manifest.total_sec}
+    if ep.script.get("format") == "S":
+        # 形式 S：承認を止めるのは全体の長さだけ。章の長さは、台本の段と同じ目安から外れたら注
+        # （台本の段も章の長さは注で進む。docs/script_s.md）
+        tolerance = float(s.section("script").get("length_tolerance", 0.3))
+        issues = g7_issues(manifest, {}, total=total)
+        notes = g7_issues(
+            manifest, s_chapter_ranges(ep.script, tolerance), total=(0.0, float("inf"))
+        )
+        verification["G7"] = {
+            "ok": not issues,
+            "issues": issues,
+            "notes": notes,
+            "total_sec": manifest.total_sec,
+        }
+    else:
+        issues = g7_issues(manifest, chapter_ranges(ep.script, load_formats(s)), total=total)
+        verification["G7"] = {"ok": not issues, "issues": issues, "total_sec": manifest.total_sec}
     _set_state(
         conn,
         episode_id,
@@ -460,8 +500,9 @@ def step_kit(
     from koten.publish_kit.kit import write_kit
     from koten.visuals.cards import render_thumbnails
 
-    ep = load_episode(conn, s.ssd_root, episode_id)
+    ep = load_episode(conn, s.ssd_root, episode_id, s.config_dir)
     _require(ep, AFTER_VOICE, "説明欄・字幕")
+    _require_ledgers(ep)
     media = media_dir(s.require_hdd(), episode_id)
     if not (media / MANIFEST).exists():
         raise ProduceError(f"{episode_id} の音声がありません（koten voice が先）")
@@ -570,6 +611,12 @@ def blockers_for(
             blockers.append(
                 f"台本のあとで使えなくなった：{x}（差し戻して koten script で作り直す）"
             )
+    # 形式 S：確かめた短い言い方が足りないのは止め。先人・的の変わり・章の長さは注
+    blockers += s_ledger_problems(ep)
+    if ep.script.get("format") == "S":
+        warnings += [f"先人：{x}" for x in ep.data.senjin_issues]
+        warnings += [f"的：{x}" for x in ep.data.target_issues]
+        warnings += [f"章の長さ：{x}" for x in (ep.verification.get("G7") or {}).get("notes") or []]
     # あらすじ・人物の状況の行の問題。文が変わっただけ（企画のあとで）なら注意、ほかは止め
     for x in ep.data.story_issues:
         if x.partition("：")[2].startswith("企画のあとで"):
@@ -829,7 +876,7 @@ def step_review(
     from koten.script.run import render
     from koten.voice.reading import text_sha
 
-    ep = load_episode(conn, s.ssd_root, episode_id)
+    ep = load_episode(conn, s.ssd_root, episode_id, s.config_dir)
     hdd = s.require_hdd()
     media = media_dir(hdd, episode_id)
     manifest = VoiceManifest.load(media / MANIFEST) if (media / MANIFEST).exists() else None

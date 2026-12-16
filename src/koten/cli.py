@@ -3424,7 +3424,7 @@ def sources_todo(
     conn = connect(s.ssd_root)
     episode = _episode_id(episode, conn)
     try:
-        ep = load_episode(conn, s.ssd_root, episode)
+        ep = load_episode(conn, s.ssd_root, episode, s.config_dir)
     except (ProduceError, KeyError, ValueError) as e:
         typer.secho(f"回を読めません：{e}", fg="red", err=True)
         raise typer.Exit(2) from e
@@ -4035,8 +4035,11 @@ def _episode_claims(s: Settings, episode: str, *, everything: bool = True):
 
     from koten.check.claims import claims
     from koten.db import connect
+    from koten.plan.targets import TargetsError
     from koten.script import gates
     from koten.script.data import EpisodeData
+    from koten.senjin import SenjinError
+    from koten.shortlines import ShortLinesError
 
     conn = connect(s.ssd_root)
     row = conn.execute(
@@ -4046,7 +4049,12 @@ def _episode_claims(s: Settings, episode: str, *, everything: bool = True):
         typer.secho(f"{episode} の台本がありません（koten script が先）", fg="red", err=True)
         raise typer.Exit(2)
     script = json.loads(row["script_json"])
-    resolver = gates.resolver_for(EpisodeData.load(conn, s.ssd_root, episode), script)
+    try:
+        data = EpisodeData.load(conn, s.ssd_root, episode, config_dir=s.config_dir)
+    except (ShortLinesError, SenjinError, TargetsError) as e:  # 形式 S の台帳
+        typer.secho(f"台帳を読めない：{e}", fg="red", err=True)
+        raise typer.Exit(2) from e
+    resolver = gates.resolver_for(data, script)
     return conn, claims(script, resolver, everything=everything)
 
 
@@ -4643,10 +4651,13 @@ PRODUCE_STEPS = ("voice", "visuals", "render", "kit", "review")
 def _media_errors() -> tuple[type[Exception], ...]:
     """動画づくりで出るはずの失敗（どれも何をすればよいかの文を持つ）。トレースバックを出さない。"""
     from koten.media.produce import ProduceError
+    from koten.plan.targets import TargetsError
     from koten.publish_kit.kit import DescriptionError
     from koten.render.ffmpeg import RenderError
     from koten.review.actions import ReviewError
     from koten.script.placeholders import UnresolvedPlaceholder
+    from koten.senjin import SenjinError
+    from koten.shortlines import ShortLinesError
     from koten.visuals.cards import CardError
     from koten.visuals.photos import PhotoError
     from koten.voice.voicevox import VoiceError
@@ -4661,6 +4672,9 @@ def _media_errors() -> tuple[type[Exception], ...]:
         ReviewError,
         HddNotConnectedError,
         UnresolvedPlaceholder,  # 台本のあとで統計・事実が使えなくなった
+        ShortLinesError,  # 形式 S の台帳（短い言い方・先人・的）を読めない
+        SenjinError,
+        TargetsError,
         ValueError,  # config/readings.csv の書き方など
     )
 
@@ -4828,7 +4842,7 @@ def episode_approve(
     conn = connect(s.ssd_root)
     episode = _episode_id(episode, conn)
     try:
-        ep = produce.load_episode(conn, s.ssd_root, episode)
+        ep = produce.load_episode(conn, s.ssd_root, episode, s.config_dir)
         _, current = _episode_claims(s, episode)
         holds = _episode_holds(s, conn, episode, current)
         blockers, _ = produce.blockers_for(
@@ -4950,7 +4964,7 @@ def episode_visuals_cmd(
     }
     per_seg, per_every = [], []
     for r in rows:
-        data = EpisodeData.load(conn, s.ssd_root, r["episode_id"])
+        data = EpisodeData.load(conn, s.ssd_root, r["episode_id"], config_dir=s.config_dir)
         v = episode_visuals(
             r["episode_id"],
             json.loads(r["script_json"]),

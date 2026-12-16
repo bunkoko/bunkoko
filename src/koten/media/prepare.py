@@ -449,6 +449,21 @@ def _data_lines(script: dict[str, Any], resolver: Resolver, used: list[str]) -> 
     return lines
 
 
+def s_chapter_ranges(script: dict[str, Any], tolerance: float) -> dict[str, tuple[float, float]]:
+    """形式 S の章の長さの目安（G7 の注）。target_sec が数なら ±tolerance、[下, 上] ならその 2 つ。
+    台本の段（s_writer._seconds）と同じ目安。"""
+    out: dict[str, tuple[float, float]] = {}
+    for ch in script["chapters"]:
+        sec = ch.get("target_sec")
+        if sec is None:
+            continue
+        if isinstance(sec, list | tuple):
+            out[ch["chapter_id"]] = (float(sec[0]), float(sec[1]))
+        else:
+            out[ch["chapter_id"]] = (sec * (1 - tolerance), sec * (1 + tolerance))
+    return out
+
+
 def chapter_ranges(
     script: dict[str, Any], formats: dict[str, Any]
 ) -> dict[str, tuple[float, float]]:
