@@ -81,7 +81,8 @@ def test_thesis_section_escaped(tmp_path):
     assert "この回の筋" in html
     assert "&lt;b&gt;仕事は" in html
     assert "<b>仕事は" not in html
-    assert html.index("承認できません") < html.index("この回の筋") < html.index("台本の全文")
+    assert html.index("承認できません") < html.index("この回の筋") < html.index("音声と台本")
+    assert html.index("この回の筋") < html.index("台本の全文")
 
 
 def test_no_thesis_no_section(tmp_path):

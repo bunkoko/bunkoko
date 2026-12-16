@@ -170,11 +170,11 @@ def build_review_html(bundle: ReviewBundle, out_path: Path) -> Path:
     parts = [
         _header(bundle),
         _status(bundle),
+        _thesis(bundle.thesis),
         _section("音声と台本（聞きながら読む）", _sync(bundle.audio, base)),
         _section("章ごとの音声", _audio(bundle.audio, base)),
         _section("動画", _video(bundle.video, base)),
         _section("サムネイル", _thumbs(bundle.thumbnails, base)),
-        _thesis(bundle.thesis),
         _section("台本の全文", _script(bundle.script_lines)),
         _section("一節の原文と読み上げ", _quotes(bundle.quotes)),
         _section("出典とライセンス", _sources(bundle.sources)),

@@ -277,3 +277,17 @@ def test_review_page_shows_s_layers(s_produce):
     assert "画面：" in html
     assert "説明欄：" in html
     assert "{{" not in html
+
+
+@needs_render
+def test_review_page_without_thesis_has_no_section(s_produce, monkeypatch):
+    """has_thesis が偽の企画（的の無い回）でも、確認画面は止まらず、筋の節だけ出さない。"""
+    p = s_produce
+    log = lambda _: None  # noqa: E731
+    produce.step_voice(p.s, p.conn, p.eid, client=p.client(), log=log)
+    produce.step_visuals(p.s, p.conn, p.eid, log=log)
+    produce.step_render(p.s, p.conn, p.eid, log=log)
+    produce.step_kit(p.s, p.conn, p.eid, log=log)
+    monkeypatch.setattr("koten.story.thesis.has_thesis", lambda plan: False)
+    out, _ = produce.step_review(p.s, p.conn, p.eid, holds=[], log=log)
+    assert "この回の筋" not in out.read_text("utf-8")

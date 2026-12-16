@@ -214,5 +214,5 @@ SPEC §8.8 G7・§8.9 音声・§8.10 映像・§8.11 公開用キット・§8.1
 - R8 台帳の問題：確かめた短い言い方が足りないのは承認の止め。先人の注（`senjin_issues`）と、企画のあとで変わった的（`target_issues`）は注。
 - R9 物語の一節の読み方：A〜D と同じ `writer.read_as(候補)`。
 - R10 やらないこと：VOICEVOX の辞書への人名の追加（読み違いは確認画面で聞いて config/readings.csv で直す）、BGM、棒グラフ、形式 S のサムネイルの作り直し。
-- 確認画面：「承認できない理由」の下に「この回の筋」の節（`ReviewBundle.thesis`。`thesis_card` の行。エスケープ）。「台本の全文」は `render_s` の行（語り・「画面：」・「説明欄：」）。画面に出ない項目は注（visuals warnings）として出る。
+- 確認画面：「承認できない理由」と注意のすぐ下に「この回の筋」の節（`ReviewBundle.thesis`。`thesis_card` の行。エスケープ）。「台本の全文」は `render_s` の行（語り・「画面：」・「説明欄：」）。画面に出ない項目は注（visuals warnings）として出る。
 
