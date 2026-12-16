@@ -72,11 +72,14 @@ def synthesize(
     for chapter_id, group in by_chapter.items():
         track = _Track(sample_rate)
         segments: list[SegmentTiming] = []
+        spoken: list[tuple[Line, list[tuple[str, str]]]] = []
         for line in group:
             pairs = [] if line.audio_path else pair_sentences(line.display, line.reading)
             if not line.audio_path and not pairs:
                 log(f"  {line.seg_id}：読みが空なので飛ばしました")
                 continue
+            spoken.append((line, pairs))
+        for i, (line, pairs) in enumerate(spoken):
             if segments:
                 track.pause(pause_segment)
             if line.audio_path:
@@ -84,7 +87,7 @@ def synthesize(
             else:
                 segments.append(_speak(line, pairs, track, cache, pause_sentence))
             if line.hold_sec > 0:  # 数字の画面：次の段落の頭まで hold_sec 秒に足りなければ無音
-                following = pause_chapter if line is group[-1] else pause_segment
+                following = pause_chapter if i == len(spoken) - 1 else pause_segment
                 shortfall = line.hold_sec - (track.now - segments[-1].start) - following
                 if shortfall > 0:
                     track.pause(shortfall)

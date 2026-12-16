@@ -364,3 +364,11 @@ def test_long_segment_not_padded(tmp_path):
     m = _synth(_held(hold=8.0, text=long), tmp_path)
     s1, s2 = m.chapters[0].segments
     assert s2.start - s1.start == pytest.approx(10.0 + 0.6)
+
+
+def test_hold_at_chapter_end_when_last_line_is_skipped(tmp_path):
+    lines = _held(hold=8.0, second="")  # 次の段落は読みが空で飛ばされる
+    m = _synth(lines, tmp_path)
+    ch = m.chapters[0]
+    assert len(ch.segments) == 1
+    assert ch.duration - ch.segments[0].start == pytest.approx(8.0)
