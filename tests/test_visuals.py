@@ -377,13 +377,6 @@ def test_screen_card_renders_and_escapes(tmp_path, chromium):
     assert warnings == []
     for rel in got.values():
         assert _png_size(tmp_path / rel) == (1920, 1080)
-    out = Path(
-        "/tmp/claude-0/-home-user-bunkoko/f4a8cbb6-3e8a-5ed1-8d39-6a5a8186e619/scratchpad/s33-cards"
-    )
-    if out.parent.is_dir():
-        out.mkdir(exist_ok=True)
-        shutil.copy(tmp_path / got["s1"], out / "screen_card.png")
-        shutil.copy(tmp_path / got["s2"], out / "quote_card_note.png")
 
 
 def test_quote_card_latin_text_is_horizontal():

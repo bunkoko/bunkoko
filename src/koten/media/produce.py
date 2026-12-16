@@ -305,7 +305,7 @@ def step_visuals(
     width, height, fps = int(video["width"]), int(video["height"]), int(video["fps"])
     warnings: list[str] = []
     specs = (
-        s_card_specs(ep.script, ep.resolver)
+        s_card_specs(ep.script, ep.resolver, warnings)
         if ep.script.get("format") == "S"
         else card_specs(ep.script, ep.resolver)
     )

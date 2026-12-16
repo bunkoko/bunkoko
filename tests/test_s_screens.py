@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from koten.media.s_screens import s_card_specs
+from koten.script.placeholders import UnresolvedPlaceholder
 from tests.test_placeholders_s import _targets_by_tier, auto_facts  # noqa: F401
 from tests.test_produce_s import s_env, s_produce  # noqa: F401
 
@@ -115,3 +116,74 @@ def test_no_marks_left(cards):
         texts = [c.title, c.text, c.source, c.label, c.note, *(x["text"] for x in c.lines)]
         texts += [str(v) for v in (c.stat or {}).values()]
         assert not any("{{" in t for t in texts), c.seg_id
+
+
+def _script(segments, screen, kind="narration"):
+    return {
+        "chapters": [
+            {
+                "segments": [
+                    {"seg_id": s, "kind": kind, "text": "t", "visual": {}} for s in segments
+                ],
+                "screen": screen,
+            }
+        ]
+    }
+
+
+def test_compare_without_matching_answer_is_an_error(cards):
+    ep, _ = cards
+    text = (
+        "{{stat_name:s_long@2025}}　{{stat_value:s_long@2018}}（x）"
+        "→ {{stat_value:s_leave@2025}}（y）"
+    )
+    script = _script(["x1"], [{"seg_id": "x1", "kind": "stat", "text": text}])
+    with pytest.raises(UnresolvedPlaceholder):
+        s_card_specs(script, ep.resolver)
+    one_end = "{{stat_name:s_long@2025}}　{{stat_value:s_long@2018}}（x）→ 数"
+    script = _script(["x1"], [{"seg_id": "x1", "kind": "stat", "text": one_end}])
+    with pytest.raises(UnresolvedPlaceholder):
+        s_card_specs(script, ep.resolver)
+
+
+def test_stat_line_without_name_is_an_error(cards):
+    ep, _ = cards
+    from koten.media.s_screens import _stat_answer
+
+    with pytest.raises(UnresolvedPlaceholder):
+        _stat_answer("注の文", ep.resolver)
+
+
+def test_unused_screen_items_warn_without_stopping(cards):
+    ep, _ = cards
+    script = _script(
+        ["x1"],
+        [{"seg_id": "nowhere", "kind": "finding", "text": "{{finding_src:FN-s-study1}}の研究"}],
+    )
+    warnings: list[str] = []
+    assert s_card_specs(script, ep.resolver, warnings) == []
+    assert warnings == ["nowhere の画面の文字（finding）が、どの段落にも出ていません"]
+    # 章の頭の段落の項目も出ない
+    script = _script(
+        ["x1"], [{"seg_id": "x1", "kind": "thesis", "text": "{{answer:t_after}}"}], "transition"
+    )
+    script["chapters"][0]["segments"][0]["text"] = "題"
+    warnings = []
+    (c,) = s_card_specs(script, ep.resolver, warnings)
+    assert c.type == "title_card" and len(warnings) == 1
+
+
+def test_quote_paragraph_ignores_story_and_source_rows_silently(cards):
+    ep, by = cards
+    assert by["ch7-s3"].type == "quote_card"
+    ch = next(c for c in ep.script["chapters"] if c["role"] == "story")
+    assert {i["kind"] for i in ch["screen"] if i["seg_id"] == "ch7-s3"} == {"story", "source"}
+    warnings: list[str] = []
+    s_card_specs(ep.script, ep.resolver, warnings)
+    assert warnings == []
+    ep.script["chapters"][-2]["screen"] = [
+        *ch["screen"],
+        {"seg_id": "ch7-s3", "kind": "finding", "text": "{{finding_src:FN-s-study1}}の研究"},
+    ]
+    s_card_specs(ep.script, ep.resolver, warnings)
+    assert warnings == ["ch7-s3 の画面の文字（finding）が、どの段落にも出ていません"]

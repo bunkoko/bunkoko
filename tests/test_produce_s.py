@@ -219,11 +219,33 @@ def test_visuals_draw_s_screens(s_produce):
     produce.step_voice(p.s, p.conn, p.eid, client=p.client(), log=log)
     shots = produce.step_visuals(p.s, p.conn, p.eid, log=log)
     media = p.media()
-    kinds = {s.image: s.kind for s in shots.shots}
-    motions = {s.image: s.motion for s in shots.shots}
-    for seg_id in ("ch3-s2", "ch2-s3", "ch1-s2"):  # 研究・数字 2 つ・数字 1 つ（折れ線）
-        rel = f"cards/{seg_id}.png"
-        assert (media / rel).is_file(), seg_id
-        assert motions[rel] == "still", seg_id
-    assert kinds["cards/ch1-s2.png"] in ("chart", "line_chart")
-    assert "cards/ch1-s4.png" not in kinds  # 項目の無い段落は写真
+    script = p.episode().script
+    items: dict[str, list[dict]] = {}
+    for ch in script["chapters"]:
+        for i in ch.get("screen") or []:
+            items.setdefault(i["seg_id"], []).append(i)
+
+    def seg_where(pred):
+        return next(sid for sid, its in items.items() if pred(its))
+
+    two_stats = seg_where(lambda its: sum(i["kind"] == "stat" for i in its) == 2)
+    finding = seg_where(lambda its: any(i["kind"] == "finding" for i in its))
+    one_stat = seg_where(
+        lambda its: (
+            sum(i["kind"] == "stat" for i in its) == 1
+            and all(i["kind"] in ("stat", "source") for i in its)
+        )
+    )
+    bare = next(
+        s["seg_id"]
+        for ch in script["chapters"]
+        for s in ch["segments"]
+        if s["kind"] != "transition" and s["seg_id"] not in items
+    )
+    by_image = {s.image: s for s in shots.shots}
+    for sid in (two_stats, finding, one_stat):
+        rel = f"cards/{sid}.png"
+        assert (media / rel).is_file(), sid
+        assert by_image[rel].motion == "still", sid
+    assert by_image[f"cards/{one_stat}.png"].kind in ("chart", "line_chart")
+    assert f"cards/{bare}.png" not in by_image  # 項目の無い段落は写真

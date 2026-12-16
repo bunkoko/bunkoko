@@ -36,12 +36,17 @@ def _stat_answer(text: str, resolver: Resolver) -> tuple[dict[str, Any], str]:
     """数字の項目の文から、統計の答えと見出しの鍵。比べる行（→）は、2 つの年の鍵を端にもつ
     比べる記号の答え、1 点は {{stat_name:鍵}} の鍵の答え。"""
     found = marks(text)
-    name_key = next(k for kind, k in found if kind == "stat_name")
+    name_key = next((k for kind, k in found if kind == "stat_name"), None)
+    if name_key is None:
+        raise UnresolvedPlaceholder(f"{text}：画面の数字の行に {{{{stat_name:鍵}}}} がありません")
     if "→" in text:
-        ends = [k for kind, k in found if kind == "stat_value"]
+        ends = [k for kind, k in found if kind == "stat_value"][:2]
         for ck, s in resolver.stats.items():
-            if s.get("kind") == "compare" and endpoints(ck) == ends[:2]:
+            if len(ends) == 2 and s.get("kind") == "compare" and endpoints(ck) == ends:
                 return s, name_key
+        raise UnresolvedPlaceholder(
+            f"{text}：「→」で比べる2つの年に合う比べる記号が、この回の統計にありません"
+        )
     if name_key not in resolver.stats:
         raise UnresolvedPlaceholder(f"{{{{stat_name:{name_key}}}}}：この回の統計にない鍵")
     return resolver.stats[name_key], name_key
@@ -55,28 +60,52 @@ def _stat_card(seg_id: str, text: str, resolver: Resolver) -> CardSpec:
     return spec
 
 
-def s_card_specs(script: dict[str, Any], resolver: Resolver) -> list[CardSpec]:
-    """形式 S の台本のカードの中身。写真の段落には作らない。"""
+def s_card_specs(
+    script: dict[str, Any], resolver: Resolver, warnings: list[str] | None = None
+) -> list[CardSpec]:
+    """形式 S の台本のカードの中身。写真の段落には作らない。
+
+    どこにも出ない画面の文字（段落の無い seg_id・章の頭の段落・一節の段落の事実以外）は、止めずに
+    warnings に 1 文ずつ足す。一節の段落の物語の作品名・出典の行は、引用カードの出典と同じなので
+    出さなくてよい（警告も無い）。"""
     screen = _screen_by_seg(script)
     out: list[CardSpec] = []
+    seen: set[str] = set()
     for ch in script["chapters"]:
         for seg in ch["segments"]:
             sid = seg["seg_id"]
+            seen.add(sid)
             items = screen.get(sid, [])
             visual = seg.get("visual") or {}
             if seg["kind"] == "transition":
                 out.append(title_card_spec(seg, resolver))
+                unused = items
             elif visual.get("type") == "quote_card" and visual.get("ref") in resolver.candidates:
                 note = "　".join(resolver.resolve(i["text"]) for i in items if i["kind"] == "fact")
                 out.append(quote_card_spec(seg, resolver.candidates[visual["ref"]], note))
-            elif items:
-                named = [i for i in items if i["kind"] == "stat" and "{{stat_name:" in i["text"]]
-                others = [i for i in items if i["kind"] not in ("stat", "source")]
-                if len(named) == 1 and not others:
-                    out.append(_stat_card(sid, named[0]["text"], resolver))
-                else:
-                    lines = [
-                        {"kind": i["kind"], "text": resolver.resolve(i["text"])} for i in items
-                    ]
-                    out.append(CardSpec(seg_id=sid, type="screen_card", lines=lines))
+                unused = [i for i in items if i["kind"] not in ("fact", "story", "source")]
+            else:
+                unused = []
+                if items:
+                    out.append(_items_card(sid, items, resolver))
+            for i in unused:
+                _warn(warnings, sid, i)
+    for sid, items in screen.items():
+        if sid not in seen:
+            for i in items:
+                _warn(warnings, sid, i)
     return out
+
+
+def _items_card(sid: str, items: list[dict[str, str]], resolver: Resolver) -> CardSpec:
+    named = [i for i in items if i["kind"] == "stat" and "{{stat_name:" in i["text"]]
+    others = [i for i in items if i["kind"] not in ("stat", "source")]
+    if len(named) == 1 and not others:
+        return _stat_card(sid, named[0]["text"], resolver)
+    lines = [{"kind": i["kind"], "text": resolver.resolve(i["text"])} for i in items]
+    return CardSpec(seg_id=sid, type="screen_card", lines=lines)
+
+
+def _warn(warnings: list[str] | None, sid: str, item: dict[str, str]) -> None:
+    if warnings is not None:
+        warnings.append(f"{sid} の画面の文字（{item['kind']}）が、どの段落にも出ていません")
