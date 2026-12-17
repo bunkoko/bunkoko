@@ -16,6 +16,7 @@ from koten.media.model import (
 )
 from koten.publish_kit.kit import (
     DESCRIPTION_MAX,
+    DETAILS_HEADING,
     DescriptionError,
     ad_break_seconds,
     build_description,
@@ -504,25 +505,107 @@ def _long_kit():
 
 
 def test_write_kit_over_limit_still_raises_for_a_to_d(tmp_path):
+    # 形式 A〜D は分けない（今までどおり止める）
     with pytest.raises(DescriptionError, match="参考にした本を減らして"):
         write_kit(_long_kit(), _manifest(CHAPTERS), tmp_path)
     assert not (tmp_path / "kit").exists()
 
 
-def test_write_kit_over_limit_s_writes_and_records_message(tmp_path):
-    from koten.publish_kit.kit import over_limit_message
+def test_write_kit_s_over_limit_moves_details_to_pinned_comment(tmp_path):
+    """説明欄に収まらない形式 S の回は、くわしい説明を固定コメント用の文に分ける
+    （2026-12-17 オーナー「1.はい」）。"""
+    from koten.publish_kit.kit import PINNED_FILE, PINNED_LINE, over_limit_message
+
+    kit = _long_kit()
+    paths = write_kit(kit, _manifest(CHAPTERS), tmp_path, allow_over_limit=True)
+    text = (tmp_path / "kit" / "description.txt").read_text("utf-8")
+    assert len(text) <= DESCRIPTION_MAX
+    assert DETAILS_HEADING not in text and DETAIL not in text
+    # 説明欄には1行だけ。調査・データの次に置く
+    assert text.count(PINNED_LINE) == 1 and f"\n\n{PINNED_LINE}\n\n" in text
+    assert text.index("▼この動画で使った調査・データ") < text.index(PINNED_LINE)
+    # くわしい説明は、見出しごと固定コメント用の文へ（行は削らない）
+    pinned = (tmp_path / PINNED_FILE).read_text("utf-8")
+    assert pinned == "\n".join([DETAILS_HEADING, *kit.details])
+    assert paths["pinned_comment"] == PINNED_FILE
+    assert over_limit_message(tmp_path) is None
+
+
+def test_write_kit_s_fits_keeps_details_and_removes_old_pinned(tmp_path):
+    from koten.publish_kit.kit import PINNED_FILE, PINNED_LINE, over_limit_message
 
     write_kit(_long_kit(), _manifest(CHAPTERS), tmp_path, allow_over_limit=True)
+    assert (tmp_path / PINNED_FILE).exists()
+    # 収まる回を作り直すと、くわしい説明は説明欄に戻り、前の固定コメント用の文は消える
+    paths = write_kit(_kit(details=[DETAIL]), _manifest(CHAPTERS), tmp_path, allow_over_limit=True)
     text = (tmp_path / "kit" / "description.txt").read_text("utf-8")
-    assert len(text) > DESCRIPTION_MAX
+    assert f"{DETAILS_HEADING}\n{DETAIL}" in text and PINNED_LINE not in text
+    assert not (tmp_path / PINNED_FILE).exists() and "pinned_comment" not in paths
+    assert over_limit_message(tmp_path) is None
+
+
+def test_write_kit_s_still_over_after_split_records_message(tmp_path, monkeypatch):
+    from koten.publish_kit.kit import PINNED_FILE, PINNED_LINE, over_limit_message
+
+    monkeypatch.setattr("koten.publish_kit.kit.DESCRIPTION_MAX", 300)
+    write_kit(_long_kit(), _manifest(CHAPTERS), tmp_path, allow_over_limit=True)
+    text = (tmp_path / "kit" / "description.txt").read_text("utf-8")
+    assert PINNED_LINE in text and DETAILS_HEADING not in text and len(text) > 300
+    assert (tmp_path / PINNED_FILE).exists()
+    msg = over_limit_message(tmp_path)
+    assert msg and f"説明欄が {len(text)} 字" in msg
+    assert "固定コメント用の文に分けても" in msg and "上限 300 字" in msg
+    assert "この動画で使った調査・データ" in msg and "そのほか" in msg
+    assert "承認できません" in msg
+
+
+def test_write_kit_s_over_limit_without_details_records_message(tmp_path):
+    from koten.publish_kit.kit import PINNED_FILE, PINNED_LINE, over_limit_message
+
+    kit = _kit(data_sources=[f"調査{i}" + "あ" * 200 for i in range(30)])
+    write_kit(kit, _manifest(CHAPTERS), tmp_path, allow_over_limit=True)
+    text = (tmp_path / "kit" / "description.txt").read_text("utf-8")
+    assert len(text) > DESCRIPTION_MAX and PINNED_LINE not in text
+    assert not (tmp_path / PINNED_FILE).exists()
     msg = over_limit_message(tmp_path)
     assert msg and f"{len(text)} 字" in msg and "承認できません" in msg
-    details = len("\n".join(["▼数字と研究のくわしい説明", *_long_kit().details]))
-    assert f"くわしい説明 {details} 字" in msg
-    assert "この動画で使った調査・データ" in msg and "そのほか" in msg
-    # 収まる回を作り直すと、止めは消える
-    write_kit(_kit(), _manifest(CHAPTERS), tmp_path, allow_over_limit=True)
-    assert over_limit_message(tmp_path) is None
+
+
+def test_write_kit_s_blank_details_are_not_split(tmp_path):
+    from koten.publish_kit.kit import PINNED_FILE, PINNED_LINE
+
+    kit = _kit(data_sources=[f"調査{i}" + "あ" * 200 for i in range(30)], details=["  ", ""])
+    write_kit(kit, _manifest(CHAPTERS), tmp_path, allow_over_limit=True)
+    text = (tmp_path / "kit" / "description.txt").read_text("utf-8")
+    assert PINNED_LINE not in text and not (tmp_path / PINNED_FILE).exists()
+
+
+def test_write_kit_s_pinned_comment_over_comment_limit(tmp_path, monkeypatch):
+    from koten.publish_kit.kit import PINNED_FILE, over_limit_message
+
+    monkeypatch.setattr("koten.publish_kit.kit.COMMENT_MAX", 1000)
+    write_kit(_long_kit(), _manifest(CHAPTERS), tmp_path, allow_over_limit=True)
+    pinned = (tmp_path / PINNED_FILE).read_text("utf-8")
+    msg = over_limit_message(tmp_path)
+    assert msg and f"固定コメント用の文が {len(pinned)} 字" in msg
+    assert "コメントの上限 1000 字" in msg and "承認できません" in msg
+
+
+def test_build_description_details_in_comment():
+    from koten.publish_kit.kit import PINNED_LINE
+
+    text = build_description(_kit(details=[DETAIL]), _manifest(CHAPTERS), details_in_comment=True)
+    assert PINNED_LINE in text and DETAIL not in text and DETAILS_HEADING not in text
+    # くわしい説明が無い回は、1行も出さない
+    text = build_description(_kit(), _manifest(CHAPTERS), details_in_comment=True)
+    assert PINNED_LINE not in text
+
+
+def test_build_pinned_comment_stops_on_leftover_mark():
+    from koten.publish_kit.kit import build_pinned_comment
+
+    with pytest.raises(DescriptionError, match="finding_pop"):
+        build_pinned_comment(_kit(details=["調べた人：{{finding_pop:F1}}"]))
 
 
 def test_write_kit_s_other_errors_still_stop(tmp_path):

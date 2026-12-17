@@ -539,6 +539,12 @@ def step_kit(
         for i, t in enumerate(("a", "b", "c"))
     ]
     warnings: list[str] = []
+    if "pinned_comment" in paths:
+        warnings.append(
+            "説明欄に収まらないので、数字と研究のくわしい説明を固定コメント用の文"
+            f"（{paths['pinned_comment']}）に分けました。公開のあとで、この文をコメントに貼って、"
+            "いちばん上に固定してください"
+        )
     thumbs = render_thumbnails(specs, media, templates_dir=TEMPLATES, warnings=warnings, log=log)
     (media / THUMBS).write_text(json.dumps(thumbs, ensure_ascii=False), "utf-8")
     _save_warnings(media, "kit", warnings)
@@ -580,10 +586,20 @@ def blockers_for(
         )
     elif manifest.exists() and min(f.stat().st_mtime for f in kit_files) < manifest.stat().st_mtime:
         blockers.append(f"公開用キットが音声より古い（koten produce --episode {eid} --from kit）")
-    from koten.publish_kit.kit import over_limit_message
+    from koten.publish_kit.kit import PINNED_FILE, PINNED_LINE, over_limit_message
 
     if over := over_limit_message(media):
         blockers.append(over)
+    desc_file = media / "kit" / "description.txt"
+    if (
+        desc_file.exists()
+        and PINNED_LINE in desc_file.read_text("utf-8")
+        and not (media / PINNED_FILE).exists()
+    ):
+        blockers.append(
+            "説明欄に「固定したコメントに書きました」とあるのに、固定コメント用の文が無い"
+            f"（koten produce --episode {eid} --from kit）"
+        )
     for gate in BLOCKING_GATES:
         result = ep.verification.get(gate)
         if isinstance(result, dict) and result.get("ok") is False:
@@ -909,6 +925,9 @@ def step_review(
     manifest = VoiceManifest.load(media / MANIFEST) if (media / MANIFEST).exists() else None
     kit_dir = media / "kit"
     desc = kit_dir / "description.txt"
+    from koten.publish_kit.kit import PINNED_FILE
+
+    pinned = media / PINNED_FILE
     quotes = []
     for ch in manifest.chapters if manifest else []:
         for seg in ch.segments:
@@ -986,6 +1005,7 @@ def step_review(
         human_take=ep.script.get("human_take") or {},
         audio=audio,
         thesis=thesis,
+        pinned_comment=pinned.read_text("utf-8") if pinned.exists() else "",
     )
     out = exports_dir(hdd, episode_id) / "review.html"
     build_review_html(bundle, out)

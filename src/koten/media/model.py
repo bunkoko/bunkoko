@@ -20,6 +20,7 @@
         render/<chapter_id>.mp4    章ごとの動画
         render/<episode_id>.mp4    完成した動画
         kit/description.txt        説明欄
+        kit/pinned_comment.txt     固定コメント用の文（形式 S で説明欄に収まらない回だけ）
         kit/subtitles.srt          字幕
         kit/thumb_<n>.png          サムネイル（1280×720）
     <hdd_root>/exports/<episode_id>/review.html   確認画面
@@ -321,6 +322,9 @@ class ReviewBundle:
     audio: list[dict[str, Any]] = field(default_factory=list)
     # この回の筋（形式 S だけ）：（見出し, 文）の行。空なら節ごと出さない
     thesis: list[tuple[str, str]] = field(default_factory=list)
+    # 固定コメント用の文（形式 S で説明欄に収まらない回だけ。kit/pinned_comment.txt）。
+    # 空なら節ごと出さない
+    pinned_comment: str = ""
 
 
 def _write_json(path: Path, data: Any) -> None:

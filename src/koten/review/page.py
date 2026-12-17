@@ -17,7 +17,7 @@ from typing import Any
 from urllib.parse import quote
 
 from koten.media.model import ReviewBundle
-from koten.publish_kit.kit import DESCRIPTION_MAX
+from koten.publish_kit.kit import COMMENT_MAX, DESCRIPTION_MAX
 
 GATES = ["G1", "G2", "G3", "G4", "G5", "G6", "G7"]
 GATE_NAMES = {
@@ -41,6 +41,7 @@ STATE_NAMES = {
     "discarded": "取り消し",
 }
 DESCRIPTION_LIMIT = DESCRIPTION_MAX  # YouTube の説明欄の上限（D-036。説明欄を作る側と同じ値）
+COMMENT_LIMIT = COMMENT_MAX  # YouTube のコメントの上限（固定コメント用の文。要確認 2026-12-17）
 # 承認できる状態（koten.review.actions.approve と同じ）
 APPROVABLE = "rendered"
 
@@ -180,6 +181,14 @@ def build_review_html(bundle: ReviewBundle, out_path: Path) -> Path:
         _section("出典とライセンス", _sources(bundle.sources)),
         _section("ゲートの結果（G1〜G7）", _gates(bundle.gates)),
         _section("説明欄", _description(bundle.description)),
+        (
+            _section(
+                "固定コメント（公開のあとで貼って、いちばん上に固定する）",
+                _pinned_comment(bundle.pinned_comment),
+            )
+            if bundle.pinned_comment
+            else ""
+        ),
         _section("チャプター", _chapters(bundle.chapters)),
         _section("広告位置の候補", _ad_breaks(bundle.ad_breaks)),
         _section("人の一言", _human_take(bundle)),
@@ -459,6 +468,20 @@ def _description(text: str) -> str:
         else ""
     )
     return f'{over}<p class="small">{n}字</p>\n<pre>{_e(text)}</pre>'
+
+
+def _pinned_comment(text: str) -> str:
+    n = len(text)
+    over = (
+        f'<p class="stop">YouTube のコメントの上限 {COMMENT_LIMIT}字を超えています。</p>'
+        if n > COMMENT_LIMIT
+        else ""
+    )
+    return (
+        f"{over}<p>説明欄に収まらないので、数字と研究のくわしい説明をここに分けました。"
+        "公開のあとで、この文をコメントに貼って、いちばん上に固定してください。</p>"
+        f'<p class="small">{n}字</p>\n<pre>{_e(text)}</pre>'
+    )
 
 
 def _chapters(chapters: list[str]) -> str:

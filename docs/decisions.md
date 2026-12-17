@@ -24,7 +24,7 @@ SPEC の「要確認」の調査結果と、実装時に決めたことを残す
 | 統計から考える回（形式 S）段3-1 短い言い方の台帳 | 作った（2026-12-09） | 短い言い方の台帳 config/short_lines.csv（src/koten/shortlines.py）・確かめのページの「短い言い方」のカード・`sources merge` での取り込み・`koten short todo --episode latest` を作った。W0007 の分の 19 行は、オーナーが任せた確かめ（2026-12-09）で Claude が確かめて台帳に入れた。語りが台帳を読むのは 段3-2。手順は docs/short_lines.md |
 | 統計から考える回（形式 S）段3-2 台本 v6 | 作った（2026-12-09）。クラウドの確かめは済み・Mac の確かめはまだ | 形式 S の台本を `koten script` で作れるようにした（語り・画面の文字・説明欄の 3 つの層。章ごとに書き手 → プログラムの検査 → 判定役。直らなければ回を止める）。確かめた短い言い方が足りなければ止まる（`short todo`）。企画の版は 1.6。Mac で `plan --worry W0007` → `short todo --episode latest` → `script --episode latest` → `--show` を確かめるのが残り。仕組みは docs/script_s.md。次は段3-3（画面と説明欄。M6）と段3-4（物語の章の材料） |
 | 統計から考える回（形式 S）段3-4 物語の章の材料 | 作った（2026-12-10）。クラウドの受け入れ・Mac の受け入れはまだ | 物語の章の「あらすじ」と「人物の状況」を、Opus が本文から下書き → コードの確かめ → Sonnet が 1 文ずつ判定 → 2 回まで書き直し、で台帳（config/synopses.csv・scenes.csv）に入れる（`koten story build`・`story draft --episode latest`・`story list`。Mac だけ）。台本は `{{synopsis:ID}}`・`{{scene:ID}}` を物語の章でだけ、記号だけの 1 文で差し込む。背景の事実は、AI が下書きし別の AI が確かめた行（checked_by が「AI（調べ役と見直し役）」）を台帳に入れられる（クラウド。`sources merge`）。スマホの確かめのページに「事実」「あらすじ」「人物の状況」「的」「この回の筋」の 5 つのカードを足し、オーナーか、オーナーが任せた独立した Opus（`sources merge --todo … --delegated`。印は「Claude（オーナーが任せた）」）が確かめる。確かめるまで `episode approve` は止まる。`script --show` のいちばん上に「この回の筋」。残り：クラウドの受け入れ（W0007 の太宰治と『虚構の春』の事実 3 つ以上）と Mac の受け入れ（設計 §7.6。docs/superpowers/plans/2026-12-10-stage3-story-materials.md の作業 10）。仕組みは docs/story.md |
-| 統計から考える回（形式 S）段3-3 音声・画面・説明欄 | 作った（2026-12-16）。Mac で E20261215-02 を最後まで作れた（2026-12-17）。承認の止めが 2 つ残る（説明欄の長さ・人の一言） | `koten produce --episode latest` が形式 S の台本から音声・画面・動画・説明欄・確認画面まで作る（docs/m6_design.md「形式 S」、docs/script_s.md §9）。数字の画面は 8 秒以上、画面は台本の `screen` の層から、説明欄は `description` の層から。残り：Mac の受け入れ（`git pull` → `uv sync --extra ml --extra video` → `db init`・`findings build`・`facts build`・`story build` → `script --episode latest --force` → `sources todo --episode latest` → `produce --episode latest` → exports/<回>/review.html を聞く。オーナーの作業） |
+| 統計から考える回（形式 S）段3-3 音声・画面・説明欄 | 作った（2026-12-16）。Mac で E20261215-02 を最後まで作れた（2026-12-17）。説明欄が上限を超える回は、くわしい説明を固定コメント用の文に分ける作りにした（2026-12-17 オーナー「1.はい」）。残る承認の止めは人の一言 | `koten produce --episode latest` が形式 S の台本から音声・画面・動画・説明欄・確認画面まで作る（docs/m6_design.md「形式 S」、docs/script_s.md §9）。数字の画面は 8 秒以上、画面は台本の `screen` の層から、説明欄は `description` の層から。残り：Mac の受け入れ（`git pull` → `uv sync --extra ml --extra video` → `db init`・`findings build`・`facts build`・`story build` → `script --episode latest --force` → `sources todo --episode latest` → `produce --episode latest` → exports/<回>/review.html を聞く。オーナーの作業） |
 | HDD の引っ越し（D-031） | 実装済み | 2026-10-29 `koten hdd-copy`（SD カードから 4TB の HDD へ写し、大きさで確かめる）と `koten backup`（augment・emb・SSD の DB・config の控え）を足した。HDD に koten のフォルダが無いときは、取得や付加情報づけを一から始めないよう止める（テスト357件）。2026-10-30 利用者の依頼で、SD カードのほかの中身も HDD（HD-NRLD-A）へ写す `--whole-card` を足した（D-033。3回のレビューの37件を直してテスト381件）。引っ越しは Mac でオーナーが行う（docs/roadmap.md の 0） |
 
 ### M1 の受け入れ確認（Mac で実行）
@@ -1582,3 +1582,14 @@ Mac で `koten eval grade --redo --model …`（grader_v4）→ `eval agreement`
 - 公式サイト（voicevox.hiroshiba.jp、2026-12-17 に読んだ）：最新は 0.26.3。更新履歴に、エンジンの API（audio_query・synthesis・user_dict・version・speakers）の変更や、青山龍星の声・番号の変更は書かれていない。0.26.0 で「エンジンをエディタから分離してアップデートできるように」なった。ソフトウェア利用規約（/term/）の中身は D-038 の要約と同じ（ほかに、音声を他人に使わせるときの決まりと免責の節がある）。
 - 青山龍星のページの文は D-038 と同じ（「個人が…「VOICEVOX:青山龍星」とクレジットを記載すれば、商用・非商用で利用可能です。ただし企業が携わる形で利用する場合は、「ななはぴ」に対し事前確認を取る必要があります。」）。キャラクター側の規約の全文（www.virvoxproject.com）は、今日も 503（Retry-After 3600）で読めなかった。D-038 の要確認は残る（最初の回を公開する前に読む）。
 - このパイプラインへの影響：声の控え（音声のキャッシュ）はエンジンの版ごとなので、新しくしたあとの produce では声をすべて作り直す。読みの単語は音声の段のたびにユーザー辞書へ足し直すので、辞書が消えても戻る。新しくしたら、speakers で青山龍星のノーマルが 13 のままかを確かめる（違えば settings の speaker_id を直す）。
+
+## 2026-12-17 オーナーの返事（説明欄が上限を超える回は固定コメント）
+
+- 尋ねたこと（質問1）：説明欄が上限の 5000 字を超える回は、「数字と研究のくわしい説明」の節（E20261215-02 では 2631 字）を説明欄から外して別の文として作り、公開のあとでコメント欄のいちばん上に固定するコメントに使う。説明欄には「数字と研究のくわしい説明は、固定したコメントに書きました」と1行だけ書く。オーナー「1.はい」。論文の題名を出典から省く案（質問2）は要らなくなった。
+- 作り（形式 S だけ。A〜D は今までどおり、超えたら止める）：
+  - `write_kit(..., allow_over_limit=True)` は、まず今までどおり説明欄を作る。上限を超え、くわしい説明の行があるときだけ、その節（見出しと行。行は削らない・同じ文でも研究ごとに残す）を `kit/pinned_comment.txt` に書き、説明欄の同じ場所（⑤の次）には `PINNED_LINE` の1行だけを置く。収まる回を作り直すと、固定コメント用の文と止めは消える。
+  - 分けても説明欄が上限を超える回、固定コメント用の文がコメントの上限を超える回、説明欄にその1行があるのに文のファイルが無い回は、承認の止め（文で直し方を出す）。
+  - kit の段の注（黄色い枠）で「公開のあとで、この文をコメントに貼って、いちばん上に固定してください」と知らせ、確認画面の説明欄の下に「固定コメント」の節（字数と全文）を出す。
+  - 公開はオーナーが手で行うので、貼って固定するのもオーナーの手の作業（docs/m6_guide.md）。
+- 要確認：YouTube のコメントの上限を 10000 字とした（`COMMENT_MAX`）。YouTube のヘルプはクラウドから開けないので、最初にこの形の回を公開する前に、オーナーか Mac の Claude がヘルプか実際の投稿で確かめる。E20261215-02 のくわしい説明（2631 字）は、上限がこれより小さくても 2631 字を下回らない限り収まる。
+- CLAUDE.md の「絶対に守ること」に、この例外を1行足した（説明欄に必ず出す文の行き先が、上限を超える回だけ固定コメントになる）。

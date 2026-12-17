@@ -294,6 +294,45 @@ def test_review_page_without_thesis_has_no_section(s_produce, monkeypatch):
 
 
 @needs_render
+def test_s_over_limit_moves_details_to_pinned_comment(s_produce, monkeypatch):
+    """説明欄に収まらない回は、くわしい説明を固定コメント用の文に分ける。承認は止めず、
+    確認画面に固定コメントの文と、貼って固定する注意を出す（2026-12-17 オーナー「1.はい」）。"""
+    from koten.publish_kit.kit import PINNED_FILE, PINNED_LINE
+
+    p = s_produce
+    log = lambda _: None  # noqa: E731
+    produce.step_voice(p.s, p.conn, p.eid, client=p.client(), log=log)
+    produce.step_visuals(p.s, p.conn, p.eid, log=log)
+    produce.step_render(p.s, p.conn, p.eid, log=log)
+    produce.step_kit(p.s, p.conn, p.eid, log=log)
+    full = (p.media() / "kit" / "description.txt").read_text("utf-8")
+    assert "▼数字と研究のくわしい説明" in full
+    monkeypatch.setattr("koten.publish_kit.kit.DESCRIPTION_MAX", len(full) - 1)
+    produce.step_kit(p.s, p.conn, p.eid, log=log)
+    text = (p.media() / "kit" / "description.txt").read_text("utf-8")
+    assert PINNED_LINE in text and "▼数字と研究のくわしい説明" not in text
+    pinned = (p.media() / PINNED_FILE).read_text("utf-8")
+    assert pinned.startswith("▼数字と研究のくわしい説明\n")
+    assert any(x.startswith("限界：") for x in pinned.splitlines())
+    out, blockers = produce.step_review(p.s, p.conn, p.eid, holds=[], log=log)
+    assert not [b for b in blockers if "YouTube の上限" in b or "固定コメント" in b]
+    html = out.read_text("utf-8")
+    assert "固定コメント（公開のあとで貼って、いちばん上に固定する）" in html
+    assert "kit/pinned_comment.txt" in html  # 注意（kit の段の警告）
+    # 固定コメント用の文が消えたら、説明欄の1行だけが残るので承認を止める
+    (p.media() / PINNED_FILE).unlink()
+    _, blockers = produce.step_review(p.s, p.conn, p.eid, holds=[], log=log)
+    assert [b for b in blockers if "固定コメント用の文が無い" in b]
+    # 収まる実行のあとは、固定コメントの節も注意も消える
+    monkeypatch.setattr("koten.publish_kit.kit.DESCRIPTION_MAX", 100000)
+    produce.step_kit(p.s, p.conn, p.eid, log=log)
+    out, blockers = produce.step_review(p.s, p.conn, p.eid, holds=[], log=log)
+    assert not [b for b in blockers if "固定コメント" in b]
+    html = out.read_text("utf-8")
+    assert "固定コメント（公開のあとで" not in html and "kit/pinned_comment.txt" not in html
+
+
+@needs_render
 def test_s_over_limit_description_blocks_approval_but_builds_review(s_produce, monkeypatch):
     p = s_produce
     log = lambda _: None  # noqa: E731
@@ -305,7 +344,7 @@ def test_s_over_limit_description_blocks_approval_but_builds_review(s_produce, m
     assert (p.media() / "kit" / "description.txt").is_file()
     out, blockers = produce.step_review(p.s, p.conn, p.eid, holds=[], log=log)
     over = [b for b in blockers if "YouTube の上限 100 字を超えて" in b]
-    assert over and "くわしい説明" in over[0] and "調査・データ" in over[0]
+    assert over and "固定コメント用の文に分けても" in over[0] and "調査・データ" in over[0]
     assert "YouTube の上限 100 字" in out.read_text("utf-8")
     # 収まる実行のあとは消える
     monkeypatch.setattr("koten.publish_kit.kit.DESCRIPTION_MAX", 100000)

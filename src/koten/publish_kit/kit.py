@@ -23,6 +23,12 @@ from koten.script.gates import NUMBER_CLAIM
 # YouTube の説明欄の上限（字）。D-036 で確かめる
 DESCRIPTION_MAX = 5000
 DETAILS_HEADING = "▼数字と研究のくわしい説明"
+# 形式 S で説明欄が上限を超える回は、くわしい説明の節を固定コメント用の文に分け、説明欄には
+# この1行だけを書く（2026-12-17 オーナー「1.はい」）。公開のあとで、人がコメントに貼って固定する
+PINNED_LINE = "数字と研究のくわしい説明は、固定したコメントに書きました"
+PINNED_FILE = "kit/pinned_comment.txt"
+# YouTube のコメントの上限（字）。要確認（docs/decisions.md 2026-12-17）
+COMMENT_MAX = 10000
 # YouTube のチャプターの条件（D-007）：00:00 から・昇順・どれも10秒以上・3つ以上
 CHAPTER_MIN_SEC = 10
 CHAPTER_MIN_COUNT = 3
@@ -79,6 +85,18 @@ class DescriptionTooLong(DescriptionError):
             f"そのほか {c} 字。収め方が決まるまで承認できません）"
         )
 
+    def s_split_message(self) -> str:
+        """くわしい説明を固定コメント用の文に分けても、まだ上限を超えるとき。
+        そのほか は、説明欄に残した1行（PINNED_LINE）を含む。"""
+        _, b, _ = self.sizes
+        c = max(0, len(self.text) - b)
+        return (
+            f"説明欄が {len(self.text)} 字で、数字と研究のくわしい説明を固定コメント用の文に"
+            f"分けても、YouTube の上限 {DESCRIPTION_MAX} 字を超えています"
+            f"（この動画で使った調査・データ {b} 字・そのほか {c} 字。"
+            "収め方が決まるまで承認できません）"
+        )
+
 
 # --- チャプター -----------------------------------------------------------------
 
@@ -124,7 +142,9 @@ def _clock(sec: int) -> str:
 # --- 説明欄 ---------------------------------------------------------------------
 
 
-def build_description(kit: KitInput, manifest: VoiceManifest) -> str:
+def build_description(
+    kit: KitInput, manifest: VoiceManifest, *, details_in_comment: bool = False
+) -> str:
     """説明欄（SPEC §8.11 の①〜⑪の順）。空の節は見出しごと出さない。
 
     ①つかみ ②約束（この2つで最初の2行） ③▼目次 ④▼この動画で読んだ古典
@@ -132,6 +152,9 @@ def build_description(kit: KitInput, manifest: VoiceManifest) -> str:
     ⑥▼背景と昔の資料の出典
     ⑦（広告）・Amazon アソシエイトの文言・▼参考にした本 ⑧クレジット ⑨注意書き
     ⑩問いかけ ⑪ハッシュタグ（3つまで）
+
+    details_in_comment：くわしい説明を固定コメント用の文（build_pinned_comment）に分けた回。
+    節の代わりに PINNED_LINE の1行だけを置く。
     """
     if kit.episode_id != manifest.episode_id:
         raise DescriptionError(
@@ -153,7 +176,11 @@ def build_description(kit: KitInput, manifest: VoiceManifest) -> str:
         _section("▼目次", toc),
         _section("▼この動画で読んだ古典", _lines([_classic_line(c) for c in kit.classics])),
         _section("▼この動画で使った調査・データ", _bullets(kit.data_sources)),
-        _section(DETAILS_HEADING, _plain_lines(kit.details)),
+        (
+            ([PINNED_LINE] if _plain_lines(kit.details) else [])
+            if details_in_comment
+            else _section(DETAILS_HEADING, _plain_lines(kit.details))
+        ),
         _section("▼背景と昔の資料の出典", _bullets(kit.background_sources)),
         _books(kit),
         _lines(kit.credits),
@@ -168,6 +195,20 @@ def build_description(kit: KitInput, manifest: VoiceManifest) -> str:
         a, b = len("\n".join(blocks[4])), len("\n".join(blocks[3]))
         e.sizes = (a, b, max(0, len(text) - a - b))
         raise
+    return text
+
+
+def build_pinned_comment(kit: KitInput) -> str:
+    """くわしい説明の節（見出しと行）を、公開のあとで固定するコメントの文にする。
+
+    行は説明欄に置くときと同じ（研究ごとの調べた人・限界は、同じ文でも消さない）。
+    """
+    text = "\n".join(_section(DETAILS_HEADING, _plain_lines(kit.details)))
+    if m := _PLACEHOLDER.search(text):
+        raise DescriptionError(
+            f"固定コメント用の文に差し込んでいない記号 {m.group(0)} があります。"
+            "台本の文を、DB の値で差し込んでから作ってください"
+        )
     return text
 
 
@@ -426,30 +467,54 @@ def write_kit(
 
     返すのは media_dir からの相対パス。
     説明欄を作れなければ（DescriptionError）、どのファイルも書かない。
-    allow_over_limit（形式 S）：長さだけが問題なら、止めずに書き、承認の止めを
-    kit/over_limit.json に残す（次に収まれば消す）。
+    allow_over_limit（形式 S）：長さだけが問題なら止めない。くわしい説明があれば、その節を
+    固定コメント用の文（kit/pinned_comment.txt）に分け、説明欄には PINNED_LINE の1行だけを書く
+    （2026-12-17 オーナー「1.はい」。返す dict に "pinned_comment" が入る）。それでも上限を
+    超えるときは、承認の止めを kit/over_limit.json に残す（次に収まれば、どちらも消す）。
     """
     lines = chapter_lines(manifest)
-    over: str | None = None
+    over: list[str] = []
+    pinned: str | None = None
     try:
         description = build_description(kit, manifest)
     except DescriptionTooLong as e:
         if not allow_over_limit:
             raise
-        description, over = e.text, e.s_message()
+        if not _plain_lines(kit.details):
+            description, over = e.text, [e.s_message()]
+        else:
+            pinned = build_pinned_comment(kit)
+            try:
+                description = build_description(kit, manifest, details_in_comment=True)
+            except DescriptionTooLong as e2:
+                description, over = e2.text, [e2.s_split_message()]
+            if len(pinned) > COMMENT_MAX:
+                over.append(
+                    f"固定コメント用の文が {len(pinned)} 字で、YouTube のコメントの上限 "
+                    f"{COMMENT_MAX} 字を超えています（収め方が決まるまで承認できません）"
+                )
     texts = {
         "description": description,
         "subtitles": build_srt(manifest),
         "chapters": "\n".join(lines) + "\n" if lines else "",
     }
+    # 固定コメント用の文は説明欄より先に書く（消す）。途中で止まっても、説明欄の1行だけが
+    # 残る・前の回の文が残る、が起きにくいように
+    paths = dict(KIT_FILES)
+    pinned_path = Path(media) / PINNED_FILE
+    if pinned is not None:
+        _write_text(pinned_path, pinned)
+        paths["pinned_comment"] = PINNED_FILE
+    else:
+        pinned_path.unlink(missing_ok=True)
     for key, text in texts.items():
         _write_text(Path(media) / KIT_FILES[key], text)
     flag = Path(media) / OVER_LIMIT_FILE
     if over:
-        _write_text(flag, json.dumps({"message": over}, ensure_ascii=False))
+        _write_text(flag, json.dumps({"message": "。".join(over)}, ensure_ascii=False))
     else:
         flag.unlink(missing_ok=True)
-    return dict(KIT_FILES)
+    return paths
 
 
 def _write_text(path: Path, text: str) -> None:

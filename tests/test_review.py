@@ -90,6 +90,22 @@ def test_no_thesis_no_section(tmp_path):
     assert "この回の筋" not in html
 
 
+def test_pinned_comment_section_after_description(tmp_path):
+    text = "▼数字と研究のくわしい説明\n調べた人：<b>大学生</b> & 社会人"
+    html = build_review_html(bundle(tmp_path, pinned_comment=text), out_path(tmp_path)).read_text(
+        "utf-8"
+    )
+    head = "固定コメント（公開のあとで貼って、いちばん上に固定する）"
+    assert html.index("<h2>説明欄") < html.index(head) < html.index("<h2>チャプター")
+    assert "&lt;b&gt;大学生&lt;/b&gt; &amp; 社会人" in html and "<b>大学生" not in html
+    assert f"{len(text)}字" in html
+
+
+def test_no_pinned_comment_no_section(tmp_path):
+    html = build_review_html(bundle(tmp_path), out_path(tmp_path)).read_text("utf-8")
+    assert "固定コメント" not in html
+
+
 def test_page_escapes_every_text(tmp_path):
     evil = '<script>alert("x")</script>&'
     b = bundle(
