@@ -7,7 +7,8 @@
 Windows は不要: EA のコンパイル・テスト・デモの試運転は Mac 版 MT5、本番の 24 時間運用は MQL5 VPS で行う。
 
 - アルゴリズムの設計と選定理由: **[docs/algorithms.md](docs/algorithms.md)**（まずこれを読む）
-- 証券会社の決定・口座開設・データ取得から本番までの手順: **[docs/roadmap.md](docs/roadmap.md)**
+- 全体の道すじ（今どこにいて、この先に何があるか。柱ごとの段・判定の暦・産業の見通しの使い方）: **[docs/roadmap.md](docs/roadmap.md)**
+  （証券会社の決定・口座開設・データ取得から本番までの、始めの手順は、その付録）
 - 複数銘柄の組み合わせと資金配分をデータから学習（H1、iPad も計算に参加可）: **[docs/training.md](docs/training.md)**
 - **これから何を・どの画面で・どうするか（作業手順書）: [docs/operations.md](docs/operations.md)**
 - **これまでの検証のまとめと、これからの方針（2026-10-11）: [docs/review.md](docs/review.md)**（2026-10-15 の研究チームの見直しは 7 章、元の報告は [docs/team_20261015/](docs/team_20261015/)）
