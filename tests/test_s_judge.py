@@ -15,7 +15,14 @@ from koten.config import DEFAULT_CONFIG_DIR, REPO_ROOT
 from koten.llm import fill, load_prompt
 from koten.plan.persona import load_personas, persona_line
 from koten.script.gates import resolver_for
-from koten.script.s_judge import JUDGE, PROBLEMS, S_JUDGE_SCHEMA, SJudge, s_verdict
+from koten.script.s_judge import (
+    BASE_PROBLEMS,
+    JUDGE,
+    PROBLEMS,
+    S_JUDGE_SCHEMA,
+    SJudge,
+    s_verdict,
+)
 from koten.script.s_marks import sentences
 from koten.script.s_writer import PREVIOUS_MAX, _previous
 from tests.test_placeholders_s import _targets_by_tier, load, planned, s_data, s_env  # noqa: F401
@@ -154,7 +161,8 @@ def test_verdict_ignores_unknown_problem_and_formats_all():
 
 def test_problems_match_schema():
     items = S_JUDGE_SCHEMA["properties"]["sentences"]["items"]["properties"]["problems"]["items"]
-    assert set(items["enum"]) == set(PROBLEMS) and len(PROBLEMS) == 13
+    assert set(items["enum"]) == set(BASE_PROBLEMS) and len(BASE_PROBLEMS) == 13
+    assert set(PROBLEMS) - set(BASE_PROBLEMS) == {"listener_claim", "listener_off"}
 
 
 @pytest.mark.parametrize(
@@ -335,7 +343,7 @@ def test_judge_v10_names_vague_references_and_early_answers():
     allowed = SYSTEM.split("問題としないもの")[1].split("迷うときは")[0]
     assert "入り方が「人の一場面から」の回は、はじめの章で例え話の断りとともに人物を出す" in allowed
     assert "断りが無くても parable_unmarked ではない" in allowed
-    for key in PROBLEMS:
+    for key in BASE_PROBLEMS:  # 猫の 2 つはコードの文（S_LISTENER_JUDGE_NOTE）が説明する
         assert f"- {key}：" in SYSTEM, key  # どの問題の鍵も判定役に説明してある
 
 
@@ -398,3 +406,71 @@ def test_script_defaults_are_v13_and_judge_v10():
     assert script["s_prompt"] == "script_v13" and script["s_judge_prompt"] == "judge_v10"
     j = FakeJudge()
     assert SJudge(j, PROMPTS).system == RAW_SYSTEM  # SJudge の既定も judge_v10
+
+
+# ---- 聞き手の猫の文（listener）。猫の文を番号つきで見せる ----
+def _with_cat(ch, text="えっ、そうなの？"):
+    """語り・猫・語りの並びにした章（猫の段を 2 つ目の語りの前に差し込む）。"""
+    segs = list(ch["segments"])
+    idx = next(i for i, s in enumerate(segs) if s["kind"] == "narration")
+    cat = {"seg_id": f"{ch['chapter_id']}-l1", "kind": "listener", "slot": "open", "text": text}
+    return {**ch, "segments": segs[: idx + 1] + [cat] + segs[idx + 1 :]}
+
+
+def _cat_chapter(s_data):
+    ch = chapter_with(s_data, "study", "仕事が終わらない日は続く。\n帰る時間が遅くなる。")
+    return _with_cat(ch)  # 語り 1 文・猫 1 文・語り 1 文
+
+
+def test_judge_input_unchanged_without_listener(s_data):
+    from koten.script.s_judge import S_LISTENER_JUDGE_NOTE
+
+    ch = chapter_with(s_data, "study", GOOD["study"] + "\n" + EXTRA)
+    j = FakeJudge()
+    SJudge(j, PROMPTS).judge(ch, s_data, previous_text="")
+    assert S_LISTENER_JUDGE_NOTE not in j.prompts[-1] and "猫：" not in j.prompts[-1]
+    assert j.schemas[-1] == S_JUDGE_SCHEMA
+    enum = j.schemas[-1]["properties"]["sentences"]["items"]["properties"]["problems"]["items"][
+        "enum"
+    ]
+    assert not [k for k in enum if k.startswith("listener_")]
+
+
+def test_judge_numbers_listener_lines(s_data):
+    from koten.script.s_judge import S_LISTENER_JUDGE_NOTE
+
+    ch = _cat_chapter(s_data)
+    before = json.dumps(S_JUDGE_SCHEMA, sort_keys=True)
+    j = FakeJudge()
+    SJudge(j, PROMPTS).judge(ch, s_data, previous_text="")
+    p = j.prompts[-1]
+    assert "\n2. 猫：えっ、そうなの？\n3. " in p
+    assert p.endswith(S_LISTENER_JUDGE_NOTE) or S_LISTENER_JUDGE_NOTE in p
+    enum = j.schemas[-1]["properties"]["sentences"]["items"]["properties"]["problems"]["items"][
+        "enum"
+    ]
+    assert "listener_claim" in enum and "listener_off" in enum
+    assert json.dumps(S_JUDGE_SCHEMA, sort_keys=True) == before  # 元の schema は変えない
+
+
+def test_listener_problem_only_on_cat_lines(s_data):
+    ch = _cat_chapter(s_data)
+    ans = {
+        "sentences": [
+            {"n": 1, "problems": ["listener_claim"]},
+            {"n": 2, "problems": ["listener_off"]},
+            {"n": 3, "problems": []},
+        ]
+    }
+    issues = SJudge(FakeJudge(ans), PROMPTS).judge(ch, s_data, previous_text="")
+    assert issues == [f"{JUDGE}2文目「えっ、そうなの？」：{PROBLEMS['listener_off']}"]
+
+
+def test_narration_problems_are_dropped_on_cat_lines():
+    from koten.script.s_marks import Sentence
+
+    sents = [Sentence(raw="えっ。", ai="えっ。")]
+    got = {"sentences": [{"n": 1, "problems": ["promise", "listener_claim"]}]}
+    assert s_verdict(sents, got, listener=frozenset({1})) == [
+        f"{JUDGE}1文目「えっ。」：{PROBLEMS['listener_claim']}"
+    ]

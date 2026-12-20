@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import copy
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -20,6 +21,7 @@ from koten.plan.persona import persona_line
 from koten.script.gates import resolver_for
 from koten.script.placeholders import PLACEHOLDER, UnresolvedPlaceholder
 from koten.script.s_checks import _planned
+from koten.script.s_listener import CAT_PREFIX, is_listener
 from koten.script.s_marks import (
     Sentence,
     allowed_marks,
@@ -40,7 +42,7 @@ JUDGE = "判定："
 HEAD_CHARS = 40  # 問題の行に引く文の頭の字数
 TRIES = 3
 
-PROBLEMS = {
+BASE_PROBLEMS = {
     "adds_action": "提案に無い行いを足している",
     "promise": "効き目を約束している",
     "research_overreach": (
@@ -57,6 +59,13 @@ PROBLEMS = {
     "vague_reference": "指すものがあいまいな言い方がある（何を指すかを名前で書く）",
     "early_answer": "はじめの章で答えを先に言っている",
 }
+# 聞き手の猫の文にだけ付く問題（猫を入れる回だけ。判定役の schema は S_JUDGE_SCHEMA を変えず、
+# 猫のある章のときに写しへ足す）
+LISTENER_PROBLEMS = {
+    "listener_claim": "猫が、説明・数・研究・提案・事実・評価を言っている",
+    "listener_off": "猫の言葉が置き場所に合わない・前を指す・長い",
+}
+PROBLEMS = {**BASE_PROBLEMS, **LISTENER_PROBLEMS}
 S_JUDGE_SCHEMA = {
     "type": "object",
     "properties": {
@@ -68,7 +77,7 @@ S_JUDGE_SCHEMA = {
                     "n": {"type": "integer"},
                     "problems": {
                         "type": "array",
-                        "items": {"type": "string", "enum": list(PROBLEMS)},
+                        "items": {"type": "string", "enum": list(BASE_PROBLEMS)},
                     },
                 },
                 "required": ["n", "problems"],
@@ -79,9 +88,30 @@ S_JUDGE_SCHEMA = {
     "required": ["sentences"],
     "additionalProperties": False,
 }
+# 猫の文のある章だけ、user の文の後ろにつなぐ（出した版のプロンプトは書き換えない）
+S_LISTENER_JUDGE_NOTE = (
+    "\n\n番号つきの文のうち「猫：」で始まる文は、聞き手の猫の言葉です（語り手の文ではありません）。"
+    "猫の文だけ、次の 2 つも見てください。\n"
+    "- listener_claim：猫が、数（0〜9 と数の言葉）・年・研究・調査・提案・事実（人名・作品名・"
+    "地名・出来事）・評価（多い・少ない・効きそう）を言っている。猫は説明せず、素朴な問い・驚き・"
+    "気持ちだけを言う。\n"
+    "- listener_off：猫の言葉が、置かれた所（章の頭の問い・数字のあとの驚き・物語のあとの気持ち）に"
+    "合わない、前を指している（「さっき」「前の章」・こそあど言葉）、1 か所に 1〜2 文を超えて長い、"
+    "または です・ます体になっている。\n"
+    "猫の文には、この 2 つ以外の問題は付けないでください。語り手の文には、この 2 つを付けないで"
+    "ください。"
+)
 NO_ANSWER = f"{JUDGE}判定役の答えを読めなかった"
 EXTRA_KINDS = ("finding_pop", "finding_limits")  # 研究の全文のほかに見せる調べた人・限界
 PROPOSAL_ROLES = ("ending", "story")  # 一覧に回の提案を載せる章（提案の記号は置けない章）
+
+
+def _listener_schema() -> dict[str, Any]:
+    """猫の文のある章の schema：S_JUDGE_SCHEMA の写しに listener_* を足す（元は変えない）。"""
+    schema = copy.deepcopy(S_JUDGE_SCHEMA)
+    items = schema["properties"]["sentences"]["items"]["properties"]["problems"]["items"]
+    items["enum"] = [*items["enum"], *LISTENER_PROBLEMS]
+    return schema
 
 
 def _mark_resolved(raw: str, resolver: Resolver) -> tuple[str, str]:
@@ -107,16 +137,22 @@ def _mark_resolved(raw: str, resolver: Resolver) -> tuple[str, str]:
 
 
 def s_verdict(
-    sents: list[Sentence], got: dict[str, Any], resolver: Resolver | None = None
+    sents: list[Sentence],
+    got: dict[str, Any],
+    resolver: Resolver | None = None,
+    *,
+    listener: frozenset[int] = frozenset(),
 ) -> list[str]:
     """AI の文（ai に字がある文）に 1 から番号を振った順で、判定役の答えを問題にする。
-    resolver があれば、文の頭は記号を差し込んだ文から取る。"""
+    resolver があれば、文の頭は記号を差し込んだ文から取る。listener は猫の文の番号：猫の文には
+    listener_* の問題だけを使い（語りだけの問題は当たらない）、猫でない文の listener_* は
+    使わない。"""
     answers: dict[int, list[str]] = {}
     for item in got.get("sentences") or []:
         if isinstance(item, dict) and isinstance(item.get("n"), int):
-            answers.setdefault(item["n"], []).extend(
-                p for p in item.get("problems") or [] if p in PROBLEMS
-            )
+            n = item["n"]
+            keys = LISTENER_PROBLEMS if n in listener else BASE_PROBLEMS
+            answers.setdefault(n, []).extend(p for p in item.get("problems") or [] if p in keys)
     issues: list[str] = []
     for n, s in enumerate((s for s in sents if s.ai), start=1):
         if n not in answers:
@@ -173,14 +209,21 @@ class SJudge:
         ch = _planned(chapter, data)
         resolver = resolver_for(data)
         sents: list[Sentence] = []
+        cat_sents: set[int] = set()  # sents の中の猫の文の位置
         for seg in chapter.get("segments") or []:
             if seg.get("kind") == "narration":
                 sents += sentences(seg.get("text") or "", resolver)
-        shown = [s for s in sents if s.ai]
+            elif is_listener(seg):
+                cat = sentences(seg.get("text") or "", resolver)
+                cat_sents.update(range(len(sents), len(sents) + len(cat)))
+                sents += cat
+        shown = [(i, s) for i, s in enumerate(sents) if s.ai]
         if not shown:
             return []
+        listener = frozenset(n for n, (i, _) in enumerate(shown, start=1) if i in cat_sents)
         numbered = "\n".join(
-            f"{n}. {_mark_resolved(s.raw, resolver)[0]}" for n, s in enumerate(shown, start=1)
+            f"{n}. {CAT_PREFIX if n in listener else ''}{_mark_resolved(s.raw, resolver)[0]}"
+            for n, (_, s) in enumerate(shown, start=1)
         )
         system = with_persona(self.system, data)  # 人物が無ければ ValueError（AI を呼ぶ前）
         user = fill(
@@ -195,11 +238,15 @@ class SJudge:
             previous=tail_cut(previous_text) or NO_PREVIOUS,
             sentences=numbered,
         )
+        schema = S_JUDGE_SCHEMA
+        if listener:
+            user += S_LISTENER_JUDGE_NOTE
+            schema = _listener_schema()
         for _ in range(TRIES):
             try:
-                got = parse_json_object(self.llm.complete(system, user, S_JUDGE_SCHEMA))
+                got = parse_json_object(self.llm.complete(system, user, schema))
             except ValueError:
                 continue
             if isinstance(got.get("sentences"), list):
-                return s_verdict(sents, got, resolver)
+                return s_verdict(sents, got, resolver, listener=listener)
         return [NO_ANSWER]
