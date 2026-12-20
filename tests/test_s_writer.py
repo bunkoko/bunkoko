@@ -1047,3 +1047,15 @@ def test_take_chapter_passed_for_human_take_chapter(s_data):
     for role in ("story", "study"):
         w.write_chapter(chapter(data, role), data, previous=[], feedback=[])
     assert seen["ch7"] is True and seen["ch3"] is False
+
+
+def test_previous_labels_cat_lines_and_leaves_catless_text_alone(s_data):
+    cat = {"seg_id": "ch1-l1", "kind": "listener", "slot": "open", "text": "へえ、そうなんだ。"}
+    ch = narration("ch1", "stats_past", "語りの文。")
+    with_cat = {**ch, "segments": [*ch["segments"], cat]}
+    fake = FakeSLLM()
+    writer(fake).write_chapter(chapter(s_data, "coping"), s_data, previous=[with_cat], feedback=[])
+    assert "語りの文。\n猫：へえ、そうなんだ。" in fake.prompts[-1]
+    plain = FakeSLLM()
+    writer(plain).write_chapter(chapter(s_data, "coping"), s_data, previous=[ch], feedback=[])
+    assert "猫：" not in plain.prompts[-1]

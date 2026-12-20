@@ -161,7 +161,10 @@ class VoiceManifest:
         return sum(c.duration for c in self.chapters)
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        d = asdict(self)
+        if d.get("listener_speaker_id") is None:
+            d.pop("listener_speaker_id", None)  # 猫のない回の記録は前と同じ形
+        return d
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> VoiceManifest:

@@ -34,6 +34,7 @@ from koten.script.data import EpisodeData
 from koten.script.gates import resolver_for
 from koten.script.placeholders import FINDING_KINDS, PLACEHOLDER, STAT_KINDS, Resolver, marks
 from koten.script.s_listener import (
+    CAT_PREFIX,
     chapter_schema,
     is_listener,
     listener_guide,
@@ -827,7 +828,7 @@ def _previous(previous: list[dict[str, Any]], resolver: Resolver) -> str:
     blocks = []
     for ch in previous:
         body = "\n".join(
-            _resolved(s.get("text") or "", resolver)
+            (CAT_PREFIX if is_listener(s) else "") + _resolved(s.get("text") or "", resolver)
             for s in ch.get("segments") or []
             if s.get("kind") != "transition"
         )

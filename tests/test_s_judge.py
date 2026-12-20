@@ -474,3 +474,17 @@ def test_narration_problems_are_dropped_on_cat_lines():
     assert s_verdict(sents, got, listener=frozenset({1})) == [
         f"{JUDGE}1文目「えっ。」：{PROBLEMS['listener_claim']}"
     ]
+
+
+def test_narration_keys_on_cat_lines_become_listener_claim():
+    from koten.script.s_marks import Sentence
+
+    sents = [Sentence(raw="えっ。", ai="えっ。")]
+    got = {"sentences": [{"n": 1, "problems": ["promise", "fact_unsupported", "listener_off"]}]}
+    assert s_verdict(sents, got, listener=frozenset({1})) == [
+        f"{JUDGE}1文目「えっ。」：{PROBLEMS['listener_claim']}",
+        f"{JUDGE}1文目「えっ。」：{PROBLEMS['listener_off']}",
+    ]
+    from koten.script.s_judge import S_LISTENER_JUDGE_NOTE
+
+    assert "効き目を約束" in S_LISTENER_JUDGE_NOTE

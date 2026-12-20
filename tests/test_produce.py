@@ -374,6 +374,113 @@ def test_voice_with_listener_segment_uses_the_cat_voice(env, tmp_path):
     assert queries["へえ。"] == "58"
 
 
+def test_voice_stops_before_synthesis_when_the_cat_voice_is_missing(env, tmp_path):
+    eid = planned(env, "A", worry_id="W0001")
+    run(env, eid)
+    s = _settings_for(env, tmp_path)
+    conn = connect(s.ssd_root)
+    script = json.loads(
+        conn.execute("SELECT script_json FROM episodes WHERE episode_id = ?", (eid,)).fetchone()[0]
+    )
+    ch = script["chapters"][0]
+    ch["segments"].append(
+        {"seg_id": f"{ch['chapter_id']}-l1", "kind": "listener", "slot": "open", "text": "へえ。"}
+    )
+    with conn:
+        conn.execute(
+            "UPDATE episodes SET script_json = ? WHERE episode_id = ?",
+            (json.dumps(script, ensure_ascii=False), eid),
+        )
+    path = tmp_path / "s2.toml"
+    path.write_text(
+        s.path.read_text("utf-8").replace(
+            "speaker_id = 3\n", "speaker_id = 3\nlistener_speaker_id = 58\n", 1
+        ),
+        "utf-8",
+    )
+    engine = FakeEngine(speakers=(3,))  # 58 が入っていないエンジン
+
+    def fake(speaker):
+        return VoicevoxClient(
+            ENDPOINT, speaker, client=httpx.Client(transport=httpx.MockTransport(engine))
+        )
+
+    with pytest.raises(produce.ProduceError, match=r"\[voicevox\] listener_speaker_id"):
+        produce.step_voice(
+            load_settings(path),
+            conn,
+            eid,
+            client=fake(3),
+            listener_client=fake(58),
+            log=lambda _: None,
+        )
+    assert engine.paths("/audio_query") == []
+
+
+def test_produce_with_a_cat_from_voice_to_review(env, tmp_path):
+    """猫の段が数の段落のあとにある回を、音声 → 画面 → 組み立て → キット → 確認画面まで通す。"""
+    eid = planned(env, "A", worry_id="W0001")
+    run(env, eid)
+    s = _settings_for(env, tmp_path, credit="VOICEVOX:青山龍星")
+    conn = connect(s.ssd_root)
+    script = json.loads(
+        conn.execute("SELECT script_json FROM episodes WHERE episode_id = ?", (eid,)).fetchone()[0]
+    )
+    ch = script["chapters"][0]
+    at = next(
+        (i for i, x in enumerate(ch["segments"]) if x["kind"] == "narration"),
+        0,
+    )
+    ch["segments"].insert(
+        at + 1,
+        {
+            "seg_id": f"{ch['chapter_id']}-l1",
+            "kind": "listener",
+            "slot": "after_stat",
+            "text": "へえ。",
+        },
+    )
+    with conn:
+        conn.execute(
+            "UPDATE episodes SET script_json = ? WHERE episode_id = ?",
+            (json.dumps(script, ensure_ascii=False), eid),
+        )
+    path = tmp_path / "cat.toml"
+    path.write_text(
+        s.path.read_text("utf-8").replace(
+            "speaker_id = 3\n",
+            'speaker_id = 3\nlistener_speaker_id = 58\nlistener_credit = "VOICEVOX:猫使ビィ"\n',
+            1,
+        ),
+        "utf-8",
+    )
+    sc = load_settings(path)
+    engine = FakeEngine()
+
+    def fake(speaker):
+        return VoicevoxClient(
+            ENDPOINT, speaker, client=httpx.Client(transport=httpx.MockTransport(engine))
+        )
+
+    log = lambda _: None  # noqa: E731
+    m = produce.step_voice(sc, conn, eid, client=fake(3), listener_client=fake(58), log=log)
+    queries = {q.url.params["text"]: q.url.params["speaker"] for q in engine.paths("/audio_query")}
+    assert queries["へえ。"] == "58"
+    assert {q.url.params["speaker"] for q in engine.paths("/synthesis")} == {"3", "58"}
+    cat = next(x for c in m.chapters for x in c.segments if x.kind == "listener")
+    shots = produce.step_visuals(sc, conn, eid, log=log)
+    media = media_dir(sc.require_hdd(), eid)
+    assert any(o["image"] == f"overlays/{cat.seg_id}.png" for x in shots.shots for o in x.overlays)
+    out, _ = produce.step_render(sc, conn, eid, log=log)
+    assert out.exists()
+    produce.step_kit(sc, conn, eid, log=log)
+    desc = (media / "kit" / "description.txt").read_text("utf-8")
+    assert "音声：VOICEVOX:青山龍星、VOICEVOX:猫使ビィ" in desc
+    assert "猫：へえ。" in (media / "kit" / "subtitles.srt").read_text("utf-8")
+    page, _ = produce.step_review(sc, conn, eid, holds=[], log=log)
+    assert 'class="listener"' in page.read_text("utf-8")
+
+
 def test_visuals_overlay_listener_segments_without_a_cat_image(env, tmp_path):
     """猫の段がある音声：画面は切り替えず重ね絵をつくり、猫の絵が無い注意を残す（承認は止めない）。"""
     eid = planned(env, "A", worry_id="W0001")

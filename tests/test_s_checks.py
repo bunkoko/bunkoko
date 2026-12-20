@@ -1100,6 +1100,7 @@ LISTENER_PASS = [
     "一人じゃなかったんだ。",
     "十分がんばってるよね。",
     "といいつつ、やっぱり気になるな。",
+    "うまくいくといいな。",
 ]
 LISTENER_STOP = [
     "4割もいるんだね。",
@@ -1119,6 +1120,9 @@ LISTENER_STOP = [
     "やってみるといいよ。",
     "私はそう思う。",
     "ある調査ではそうらしい。",
+    "そうなんですね……。",
+    "そうなんですね‥。",
+    "すごい。",
 ]
 
 
@@ -1175,3 +1179,14 @@ def test_listener_segments_are_not_narration(s_data):
         ],
     }
     assert chapter_length_issue(ch, r, cfg) is None
+
+
+def test_listener_name_feedback_does_not_ask_for_marks(s_data):
+    from koten.script.s_checks import listener_issues
+
+    got = listener_issues(listener_seg("庄造も困ったのかな。"), s_data, ["庄造"])
+    assert f"{CHECK}猫：名前を言わない「庄造」" in got[0]
+    assert all("記号" not in i for i in got)
+    # 名前の一覧が空でも、背景の年などは見る
+    leak = listener_issues(listener_seg("明治三十五年のことかな。"), s_data, [])
+    assert leak == [] or all(i.startswith(f"{CHECK}猫：") and "記号" not in i for i in leak)

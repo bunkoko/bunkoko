@@ -224,3 +224,29 @@ def test_schema_accepts_listener_segment_and_old_scripts():
     # 猫の段の seg_id は ch数字-l数字、語りの段の seg_id に l は使えない
     assert schema_errors(_script([NARR, {**CAT, "seg_id": "ch1-s9"}])) == []
     assert schema_errors(_script([{**NARR, "kind": "narration", "seg_id": "ch1-x1"}]))
+
+
+def test_after_stat_waits_for_the_number_not_just_the_name():
+    """名前・出典だけの段落のあとには置かない。数（値・年）の段落のあとに置く。"""
+    segs = [
+        {"kind": "transition", "text": "いま"},
+        {"kind": "narration", "text": "{{stat_name:k}}の調べがある。{{stat_src:k}}。"},
+        {"kind": "narration", "text": "{{stat_value:k@2025}}だった。"},
+        {"kind": "narration", "text": "では。"},
+    ]
+    out = place(segs, "stats_now", ("after_stat",), {"after_stat": "へえ。"}, take_chapter=False)
+    assert [s["kind"] for s in out] == [
+        "transition",
+        "narration",
+        "narration",
+        "listener",
+        "narration",
+    ]
+    only_name = segs[:2] + segs[3:]
+    out = place(
+        only_name, "stats_now", ("after_stat",), {"after_stat": "へえ。"}, take_chapter=False
+    )
+    assert not any(is_listener(s) for s in out)  # 数が出ない章には置かない
+    year = [{"kind": "narration", "text": "{{stat_year:k}}のことだ。"}]
+    out = place(year, "stats_now", ("after_stat",), {"after_stat": "へえ。"}, take_chapter=False)
+    assert [s["kind"] for s in out] == ["narration", "listener"]

@@ -41,7 +41,9 @@ class FakeEngine:
         user_dict: dict | None = None,
         status: dict[str, int] | None = None,
         reject: set[str] | None = None,
+        speakers: tuple[int, ...] = (3, 58),
     ):
+        self.speakers = speakers
         self.requests: list[httpx.Request] = []
         self.dict = dict(user_dict or {})
         self.status = status or {}
@@ -54,6 +56,9 @@ class FakeEngine:
             return httpx.Response(self.status[path], json={"detail": "だめ"})
         if path == "/version":
             return httpx.Response(200, json="0.24.1")
+        if path == "/speakers":
+            styles = [{"id": i, "name": "ノーマル"} for i in self.speakers]
+            return httpx.Response(200, json=[{"name": "テスト", "styles": styles}])
         if path == "/user_dict":
             return httpx.Response(200, json=self.dict)
         if path == "/audio_query":
@@ -511,3 +516,24 @@ def test_old_manifest_loads():
         "chapters": [],
     }
     assert VoiceManifest.from_dict(d).listener_speaker_id is None
+
+
+def test_cat_client_error_names_the_listener_setting():
+    cat = VoicevoxClient(
+        ENDPOINT,
+        58,
+        client=httpx.Client(
+            transport=httpx.MockTransport(FakeEngine(status={"/audio_query": 422}))
+        ),
+        setting="listener_speaker_id",
+    )
+    with pytest.raises(VoiceError, match=r"listener_speaker_id（58）") as e:
+        cat.audio_query("文。")
+    assert "[voicevox] speaker_id" not in str(e.value)
+    with pytest.raises(VoiceError, match=r"\[voicevox\] speaker_id（3）"):
+        _client(FakeEngine(status={"/audio_query": 422})).audio_query("文。")
+
+
+def test_has_speaker_reads_the_engine_speakers():
+    engine = FakeEngine(speakers=(3,))
+    assert _client(engine).has_speaker(3) and not _client(engine).has_speaker(58)

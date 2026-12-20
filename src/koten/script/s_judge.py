@@ -92,14 +92,15 @@ S_JUDGE_SCHEMA = {
 S_LISTENER_JUDGE_NOTE = (
     "\n\n番号つきの文のうち「猫：」で始まる文は、聞き手の猫の言葉です（語り手の文ではありません）。"
     "猫の文だけ、次の 2 つも見てください。\n"
-    "- listener_claim：猫が、数（0〜9 と数の言葉）・年・研究・調査・提案・事実（人名・作品名・"
-    "地名・出来事）・評価（多い・少ない・効きそう）を言っている。猫は説明せず、素朴な問い・驚き・"
+    "- listener_claim：猫が、数（0〜9 と数の言葉）・年・研究・調査・提案・効き目を約束する・"
+    "事実（人名・作品名・地名・出来事）・評価（多い・少ない・効きそう）を言っている。猫は説明せず、素朴な問い・驚き・"
     "気持ちだけを言う。\n"
     "- listener_off：猫の言葉が、置かれた所（章の頭の問い・数字のあとの驚き・物語のあとの気持ち）に"
     "合わない、前を指している（「さっき」「前の章」・こそあど言葉）、1 か所に 1〜2 文を超えて長い、"
     "または です・ます体になっている。\n"
-    "猫の文には、この 2 つ以外の問題は付けないでください。語り手の文には、この 2 つを付けないで"
-    "ください。"
+    "猫の文には、この 2 つ以外の問題は付けないでください"
+    "（語りの問題の鍵は使わず、listener_claim にしてください）。"
+    "語り手の文には、この 2 つを付けないでください。"
 )
 NO_ANSWER = f"{JUDGE}判定役の答えを読めなかった"
 EXTRA_KINDS = ("finding_pop", "finding_limits")  # 研究の全文のほかに見せる調べた人・限界
@@ -151,8 +152,16 @@ def s_verdict(
     for item in got.get("sentences") or []:
         if isinstance(item, dict) and isinstance(item.get("n"), int):
             n = item["n"]
-            keys = LISTENER_PROBLEMS if n in listener else BASE_PROBLEMS
-            answers.setdefault(n, []).extend(p for p in item.get("problems") or [] if p in keys)
+            for p in item.get("problems") or []:
+                if n in listener:
+                    # 猫の文に語りの問題の鍵が付いたら、落とさず listener_claim にまとめる
+                    if p in BASE_PROBLEMS:
+                        p = "listener_claim"
+                    if p in LISTENER_PROBLEMS:
+                        answers.setdefault(n, []).append(p)
+                elif p in BASE_PROBLEMS:
+                    answers.setdefault(n, []).append(p)
+            answers.setdefault(n, [])
     issues: list[str] = []
     for n, s in enumerate((s for s in sents if s.ai), start=1):
         if n not in answers:

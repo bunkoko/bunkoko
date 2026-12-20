@@ -812,7 +812,7 @@ def _call_count(chapter: dict[str, Any]) -> int:
     )
 
 
-LISTENER_PROPOSAL = re.compile(r"のがいい|といい(?!つつ)(?:よ|ね)?|べき|してみて|やってみて")
+LISTENER_PROPOSAL = re.compile(r"のがいい|といい(?![つなぁ])(?:よ|ね)?|べき|してみて|やってみて")
 # 猫が言わない数の言葉。一人・ひとり・一つ・一緒・一番・一度・唯一は猫の気持ちの言葉なので止めない。
 # 十分（足りている）も止めない
 LISTENER_NUMBER_WORD = re.compile(
@@ -868,16 +868,16 @@ def listener_issues(seg: dict[str, Any], data: EpisodeData, names: list[str]) ->
     if pointing_phrases(plain):
         out.append(stop("指す言葉", "「それ」「この」など、前後を指す言葉を使わない"))
     sents = split_sentences(text)
-    if any(POLITE_END.search(s.rstrip("。．. ？?！!")) for s in sents):
+    if any(POLITE_END.search(s.rstrip("。．.…‥ ？?！!")) for s in sents):
         out.append(stop("です・ます体", "猫はくだけた言い方（「〜だね」「〜かな」）で話す"))
     if len(sents) > LISTENER_MAX_SENTENCES:
         out.append(stop("3 文以上", f"1 か所は {LISTENER_MAX_SENTENCES} 文までにする"))
-    if names:
-        sent = Sentence(raw=text, ai=text, marks=[])
-        out += [
-            i.replace(f"{CHECK}", f"{CHECK}猫：", 1)
-            for i in _name_issues(sent, data, names, "", set())
-        ]
+    # 猫は記号を使わないので、名前・年・事実の語は「記号で入れる」ではなく「言わない」と伝える
+    leaked = [n for n in names if n in plain]
+    for leak in fact_leaks(text, data, "", set()):
+        word = re.search(r"「(.+?)」", leak)
+        leaked.append(word.group(1) if word else leak)
+    out += [f"{CHECK}猫：名前を言わない「{w}」{q}" for w in dict.fromkeys(leaked)]
     return list(dict.fromkeys(out))
 
 

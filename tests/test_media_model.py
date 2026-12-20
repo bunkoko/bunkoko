@@ -71,3 +71,15 @@ def test_manifest_and_shots_roundtrip(tmp_path):
     )
     s.save(tmp_path / "visuals" / "shots.json")
     assert ShotList.load(tmp_path / "visuals" / "shots.json") == s
+
+
+def test_manifest_omits_listener_speaker_when_none_and_loads_both(tmp_path):
+    m = VoiceManifest("E1", 3, 1.0, "0.24.1", 24000, [])
+    assert "listener_speaker_id" not in m.to_dict()
+    m.listener_speaker_id = 58
+    assert m.to_dict()["listener_speaker_id"] == 58
+    assert VoiceManifest.from_dict(m.to_dict()).listener_speaker_id == 58
+    assert VoiceManifest.from_dict({**m.to_dict(), "listener_speaker_id": None}).speaker_id == 3
+    old = m.to_dict()
+    del old["listener_speaker_id"]
+    assert VoiceManifest.from_dict(old).listener_speaker_id is None

@@ -214,7 +214,7 @@ def step_voice(
     from koten.script.s_listener import LISTENER_KIND
     from koten.voice.reading import load_overrides, load_word_readings
     from koten.voice.synth import synthesize
-    from koten.voice.voicevox import VoicevoxClient
+    from koten.voice.voicevox import VoiceError, VoicevoxClient
 
     ep = load_episode(conn, s.ssd_root, episode_id, s.config_dir)
     if ep.state not in VOICE_STATES:
@@ -241,7 +241,18 @@ def step_voice(
             )
         if listener_client is None:  # 猫の声は別のクライアント（audio_query と synthesis が対）
             listener_client = VoicevoxClient(
-                conf.get("endpoint", "http://127.0.0.1:50021"), int(conf["listener_speaker_id"])
+                conf.get("endpoint", "http://127.0.0.1:50021"),
+                int(conf["listener_speaker_id"]),
+                setting="listener_speaker_id",
+            )
+        try:  # 猫の声がエンジンに入っているか、合成の前に確かめる（同じ手元のエンジン）
+            has_cat_voice = listener_client.has_speaker(listener_client.speaker_id)
+        except (VoiceError, AttributeError):
+            has_cat_voice = True  # 確かめられないときは合成に任せる（そこで詳しい文が出る）
+        if not has_cat_voice:
+            raise ProduceError(
+                f"settings の [voicevox] listener_speaker_id（{listener_client.speaker_id}）の声が"
+                "VOICEVOX に入っていません。猫使ビィ（58）を入れるか、番号を確かめてください"
             )
     else:
         listener_client = None

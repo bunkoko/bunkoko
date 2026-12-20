@@ -40,6 +40,7 @@ class VoicevoxClient:
         *,
         client: httpx.Client | None = None,
         timeout: float = 60,
+        setting: str = "speaker_id",
     ):
         host = urlparse(endpoint).hostname or ""
         if host not in LOCAL_HOSTS:
@@ -50,6 +51,7 @@ class VoicevoxClient:
             )
         self.endpoint = endpoint.rstrip("/")
         self.speaker_id = int(speaker_id)
+        self.setting = setting  # エラーの文で指す settings の名前（猫の声は listener_speaker_id）
         self.timeout = timeout
         self._own = client is None
         # 環境変数のプロキシ（HTTP_PROXY）は使わない。手元のエンジンにじかにつなぐ
@@ -67,6 +69,16 @@ class VoicevoxClient:
             return str(r.json())
         except ValueError:
             return r.text.strip().strip('"')
+
+    def has_speaker(self, speaker_id: int) -> bool:
+        """エンジンの /speakers に、その speaker ID の声（スタイル）があるか。"""
+        data = self._json(self._request("GET", "/speakers"), "/speakers")
+        return any(
+            isinstance(st, dict) and st.get("id") == speaker_id
+            for sp in data or []
+            if isinstance(sp, dict)
+            for st in sp.get("styles") or []
+        )
 
     def audio_query(self, text: str) -> dict:
         r = self._request("POST", "/audio_query", params={"text": text, "speaker": self.speaker_id})
@@ -181,7 +193,7 @@ class VoicevoxClient:
             msg += f"（{detail}）"
         if path in ("/audio_query", "/synthesis") and r.status_code in (404, 422):
             return (
-                msg + f"。settings の [voicevox] speaker_id（{self.speaker_id}）の声が"
+                msg + f"。settings の [voicevox] {self.setting}（{self.speaker_id}）の声が"
                 "VOICEVOX に入っているか確かめてください"
             )
         return msg + "。VOICEVOX を起動し直してから、もう一度動かしてください"

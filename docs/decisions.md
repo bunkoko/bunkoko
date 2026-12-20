@@ -1661,7 +1661,7 @@ Mac で `koten eval grade --redo --model …`（grader_v4）→ `eval agreement`
 - 質問5「はい」：聞き手の猫を、アーティファクト「聞き手の猫の合いの手の具体例」の形で作り始める。設計 docs/superpowers/specs/2026-12-20-listener-cat-design.md を直した：声は猫使ビィ、猫の絵は settings の `[listener] cat_image`（ChatGPT の絵をオーナーが置く。無いあいだは言葉の枠だけを出す）、猫のための作り方の行は作らない（作り方の節をやめたため）。
 
 ## 2026-12-20 聞き手の猫の合いの手（形式 S）を作った
-- 作った範囲：commit 0241743 から、説明欄・字幕・確認画面・文書の commit まで（8 つの作業）。設計は docs/superpowers/specs/2026-12-20-listener-cat-design.md。試すのは `uv run koten script --episode latest --listener --force` のあと `uv run koten produce --episode latest`（手順は docs/m6_guide.md の「聞き手の猫を試す」）。
+- 作った範囲：commit 0241743 から 83d4575 までの 10 commit と、最後の直し。設計は docs/superpowers/specs/2026-12-20-listener-cat-design.md。試すのは `uv run koten script --episode latest --listener --force` のあと `uv run koten produce --episode latest`（手順は docs/m6_guide.md の「聞き手の猫を試す」）。
 - 作った中身：置き場所の決め方と書き手への指示（src/koten/script/s_listener.py）・検査と判定役の注記・`koten script --listener`・猫の声（別の VOICEVOX クライアント。`[voicevox] listener_speaker_id = 58`・`listener_credit`）・画面の重ね絵（猫の言葉の帯と猫の絵）・説明欄のクレジット（猫を入れた回は「音声：VOICEVOX:青山龍星、VOICEVOX:猫使ビィ」。承認は猫の声のクレジットが空・説明欄に無いときに止める）・字幕の「猫：」・確認画面の別の色。猫を入れない回の台本・音声・画面・説明欄・字幕・確認画面は今と同じ。
 - 作るときに決めたこと（設計の文書の「決めたこと」にも同じ）：
   - R1 `open` の位置：対処法の章は、提案の記号を含む最初の語りの段落の前（企画の順で最初の対処法の章だけ）。答えをまとめる章には置かない。

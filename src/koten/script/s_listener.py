@@ -12,7 +12,7 @@ from __future__ import annotations
 from typing import Any
 
 from koten.plan.planner import COPING_ROLES
-from koten.script.placeholders import PLACEHOLDER, STAT_KINDS
+from koten.script.placeholders import PLACEHOLDER
 
 LISTENER_KIND = "listener"
 LISTENER_SLOTS = ("open", "after_stat", "after_story")
@@ -93,7 +93,8 @@ def _pos_open(segs: list[dict[str, Any]], role: str) -> int | None:
 
 def _pos_after_stat(segs: list[dict[str, Any]]) -> int | None:
     for i, seg in enumerate(segs):
-        if _is_narration(seg) and _kinds(seg) & set(STAT_KINDS):
+        # 数の画面と間は stat_value・stat_year から出る。名前・出典だけの段落のあとには置かない
+        if _is_narration(seg) and _kinds(seg) & {"stat_value", "stat_year"}:
             return i + 1
     return None
 
@@ -145,7 +146,7 @@ S_LISTENER_GUIDE = (
     "猫は、見ている人の驚き・気持ち・素朴な問いを、語り手より先に口にする役。\n"
     "- 猫が言ってよいのは、驚き・気持ち・素朴な問いだけ\n"
     "- 猫は、数字（0〜9・０〜９と、数を表す言葉）・年・研究・調査・提案・"
-    "事実（人名・作品名・地名・出来事）・評価（多い・少ない・効きそう など）を言わない。"
+    "事実（人名・作品名・地名・出来事）・評価（多い・少ない・すごい・効きそう など）を言わない。"
     "記号（{{…}}）も入れない\n"
     "- 猫は、語り手の言葉を言い直さない。語り手がこれから言うことを先取りして答えない\n"
     "- 猫は、前を指さない（「さっき」「前の章」・こそあど言葉）。"
@@ -158,7 +159,7 @@ S_LISTENER_GUIDE = (
 
 _SLOT_NOTES = {
     "open": "open：章の頭（対処法の章は、提案を語る段落の前）。見ている人の素朴な問い",
-    "after_stat": "after_stat：章で初めて数字が出た段落のすぐあと。数字を聞いた驚き",
+    "after_stat": "after_stat：章で初めて数（値・年）の記号が出た段落のすぐあと。数字を聞いた驚き",
     "after_story": "after_story：物語の一節のあとの、最初の語りの段落のあと。聞いた気持ち",
 }
 
