@@ -26,12 +26,11 @@ from koten.script.s_checks import CHECK, s_chapter_issues
 from koten.script.s_judge import SJudge
 from koten.script.s_layers import screen_items
 from koten.script.s_marks import Need, allowed_marks, mark, needs
-from koten.script.s_writer import S_ROLE_GUIDE
 from koten.story.ledger import build_story, scene_id, synopsis_id
 from tests.test_placeholders_s import _targets_by_tier, load, planned, s_env  # noqa: F401
 from tests.test_s_checks import GOOD, QUOTE, chapter_with
 from tests.test_s_judge import FakeJudge
-from tests.test_s_writer import SYSTEM, FakeSLLM, writer
+from tests.test_s_writer import GUIDE, SYSTEM, FakeSLLM, writer
 from tests.test_script_s import PROMPTS, Counting, Judge, Writer, row_of, run
 from tests.test_story_ledger import put_scene, put_syn, scene, syn
 
@@ -225,8 +224,8 @@ def test_writer_prompt_shows_story_rows(s_story):
     fake = FakeSLLM()
     writer(fake).write_chapter(st.ch, st.data, previous=[], feedback=[])
     p = fake.prompts[-1]
-    assert S_ROLE_GUIDE["story"] in p and OLD_CONTEXT not in p
-    g = S_ROLE_GUIDE["story"]
+    assert GUIDE["story"] in p and OLD_CONTEXT not in p  # 例え話の人物を差し込んだ書き方
+    g = GUIDE["story"]
     assert g.index("{{synopsis:ID}}") < g.index("{{scene:ID}}") < g.index("{{quote:候補}}")
     assert f"あらすじ（{mark('synopsis', st.sid)}。{len(SYN)}字。語りの字数に入る）：{SYN}" in p
     assert f"人物の状況（{mark('scene', st.scid)}。{len(SCENE)}字。語りの字数に入る）：{SCENE}" in p

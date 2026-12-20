@@ -1,9 +1,11 @@
-"""形式 S の台本の書き手（koten.script.s_writer と prompts/script_v11.md）。
+"""形式 S の台本の書き手（koten.script.s_writer と prompts/script_v12.md）。
 
 企画と鍵は tests/test_placeholders_s.py の s_data（ch0 opening・ch1 stats_past・ch2 stats_now・
 ch3 study・ch4 coping：t_after・ch5 coping_extra：t_other・ch6 recap・ch7 story・ch8 ending）。
 計画の見本の鍵（ch5・t_other・c1・T_OTHER）は、fixture の鍵に置き換えた。偽の書き手は、プロンプトの
 「これから書く章：chN（役）」を読み、役ごとに tests/test_s_checks.py の GOOD の段落を返す。
+プロンプトの決まりと章の書き方の手本は、s_data の企画の例え話の人物（台帳の先頭 P01。前の回の無い
+企画が選ぶ人）の呼び名と仕事を差し込んだ文で見る（SYSTEM・GUIDE・COPING）。
 """
 
 # ruff: noqa: F811
@@ -13,8 +15,11 @@ import json
 import re
 from dataclasses import replace
 
-from koten.config import REPO_ROOT
-from koten.llm import load_prompt
+import pytest
+
+from koten.config import DEFAULT_CONFIG_DIR, REPO_ROOT
+from koten.llm import fill, load_prompt
+from koten.plan.persona import load_personas, persona_line
 from koten.plan.targets import EFFECT_WORDS, POLITE_END
 from koten.script import gates
 from koten.script.gates import resolver_for
@@ -54,7 +59,13 @@ from tests.test_placeholders_s import _targets_by_tier, load, planned, s_data, s
 from tests.test_s_checks import GOOD, QUOTE, chapter_with
 
 PROMPTS = REPO_ROOT / "prompts"
-SYSTEM = load_prompt(PROMPTS, "script_v11")[0]  # プロンプトの決まり（system）
+PERSONA = load_personas(DEFAULT_CONFIG_DIR)[0]  # s_data の企画の例え話の人物（P01）
+NAME = PERSONA["name"]
+SLOTS = {"persona_name": NAME, "persona_job": PERSONA["job"]}
+RAW_SYSTEM = load_prompt(PROMPTS, "script_v12")[0]
+SYSTEM = fill(RAW_SYSTEM, **SLOTS)  # プロンプトの決まり（system。人物を差し込んだ文）
+GUIDE = {role: fill(g, **SLOTS) for role, g in S_ROLE_GUIDE.items()}  # 章の書き方（差し込み後）
+COPING = fill(_COPING, **SLOTS)
 CID = "aozora:101#1/q1"  # 物語の候補（QUOTE の鍵）
 TITLES = {  # 見本 5 版の見出し（偽の書き手が返す）
     "opening": "仕事が終わらないのはなぜか",
@@ -157,7 +168,7 @@ def test_prompt_lists_marks_needs_and_previous(s_data):
     assert "{{answer:t_after}}" not in p  # ほかの章の的は渡さない
     assert all(n.why in p for n in needs(extra, s_data))
     assert all(text in p for text in resolved_paragraphs(done_stats_now, s_data))
-    assert S_ROLE_GUIDE["coping_extra"] in p
+    assert GUIDE["coping_extra"] in p
     assert f"約{int(extra['target_sec'] * 300 / 60)}字" in p
     assert "それでも「量」は重い" in p  # 回の章の並び（書き終えた章の見出し）
     assert "この章に研究は無い" in p and "昔の人の話は無い" in p  # この章の材料
@@ -178,7 +189,7 @@ def test_prompt_has_feedback_and_no_unfilled_slots(s_data):
 def test_opening_guide_names_the_move_and_leaves_numbers_to_the_next_chapter(s_data):
     """はじめの章の書き方は、数と年を読まず、名前と動きで問いを立て、数字は次で見ると言う（オーナーの
     見直し①）。手本は「名前は動き。」の形。"""
-    g = S_ROLE_GUIDE["opening"]
+    g = GUIDE["opening"]
     assert "{{stat_name:比べる鍵}}は{{stat_move:比べる鍵}}。" in examples(g)
     assert "stat_value" not in g and "stat_year" not in g
     assert "数と年を読まない" in g
@@ -194,7 +205,7 @@ def test_opening_guide_names_the_move_and_leaves_numbers_to_the_next_chapter(s_d
 def test_recap_prompt_names_the_episodes_question(s_data):
     """答えをまとめる章の書き方と材料は、回の問いを読むと言い、その鍵を名前で示す（オーナーの
     見直し③）。ほかの的の問いの記号は渡さない。"""
-    g = S_ROLE_GUIDE["recap"]
+    g = GUIDE["recap"]
     assert "{{question:回の鍵}}" in g and "ほかの問いは読まない" in g
     fake = FakeSLLM()
     writer(fake).write_chapter(chapter(s_data, "recap"), s_data, previous=[], feedback=[])
@@ -212,7 +223,7 @@ def test_ending_guide_has_no_place_to_copy():
     """おわりの章の手本に、写されうる場所・時を書かない。提案は、前の章までの語りでその提案をした
     場面と、同じ場所・同じ時で描く（オーナーの見直し④：手本の「帰りの電車で」を写して、前の章の
     「台所で」と食い違った）。"""
-    g = S_ROLE_GUIDE["ending"]
+    g = GUIDE["ending"]
     assert "帰りの電車" not in g
     assert not [(p, ex) for ex in examples(g) for p in PLACES if p in ex]
     assert "同じ場所・同じ時" in g and "新しい場所や時を作らない" in g
@@ -224,15 +235,12 @@ def test_guides_with_places_say_use_this_episodes_scenes():
     前の章までの場面に合わせると言う。いまの数字の章（場面を初めて描く章）は、ここで描いた場面が
     あとの章のもとになると言う。"""
     with_places = {
-        role
-        for role, g in S_ROLE_GUIDE.items()
-        for ex in examples(g)
-        if any(p in ex for p in PLACES)
+        role for role, g in GUIDE.items() for ex in examples(g) if any(p in ex for p in PLACES)
     }
     assert {"stats_now", "study", "coping", "story"} <= with_places
     for role in with_places - {"stats_now"}:
-        assert OWN_SCENES in S_ROLE_GUIDE[role], role
-    assert FIRST_SCENES in S_ROLE_GUIDE["stats_now"]
+        assert OWN_SCENES in GUIDE[role], role
+    assert FIRST_SCENES in GUIDE["stats_now"]
     assert "前の章の場面に戻るときは" in SYSTEM  # 前の章の指し方の手本にも
 
 
@@ -289,16 +297,17 @@ def test_story_notes_list_the_episode_answers(s_data):
 
 
 def test_story_guide_ties_the_last_line_to_an_answer():
-    g = S_ROLE_GUIDE["story"]
+    g = GUIDE["story"]
     assert "この回の答え」のどれか一つ" in g
     assert "答えのどれにもつながらない感想" in g
     assert (
-        "あの人の疲れを忘れさせたのは窓の外の出来事だったが、Aさんの一日の終わりは、Aさん自身が決めていい。"
+        f"あの人の疲れを忘れさせたのは窓の外の出来事だったが、{NAME}の一日の終わりは、{NAME}"
+        "自身が決めていい。"
     ) in examples(g)
 
 
 def test_opening_guide_forbids_process_words():
-    g = S_ROLE_GUIDE["opening"]
+    g = GUIDE["opening"]
     bad = [e for e in re.findall(r"「([^「」]*)」", g) if "年と数まで読んでいく" in e]
     assert bad and all("。" not in e and not marks(e) for e in bad)
 
@@ -417,7 +426,7 @@ def test_written_chapters_pass_the_checks(s_data):
 
 def examples(text):
     """書き方の中の手本の文：「。」で終わるか、記号を含む「」（書かない言い方の例は「。」で終えず、
-    記号を含めない。prompts/script_v11.md の頭の注）。"""
+    記号を含めない。prompts/script_v12.md の頭の注）。"""
     return [
         ex
         for ex in EXAMPLE.findall(text)
@@ -476,7 +485,8 @@ def coping_work_data(data):
 
 
 def test_prompt_and_guide_examples_pass_the_checks(s_data):
-    """プロンプトの決まり（system）と章の書き方（S_ROLE_GUIDE）の手本の文は、プログラムの検査を
+    """プロンプトの決まり（system）と章の書き方（S_ROLE_GUIDE）の手本の文（例え話の人物を差し込んだ
+    文）は、プログラムの検査を
     通る（手本が検査に止められる書き方へ導かない）。手本の文を、その役の章（GOOD）の新しい段落に
     して検査する。記号は、その章の本当の鍵に置き換え、置けない記号のある章では見ない。決まりの
     手本はどの章でも、書き方の手本はその役の章で。「試してみてほしい」はおわりの章だけ、語り手の
@@ -489,7 +499,7 @@ def test_prompt_and_guide_examples_pass_the_checks(s_data):
     for role, data in worlds.items():
         ch = chapter(data, role)
         allowed = allowed_marks(ch, data)
-        for ex in dict.fromkeys(system + examples(S_ROLE_GUIDE[role])):
+        for ex in dict.fromkeys(system + examples(GUIDE[role])):
             if (
                 (CALL_TO_TRY.search(ex) and role != "ending")
                 or (NARRATOR.search(ex) and role == "study")
@@ -503,7 +513,7 @@ def test_prompt_and_guide_examples_pass_the_checks(s_data):
             issues = s_chapter_issues(chapter_with(data, role, head + "\n" + text), data)
             assert issues == [], (role, ex, issues)
             checked.setdefault(ex, []).append(role)
-    every = set(system) | {ex for g in S_ROLE_GUIDE.values() for ex in examples(g)}
+    every = set(system) | {ex for g in GUIDE.values() for ex in examples(g)}
     # どの手本も、どこかの章で見た（答えが三つの手本は、fixture の回の的が二つなので見られない。
     # 同じ形の二つの手本を見ている）
     three = {ex for ex in every if "最後の鍵" in ex}
@@ -577,7 +587,7 @@ def test_what_the_prompt_says_is_stopped_is_stopped(s_data):
     said = [
         ex for part in re.findall(r"（([^（）]*?)も止まる", SYSTEM) for ex in EXAMPLE.findall(part)
     ]
-    assert {"Aさんの仕事が増えてきて", "効き目", "効きそう", "電気が消える", "すなおに"} <= set(
+    assert {f"{NAME}の仕事が増えてきて", "効き目", "効きそう", "電気が消える", "すなおに"} <= set(
         said
     )
     head = GOOD["stats_now"].split("\n")[0]
@@ -645,7 +655,7 @@ def test_writer_senjin_template_is_one_subject(s_data):
     assert "}}は、{{senjin:" not in s_writer._COPING
     assert "}}は、{{senjin:" not in SYSTEM
     resolver = resolver_for(s_data)
-    for ex in examples(s_writer._COPING):
+    for ex in examples(COPING):
         if "{{senjin:" not in ex:
             continue
         text = ex.replace("ID", "SJ-m")
@@ -656,7 +666,7 @@ def test_writer_senjin_template_is_one_subject(s_data):
 # 章ごとに変える決まりの手本（今に引き寄せる一文）と、別の回の場面の手本（そのまま使わない）
 BRIDGES = (
     *("重なるところがある", "置きかえてみる", "どうなるだろうか"),
-    *("Aさんなら", "もう少し見てみる"),
+    *(f"{NAME}なら", "もう少し見てみる"),
 )
 
 
@@ -665,7 +675,7 @@ def test_fixed_coping_examples_do_not_repeat_across_coping_chapters(s_data):
     を、前の対処法の章でも同じに使っても、繰り返しの検査に止められない。"""
     ch = chapter(s_data, "coping")
     allowed = allowed_marks(ch, s_data)
-    fixed = [ex for ex in examples(_COPING) if not any(b in ex for b in BRIDGES)]
+    fixed = [ex for ex in examples(COPING) if not any(b in ex for b in BRIDGES)]
     n = 0
     for ex in fixed:
         text = with_real_keys(ex, ch, s_data.plan["thesis"]["target_id"])
@@ -683,15 +693,15 @@ def test_fixed_coping_examples_do_not_repeat_across_coping_chapters(s_data):
 
 
 def test_ending_examples_do_not_restate_the_coping_scene_ending(s_data):
-    """おわりの章の書き方の手本は、対処法の章の書き方の手本「Aさんなら〜」と同じ文末で終わらない
+    """おわりの章の書き方の手本は、対処法の章の書き方の手本「（呼び名）なら〜」と同じ文末で終わらない
     （前の章と同じ文末の文は検査が止める）。"""
     coping = chapter(s_data, "coping")
-    scene = next(ex for ex in examples(_COPING) if "Aさんなら" in ex)
+    scene = next(ex for ex in examples(COPING) if f"{NAME}なら" in ex)
     before = chapter_with(s_data, "coping", scene)
     before["chapter_id"] = coping["chapter_id"]
     ending = chapter(s_data, "ending")
     n = 0
-    for ex in examples(S_ROLE_GUIDE["ending"]):
+    for ex in examples(GUIDE["ending"]):
         if "{{" in ex or CALL_TO_TRY.search(ex):
             continue
         now = chapter_with(s_data, "ending", GOOD["ending"] + "\n" + ex)
@@ -709,8 +719,8 @@ def test_prompt_names_every_old_time_word():
 
 def test_coping_guide_has_no_era_bridge_example():
     assert "遠い昔の話だが" not in _COPING
-    assert "Aさんの一日に置きかえてみる。" in _COPING
-    assert "では、Aさんの一日なら、どうなるだろうか。" in _COPING
+    assert f"{NAME}の一日に置きかえてみる。" in COPING
+    assert f"では、{NAME}の一日なら、どうなるだろうか。" in COPING
     assert "似た迷い" not in _COPING and "身に覚えのある迷い" not in _COPING
     assert "前置きとこの一文では、昔の人の時代" in _COPING
 
@@ -725,3 +735,73 @@ def test_quote_read_as_follows_kana_type(s_data):
 
     assert read_as_with(kana_type="新字旧仮名") == "modern"
     assert read_as_with(kana_type="新字新仮名", lang="ja") == "original"
+
+
+# --- 例え話の人物（2026-12-20 オーナー 質問3。script_v12） --------------------------------------
+
+
+def guide_part(prompt):
+    """user の文のうち、この章の書き方の所。"""
+    return prompt.split("この章の書き方（")[1].split("この章の材料：")[0]
+
+
+def test_every_chapter_prompt_names_the_persona_without_age(s_data):
+    persona = s_data.plan["persona"]
+    assert persona == PERSONA  # 前の回の無い企画は、台帳の先頭
+    fake = FakeSLLM()
+    write_all(s_data, writer(fake))
+    assert len(fake.prompts) == len(s_data.plan["chapters"])
+    for p in fake.prompts:
+        assert f"\nこの回の例え話の人物：{persona_line(persona)}\n" in p
+        assert persona["age"] not in p  # 年代は書き手に見せない
+    assert fake.systems == [SYSTEM] * len(fake.prompts)
+
+
+def test_system_and_guides_have_no_other_name_or_slot(s_data):
+    """差し込んだあとの決まりと手本に「Aさん」「{persona_」が残らない（「Aさん」は、ほかの呼び名を
+    使わないと言う 1 行だけ）。手本の仕事も、この回の人物の仕事になる（量の言い方の例の
+    「ほとんどの会社員は」は残す）。"""
+    assert "{persona_" in RAW_SYSTEM and "{persona_" not in SYSTEM
+    assert [x for x in SYSTEM.splitlines() if "Aさん" in x] == [
+        "- ほかの呼び名（「Aさん」など）を使わない。"
+    ]
+    assert [x for x in SYSTEM.splitlines() if "会社員" in x and "ほとんどの会社員は" not in x] == []
+    assert f"たとえば、{NAME}という{PERSONA['job']}がいるとしよう。" in SYSTEM
+    for role, g in GUIDE.items():
+        assert "{persona_" not in g and "Aさん" not in g and "会社員" not in g, role
+    assert f"たとえば、{NAME}という{PERSONA['job']}がいるとしよう。" in GUIDE["stats_now"]
+    assert f"今回は、ある{PERSONA['job']}の一日を思い浮かべながら考える。" in GUIDE["opening"]
+    fake = FakeSLLM()
+    write_all(s_data, writer(fake))
+    for p in fake.prompts:
+        part = guide_part(p)
+        assert "{persona_" not in part and "Aさん" not in part
+    # 例え話の人物の節：台帳の人のまま、年代は言わない、場面は台帳から選ぶ
+    section = SYSTEM.split("## 例え話の人物")[1].split("## 前の章の指し方")[0]
+    for words in (
+        "材料の「この回の例え話の人物」の人である",
+        "呼び名・仕事・暮らしの様子を変えない",
+        "年代は語りで言わない（「二十代」「三十代」とも書かない）",
+        "材料の暮らしの場面の中から",
+        "仕事の場面は、その人の仕事に合わせる",
+    ):
+        assert words in section, words
+
+
+def test_another_persona_fills_its_own_name_and_job(s_data):
+    other = load_personas(DEFAULT_CONFIG_DIR)[2]  # P03（保育士の野口さん）
+    data = replace(s_data, plan={**s_data.plan, "persona": other})
+    fake = FakeSLLM()
+    writer(fake).write_chapter(chapter(data, "stats_now"), data, previous=[], feedback=[])
+    intro = f"たとえば、{other['name']}という{other['job']}がいるとしよう。"
+    assert intro in fake.systems[-1] and intro in guide_part(fake.prompts[-1])
+    assert NAME not in fake.systems[-1] and NAME not in guide_part(fake.prompts[-1])
+    assert f"この回の例え話の人物：{persona_line(other)}" in fake.prompts[-1]
+
+
+def test_writer_refuses_a_plan_without_persona(s_data):
+    bare = replace(s_data, plan={k: v for k, v in s_data.plan.items() if k != "persona"})
+    fake = FakeSLLM()
+    with pytest.raises(ValueError, match="例え話の人物"):
+        writer(fake).write_chapter(chapter(bare, "stats_now"), bare, previous=[], feedback=[])
+    assert fake.prompts == []  # AI を呼ぶ前

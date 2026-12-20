@@ -1,7 +1,10 @@
-"""形式 S（統計から考える回）の台本の書き手（段3-2。prompts/script_v11.md）。
+"""形式 S（統計から考える回）の台本の書き手（段3-2。prompts/script_v12.md）。
 
-AI が書くのは、章の見出し・語りのつなぎの文・例え話の人物の場面だけ。数・研究・昔の人・問い・答え・
-提案・物語の原文・背景の事実は記号（{{種類:鍵}}）で書かせ、プログラムが確かめた文を差し込む。
+AI が書くのは、章の見出し・語りのつなぎの文・例え話の人物の場面だけ。例え話の人物は企画の persona
+（台帳から回ごとに選んだ人。koten.plan.persona）で、プロンプトの決まりと章の書き方の手本の
+{persona_name}・{persona_job} に、その人の呼び名と仕事を章ごとに差し込む（2026-12-20 オーナー）。
+数・研究・昔の人・問い・答え・提案・物語の原文・背景の事実は記号（{{種類:鍵}}）で書かせ、プログラムが
+確かめた文を差し込む。
 章ごとに、使える記号と差し込まれる文の一覧（s_marks.allowed_marks）・要る記号（s_marks.needs）・
 目安の字数・回の章の並び・前の章までの語り（記号を差し込んだ文）を渡す。
 
@@ -22,6 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from koten.llm import ChatLLM, fill, load_prompt, parse_json_object
+from koten.plan.persona import persona_line
 from koten.plan.planner import COPING_ROLES
 from koten.script.data import EpisodeData
 from koten.script.gates import resolver_for
@@ -92,13 +96,13 @@ _COPING = (
     "問いと答えは記号で言う（手本：「{{question:鍵}}。{{question2:鍵}}。」「だから答えはこうだ。"
     "{{answer:鍵}}。」「私の答えはこうだ。{{answer:鍵}}。」）。"
     "研究は「{{finding_src:ID}}の研究によると、{{finding_say:ID}}」の一文で読み、その前のつなぎの文に"
-    "研究・実験・調査の言葉を使わない（手本：「帰りの電車のAさんを、もう少し見てみる。」）。研究の記号の"
+    "研究・実験・調査の言葉を使わない（手本：「帰りの電車の{persona_name}を、もう少し見てみる。」）。研究の記号の"
     "ある段落には、「私は」「私の考えでは」「これは私の考え」のような語り手の考えを書かない。"
     "昔の人は、前置きしてから名前と「どんな人か」を出し、したことを記号で言う（手本：「では、"
     "どうするのか。ここで、{{senjin_name:ID}}の話をしよう。"
     "{{senjin_who:ID}}{{senjin:ID}}」）。したことの記号は「名前は、〜」で始まる一文なので、文の頭に"
     "置く。そのあと、今の私たちに引き寄せる一文を足してよい（手本：「これは、今の私たちの一日にも"
-    "重なるところがある。」「Aさんの一日に置きかえてみる。」「では、Aさんの一日なら、どうなるだろうか。」）。この一文で、昔の人が考えたこと・大事にしたこと・どう決めていたかを"
+    "重なるところがある。」「{persona_name}の一日に置きかえてみる。」「では、{persona_name}の一日なら、どうなるだろうか。」）。この一文で、昔の人が考えたこと・大事にしたこと・どう決めていたかを"
     "言い直さない（「〜た、と言える」と書かない）。"
     "前置きとこの一文では、昔の人の時代（遠い昔・ずいぶん昔・大昔・昔に生きた・当時・何百年・世紀）・国や場所・持ち物・したことを、記号の文の外で言わない"
     "（どんな人かは {{senjin_who:ID}}、したことは {{senjin:ID}} が言う。"
@@ -110,10 +114,10 @@ _COPING = (
     "提案は、研究の無い段落で、押しつけない形で言う（手本：「これは私の考えだが、{{proposal:鍵}}の"
     "がいいのではないだろうか。」「私なら、{{proposal:鍵}}ようにしてみたい。」「{{proposal:鍵}}のは、"
     "どうだろうか。」）。前の対処法の章と違う言い方にする。"
-    "提案のあとに段落を変え、例え話の人物が提案どおりにする場面を描く（手本：「Aさんなら、夕食の"
+    "提案のあとに段落を変え、例え話の人物が提案どおりにする場面を描く（手本：「{persona_name}なら、夕食の"
     "あとは、会社のメールも資料も開かないと決める。風呂に入っていて、月曜に残した見積もりのことが"
     "浮かんだら、週末に見に行く試合のことに頭を向ける。」）。提案に無い行いを足さない。提案の文と"
-    "同じ言葉を十二字以上続けず、その人の具体的な行いで描く。この場面は「Aさんなら」と書く仮の話で"
+    "同じ言葉を十二字以上続けず、その人の具体的な行いで描く。この場面は「{persona_name}なら」と書く仮の話で"
     "ある。あとの章では、その日にしたことのように言い直さない。"
     + OWN_SCENES
     + "確かめ方の文（「試した日と試さない日で比べてほしい」）と、「試してみてほしい」の呼びかけは"
@@ -145,25 +149,26 @@ _STORY_TAIL = (
     "原文"
     "（{{quote:候補}} だけの段落）→ 原文のあとで、何が起きたかを言い直す（原文と前後の文脈に"
     "あることだけ）→ 例え話の人物の場面（それまでの章のどこか）を思い出せる文で、似ている"
-    "所を言う（手本：「帰りの電車でも、残った仕事のことを考えていたAさんと、同じところがあると私は"
+    "所を言う（手本：「帰りの電車でも、残った仕事のことを考えていた{persona_name}と、同じところがあると私は"
     "思う。」）→ 「もちろん、これは小説で、何"
     "かを確かめたものではない。」のように一度だけことわる → 私の考えを一言で言う。この一言は、"
     "材料の「"
     "この回の答え」のどれか一つに、物語の場面をつなげる（手本：「あの人の疲れを忘れさせたのは窓の外の"
-    "出来事だったが、Aさんの一日の終わりは、Aさん自身が決めていい。」「それでも私は、"
+    "出来事だったが、{persona_name}の一日の終わりは、{persona_name}自身が決めていい。」「それでも私は、"
     "仕事の終わりを決めて、その先の時間を、仕事でないことのために空けておきたい。」）。答えの文を"
     "写さず、答えのどれにもつながらない感想（「急ぐ姿を、段取りの悪さのしるしとは思いたくない」の"
     "ような、人物の見方だけの一言）で終えない。前の章を名前で指さない（「家に帰ってからの部分で話した」とは書かない）。本文に無い"
     "こと（「仕事帰りだ」など）を言わず、読む理由を崩す断り（「仕事帰りかどうかは書かれていな"
-    "い」など）も足さない。対処法の章の「Aさんなら〜」は仮の話である。Aさんがその提案をしたとは"
-    "書かない（「あの朝、Aさんは〜した」と書かない）。困っていた場面を思い出させるか、「Aさんなら」"
+    "い」など）も足さない。対処法の章の「{persona_name}なら〜」は仮の話である。{persona_name}がその提案をしたとは"
+    "書かない（「あの朝、{persona_name}は〜した」と書かない）。困っていた場面を思い出させるか、「{persona_name}なら」"
     "の形のままにする。提案で物事がうまく運んだ（手が動いた・仕事が片づいた）とも書かない。研究・統計・問い・答え・提案の記号は置かない。物語のあとに問いと答"
     "えのまとめを書かない。" + OWN_SCENES
 )
 # あらすじ・人物の状況の記号の無い物語の章の書き方（段3-4 より前と同じ文）
 STORY_GUIDE_WITHOUT_ROWS = _STORY_HEAD + _STORY_CONTEXT + _STORY_TAIL
 
-# 章の役ごとの書き方（見本 5 版の語りを手本に。手本は別の回の語りで、言い回しの参考）
+# 章の役ごとの書き方（見本 5 版の語りを手本に。手本は別の回の語りで、言い回しの参考）。
+# {persona_name}・{persona_job} は、_guide がこの回の人物の呼び名と仕事を差し込む
 S_ROLE_GUIDE = {
     "opening": (
         "つかみ（最初の三十秒ほど）。見た人が「へえ」と思い、「なぜ？」と気になるようにする。"
@@ -174,7 +179,7 @@ S_ROLE_GUIDE = {
         "問いかけを自分の言葉で一つ言う（手本：「それなのに、なぜ「仕事が終わらない」と感じるの"
         "か。」）。続けて、数字はこのあと見ると一言で言う（手本：「数字は、このあと一つずつ見て"
         "いく。」）。この一言は見る人に向けて言い、台本の作りの言葉（記号・章・数と年を読む）を"
-        "使わない（「二つの数字を、年と数まで読んでいく」とは書かない）。最後に「今回は、ある会社員の一日を思い浮かべながら考える。」のように、例え話"
+        "使わない（「二つの数字を、年と数まで読んでいく」とは書かない）。最後に「今回は、ある{persona_job}の一日を思い浮かべながら考える。」のように、例え話"
         "の人物の一日を通して考えると言う（人物の紹介は、いまの数字の章でする）。この章では「例え話」"
         "「実在しない」と書かない（例え話の断りは、いまの数字の章で一度だけ）。物語や小説の予告"
         "はしない。問い・答えの記号は使わない。挨拶・チャンネルの紹介・登録のお願いは入れない。"
@@ -193,8 +198,8 @@ S_ROLE_GUIDE = {
         "どうか。{{stat_name:鍵}}は、{{stat_year:鍵}}で{{stat_value:鍵}}だ。」）。昔と比べた統計は、"
         "名前の記号 {{stat_name:…}} でだけ触れてよい（数・年は読まない）。数を読み終えたら段落を"
         "変え、例え話の人物を出す（手本：「ここで、ある一日を思い浮かべてみてほしい。たとえば、"
-        "Aさんという会社員がいるとしよう。」）。そのあと、その人の一日の困りごとを、目に浮かぶ場面で"
-        "描く（手本：「週の初めの朝、Aさんは、今週やることを紙に書き出す。上から順に片づけていく。"
+        "{persona_name}という{persona_job}がいるとしよう。」）。そのあと、その人の一日の困りごとを、目に浮かぶ場面で"
+        "描く（手本：「週の初めの朝、{persona_name}は、今週やることを紙に書き出す。上から順に片づけていく。"
         "昼過ぎ、上司から急ぎの頼まれごとが入る。夕方、紙の下のほうは、まだ手つかずのまま残って"
         "いる。帰りの電車でも、残った仕事のことを考えている。」）。"
         + FIRST_SCENES
@@ -205,7 +210,7 @@ S_ROLE_GUIDE = {
     "study": (
         "今の人を調べた研究の章。例え話の人物の場面からつなぎ、研究を一つずつ、"
         "「{{finding_src:ID}}の研究によると、{{finding_say:ID}}」の一文で読む。つなぎの文には、"
-        "研究・実験・調査の言葉を使わない（手本：「Aさんの帰り道と重なることを、もう少し見て"
+        "研究・実験・調査の言葉を使わない（手本：「{persona_name}の帰り道と重なることを、もう少し見て"
         "みる。」）。研究の一文のあとは段落を変え、研究に感想や評価を足さずに、例え話の人物の場面に"
         "戻る（手本：「仕事が終わらない日は、仕事中だけでなく、夜まで続くのかもしれない。この夜の"
         "ことは、あとでもう一度考える。」）。この章では、どの段落にも「私は」「私には」「私の考え"
@@ -238,7 +243,7 @@ S_ROLE_GUIDE = {
         "おわりの章。例え話の人物の次の日を描き、対処法の章のそれぞれの提案を、その人がする場面で"
         "一つずつ見せる。それぞれの提案は、前の章までの語りで、その人ならこうする、と描いた場面を探し、"
         "同じ場所・同じ時で描く（前の章の文と同じ言い方で終えない）（手本：「次の日、あの同じ場面で、また自分を責める言葉が浮かぶ。"
-        "今度のAさんは、浮かんだ言葉をその場で記録に書き換える。」。手本の「あの同じ場面で」には、この回の"
+        "今度の{persona_name}は、浮かんだ言葉をその場で記録に書き換える。」。手本の「あの同じ場面で」には、この回の"
         "前の章までの語りの場所と時を入れる）。"
         + OWN_SCENES
         + "提案の文と同じ言葉を十二字以上続けず、"
@@ -322,6 +327,23 @@ def _card(kind: str, key: str) -> dict[str, Any] | None:
     return None
 
 
+def persona_of(data: EpisodeData) -> dict[str, Any]:
+    """企画の例え話の人物。無ければ ValueError（koten script が書く前に補うので、ここに来ない）。"""
+    persona = data.plan.get("persona")
+    if not isinstance(persona, dict) or not persona.get("name") or not persona.get("job"):
+        raise ValueError(
+            f"{data.episode_id} の企画に例え話の人物（persona）が無い（koten script が先に選ぶ）"
+        )
+    return persona
+
+
+def with_persona(text: str, data: EpisodeData) -> str:
+    """手本の {persona_name}・{persona_job} に、この回の人物の呼び名と仕事を差し込む（記号
+    {{種類:鍵}} は、fill の差し込む形 {名前} と違うので残る）。"""
+    persona = persona_of(data)
+    return fill(text, persona_name=persona["name"], persona_job=persona["job"])
+
+
 def _resolved(text: str, resolver: Resolver) -> str:
     """記号を差し込んだ文。差し込めない記号は記号のまま残す（止めるのは流れの側）。"""
 
@@ -350,10 +372,11 @@ class SWriter:
     ) -> SChapterDraft:
         """1 章を書かせる。previous は書き終えた章（build の形）、feedback は前の問題。出力が 3 回
         読めなければ、見出しの段落だけの章に問題 UNREADABLE を付けて返す（流れが書き直させる）。"""
+        system = with_persona(self.system, data)  # 人物が無ければ ValueError（AI を呼ぶ前）
         user = self.user_prompt(chapter, data, previous=previous, feedback=feedback)
         for _ in range(3):
             try:
-                raw = parse_json_object(self.llm.complete(self.system, user, S_CHAPTER_SCHEMA))
+                raw = parse_json_object(self.llm.complete(system, user, S_CHAPTER_SCHEMA))
             except ValueError:
                 continue
             if isinstance(raw.get("paragraphs"), list):
@@ -381,6 +404,7 @@ class SWriter:
         return fill(
             self.user_tpl,
             worries="\n".join(f"- {w['worry_id']}：{w['text']}" for w in data.plan["worries"]),
+            persona=persona_line(persona_of(data)),
             outline=_outline(data.plan, chapter, previous),
             chapter_id=chapter["chapter_id"],
             role=role,
@@ -495,18 +519,19 @@ def drafted_comment(drafts: list[SChapterDraft]) -> str:
 
 
 def _guide(chapter: dict[str, Any], data: EpisodeData) -> str:
-    """章の書き方。物語の章は、使えるあらすじ・人物の状況の記号があるかで組む（無い所は、原文の
-    前の場面を前後の文脈で短く言う。どちらも無ければ段3-4 より前と同じ文）。"""
+    """章の書き方（手本の呼び名と仕事は、この回の人物のものを差し込む）。物語の章は、使える
+    あらすじ・人物の状況の記号があるかで組む（無い所は、原文の前の場面を前後の文脈で短く言う。
+    どちらも無ければ段3-4 より前と同じ文）。"""
     role = chapter["role"]
     if role != "story":
-        return S_ROLE_GUIDE.get(role, "")
+        return with_persona(S_ROLE_GUIDE.get(role, ""), data)
     kinds = {kind for kind, _ in story_marks(chapter, data)}
     if not kinds:
-        return STORY_GUIDE_WITHOUT_ROWS
+        return with_persona(STORY_GUIDE_WITHOUT_ROWS, data)
     middle = (_STORY_SYNOPSIS if "synopsis" in kinds else "") + (
         _STORY_SCENE if "scene" in kinds else _STORY_CONTEXT
     )
-    return _STORY_HEAD + middle + _STORY_TAIL
+    return with_persona(_STORY_HEAD + middle + _STORY_TAIL, data)
 
 
 def _outline(plan: dict[str, Any], chapter: dict[str, Any], previous: list[dict[str, Any]]) -> str:
