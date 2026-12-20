@@ -4,6 +4,8 @@
 
 - 段落の区切りは段落の start（最初の段落は 0 から）。章の終わりの間は最後のショットに含める
 - カードのある段落：その段落の区間を、そのカード1枚（still）
+- 聞き手の猫の段落（kind が listener）：新しいショットにせず、直前の区間（カードでも写真でも）に
+  含める。猫の絵と言葉は、ショットの重ね絵（overlays。猫の段の始めから終わりまで）で出す
 - 写真の段落（photo。author_card・page_image も今は写真）：続く写真の段落をまとめた区間を、
   min_shot〜max_shot 秒（目安 7 秒）の同じ長さに区切り、写真を順に当てる（zoom）。
   同じ長さに割るので、短すぎる端は出ない（端の分は前のショットたちに足される）
@@ -17,6 +19,7 @@ from koten.media.model import ChapterTiming, Shot, ShotList, VoiceManifest
 
 TARGET_SHOT = 7.0  # 写真を替える目安の秒数
 CARD_KINDS = ("quote_card", "title_card", "chart")
+LISTENER_KIND = "listener"  # 聞き手の猫の段（koten.script.s_listener.LISTENER_KIND と同じ）
 
 
 def photo_pieces(length: float, min_shot: float, max_shot: float) -> int:
@@ -54,7 +57,10 @@ def _runs(ch: ChapterTiming, cards: dict[str, str]) -> list[Run]:
         if span[2] <= span[1]:
             continue
         is_card = seg.seg_id in cards
-        if runs and not is_card and not runs[-1][3]:
+        if runs and seg.kind == LISTENER_KIND:
+            prev = runs[-1]  # 猫の段は、前の区間（カードでも写真でも）を延ばす
+            runs[-1] = (prev[0], span[2], [*prev[2], span], prev[3])
+        elif runs and not is_card and not runs[-1][3]:
             prev = runs[-1]
             runs[-1] = (prev[0], span[2], [*prev[2], span], False)
         else:
@@ -67,6 +73,7 @@ def build_shots(
     cards: dict[str, str],
     photos: list[str],
     *,
+    overlays: dict[str, str] | None = None,
     width: int,
     height: int,
     fps: int,
@@ -76,6 +83,8 @@ def build_shots(
     """音声の時刻・カード（seg_id → 画像の相対パス）・写真（media からの相対パス）から ShotList。
 
     写真は回の中で順に当てる（足りなければ始めに戻る）。photos が空なら ValueError。
+    overlays は猫の段の seg_id → 重ね絵の相対パス。時間の重なるショットへ、ショットの頭からの
+    秒に直して足す（猫の段がショットの切り口をまたぐときは、両方に入る）。
     """
     if not photos:
         raise ValueError("写真が0枚です（写真が無いときは、色だけの予備の画像を1枚渡してください）")
@@ -122,6 +131,17 @@ def build_shots(
                     )
                 )
                 used += 1
+    for ch in manifest.chapters:
+        chapter_shots = [x for x in shots if x.chapter_id == ch.chapter_id]
+        for seg in ch.segments:
+            image = (overlays or {}).get(seg.seg_id)
+            if image is None:
+                continue
+            for x in chapter_shots:
+                a = max(seg.start, x.start) - x.start
+                b = min(seg.end, x.start + x.duration) - x.start
+                if b > a:
+                    x.overlays.append({"image": image, "start": round(a, 3), "end": round(b, 3)})
     return ShotList(
         episode_id=manifest.episode_id, width=width, height=height, fps=fps, shots=shots
     )

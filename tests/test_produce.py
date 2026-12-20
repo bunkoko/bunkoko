@@ -372,3 +372,26 @@ def test_voice_with_listener_segment_uses_the_cat_voice(env, tmp_path):
     assert len(cat) == 1 and cat[0].visual == {}
     queries = {q.url.params["text"]: q.url.params["speaker"] for q in engine.paths("/audio_query")}
     assert queries["へえ。"] == "58"
+
+
+def test_visuals_overlay_listener_segments_without_a_cat_image(env, tmp_path):
+    """猫の段がある音声：画面は切り替えず重ね絵をつくり、猫の絵が無い注意を残す（承認は止めない）。"""
+    eid = planned(env, "A", worry_id="W0001")
+    run(env, eid)
+    s = _settings_for(env, tmp_path)
+    conn = connect(s.ssd_root)
+    engine = FakeEngine()
+    client = VoicevoxClient(ENDPOINT, 3, client=httpx.Client(transport=httpx.MockTransport(engine)))
+    m = produce.step_voice(s, conn, eid, client=client, log=lambda _: None)
+    media = media_dir(s.require_hdd(), eid)
+    before = produce.step_visuals(s, conn, eid, log=lambda _: None)
+    ch = next(c for c in m.chapters if len(c.segments) >= 2)
+    seg = ch.segments[1]
+    seg.kind = "listener"
+    m.save(media / MANIFEST)
+    shots = produce.step_visuals(s, conn, eid, log=lambda _: None)
+    assert (media / "overlays" / f"{seg.seg_id}.png").is_file()
+    got = [o for x in shots.shots for o in x.overlays]
+    assert got and all(o["image"] == f"overlays/{seg.seg_id}.png" for o in got)
+    assert not any(x.overlays for x in before.shots)
+    assert any("猫の絵がまだありません" in w for w in produce.load_warnings(media))

@@ -220,6 +220,8 @@ class Shot:
     motion: str  # zoom（写真：ゆっくり寄る）か still
     kind: str  # photo・quote_card・title_card・chart
     seg_ids: list[str] = field(default_factory=list)
+    # 聞き手の猫の重ね絵：{"image": media からの相対パス, "start": ショットの頭からの秒, "end": 秒}
+    overlays: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass
@@ -232,7 +234,11 @@ class ShotList:
     photos_used: list[str] = field(default_factory=list)  # photos_dir からの相対パス（元の写真）
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        d = asdict(self)
+        for s in d["shots"]:
+            if not s["overlays"]:
+                del s["overlays"]  # 猫の無い回の shots.json は今までと同じ形
+        return d
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> ShotList:

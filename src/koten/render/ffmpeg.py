@@ -23,7 +23,7 @@ from __future__ import annotations
 import shutil
 import subprocess
 import wave
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from koten.media.model import ChapterTiming, Shot, ShotList, VoiceManifest
@@ -88,7 +88,10 @@ def render_episode(
                 if n <= 0:
                     continue  # 半フレームより短いショットは、前後のショットに吸われる
                 part = tmp / f"{ch.chapter_id}-{i:03d}.mp4"
-                _encode_shot(ffmpeg_path, media / shot.image, shot.motion, n, shots, bitrate, part)
+                overlays = [(media / o["image"], o["start"], o["end"]) for o in shot.overlays]
+                _encode_shot(
+                    ffmpeg_path, media / shot.image, shot.motion, n, shots, bitrate, part, overlays
+                )
                 parts.append(part)
             video = tmp / f"{ch.chapter_id}-video.mp4"
             _concat(ffmpeg_path, parts, tmp / f"{ch.chapter_id}.txt", video)
@@ -242,6 +245,9 @@ def _plan(
                 raise RenderError(f"ショットの動き {s.motion!r} がわかりません（zoom か still）")
             if not (media / s.image).is_file():
                 raise RenderError(f"画像がありません：{s.image}{redo}")
+            for o in s.overlays:
+                if not (media / o["image"]).is_file():
+                    raise RenderError(f"重ね絵がありません：{o['image']}{redo}")
             pos = s.start + s.duration
         if abs(pos - ch.duration) > TIME_TOL:
             raise RenderError(
@@ -279,9 +285,19 @@ def _check_wav(path: Path, ch: ChapterTiming) -> tuple[int, int, int]:
 
 
 def _encode_shot(
-    ffmpeg: str, image: Path, motion: str, n: int, shots: ShotList, bitrate: str, out: Path
+    ffmpeg: str,
+    image: Path,
+    motion: str,
+    n: int,
+    shots: ShotList,
+    bitrate: str,
+    out: Path,
+    overlays: Sequence[tuple[Path, float, float]] = (),
 ) -> None:
     """画像1枚から n フレームの動画を作る。
+
+    overlays は（重ね絵の PNG, 始め, 終わり）。ショットの頭からの秒で、その間だけ、全面に
+    重ねる（聞き手の猫。画面は切り替えない）。無ければコマンドは重ね絵が無かった頃と同じ。
 
     どのショットも同じ設定（大きさ・fps・libx264・yuv420p・ビットレート）で作るので、
     章の中でも章のあいだでも、つなぎ直さずに（-c copy で）つなげる。
@@ -301,6 +317,21 @@ def _encode_shot(
             f":d={n}:s={w}x{h}:fps={fps}"
         )
     encode = ["-c:v", "libx264", "-b:v", bitrate, "-pix_fmt", "yuv420p", "-r", str(fps), "-an"]
+    if overlays:
+        inputs = list(src)
+        for path, _, _ in overlays:
+            inputs += ["-loop", "1", "-framerate", str(fps), "-i", str(path)]
+        graph = [f"[0:v]{vf},setsar=1[b0]"]
+        for i, (_, a, b) in enumerate(overlays, start=1):
+            graph.append(f"[{i}:v]scale={w}:{h}[o{i}]")
+            graph.append(f"[b{i - 1}][o{i}]overlay=0:0:enable='between(t,{a:.3f},{b:.3f})'[b{i}]")
+        graph.append(f"[b{len(overlays)}]format=yuv420p[v]")
+        _run(
+            [ffmpeg, *inputs, "-filter_complex", ";".join(graph), "-map", "[v]", *encode]
+            + ["-frames:v", str(n), str(out)],
+            f"ショット（{image.name}・重ね絵）",
+        )
+        return
     _run(
         [ffmpeg, *src, "-vf", f"{vf},setsar=1,format=yuv420p", *encode, "-frames:v", str(n)]
         + [str(out)],

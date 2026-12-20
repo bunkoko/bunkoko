@@ -36,6 +36,7 @@ CARD_TEMPLATES = {
     "line_chart": "line_chart_card.html",
     "screen_card": "screen_card.html",
 }
+OVERLAY_TEMPLATE = "listener_overlay.html"  # 聞き手の猫の重ね絵
 THUMB_TEMPLATES = {"a": "thumb_a.html", "b": "thumb_b.html", "c": "thumb_c.html"}
 
 # 文字の大きさ（--fs）の段。大きい順に試し、収まった最初の大きさで撮る。
@@ -49,6 +50,7 @@ SIZES = {
 }
 # 画面の文字のカード（stat の行の大きさ）
 SIZES["screen_card"] = (60, 54, 48, 43, 39, 35, 32, 29, 26, 23)
+SIZES["listener"] = (44, 40, 36, 32, 29, 26)  # 聞き手の猫の言葉の枠
 SIZES["line_chart"] = SIZES["chart"]  # 折れ線のカードの見出しと出典（線と点の大きさは決まり）
 DESIGN_HEIGHT = 1080  # カードのテンプレートの基準の高さ
 THUMB_SIZE = (1280, 720)
@@ -379,8 +381,12 @@ def _new_page(browser: Any, width: int, height: int, design_height: int) -> Any:
     return page
 
 
-def _shoot(page: Any, content: str, sizes: tuple[int, ...]) -> tuple[bytes, bool]:
-    """HTML を開き、収まるまで文字を小さくして撮る。収まったかも返す。"""
+def _shoot(
+    page: Any, content: str, sizes: tuple[int, ...], *, transparent: bool = False
+) -> tuple[bytes, bool]:
+    """HTML を開き、収まるまで文字を小さくして撮る。収まったかも返す。
+
+    transparent なら、ページの背景を透明にして撮る（重ね絵）。"""
     page.set_content(content, wait_until="load")
     page.evaluate("() => document.fonts.ready.then(() => true)")
     fitted = False
@@ -389,7 +395,7 @@ def _shoot(page: Any, content: str, sizes: tuple[int, ...]) -> tuple[bytes, bool
         if page.evaluate(_FITS_JS):
             fitted = True
             break
-    return page.screenshot(type="png"), fitted
+    return page.screenshot(type="png", omit_background=transparent), fitted
 
 
 # --- 外から使う ------------------------------------------------------------------
@@ -430,6 +436,48 @@ def render_cards(
                 _warn(
                     f"{spec.seg_id}：文字をいちばん小さく（{sizes[-1]}px）しても枠に収まりません。"
                     f"切らずに撮りました。{rel} を見て、はみ出していれば一節を短くしてください",
+                    warnings,
+                    log,
+                )
+    return out
+
+
+def render_overlays(
+    items: list[tuple[str, str]],
+    media: Path,
+    *,
+    cat_image: Path | None,
+    width: int = 1920,
+    height: int = 1080,
+    templates_dir: Path,
+    warnings: list[str] | None = None,
+    log: Callable[[str], None] = print,
+) -> dict[str, str]:
+    """聞き手の猫の重ね絵（透明な PNG。左下に猫の絵と言葉の枠）を overlays/<seg_id>.png に書く。
+
+    items は（段落の ID, 猫の文）。seg_id → media からの相対パスを返す。猫の絵が無い
+    （cat_image が None か、読めない）ときは、「猫」の名札つきの言葉の枠だけにする。
+    """
+    if not items:
+        return {}
+    cat = photo_data_uri(cat_image) if cat_image is not None else ""
+    template = _read_template(templates_dir, OVERLAY_TEMPLATE, {})
+    pages = [
+        fill(template, {"text": text, "cat": cat, "mode": "cat" if cat else "nocat"})
+        for _, text in items
+    ]
+    out: dict[str, str] = {}
+    with _browser() as browser:
+        page = _new_page(browser, width, height, DESIGN_HEIGHT)
+        for (seg_id, _), content in zip(items, pages, strict=True):
+            png, fitted = _shoot(page, content, SIZES["listener"], transparent=True)
+            rel = f"overlays/{safe_name(seg_id)}.png"
+            _write(media / rel, png)
+            out[seg_id] = rel
+            if not fitted:
+                _warn(
+                    f"{seg_id}：猫の言葉が枠に収まりません。切らずに撮りました。"
+                    f"{rel} を見て、はみ出していれば猫の文を短くしてください",
                     warnings,
                     log,
                 )

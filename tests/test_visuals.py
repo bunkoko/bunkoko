@@ -19,6 +19,7 @@ from koten.media.model import (
     CardSpec,
     ChapterTiming,
     SegmentTiming,
+    ShotList,
     ThumbSpec,
     VoiceManifest,
 )
@@ -30,6 +31,7 @@ from koten.visuals.cards import (
     is_yoko,
     line_chart_values,
     render_cards,
+    render_overlays,
     render_thumbnails,
     stat_source,
     thumb_page,
@@ -561,13 +563,17 @@ def test_thumb_page_embeds_photo_as_data_uri(tmp_path):
 
 
 def test_templates_load_nothing_from_outside():
-    names = {*cards_mod.CARD_TEMPLATES.values(), *cards_mod.THUMB_TEMPLATES.values()}
+    names = {
+        *cards_mod.CARD_TEMPLATES.values(),
+        *cards_mod.THUMB_TEMPLATES.values(),
+        cards_mod.OVERLAY_TEMPLATE,
+    }
     assert {p.name for p in TEMPLATES.glob("*.html")} == names
     for name in names:
         text = (TEMPLATES / name).read_text("utf-8")
         assert not re.search(r"https?:|//[a-z]|@import|@font-face|<script|<link|url\(", text), name
         # 画像は写真の差し込み口だけ（data: で渡す）
-        assert re.findall(r"src=\"([^\"]*)\"", text) in ([], ["${photo}"]), name
+        assert re.findall(r"src=\"([^\"]*)\"", text) in ([], ["${photo}"], ["${cat}"]), name
         # どのフォントの並びにも、総称（serif など）の前に日本語のフォントを置く
         # （明朝の無い機械で serif が中国語のフォントになると、縦書きで字が重なる）
         for stack in re.findall(r"font-family:([^;]+);", text):
@@ -676,3 +682,221 @@ def test_render_without_playwright_explains_what_to_do(tmp_path, monkeypatch):
     with pytest.raises(CardError, match="テンプレート「z」"):
         render_thumbnails([ThumbSpec("x", [], template="z")], tmp_path, templates_dir=TEMPLATES)
     assert render_cards([], tmp_path, templates_dir=TEMPLATES) == {}
+
+
+# --- 聞き手の猫の重ね絵（画面を切り替えない） --------------------------------------
+
+
+def _cat_manifest(segs: list[tuple[str, str, float, float, str]], duration: float):
+    """(段落の ID, 種類, start, end, visual の type) の1章だけの VoiceManifest。"""
+    out = VoiceManifest("E1", 3, 1.0, "0.24.1", 24000)
+    out.chapters.append(
+        ChapterTiming(
+            chapter_id="ch1",
+            role="",
+            title="",
+            wav="voice/ch1.wav",
+            offset=0.0,
+            duration=duration,
+            segments=[
+                SegmentTiming(sid, kind, s, e, "", "", {"type": t, "ref": None})
+                for sid, kind, s, e, t in segs
+            ],
+        )
+    )
+    return out
+
+
+def test_listener_segment_extends_previous_shot():
+    m = _cat_manifest(
+        [
+            ("h", "narration", 0.0, 2.0, "title_card"),
+            ("ch1-l0", "listener", 2.5, 4.0, ""),
+            ("c1", "stat", 4.5, 9.0, "chart"),
+            ("ch1-l1", "listener", 9.5, 11.0, ""),
+            ("p1", "narration", 12.0, 19.0, "photo"),
+        ],
+        20.0,
+    )
+    shots = build_shots(
+        m, {"h": "cards/h.png", "c1": "cards/c1.png"}, PHOTOS, width=1920, height=1080, fps=30
+    ).shots
+    # 見出しのカード（猫の段を含む）・数字のカード（猫の段を含む）・写真の順
+    assert [x.kind for x in shots[:2]] == ["title_card", "chart"]
+    assert shots[0].start == 0.0 and shots[0].duration == pytest.approx(4.5)
+    assert shots[1].start == pytest.approx(4.5) and shots[1].duration == pytest.approx(7.5)
+    assert all(x.kind == "photo" for x in shots[2:])
+    assert not any(x.start == pytest.approx(2.5) or x.start == pytest.approx(9.5) for x in shots)
+
+
+def test_listener_at_chapter_start_joins_the_photo_run():
+    m = _cat_manifest(
+        [("ch1-l0", "listener", 0.0, 2.0, ""), ("p1", "narration", 2.5, 9.0, "photo")], 10.0
+    )
+    shots = build_shots(m, {}, PHOTOS, width=1920, height=1080, fps=30).shots
+    assert all(x.kind == "photo" for x in shots) and shots[0].start == 0.0
+    assert sum(x.duration for x in shots) == pytest.approx(10.0)
+
+
+def test_overlay_times_are_relative_to_shot():
+    m = _cat_manifest(
+        [
+            ("p0", "narration", 0.0, 7.5, "photo"),
+            ("p1", "narration", 8.0, 9.5, "photo"),
+            ("ch1-l1", "listener", 10.0, 12.5, ""),
+            ("p2", "narration", 13.0, 19.0, "photo"),
+        ],
+        20.0,
+    )
+    shots = build_shots(
+        m,
+        {},
+        PHOTOS,
+        width=1920,
+        height=1080,
+        fps=30,
+        min_shot=100.0,
+        max_shot=200.0,
+        overlays={"ch1-l1": "overlays/ch1-l1.png"},
+    ).shots
+    assert len(shots) == 1  # 全部が1つのショット（猫の段が中に入る）
+    assert shots[0].overlays == [{"image": "overlays/ch1-l1.png", "start": 10.0, "end": 12.5}]
+    # ショットが 8.0 秒から始まるとき
+    m2 = _cat_manifest(
+        [
+            ("c0", "narration", 0.0, 7.5, "title_card"),
+            ("p1", "narration", 8.0, 9.5, "photo"),
+            ("ch1-l1", "listener", 10.0, 12.5, ""),
+            ("p2", "narration", 13.0, 19.0, "photo"),
+        ],
+        20.0,
+    )
+    shots = build_shots(
+        m2,
+        {"c0": "cards/c0.png"},
+        PHOTOS,
+        width=1920,
+        height=1080,
+        fps=30,
+        min_shot=100.0,
+        max_shot=200.0,
+        overlays={"ch1-l1": "overlays/ch1-l1.png"},
+    ).shots
+    assert shots[1].start == pytest.approx(8.0)  # 写真の区間は 8.0 秒から（段落の区切り）
+    assert shots[1].overlays == [{"image": "overlays/ch1-l1.png", "start": 2.0, "end": 4.5}]
+    assert shots[0].overlays == []
+
+
+def test_overlay_crossing_a_cut_appears_in_both_shots():
+    m = _cat_manifest(
+        [("p0", "narration", 0.0, 4.5, "photo"), ("ch1-l1", "listener", 5.0, 7.0, "")], 12.0
+    )
+    shots = build_shots(
+        m,
+        {},
+        PHOTOS,
+        width=1920,
+        height=1080,
+        fps=30,
+        min_shot=3.0,
+        max_shot=6.0,
+        overlays={"ch1-l1": "overlays/ch1-l1.png"},
+    ).shots
+    assert [x.start for x in shots] == pytest.approx([0.0, 6.0])
+    assert shots[0].overlays == [{"image": "overlays/ch1-l1.png", "start": 5.0, "end": 6.0}]
+    assert shots[1].overlays == [{"image": "overlays/ch1-l1.png", "start": 0.0, "end": 1.0}]
+
+
+def test_old_shots_json_loads_and_empty_overlays_are_omitted():
+    d = {
+        "episode_id": "E1",
+        "width": 160,
+        "height": 90,
+        "fps": 30,
+        "shots": [
+            {
+                "chapter_id": "ch1",
+                "start": 0.0,
+                "duration": 1.0,
+                "image": "cards/a.png",
+                "motion": "still",
+                "kind": "title_card",
+                "seg_ids": [],
+            }
+        ],
+    }
+    loaded = ShotList.from_dict(d)
+    assert loaded.shots[0].overlays == []
+    assert "overlays" not in loaded.to_dict()["shots"][0]  # 猫の無い回の shots.json は今と同じ
+    loaded.shots[0].overlays = [{"image": "overlays/x.png", "start": 0.0, "end": 1.0}]
+    assert ShotList.from_dict(loaded.to_dict()).shots[0].overlays[0]["image"] == "overlays/x.png"
+
+
+def _rgba(png: Path) -> bytes:
+    """PNG を ffmpeg で RGBA の生の画素（左上から 1920×1080×4 バイト）にする。"""
+    cmd = [
+        "ffmpeg",
+        "-v",
+        "error",
+        "-nostdin",
+        "-i",
+        str(png),
+        "-f",
+        "rawvideo",
+        "-pix_fmt",
+        "rgba",
+    ]
+    return subprocess.run([*cmd, "-"], capture_output=True, check=True).stdout
+
+
+def _px(raw: bytes, x: int, y: int, w: int = 1920) -> tuple[int, int, int, int]:
+    i = (y * w + x) * 4
+    return tuple(raw[i : i + 4])  # type: ignore[return-value]
+
+
+@pytest.mark.skipif(not FFMPEG, reason="ffmpeg がありません")
+def test_render_overlays_transparent(tmp_path, chromium):
+    out = render_overlays(
+        [("ch1-l1", "えっ、そうなの？")],
+        tmp_path,
+        cat_image=None,
+        width=1920,
+        height=1080,
+        templates_dir=TEMPLATES,
+    )
+    assert out == {"ch1-l1": "overlays/ch1-l1.png"}
+    png = tmp_path / "overlays" / "ch1-l1.png"
+    assert _png_size(png) == (1920, 1080)
+    raw = _rgba(png)
+    assert _px(raw, 5, 5)[3] == 0  # 左上は透明
+    assert _px(raw, 400, 1080 - 100)[3] > 0  # 左下の言葉の枠
+    # 小さな猫の絵（赤）を渡すと、その絵が左下に入る
+    cat = tmp_path / "cat.png"
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=red:s=40x40"]
+        + ["-frames:v", "1", "-update", "1", str(cat)],
+        check=True,
+    )
+    render_overlays(
+        [("ch1-l1", "えっ、そうなの？")],
+        tmp_path,
+        cat_image=cat,
+        width=1920,
+        height=1080,
+        templates_dir=TEMPLATES,
+    )
+    raw = _rgba(png)
+    reds = [
+        (x, y)
+        for x in range(0, 400, 4)
+        for y in range(600, 1080, 4)
+        if _px(raw, x, y)[0] > 240
+        and _px(raw, x, y)[1:] == (0, 0, 255)  # 赤（ffmpeg の変換で 253）
+    ]
+    assert reds
+
+
+def test_listener_overlay_template_escapes_text():
+    tpl = (TEMPLATES / "listener_overlay.html").read_text("utf-8")
+    page = fill(tpl, {"text": "<b>x</b>", "cat": "", "mode": "nocat"})
+    assert "<b>x</b>" not in page and "&lt;b&gt;x&lt;/b&gt;" in page

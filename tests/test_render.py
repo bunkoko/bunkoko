@@ -15,6 +15,7 @@ import pytest
 from koten.media.model import ChapterTiming, Shot, ShotList, VoiceManifest
 from koten.render.ffmpeg import (
     RenderError,
+    _encode_shot,
     _plan,
     frame_counts,
     g7_issues,
@@ -350,3 +351,41 @@ def test_render_reports_missing_files(tmp_path):
 def test_probe_duration_of_a_missing_file(tmp_path):
     with pytest.raises(RenderError, match="長さを読めません"):
         probe_duration(tmp_path / "none.mp4")
+
+
+@needs_ffmpeg
+def test_encode_shot_overlay_only_in_window(tmp_path):
+    media = tmp_path / "m"
+    red = _image(media / "cards" / "red.png", f"color=c=red:s={W}x{H}")
+    white = _image(media / "overlays" / "white.png", f"color=c=white:s={W}x{H}")
+    shots = ShotList(EP, W, H, 10, [])
+    out = tmp_path / "o.mp4"
+    _encode_shot("ffmpeg", media / red, "still", 20, shots, "1M", out, [(media / white, 0.5, 1.0)])
+    frames = _gray_frames(out)
+    assert len(frames) == 20
+    mid = H // 2 * W + W // 2
+    assert frames[2][mid] < 120  # 0.2 秒：赤（灰色にすると暗め）
+    assert frames[7][mid] > 200  # 0.7 秒：白
+    assert frames[12][mid] < 120  # 1.2 秒：赤にもどる
+
+
+@needs_ffmpeg
+def test_encode_shot_without_overlay_keeps_the_command(tmp_path, monkeypatch):
+    from koten.render import ffmpeg as mod
+
+    seen: list[list[str]] = []
+    monkeypatch.setattr(mod, "_run", lambda cmd, what: seen.append(cmd))
+    shots = ShotList(EP, W, H, 10, [])
+    _encode_shot("ffmpeg", tmp_path / "a.png", "still", 5, shots, "1M", tmp_path / "o.mp4")
+    assert "-filter_complex" not in seen[0] and "-vf" in seen[0]
+
+
+@needs_ffmpeg
+def test_render_rejects_missing_overlay_image(tmp_path):
+    media, m, img = _media(tmp_path, {"ch1": 1.0})
+    d = m.chapters[0].duration
+    shot = Shot("ch1", 0.0, d, img["card"], "still", "title_card")
+    shot.overlays = [{"image": "overlays/none.png", "start": 0.0, "end": 0.5}]
+    shots = ShotList(EP, W, H, FPS, [shot])
+    with pytest.raises(RenderError, match="overlays/none.png"):
+        render_episode(media, m, shots, log=lambda _: None)

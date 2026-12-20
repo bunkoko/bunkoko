@@ -304,6 +304,54 @@ def photo_window(s: Settings) -> int:
     return int(s.section("recency").get("photo_episodes", PHOTO_EPISODES))
 
 
+def _listener_overlays(
+    s: Settings,
+    manifest: VoiceManifest,
+    media: Path,
+    width: int,
+    height: int,
+    warnings: list[str],
+    log: Callable[[str], None],
+) -> dict[str, str]:
+    """猫の段（kind が listener）の重ね絵を overlays/<seg_id>.png に作る。猫の無い回は {}。
+
+    猫の絵は settings の [listener] cat_image（相対パスはリポジトリの頭から）。空か、ファイルが
+    無いときは、「猫」の名札つきの言葉の枠だけにして、画面の注意に書く（承認は止めない）。
+    """
+    from koten.visuals.cards import render_overlays
+
+    items = [
+        (seg.seg_id, seg.display)
+        for ch in manifest.chapters
+        for seg in ch.segments
+        if seg.kind == "listener"
+    ]
+    if not items:
+        return {}
+    name = str(s.section("listener").get("cat_image") or "").strip()
+    cat = None
+    if name:
+        path = Path(name)
+        path = path if path.is_absolute() else TEMPLATES.parent / path
+        cat = path if path.is_file() else None
+    if cat is None:
+        warnings.append(
+            "猫の絵がまだありません（settings の [listener] cat_image）。言葉の枠だけを重ねました"
+        )
+    out = render_overlays(
+        items,
+        media,
+        cat_image=cat,
+        width=width,
+        height=height,
+        templates_dir=TEMPLATES,
+        warnings=warnings,
+        log=log,
+    )
+    log(f"猫の重ね絵 {len(out)} 枚")
+    return out
+
+
 def step_visuals(
     s: Settings, conn: sqlite3.Connection, episode_id: str, *, log: Callable[[str], None] = print
 ) -> ShotList:
@@ -336,6 +384,7 @@ def step_visuals(
         log=log,
     )
     log(f"カード {len(cards)} 枚")
+    overlays = _listener_overlays(s, manifest, media, width, height, warnings, log)
     folder = photos_dir(s)
     window = photo_window(s)
     all_photos = list_photos(folder) if folder.exists() else []
@@ -388,7 +437,9 @@ def step_visuals(
             f"使える自分の写真がありません（{folder}。直近{window}回で使った写真は使わない）。"
             "色だけの画面で作りました"
         )
-    shots = build_shots(manifest, cards, rels, width=width, height=height, fps=fps)
+    shots = build_shots(
+        manifest, cards, rels, overlays=overlays or None, width=width, height=height, fps=fps
+    )
     shown = {x.image for x in shots.shots}
     shots.photos_used = sorted(
         src.relative_to(folder).as_posix() for src, rel in seen.items() if rel in shown
