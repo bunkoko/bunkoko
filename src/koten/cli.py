@@ -1656,6 +1656,10 @@ def plan(
     if result.get("question"):
         typer.echo(f"  問いかけ：{result['question']}")
     if s_plan:
+        if persona := result.get("persona"):  # 例え話の人物（年代は出さない。2026-12-20 オーナー）
+            from koten.plan.persona import persona_line
+
+            typer.echo(f"  例え話の人物：{persona_line(persona)}")
         _echo_thesis(p.conn, result, senjin=_plan_senjin(s.config_dir, result))
         for note in result.get("notes") or []:
             typer.secho(f"  ※{note}", fg="yellow")

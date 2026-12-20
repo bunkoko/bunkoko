@@ -1,6 +1,7 @@
 """形式 S（統計から考える回）の台本づくりの流れ（段3-2）：planned → script_done（だめなら error）。
 
-1. 回・形式・状態・企画の版を確かめる（だめなら ScriptStateError。状態は変えない）
+1. 回・形式・状態・企画の版を確かめる（だめなら ScriptStateError。状態は変えない）。例え話の
+   人物の無い企画は、ここで台帳から選んで企画に書き足す（recent_personas。2026-12-20 オーナー）
 2. 台本で使うデータを読み（config の短い言い方・先人・的も）、G5（安全）・G2（ライセンス）・
    G4（再使用間隔）を確かめる（今の A〜D と同じ。だめなら error）
 3. AI を呼ぶ前の止め（あるものをまとめて 1 度に出す）：企画の統計か研究が使えなくなった（無い・
@@ -30,6 +31,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from koten.plan.persona import PersonaError, choose_persona, load_personas, persona_line
+from koten.plan.planner import ACTIVE_STATES
 from koten.plan.targets import TargetsError
 from koten.script import gates
 from koten.script.data import EpisodeData
@@ -122,6 +125,25 @@ def short_problems(data: EpisodeData) -> list[str]:
     return out
 
 
+def recent_personas(conn: sqlite3.Connection, episode_id: str) -> list[dict[str, Any] | None]:
+    """ほかの、取り消していない形式 S の回の企画の例え話の人物（新しい順。人物の無い企画は None。
+    企画の Planner._recent_plans と同じ並び）。読めない企画は飛ばす。"""
+    rows = conn.execute(
+        f"SELECT plan_json FROM episodes WHERE {ACTIVE_STATES} AND episode_id != ? "
+        "ORDER BY created_at DESC, episode_id DESC",
+        (episode_id,),
+    )
+    out: list[dict[str, Any] | None] = []
+    for r in rows:
+        try:
+            plan = json.loads(r[0])
+        except (TypeError, ValueError):
+            continue
+        if isinstance(plan, dict) and plan.get("format") == "S":
+            out.append(plan.get("persona"))
+    return out
+
+
 def run_s_script(
     conn: sqlite3.Connection,
     ssd_root: Path,
@@ -159,6 +181,22 @@ def run_s_script(
 
     def error(msg: str) -> ScriptResult:
         return _save(conn, episode_id, "error", msg, False, None, verification, log)
+
+    # 例え話の人物の無い前の企画は、AI を呼ぶ前に企画と同じ選び方で選んで書き足す（--force で
+    # 作り直しても同じ人になる。2026-12-20 オーナー 質問3）
+    if not plan.get("persona"):
+        try:
+            plan["persona"] = choose_persona(
+                load_personas(config_dir), recent_personas(conn, episode_id)
+            )
+        except PersonaError as e:
+            return error(f"台帳を読めない：{e}")
+        with conn:
+            conn.execute(
+                "UPDATE episodes SET plan_json = ? WHERE episode_id = ?",
+                (json.dumps(plan, ensure_ascii=False), episode_id),
+            )
+        log(f"  例え話の人物：{persona_line(plan['persona'])}")
 
     # 2. データと、LLM を呼ぶ前のゲート（今の A〜D と同じ）
     try:

@@ -13,7 +13,8 @@
   回の的の文で探し（story_queries）、作品の終わりを外し、物語の種類を回して、選び役が「この場面が
   見せること」つきで 1 つ選ぶ（story_pick）。
   回ごとの変化（D-040）：最近の 5 回で使った統計の系列・的・研究と、直近 2 つの S の企画の物語の
-  種類は後ろに回し、問いの言い回しと確かめ方の形は順に使う
+  種類は後ろに回し、問いの言い回しと確かめ方の形は順に使う。例え話の人物は台帳
+  （config/personas.yaml）から、最近の回と違う人を選ぶ（koten.plan.persona。2026-12-20 オーナー）
 """
 
 from __future__ import annotations
@@ -42,6 +43,7 @@ from koten.index.build import ndc_kind
 from koten.index.search import Filter, HotIndex
 from koten.llm import ChatLLM, fill, load_prompt, parse_json_object
 from koten.number_words import KANJI_NUM, NUMBER_CLAIM
+from koten.plan.persona import PersonaError, choose_persona, load_personas
 from koten.plan.storyline import Storyline, StorylineError, choose
 from koten.plan.targets import (
     HOWTO_SLOT,
@@ -738,7 +740,10 @@ class Planner:
         先人（§6.4）は物語より前に、対処法の章ごと（coping_work → coping）に台帳から 1 行まで
         選び（_pick_senjin）、章に senjin_id、回に senjin（行の sha）を書く。その人と作品は同じ回の
         物語の候補から外すが、最近の回の作品・人の数（usage の表）には入れない。台帳に問題が
-        あれば PlanError（全部か何もしないか）。"""
+        あれば PlanError（全部か何もしないか）。
+
+        例え話の人物は最後に、台帳（config/personas.yaml）から最近の形式 S の回と違う人を選び、
+        persona に写す（koten.plan.persona.choose_persona。台帳に問題があれば PlanError）。"""
         _, key = parse_question(question)  # 形の違う --question は、LLM を呼ぶ前に断る
         q = self.queries(worry)
         blocked = load_blocked_keywords(self.config_dir)
@@ -760,6 +765,10 @@ class Planner:
             targets = read_targets(self.config_dir, names=person_names(self.conn))
         except TargetsError as e:
             raise PlanError(f"的の一覧に問題がある（{e}）") from e
+        try:  # 例え話の人物の台帳（選ぶのは最後。台帳の問題は LLM を呼ぶ前に断る）
+            personas = load_personas(self.config_dir)
+        except PersonaError as e:
+            raise PlanError(f"例え話の人物の台帳に問題がある（{e}）") from e
         recent = self._recent_plans(self.cfg.stat_episodes)
         pick_t = self._pick_target(
             targets,
@@ -867,6 +876,11 @@ class Planner:
             notes=notes,
             synopses=story_ids.synopses,
             scenes=story_ids.scenes,
+        )
+        # 例え話の人物（2026-12-20 オーナー 質問3）：最近の形式 S の回と違う人を台帳から選ぶ。企画の
+        # 版は上げない（任意の鍵。人物の無い企画は koten script が書く前に同じ選び方で足す）
+        plan["persona"] = choose_persona(
+            personas, [p.get("persona") for p in self._recent_plans() if p.get("format") == "S"]
         )
         return plan
 

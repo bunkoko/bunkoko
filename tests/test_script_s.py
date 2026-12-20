@@ -23,6 +23,7 @@ from typer.testing import CliRunner
 from koten.cli import app
 from koten.config import REPO_ROOT
 from koten.db import connect
+from koten.plan.persona import PERSONAS_FILE, load_personas, persona_line
 from koten.script.gates import resolver_for
 from koten.script.run import ScriptStateError, run_script, schema_errors
 from koten.script.s_judge import PROBLEMS, SJudge
@@ -834,3 +835,74 @@ def test_repeated_ending_across_chapters_triggers_a_rewrite(s_env, eid):
     prompts = w.prompts_for("ch4")
     assert "検査：繰り返し" in prompts[1] and "ch3" in prompts[1]
     assert "検査：繰り返し" not in prompts[-1]
+
+
+# --- 例え話の人物（2026-12-20 オーナー 質問3） ---------------------------------------------------
+
+
+def plan_of(s_env, eid):
+    conn = connect(s_env.ssd_root)
+    row = conn.execute("SELECT plan_json FROM episodes WHERE episode_id = ?", (eid,)).fetchone()
+    return json.loads(row[0])
+
+
+def without_persona(s_env, eid):
+    """企画から例え話の人物を外す（人物の無い前の企画と同じ形）。"""
+    plan = plan_of(s_env, eid)
+    plan.pop("persona")
+    sql(
+        s_env,
+        "UPDATE episodes SET plan_json = ? WHERE episode_id = ?",
+        json.dumps(plan, ensure_ascii=False),
+        eid,
+    )
+
+
+def other_s_episode(s_env, eid, new_id, persona, *, state="planned"):
+    """eid の企画を写した、新しい形式 S の回（人物は persona）。"""
+    plan = {**plan_of(s_env, eid), "episode_id": new_id, "persona": persona}
+    sql(
+        s_env,
+        "INSERT INTO episodes(episode_id, format, theme, worry_ids, state, plan_json, created_at) "
+        "VALUES (?, 'S', '[]', '[\"W0007\"]', ?, ?, '2099-12-31 00:00:00')",
+        new_id,
+        state,
+        json.dumps(plan, ensure_ascii=False),
+    )
+
+
+def test_plan_without_persona_gets_one_before_the_ai(s_env, eid):
+    """人物の無い前の企画は、AI を呼ぶ前に企画と同じ選び方で選んで企画に書き足す。--force で
+    作り直しても同じ人。"""
+    without_persona(s_env, eid)
+    r, logs = run(s_env, eid)
+    assert r.state == "script_done", r.state_msg
+    persona = plan_of(s_env, eid)["persona"]
+    assert persona == load_personas(s_env.config_dir)[0]  # ほかの形式 S の回が無い
+    assert logs.count(f"  例え話の人物：{persona_line(persona)}") == 1
+    r, logs = run(s_env, eid, force=True)
+    assert r.state == "script_done", r.state_msg
+    assert plan_of(s_env, eid)["persona"] == persona
+    assert not [x for x in logs if "例え話の人物" in x]  # 選び直さない
+
+
+def test_backfilled_persona_differs_from_other_s_episodes(s_env, eid):
+    ledger = load_personas(s_env.config_dir)
+    other_s_episode(s_env, eid, "E20991231-01", ledger[0])
+    other_s_episode(s_env, eid, "E20991231-02", ledger[1], state="discarded")  # 数えない
+    without_persona(s_env, eid)
+    stale_finding(s_env)  # AI の前に止まる回でも、人物は先に書き足す
+    counting = Counting()
+    r, _ = run(s_env, eid, writer=counting, judge=counting)
+    assert r.state == "error" and "short todo" in r.state_msg and counting.calls == 0
+    # 直前（P01・二十代）と年代の違う、使っていない台帳の先頭（取り消した回の P02 は数えない）
+    assert plan_of(s_env, eid)["persona"] == ledger[1]
+
+
+def test_broken_persona_ledger_is_saved_as_an_error(s_env, eid):
+    without_persona(s_env, eid)
+    (s_env.config_dir / PERSONAS_FILE).write_text("personas: []\n", "utf-8")
+    counting = Counting()
+    r, _ = run(s_env, eid, writer=counting, judge=counting)
+    assert r.state == "error" and PERSONAS_FILE in r.state_msg and counting.calls == 0
+    assert "persona" not in plan_of(s_env, eid)

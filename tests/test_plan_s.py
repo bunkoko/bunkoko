@@ -29,6 +29,7 @@ from koten.config import DEFAULT_CONFIG_DIR, load_settings
 from koten.db import HUMAN_CHECKER, connect
 from koten.findings import build_findings, read_findings
 from koten.index.build import cache_path
+from koten.plan.persona import load_personas, persona_line
 from koten.plan.planner import (
     NoTargetError,
     PlanConfig,
@@ -1727,3 +1728,45 @@ def test_refresh_story_keeps_the_passage(s_env):
     # 2 度作り直しても注は重ならない
     twice = refresh_story(p.conn, again)
     assert twice["notes"] == again["notes"]
+
+
+# --- 例え話の人物（2026-12-20 オーナー 質問3） ---------------------------------------------------
+
+
+def test_s_plan_has_a_persona_and_the_next_one_differs(s_env):
+    ledger = {x["id"]: x for x in load_personas(s_env.config_dir)}
+    p = make_planner(s_env, cfg=S_CFG)
+    first = p.plan("S", worry_id="W0007", now=NOW)
+    assert first["persona"] == ledger["P01"]  # 前の回が無ければ台帳の先頭（行の写し）
+    assert first["schema_version"] == "1.6"  # 企画の版は上げない
+    p.save(first, now=NOW)
+    second = p.plan("S", worry_id="W0007", now=NOW, force=True)
+    assert second["persona"]["id"] != first["persona"]["id"]
+    assert second["persona"]["age"] != first["persona"]["age"]  # 直前と同じ年代は後ろ
+    p.save(second, now=NOW)
+    third = p.plan("S", worry_id="W0007", now=NOW, force=True)
+    assert third["persona"]["id"] not in {first["persona"]["id"], second["persona"]["id"]}
+    # 保存した企画から読める（EpisodeData の plan にそのまま入る）
+    eid = p.save(third, now=NOW)
+    data = EpisodeData.load(p.conn, s_env.ssd_root, eid, s_env.config_dir)
+    assert data.plan["persona"] == third["persona"]
+
+
+def test_a_broken_persona_ledger_is_refused(s_env):
+    (s_env.config_dir / "personas.yaml").write_text(
+        "personas:\n  - id: P01\n    name: 森\n", "utf-8"
+    )
+    with pytest.raises(PlanError, match="例え話の人物の台帳に問題がある"):
+        make_planner(s_env, cfg=S_CFG).plan("S", worry_id="W0007", now=NOW)
+
+
+def test_dry_run_shows_the_persona_without_age(s_env, monkeypatch):
+    st = cli_args(s_env.path, monkeypatch)
+    r = CliRunner().invoke(app, ["plan", "--worry", "W0007", "--dry-run", *st])
+    assert r.exit_code == 0, r.output
+    line = next(x for x in r.output.splitlines() if x.startswith("  例え話の人物："))
+    assert line == "  例え話の人物：" + persona_line(load_personas(s_env.config_dir)[0])
+    assert "二十代" not in r.output
+    # 章の行のあと、回の 4 行（問い → … → この場面が見せること）の前
+    assert r.output.index("  ch8 ending（") < r.output.index("  例え話の人物：")
+    assert r.output.index("  例え話の人物：") < r.output.index("  問い：")
