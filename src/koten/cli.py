@@ -1660,6 +1660,10 @@ def plan(
             from koten.plan.persona import persona_line
 
             typer.echo(f"  例え話の人物：{persona_line(persona)}")
+        if layout := result.get("layout"):  # 入り方と数字の章の順（2026-12-20 オーナー 質問2）
+            from koten.plan.layout import layout_line
+
+            typer.echo(f"  {layout_line(layout)}")
         _echo_thesis(p.conn, result, senjin=_plan_senjin(s.config_dir, result))
         for note in result.get("notes") or []:
             typer.secho(f"  ※{note}", fg="yellow")

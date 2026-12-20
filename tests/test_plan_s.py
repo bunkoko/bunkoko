@@ -1770,3 +1770,97 @@ def test_dry_run_shows_the_persona_without_age(s_env, monkeypatch):
     # 章の行のあと、回の 4 行（問い → … → この場面が見せること）の前
     assert r.output.index("  ch8 ending（") < r.output.index("  例え話の人物：")
     assert r.output.index("  例え話の人物：") < r.output.index("  問い：")
+
+
+# --- 入り方と数字の章の順（2026-12-20 オーナー 質問2） -------------------------------------------
+
+
+def test_first_s_plan_keeps_the_current_layout_and_order(s_env):
+    plan = make_planner(s_env, cfg=S_CFG).plan("S", worry_id="W0007", now=NOW)
+    assert plan["layout"] == {"opening": "numbers", "order": "past_first"}
+    assert plan["schema_version"] == "1.6"  # 企画の版は上げない
+    assert [c["role"] for c in plan["chapters"]] == ROLES
+    assert plan["chapters"][1]["chapter_id"] == "ch1"
+
+
+def test_next_s_plan_reads_now_first_and_numbers_the_chapters_in_that_order(s_env):
+    p = make_planner(s_env, cfg=S_CFG)
+    first = p.plan("S", worry_id="W0007", now=NOW)
+    p.save(first, now=NOW)
+    second = p.plan("S", worry_id="W0007", now=NOW, force=True)
+    assert second["layout"] == {"opening": "scene", "order": "now_first"}
+    roles = [c["role"] for c in second["chapters"]]
+    assert roles[:3] == ["opening", "stats_now", "stats_past"]
+    assert [c["chapter_id"] for c in second["chapters"]] == [f"ch{i}" for i in range(len(roles))]
+    assert sorted(roles) == sorted(ROLES)
+    p.save(second, now=NOW)
+    third = p.plan("S", worry_id="W0007", now=NOW, force=True)
+    assert third["layout"] == {"opening": "question", "order": "past_first"}
+    assert [c["role"] for c in third["chapters"]][1] == "stats_past"
+
+
+def test_now_first_moves_only_the_two_stats_chapters(s_env, monkeypatch):
+    """同じ企画を 2 つの順で組むと、章の中身・秒・recap の target_ids は同じ組で、章の ID だけ違う
+    （秒の割り振り spill_to_stats は章の役で決まる）。"""
+    import koten.plan.planner as planner_mod
+
+    def planned(order):
+        lay = {"opening": "numbers", "order": order}
+        monkeypatch.setattr(planner_mod, "choose_layout", lambda *a, **k: dict(lay))
+        return make_planner(s_env, cfg=S_CFG).plan("S", worry_id="W0007", now=NOW)
+
+    past, now = planned("past_first"), planned("now_first")
+    assert past["layout"]["order"] == "past_first" and now["layout"]["order"] == "now_first"
+
+    def by_role(plan):
+        return {
+            c["role"]: {k: v for k, v in c.items() if k != "chapter_id"} for c in plan["chapters"]
+        }
+
+    assert by_role(past) == by_role(now)
+    assert sum(c["target_sec"] for c in past["chapters"]) == sum(
+        c["target_sec"] for c in now["chapters"]
+    )
+    ids = {p["role"]: p["chapter_id"] for p in past["chapters"]}
+    ids_now = {c["role"]: c["chapter_id"] for c in now["chapters"]}
+    assert (ids["stats_past"], ids["stats_now"]) == ("ch1", "ch2")
+    assert (ids_now["stats_now"], ids_now["stats_past"]) == ("ch1", "ch2")
+    assert {r: i for r, i in ids.items() if r not in ("stats_past", "stats_now")} == {
+        r: i for r, i in ids_now.items() if r not in ("stats_past", "stats_now")
+    }
+
+
+def test_a_plan_without_a_question_never_opens_with_the_question(s_env, monkeypatch):
+    """回の問いの文が無い企画は、「回の問いから」を選ばない（choose_layout に question=False）。"""
+    import koten.plan.planner as planner_mod
+
+    seen = []
+    real = planner_mod.choose_layout
+
+    def spy(recent, *, question):
+        seen.append(question)
+        return real(recent, question=question)
+
+    monkeypatch.setattr(planner_mod, "choose_layout", spy)
+    p = make_planner(s_env, cfg=S_CFG)
+    assert p.plan("S", worry_id="W0007", now=NOW)["layout"]
+    assert seen == [True]  # ふつうの企画は回の問いがある
+    real_body = planner_mod.thesis_body
+    monkeypatch.setattr(
+        planner_mod, "thesis_body", lambda *a: {**real_body(*a), "question_first": ""}
+    )
+    openings = []
+    for _ in range(4):
+        plan = p.plan("S", worry_id="W0007", now=NOW, force=True)
+        openings.append(plan["layout"]["opening"])
+        p.save(plan, now=NOW)
+    assert seen[1:] == [False] * 4 and "question" not in openings
+
+
+def test_dry_run_shows_the_layout(s_env, monkeypatch):
+    st = cli_args(s_env.path, monkeypatch)
+    r = CliRunner().invoke(app, ["plan", "--worry", "W0007", "--dry-run", *st])
+    assert r.exit_code == 0, r.output
+    lines = r.output.splitlines()
+    i = next(n for n, x in enumerate(lines) if x.startswith("  例え話の人物："))
+    assert lines[i + 1] == "  入り方：数字から／数字の順：昔と比べてから今"

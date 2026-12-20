@@ -14,7 +14,9 @@
   見せること」つきで 1 つ選ぶ（story_pick）。
   回ごとの変化（D-040）：最近の 5 回で使った統計の系列・的・研究と、直近 2 つの S の企画の物語の
   種類は後ろに回し、問いの言い回しと確かめ方の形は順に使う。例え話の人物は台帳
-  （config/personas.yaml）から、最近の回と違う人を選ぶ（koten.plan.persona。2026-12-20 オーナー）
+  （config/personas.yaml）から、最近の回と違う人を選ぶ（koten.plan.persona。2026-12-20 オーナー）。
+  はじめの章の入り方と数字の 2 つの章の順も、直前の回と違うものを選ぶ（koten.plan.layout。
+  2026-12-20 オーナー 質問2）
 """
 
 from __future__ import annotations
@@ -43,6 +45,7 @@ from koten.index.build import ndc_kind
 from koten.index.search import Filter, HotIndex
 from koten.llm import ChatLLM, fill, load_prompt, parse_json_object
 from koten.number_words import KANJI_NUM, NUMBER_CLAIM
+from koten.plan.layout import LEGACY, choose_layout, has_question, order_chapters
 from koten.plan.persona import PersonaError, choose_persona, load_personas
 from koten.plan.storyline import Storyline, StorylineError, choose
 from koten.plan.targets import (
@@ -743,7 +746,12 @@ class Planner:
         あれば PlanError（全部か何もしないか）。
 
         例え話の人物は最後に、台帳（config/personas.yaml）から最近の形式 S の回と違う人を選び、
-        persona に写す（koten.plan.persona.choose_persona。台帳に問題があれば PlanError）。"""
+        persona に写す（koten.plan.persona.choose_persona。台帳に問題があれば PlanError）。
+
+        はじめの章の入り方と数字の 2 つの章の順（layout）は、章を組む前に、最近の形式 S の企画の
+        layout から直前と違うものを選ぶ（koten.plan.layout.choose_layout。回の問いの無い企画は
+        「回の問いから」を選ばない）。今→昔なら stats_now の章を stats_past の章の前に置いてから章の
+        ID を振る。"""
         _, key = parse_question(question)  # 形の違う --question は、LLM を呼ぶ前に断る
         q = self.queries(worry)
         blocked = load_blocked_keywords(self.config_dir)
@@ -837,6 +845,11 @@ class Planner:
             exclude_author_ids=ex_people,
         )
         story_ids = story_ids_for(self.conn, self._row(pick))
+        # 入り方と数字の章の順（2026-12-20 オーナー 質問2）：直前の形式 S の回と違うもの
+        layout = choose_layout(
+            [p.get("layout") for p in self._recent_plans() if p.get("format") == "S"],
+            question=has_question({"thesis": thesis}),
+        )
         chapters = self._chapters_s(
             [worry],
             line,
@@ -852,6 +865,7 @@ class Planner:
             extra_basis=extra_basis,
             study_heading=heading,
             senjin_ids={role: x.senjin_id if x else None for role, x in senjin.items()},
+            layout=layout,
         )
         if not by_llm:
             notes.append(WEAK_STORY_NOTE)
@@ -882,6 +896,9 @@ class Planner:
         plan["persona"] = choose_persona(
             personas, [p.get("persona") for p in self._recent_plans() if p.get("format") == "S"]
         )
+        # 入り方と数字の章の順（persona と同じく版を上げない任意の鍵。無い企画は koten script が
+        # 入り方だけ選んで書き足す）
+        plan["layout"] = layout
         return plan
 
     def _pick_target(
@@ -1343,6 +1360,7 @@ class Planner:
         study_heading: str | None = None,
         senjin_ids: Mapping[str, str | None] | None = None,
         story_ids: StoryIds | None = None,
+        layout: Mapping[str, str] | None = None,
     ) -> list[dict[str, Any]]:
         """形式 S の章（formats.yaml の並び：opening・stats_past・stats_now・study・coping_work・
         coping・coping_extra・recap・story・ending。R2-43。版 1.6）。どの章にも stat_ids・
@@ -1359,7 +1377,9 @@ class Planner:
         章の役の先人の行。無ければ None。§6.5）を持たせる。物語の章は人の一言の枠を持つ（summary の
         章は無い）。秒は s_range の範囲で 720 秒にそろえ、届かない分と丸めの差は統計の 2 章に回す
         （R2-38）。範囲の下の端の和が 720 秒を超える回は、統計の 2 章を下の端より短くせず、合計が
-        720 秒を超えてよい（2本立ての設計 §6.1）。"""
+        720 秒を超えてよい（2本立ての設計 §6.1）。layout の order が now_first なら、stats_now の
+        章を stats_past の章の前に置く（ほかの章の位置は変えない。章の ID は並べたあとの順。
+        koten.plan.layout.order_chapters）。秒の割り振りは章の役で決まるので、順によらない。"""
         worry_ids = [worries[0]["worry_id"]]
         used_facts = recently_used(self.conn, self.cfg.fact_episodes)
         taken: set[str] = set()
@@ -1367,7 +1387,8 @@ class Planner:
         three = extra is not None and extra_basis is not None
         read: set[str] = set()  # 前の対処法の章で読む研究（1 つの研究は 1 回に 1 度）
         chapters: list[dict[str, Any]] = []
-        for spec in self.formats["S"]["chapters"]:
+        order = (layout or LEGACY)["order"]
+        for spec in order_chapters(self.formats["S"]["chapters"], order):
             role = spec["role"]
             if spec.get("optional") and not (
                 (role == "study" and study)
