@@ -322,3 +322,53 @@ def test_stale_segments_catch_text_changed_after_voice(env, tmp_path):
     seg.display = seg.display + "（前の文）"
     m.save(media / MANIFEST)
     assert produce.stale_segments(s, ep, media) == [seg.seg_id]
+
+
+def test_voice_with_listener_segment_uses_the_cat_voice(env, tmp_path):
+    """猫の段がある回：猫の文は猫の speaker、語りは語りの speaker。settings に無ければ止まる。"""
+    eid = planned(env, "A", worry_id="W0001")
+    r, _ = run(env, eid)
+    assert r.state == "script_done"
+    s = _settings_for(env, tmp_path)
+    conn = connect(s.ssd_root)
+    script = json.loads(
+        conn.execute("SELECT script_json FROM episodes WHERE episode_id = ?", (eid,)).fetchone()[0]
+    )
+    ch = script["chapters"][0]
+    ch["segments"].append(
+        {"seg_id": f"{ch['chapter_id']}-l1", "kind": "listener", "slot": "open", "text": "へえ。"}
+    )
+    with conn:
+        conn.execute(
+            "UPDATE episodes SET script_json = ? WHERE episode_id = ?",
+            (json.dumps(script, ensure_ascii=False), eid),
+        )
+
+    def fake(speaker, engine):
+        return VoicevoxClient(
+            ENDPOINT, speaker, client=httpx.Client(transport=httpx.MockTransport(engine))
+        )
+
+    # settings に listener_speaker_id が無ければ、settings の名前を言って止まる
+    with pytest.raises(produce.ProduceError, match="listener_speaker_id"):
+        produce.step_voice(s, conn, eid, client=fake(3, FakeEngine()), log=lambda _: None)
+
+    path = tmp_path / "s2.toml"
+    path.write_text(
+        s.path.read_text("utf-8").replace(
+            "speaker_id = 3\n", "speaker_id = 3\nlistener_speaker_id = 58\n", 1
+        ),
+        "utf-8",
+    )
+    s2 = load_settings(path)
+    engine = FakeEngine()
+    m = produce.step_voice(
+        s2, conn, eid, client=fake(3, engine), listener_client=fake(58, engine), log=lambda _: None
+    )
+    assert (m.speaker_id, m.listener_speaker_id) == (3, 58)
+    assert {q.url.params["speaker"] for q in engine.paths("/audio_query")} == {"3", "58"}
+    assert {q.url.params["speaker"] for q in engine.paths("/synthesis")} == {"3", "58"}
+    cat = [x for c in m.chapters for x in c.segments if x.kind == "listener"]
+    assert len(cat) == 1 and cat[0].visual == {}
+    queries = {q.url.params["text"]: q.url.params["speaker"] for q in engine.paths("/audio_query")}
+    assert queries["へえ。"] == "58"

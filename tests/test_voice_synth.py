@@ -389,3 +389,125 @@ def test_two_consecutive_held_paragraphs_each_get_the_hold(tmp_path):
     s1, s2, s3 = m.chapters[0].segments
     assert s2.start - s1.start >= 8.0 - 1 / 24000 * 2
     assert s3.start - s2.start >= 8.0 - 1 / 24000 * 2
+
+
+# --- 聞き手の猫（猫使ビィ）の声 -----------------------------------------------------
+
+
+def _cat(seg: str, text: str = "へえ。") -> Line:
+    return Line("ch1", seg, "listener", text, text, {}, "章", "classic")
+
+
+def test_listener_lines_use_listener_speaker(tmp_path):
+    engine = FakeEngine()
+    lines = [
+        _line("ch1", "ch1-s1", "narration", "語り。", "語り。", "photo", "章", "classic"),
+        _cat("ch1-l1", "猫の声。"),
+    ]
+    m = synthesize(
+        lines,
+        tmp_path,
+        _client(engine, 13),
+        listener_client=_client(engine, 58),
+        episode_id="E1",
+        log=lambda _m: None,
+    )
+    assert m.speaker_id == 13 and m.listener_speaker_id == 58
+    by_text = {}
+    for q in engine.paths("/audio_query"):
+        by_text[q.url.params["text"]] = q.url.params["speaker"]
+    assert by_text == {"語り。": "13", "猫の声。": "58"}
+    # synthesis も同じ client の同じ speaker（audio_query と対）
+    assert sorted(q.url.params["speaker"] for q in engine.paths("/synthesis")) == ["13", "58"]
+
+
+def test_listener_cache_does_not_collide_with_narration(tmp_path):
+    engine = FakeEngine()
+    same = "同じ文。"
+    lines = [
+        _line("ch1", "ch1-s1", "narration", same, same, "photo", "章", "classic"),
+        _cat("ch1-l1", same),
+    ]
+    synthesize(
+        lines,
+        tmp_path,
+        _client(engine, 13),
+        listener_client=_client(engine, 58),
+        episode_id="E1",
+        log=lambda _m: None,
+    )
+    assert len(engine.paths("/audio_query")) == 2  # 同じ文でも声ごとに作る
+    assert len(list((tmp_path / "voice" / "cache").glob("*.wav"))) == 2
+
+
+def test_listener_line_without_client_is_an_error(tmp_path):
+    engine = FakeEngine()
+    lines = [
+        _line("ch1", "ch1-s1", "narration", "語り。", "語り。", "photo", "章", "classic"),
+        _cat("ch1-l1"),
+    ]
+    with pytest.raises(ValueError, match="猫の声"):
+        synthesize(lines, tmp_path, _client(engine), episode_id="E1", log=lambda _m: None)
+    assert engine.paths("/audio_query") == []
+
+
+def test_no_listener_leaves_manifest_speaker_none(tmp_path):
+    m = _run(FakeEngine(), tmp_path)
+    assert m.listener_speaker_id is None
+
+
+def test_number_hold_counts_listener_speech(tmp_path):
+    from dataclasses import replace
+
+    num = replace(
+        _line("ch1", "ch1-s1", "narration", "一。", "一。", "chart", "章", "classic"),
+        hold_sec=8.0,
+    )
+    lines = [
+        num,
+        _cat("ch1-l1", "あ" * 10),  # 1 秒
+        _line("ch1", "ch1-s2", "narration", "二。", "二。", "photo", "章", "classic"),
+    ]
+    m = synthesize(
+        lines,
+        tmp_path,
+        _client(FakeEngine(), 13),
+        listener_client=_client(FakeEngine(), 58),
+        episode_id="E1",
+        log=lambda _m: None,
+    )
+    s1, cat, s2 = m.chapters[0].segments
+    assert cat.start - s1.end == pytest.approx(0.6)  # 猫の前は通常の無音だけ
+    assert s2.start - s1.start == pytest.approx(8.0)  # 猫の言葉も数字の画面の時間に数える
+
+
+def test_number_hold_long_cat_is_not_padded(tmp_path):
+    from dataclasses import replace
+
+    num = replace(
+        _line("ch1", "ch1-s1", "narration", "一。", "一。", "chart", "章", "classic"),
+        hold_sec=2.0,
+    )
+    lines = [num, _cat("ch1-l1", "あ" * 30)]  # 猫が 3 秒
+    m = synthesize(
+        lines,
+        tmp_path,
+        _client(FakeEngine(), 13),
+        listener_client=_client(FakeEngine(), 58),
+        episode_id="E1",
+        log=lambda _m: None,
+    )
+    ch = m.chapters[0]
+    assert ch.duration == pytest.approx(ch.segments[1].end + 1.2)
+
+
+def test_old_manifest_loads():
+    d = {
+        "episode_id": "E1",
+        "speaker_id": 3,
+        "speed_scale": 1.0,
+        "engine_version": "0.24.1",
+        "sample_rate": 24000,
+        "chapters": [],
+    }
+    assert VoiceManifest.from_dict(d).listener_speaker_id is None

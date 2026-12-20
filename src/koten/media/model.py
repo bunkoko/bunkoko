@@ -154,6 +154,7 @@ class VoiceManifest:
     engine_version: str
     sample_rate: int
     chapters: list[ChapterTiming] = field(default_factory=list)
+    listener_speaker_id: int | None = None  # 聞き手の猫の声（猫の段がある回だけ。前の記録には無い）
 
     @property
     def total_sec(self) -> float:

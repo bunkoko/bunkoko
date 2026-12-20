@@ -733,3 +733,20 @@ def test_only_a_recorded_take_goes_into_the_narration():
         takes = [x for x in lines if x.kind == "human_take"]
         assert len(takes) == n, take
         assert all(x.audio_path == "voice/human_take.wav" for x in takes)
+
+
+def test_prepare_lines_keeps_listener_segment_as_a_line_without_visual():
+    from koten.media.prepare import prepare_lines
+
+    script = _script()
+    script["chapters"][0]["segments"].append(
+        {"seg_id": "ch0-l1", "kind": "listener", "slot": "open", "text": "えっ、そうなの？"}
+    )
+    lines = {x.seg_id: x for x in prepare_lines(script, _resolver())}
+    cat = lines["ch0-l1"]
+    assert (cat.kind, cat.visual, cat.display, cat.hold_sec) == (
+        "listener",
+        {},
+        "えっ、そうなの？",
+        0.0,
+    )

@@ -208,8 +208,10 @@ def step_voice(
     episode_id: str,
     *,
     client: Any = None,
+    listener_client: Any = None,
     log: Callable[[str], None] = print,
 ) -> VoiceManifest:
+    from koten.script.s_listener import LISTENER_KIND
     from koten.voice.reading import load_overrides, load_word_readings
     from koten.voice.synth import synthesize
     from koten.voice.voicevox import VoicevoxClient
@@ -231,13 +233,26 @@ def step_voice(
         client = VoicevoxClient(
             conf.get("endpoint", "http://127.0.0.1:50021"), int(conf["speaker_id"])
         )
-    added = client.register_words(dictionary_words(conn, ep), log=log)
+    if any(x.kind == LISTENER_KIND for x in lines):
+        if "listener_speaker_id" not in conf:
+            raise ProduceError(
+                "台本に聞き手の猫の段があります。settings の [voicevox] に"
+                " listener_speaker_id（猫使ビィ＝58）を書いてください"
+            )
+        if listener_client is None:  # 猫の声は別のクライアント（audio_query と synthesis が対）
+            listener_client = VoicevoxClient(
+                conf.get("endpoint", "http://127.0.0.1:50021"), int(conf["listener_speaker_id"])
+            )
+    else:
+        listener_client = None
+    added = client.register_words(dictionary_words(conn, ep), log=log)  # 辞書はエンジンに 1 度だけ
     if added:
         log(f"読み上げの辞書に {added} 語を足しました（作品名・人名の読み）")
     manifest = synthesize(
         lines,
         media,
         client,
+        listener_client=listener_client,
         episode_id=episode_id,
         speed_scale=float(conf.get("speed_scale", 1.0)),
         pause_sentence=float(conf.get("pause_sentence", 0.25)),

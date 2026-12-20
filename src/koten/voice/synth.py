@@ -29,6 +29,7 @@ from koten.media.model import (
     VoiceManifest,
     pair_sentences,
 )
+from koten.script.s_listener import LISTENER_KIND
 from koten.voice.voicevox import VoiceError, VoicevoxClient
 
 SAMPLE_WIDTH = 2  # 16bit
@@ -40,6 +41,7 @@ def synthesize(
     out_dir: Path,
     client: VoicevoxClient,
     *,
+    listener_client: VoicevoxClient | None = None,
     episode_id: str,
     speed_scale: float = 1.0,
     sample_rate: int = 24000,
@@ -52,6 +54,9 @@ def synthesize(
 
     out_dir は media_dir（<hdd_root>/media/<episode_id>）。章は Line に最初に出てきた順。
     文のあいだに pause_sentence、段落のあいだに pause_segment、章の終わりに pause_chapter の無音。
+    聞き手の猫の段（kind が listener）は listener_client の声で読む（audio_query と synthesis には
+    それぞれ同じクライアントの同じ speaker ID を渡す）。数字の段落（hold_sec）のすぐあとに猫の段が
+    続くときは、猫の段のあとで、数字の段落の頭から hold_sec に足りない分だけ無音を足す。
     """
     if not lines:
         raise ValueError("読み上げる段落がありません")
@@ -59,6 +64,11 @@ def synthesize(
     for line in lines:
         by_chapter.setdefault(line.chapter_id, []).append(line)
     # 合成を始める前に確かめる（途中の章で止まって、合成の時間をむだにしないように）
+    if listener_client is None and any(is_cat(x) for x in lines):
+        raise ValueError(
+            "聞き手の猫の声（listener_client）がありません。"
+            "settings の [voicevox] listener_speaker_id を確かめてください"
+        )
     for chapter_id in by_chapter:
         if not _CHAPTER_ID.fullmatch(chapter_id):
             raise ValueError(f"章の ID（{chapter_id!r}）はファイル名に使える字だけにしてください")
@@ -66,6 +76,11 @@ def synthesize(
     voice = out_dir / "voice"
     engine_version = client.version()
     cache = _Cache(voice / "cache", client, speed_scale, sample_rate, engine_version)
+    cat_cache = (
+        _Cache(voice / "cache", listener_client, speed_scale, sample_rate, engine_version)
+        if listener_client is not None and any(is_cat(x) for x in lines)
+        else None
+    )
 
     chapters: list[ChapterTiming] = []
     offset_frames = 0
@@ -79,18 +94,26 @@ def synthesize(
                 log(f"  {line.seg_id}：読みが空なので飛ばしました")
                 continue
             spoken.append((line, pairs))
+        hold_from: tuple[float, float] | None = None  # 猫をはさんで待つ数字の段落（頭・秒）
         for i, (line, pairs) in enumerate(spoken):
             if segments:
                 track.pause(pause_segment)
             if line.audio_path:
                 segments.append(_human_take(line, out_dir, track))
             else:
-                segments.append(_speak(line, pairs, track, cache, pause_sentence))
-            if line.hold_sec > 0:  # 数字の画面：次の段落の頭まで hold_sec 秒に足りなければ無音
-                following = pause_chapter if i == len(spoken) - 1 else pause_segment
-                shortfall = line.hold_sec - (track.now - segments[-1].start) - following
+                use = cat_cache if is_cat(line) and cat_cache is not None else cache
+                segments.append(_speak(line, pairs, track, use, pause_sentence))
+            if line.hold_sec > 0:
+                hold_from = (segments[-1].start, line.hold_sec)
+            nxt = spoken[i + 1][0] if i + 1 < len(spoken) else None
+            if hold_from and not (nxt is not None and is_cat(nxt)):
+                # 数字の画面：次の段落の頭まで hold_sec 秒に足りなければ無音（猫の段をはさんだら
+                # 猫のあとで、数字の段落の頭から測る。猫の言葉も数字の画面の時間に数える）
+                following = pause_chapter if nxt is None else pause_segment
+                shortfall = hold_from[1] - (track.now - hold_from[0]) - following
                 if shortfall > 0:
                     track.pause(shortfall)
+                hold_from = None
         if not segments:
             log(f"{chapter_id}：読み上げる段落が無いので、章ごと飛ばしました")
             continue
@@ -117,6 +140,7 @@ def synthesize(
         engine_version=engine_version,
         sample_rate=sample_rate,
         chapters=chapters,
+        listener_speaker_id=listener_client.speaker_id if cat_cache is not None else None,
     )
     manifest.save(out_dir / MANIFEST)
     log(
@@ -124,6 +148,11 @@ def synthesize(
         f"（合成 {cache.made} 文・作り置き {cache.reused} 文）→ {out_dir / MANIFEST}"
     )
     return manifest
+
+
+def is_cat(line: Line) -> bool:
+    """聞き手の猫の段か（声の分け方は段の種類で決める）。"""
+    return line.kind == LISTENER_KIND
 
 
 # --- 段落 ---------------------------------------------------------------------

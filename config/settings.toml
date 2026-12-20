@@ -220,10 +220,21 @@ speaker_id = 13               # 語りの声：青山龍星のノーマル（202
 # クレジット（説明欄）。キャラクターの規約の書き方そのまま（「:」は半角、前後に空白なし。D-038）。
 # 空のあいだは確認画面で「承認できない」と出す
 credit = "VOICEVOX:青山龍星"
+# 聞き手の猫の声：猫使ビィのノーマル（voicevox_vvm の README で 58。Mac のエンジンの /speakers で
+# 確かめる。2026-12-20 オーナー「はい、良いです」）。audio_query と synthesis に同じ ID を渡す。
+# 台本に猫の段がある回だけ使う（無ければ読まない）
+listener_speaker_id = 58
+# 猫を入れた回だけ、説明欄の音声のクレジットに credit と「、」でつなぐ
+listener_credit = "VOICEVOX:猫使ビィ"
 speed_scale = 1.4             # 話す速さ（2026-11-26 利用者：1.4）。台本の字数の目安も、この倍率で増える（episode.chars_per_min）
 pause_sentence = 0.25         # 文と文のあいだ（秒）
 pause_segment = 0.6           # 段落と段落のあいだ（秒）
 pause_chapter = 1.2           # 章の終わり（秒）
+
+[listener]
+# 聞き手の猫の絵：ChatGPT で作った透明な PNG。相対パスはリポジトリの頭から。
+# 空のあいだは、「猫」の名札つきの言葉の枠だけを重ねる
+cat_image = ""
 
 [kit]
 channel_name = ""             # Amazon アソシエイトの決まった文言に入れる（参考にした本を載せるときだけ）
