@@ -929,3 +929,66 @@ def test_a_writer_using_another_name_is_rewritten(s_env, eid):
     assert "検査：例え話の人物：ほかの呼び名（「Aさん」）を使わない。" in again
     assert f"この回の例え話の人物は『{name}』" in again
     assert f"いまの数字の章で、例え話の人物を『{name}』の呼び名で出す" in again
+
+
+# --- 入り方と数字の章の順（2026-12-20 オーナー 質問2） -----------------------------------------
+
+
+def without_layout(s_env, eid):
+    """企画から入り方と順を外す（layout の無い前の企画と同じ形）。"""
+    plan = plan_of(s_env, eid)
+    plan.pop("layout")
+    sql(
+        s_env,
+        "UPDATE episodes SET plan_json = ? WHERE episode_id = ?",
+        json.dumps(plan, ensure_ascii=False),
+        eid,
+    )
+    return plan
+
+
+def test_plan_without_layout_gets_an_opening_and_keeps_its_chapters(s_env, eid):
+    """layout の無い前の企画は、章を並べ替えずに入り方だけ選んで（順は past_first）書き足す。
+    ほかの形式 S の回が無ければ今までの形。--force で作り直しても選び直さない。"""
+    before = without_layout(s_env, eid)
+    r, logs = run(s_env, eid)
+    assert r.state == "script_done", r.state_msg
+    plan = plan_of(s_env, eid)
+    assert plan["layout"] == {"opening": "numbers", "order": "past_first"}
+    assert plan["chapters"] == before["chapters"]  # 章の ID・並び・付けた事実と語釈は同じ
+    assert logs.count("  入り方を選んだ：入り方：数字から／数字の順：昔と比べてから今") == 1
+    r, logs = run(s_env, eid, force=True)
+    assert r.state == "script_done", r.state_msg
+    assert plan_of(s_env, eid)["layout"] == plan["layout"]
+    assert not [x for x in logs if "入り方を選んだ" in x]
+
+
+def test_backfilled_opening_differs_from_the_last_s_episode(s_env, eid):
+    ledger = load_personas(s_env.config_dir)
+    other_s_episode(s_env, eid, "E20991231-01", ledger[1])  # 写した企画は今までの形（数字から）
+    before = without_layout(s_env, eid)
+    stale_finding(s_env)  # AI の前に止まる回でも、入り方は先に書き足す
+    counting = Counting()
+    r, _ = run(s_env, eid, writer=counting, judge=counting)
+    assert r.state == "error" and "short todo" in r.state_msg and counting.calls == 0
+    plan = plan_of(s_env, eid)
+    assert plan["layout"] == {"opening": "scene", "order": "past_first"}
+    assert [c["chapter_id"] for c in plan["chapters"]] == [
+        c["chapter_id"] for c in before["chapters"]
+    ]
+    assert [c["role"] for c in plan["chapters"]] == ROLES
+
+
+def test_broken_layout_is_saved_as_an_error(s_env, eid):
+    plan = plan_of(s_env, eid)
+    plan["layout"] = {"opening": "story", "order": "past_first"}
+    sql(
+        s_env,
+        "UPDATE episodes SET plan_json = ? WHERE episode_id = ?",
+        json.dumps(plan, ensure_ascii=False),
+        eid,
+    )
+    counting = Counting()
+    r, _ = run(s_env, eid, writer=counting, judge=counting)
+    assert r.state == "error" and "入り方と数字の順の形が違う" in r.state_msg
+    assert counting.calls == 0

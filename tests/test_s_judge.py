@@ -1,4 +1,4 @@
-"""形式 S の判定役（koten.script.s_judge と prompts/judge_v9.md）。
+"""形式 S の判定役（koten.script.s_judge と prompts/judge_v10.md）。
 
 決まりの文は、s_data の企画の例え話の人物（台帳の先頭 P01）を差し込んだ system（SYSTEM）で見る。
 """
@@ -23,7 +23,7 @@ from tests.test_s_checks import GOOD, chapter_with
 PROMPTS = REPO_ROOT / "prompts"
 PERSONA = load_personas(DEFAULT_CONFIG_DIR)[0]  # s_data の企画の例え話の人物（P01）
 NAME = PERSONA["name"]
-RAW_SYSTEM = load_prompt(PROMPTS, "judge_v9")[0]
+RAW_SYSTEM = load_prompt(PROMPTS, "judge_v10")[0]
 SYSTEM = fill(RAW_SYSTEM, persona_name=NAME, persona_job=PERSONA["job"])
 EXTRA = "仕事が終わらない日は、夜まで続くのかもしれない。"
 
@@ -153,7 +153,7 @@ def test_verdict_ignores_unknown_problem_and_formats_all():
 
 def test_problems_match_schema():
     items = S_JUDGE_SCHEMA["properties"]["sentences"]["items"]["properties"]["problems"]["items"]
-    assert set(items["enum"]) == set(PROBLEMS) and len(PROBLEMS) == 11
+    assert set(items["enum"]) == set(PROBLEMS) and len(PROBLEMS) == 13
 
 
 @pytest.mark.parametrize(
@@ -319,3 +319,49 @@ def test_judge_refuses_a_plan_without_persona(s_data):
             chapter_with(bare, "ending", GOOD["ending"]), bare, previous_text=""
         )
     assert j.prompts == []
+
+
+# --- 入り方とあいまいな言い方（2026-12-20 オーナー。judge_v10） -----------------------------------
+
+
+def test_judge_v10_names_vague_references_and_early_answers():
+    vague = next(x for x in SYSTEM.splitlines() if x.startswith("- vague_reference"))
+    assert "「元の資料」「ある調査」「いろいろな調査で」「昔からよく言われるように」" in vague
+    assert "押しつけない言い方（「〜のではないだろうか」）" in vague
+    assert "例え話の入り（「たとえば〜がいるとしよう」）は問題でない" in vague
+    early = next(x for x in SYSTEM.splitlines() if x.startswith("- early_answer"))
+    assert "はじめの章で、この回の問いの答え" in early
+    allowed = SYSTEM.split("問題としないもの")[1].split("迷うときは")[0]
+    assert "入り方が「人の一場面から」の回は、はじめの章で例え話の断りとともに人物を出す" in allowed
+    assert "断りが無くても parable_unmarked ではない" in allowed
+    for key in PROBLEMS:
+        assert f"- {key}：" in SYSTEM, key  # どの問題の鍵も判定役に説明してある
+
+
+@pytest.mark.parametrize(
+    ("key", "words"),
+    [
+        ("vague_reference", "指すものがあいまいな言い方がある（何を指すかを名前で書く）"),
+        ("early_answer", "はじめの章で答えを先に言っている"),
+    ],
+)
+def test_new_problems_are_issues(s_data, key, words):
+    ch = chapter_with(s_data, "ending", GOOD["ending"])
+    ans = all_ok(ch, s_data)
+    ans["sentences"][0]["problems"] = [key]
+    issues = SJudge(FakeJudge(ans), PROMPTS).judge(ch, s_data, previous_text="")
+    assert issues == [
+        f"{JUDGE}1文目「{NAME}の次の月曜日は、紙に書き出すところから始まる。」：{words}"
+    ]
+
+
+def test_script_defaults_are_v13_and_judge_v10():
+    from koten.config import load_settings
+    from koten.script.writer import ScriptConfig
+
+    assert ScriptConfig().s_prompt == "script_v13"
+    assert ScriptConfig().s_judge_prompt == "judge_v10"
+    script = load_settings(DEFAULT_CONFIG_DIR / "settings.toml").section("script")
+    assert script["s_prompt"] == "script_v13" and script["s_judge_prompt"] == "judge_v10"
+    j = FakeJudge()
+    assert SJudge(j, PROMPTS).system == RAW_SYSTEM  # SJudge の既定も judge_v10

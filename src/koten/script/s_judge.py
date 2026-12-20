@@ -1,10 +1,11 @@
-"""形式 S の台本の判定役（prompts/judge_v9.md）。
+"""形式 S の台本の判定役（prompts/judge_v10.md）。
 
 プログラムの検査（s_checks）が止める機械的な問題のあと、意味の問題を LLM に 1 文ずつ見せる：
 提案に無い行いの足し・効き目の約束・研究の言い過ぎと感想・例えの中の数・記号の外の事実・
 例え話の人物の出し方・調べた人より広い話・物語の言い直しの行き過ぎ・数の比べ違い・例え話の人物の
 場面の、前の章との食い違い（前の章までの語りと比べる）と、この回の例え話の人物（企画の persona）の
-仕事・暮らしとの食い違い。system の手本の呼び名と仕事には、この回の人物のものを差し込む。
+仕事・暮らしとの食い違い・指すものがあいまいな言い方・はじめの章で答えを先に言うこと（judge_v10。
+2026-12-20 オーナー）。system の手本の呼び名と仕事には、この回の人物のものを差し込む。
 どれか 1 つでも返れば、章は書き直しになる（合否はコードが決める）。判定役は [llm.judge]。
 """
 
@@ -51,6 +52,8 @@ PROBLEMS = {
     "story_overreach": "物語の言い直しが、原文と前後の文脈に無いことを言っている",
     "compare_wrong": "差し込まれた数どうしの比べ方が違う",
     "scene_mismatch": "例え話の人物の場所・時・したことが、前の章で描いたことと食い違う",
+    "vague_reference": "指すものがあいまいな言い方がある（何を指すかを名前で書く）",
+    "early_answer": "はじめの章で答えを先に言っている",
 }
 S_JUDGE_SCHEMA = {
     "type": "object",
@@ -124,7 +127,7 @@ def s_verdict(
 
 
 class SJudge:
-    def __init__(self, llm: ChatLLM, prompts_dir: Path, prompt: str = "judge_v9"):
+    def __init__(self, llm: ChatLLM, prompts_dir: Path, prompt: str = "judge_v10"):
         self.llm = llm
         self.system, self.user_tpl = load_prompt(prompts_dir, prompt)
 
