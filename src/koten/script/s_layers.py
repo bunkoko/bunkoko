@@ -8,6 +8,9 @@
 - 統計：出典は画面、正確な文（``stat``）と区切りの断り（企画の storyline の breaks の文）は
   説明欄。区切りの年の断り（答えの screen_year_notes）は画面のカードにも添える。
 - 例え話の人物の断りは画面に出さない。
+- 回の問い：答えをまとめる章と、はじめの章（入り方が「回の問いから」の回だけ、問いの記号を
+  使える）の {{question}} は「問い：」を付けて画面に出す。はじめの章の問いの続き {{question2}} は、
+  そのすぐ下の行に見出しを付けずに出す。
 - 物語：作品名は、あらすじの記号のある段落（無ければ一節の段落）に出す（何の作品のあらすじかが
   画面で分かるように）。あらすじ・人物の状況は説明欄に出さない。
 """
@@ -28,6 +31,7 @@ SOURCE_HEAD = "出典："
 POP_HEAD = "調べた人："
 LIMITS_HEAD = "限界："
 QUESTION_HEAD = "問い："
+QUESTION_ROLES = ("recap", "opening")  # 問いの記号を画面の項目にする章
 SPACE = "　"  # 名前と数のあいだ（全角の空白）
 
 
@@ -164,8 +168,10 @@ def screen_items(chapter: dict[str, Any], data: EpisodeData) -> list[dict[str, s
         for kind, k in found:
             if kind == "answer":
                 add(sid, "thesis", mark("answer", k))
-            elif kind == "question" and role == "recap":
+            elif kind == "question" and role in QUESTION_ROLES:
                 add(sid, "thesis", f"{QUESTION_HEAD}{mark('question', k)}")
+            elif kind == "question2" and role == "opening":
+                add(sid, "thesis", mark("question2", k))  # 問いの続き（問いの行のすぐ下）
             elif kind == "synopsis" and role == "story" and cands:
                 add(sid, "story", mark("title", cands[0]))  # 一節の段落の同じ項目は重ねない
         if seg.get("kind") == "quote":

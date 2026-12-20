@@ -9,6 +9,11 @@
   例え話の会話の「」『』の中では切らない
 
 記号の種類は koten.script.placeholders。研究・先人・的・統計の鍵はこの章の企画が持つものだけ。
+
+はじめの章で使える記号・要る記号は、企画の入り方（layout の opening。koten.plan.layout。無い企画は
+今までの「数字から」）で変わる：数字から＝統計の名前と動き（要る）、人の一場面から＝統計の名前と
+動き（要らない。人物の呼び名は s_checks が見る）、回の問いから＝統計の名前と動きに回の問いの記号を
+足す（問いが要る。答え・提案は使えない）。
 """
 
 from __future__ import annotations
@@ -16,6 +21,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from koten.plan.layout import normalize_layout
 from koten.plan.planner import COPING_ROLES
 from koten.script.placeholders import (
     PLACEHOLDER,
@@ -137,6 +143,25 @@ def _main_target(plan: dict[str, Any]) -> str | None:
     return (plan.get("thesis") or {}).get("target_id") or None
 
 
+def opening_of(plan: dict[str, Any]) -> str:
+    """企画の入り方（layout の opening。layout の無い企画は numbers）。"""
+    return normalize_layout(plan.get("layout"))["opening"]
+
+
+def _has_second(tid: str, data: EpisodeData) -> bool:
+    """的に後半の問い（question2）があるか。対処法の章で問いの続きが要るかと同じ決め方。"""
+    return bool((data.targets.get(tid) or {}).get("question_second"))
+
+
+def _opening_questions(data: EpisodeData) -> list[tuple[str, str]]:
+    """「回の問いから」の回のはじめの章の問いの記号：回の問いの的の question と、後半の問いがあれば
+    question2。答え・提案は入れない（答えはまだ言わない）。回の問いの無い企画は空。"""
+    main = _main_target(data.plan)
+    if not main or opening_of(data.plan) != "question":
+        return []
+    return [("question", main)] + ([("question2", main)] if _has_second(main, data) else [])
+
+
 def _stat_marks(keys: list[str]) -> list[tuple[str, str]]:
     """統計の鍵ごとに使える記号。数・年は 1 点の記号だけ（比べる記号の数・年は差し込めない）、
     動きは比べる記号だけ。"""
@@ -178,7 +203,7 @@ def _allowed_pairs(chapter: dict[str, Any], data: EpisodeData) -> list[tuple[str
     plan = data.plan
     pairs: list[tuple[str, str]] = []
     if role == "opening":
-        pairs += _opening_marks(chapter, data)
+        pairs += _opening_marks(chapter, data) + _opening_questions(data)
     elif role in ("stats_past", "stats_now"):
         pairs += _stat_marks(stat_keys_for(chapter, plan))
         if role == "stats_now":
@@ -227,28 +252,56 @@ def allowed_marks(chapter: dict[str, Any], data: EpisodeData) -> dict[str, str]:
     return out
 
 
+def _opening_needs(chapter: dict[str, Any], data: EpisodeData) -> list[Need]:
+    """はじめの章の要る記号（入り方ごと）。人の一場面から＝無し（人物の呼び名は s_checks が見る）、
+    回の問いから＝回の問い（後半の問いがあれば続きも。回の問いの無い企画は数字からと同じ）、
+    数字から＝統計の名前と動き（動きの記号が無ければ名前）。"""
+    opening = opening_of(data.plan)
+    if opening == "scene":
+        return []
+    if questions := _opening_questions(data):
+        main = questions[0][1]
+        out = [
+            Need(
+                ("question",),
+                main,
+                f"はじめの章で、この回の問い（{{{{question:{main}}}}}）を語りに入れる"
+                "（答えはまだ言わない）",
+            )
+        ]
+        if len(questions) > 1:
+            out.append(
+                Need(
+                    ("question2",),
+                    main,
+                    f"問いの続き（{{{{question2:{main}}}}}）を、問いのすぐあとに入れる",
+                )
+            )
+        return out
+    if any(kind == "stat_move" for kind, _ in _opening_marks(chapter, data)):
+        return [
+            Need(
+                ("stat_move",),
+                "",
+                "冒頭に、昔と比べる統計の名前と動き（{{stat_name:比べる鍵}}は"
+                "{{stat_move:比べる鍵}}。）を 1 つ以上入れる（数と年は読まない）",
+            )
+        ]
+    return [
+        Need(
+            ("stat_name",),
+            "",
+            "冒頭に、統計の名前（{{stat_name:鍵}}）を 1 つ以上入れる（数と年は読まない）",
+        )
+    ]
+
+
 def needs(chapter: dict[str, Any], data: EpisodeData) -> list[Need]:
     """その章の語りに入れる記号。"""
     role = chapter.get("role")
     out: list[Need] = []
     if role == "opening":
-        if any(kind == "stat_move" for kind, _ in _opening_marks(chapter, data)):
-            out.append(
-                Need(
-                    ("stat_move",),
-                    "",
-                    "冒頭に、昔と比べる統計の名前と動き（{{stat_name:比べる鍵}}は"
-                    "{{stat_move:比べる鍵}}。）を 1 つ以上入れる（数と年は読まない）",
-                )
-            )
-        else:
-            out.append(
-                Need(
-                    ("stat_name",),
-                    "",
-                    "冒頭に、統計の名前（{{stat_name:鍵}}）を 1 つ以上入れる（数と年は読まない）",
-                )
-            )
+        out += _opening_needs(chapter, data)
     elif role == "stats_past":
         for key in _chapter_keys(chapter):
             out.append(Need(("stat_name",), key, f"統計の名前（{{{{stat_name:{key}}}}}）を入れる"))
@@ -269,7 +322,7 @@ def needs(chapter: dict[str, Any], data: EpisodeData) -> list[Need]:
                 Need(("question",), tid, f"この章の問い（{{{{question:{tid}}}}}）を語りに入れる")
             )
             # 答えは後半の問い（何ができるのか）への答えなので、続きも読む（Mac の報告 2026-12-16）
-            if (data.targets.get(tid) or {}).get("question_second"):
+            if _has_second(tid, data):
                 out.append(
                     Need(
                         ("question2",),

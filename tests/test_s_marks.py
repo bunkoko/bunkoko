@@ -267,3 +267,53 @@ def test_sentences_never_split_inside_a_mark(s_data):
         "{{stat_value:s_long@2018}}だった。",
         "{{finding_say:FN-nothing}}続く。",
     ]
+
+
+# --- 入り方（2026-12-20 オーナー 質問2。koten.plan.layout） ---------------------------------------
+
+
+def with_layout(data, opening, order="past_first"):
+    return replace(data, plan={**data.plan, "layout": {"opening": opening, "order": order}})
+
+
+def test_question_opening_offers_and_needs_the_episodes_question(s_data):
+    data = with_layout(s_data, "question")
+    op = chapter(data, "opening")
+    allowed = allowed_marks(op, data)
+    assert "{{question:t_after}}" in allowed and "{{question2:t_after}}" in allowed
+    assert allowed["{{question:t_after}}"] == data.targets["t_after"]["question_first"]
+    assert "{{stat_move:s_long@2018~2025}}" in allowed  # 統計の名前と動きも使ってよい
+    for m in ("{{answer:t_after}}", "{{proposal:t_after}}", "{{question:t_other}}"):
+        assert m not in allowed, m
+    ns = needs(op, data)
+    assert [(n.kinds, n.key) for n in ns] == [
+        (("question",), "t_after"),
+        (("question2",), "t_after"),
+    ]
+    assert "{{question:t_after}}" in ns[0].why and "答えはまだ言わない" in ns[0].why
+
+
+def test_question_opening_needs_no_second_half_when_the_target_has_none(s_data):
+    data = copy.deepcopy(with_layout(s_data, "question"))
+    data.targets["t_after"]["question_second"] = ""
+    op = chapter(data, "opening")
+    assert [n.kinds for n in needs(op, data)] == [("question",)]
+    assert "{{question2:t_after}}" not in allowed_marks(op, data)
+
+
+def test_scene_opening_needs_no_marks(s_data):
+    data = with_layout(s_data, "scene", "now_first")
+    op = chapter(data, "opening")
+    assert needs(op, data) == []
+    allowed = allowed_marks(op, data)
+    assert allowed == allowed_marks(chapter(s_data, "opening"), s_data)  # 名前と動きは使える
+    assert not [m for m in allowed if m.startswith("{{question")]
+
+
+def test_numbers_and_old_plans_keep_the_opening_marks(s_data):
+    op = chapter(s_data, "opening")
+    assert s_data.plan["layout"] == {"opening": "numbers", "order": "past_first"}
+    old = replace(s_data, plan={k: v for k, v in s_data.plan.items() if k != "layout"})
+    for data in (s_data, old, with_layout(s_data, "numbers", "now_first")):
+        assert [(n.kinds, n.key) for n in needs(op, data)] == [(("stat_move",), "")]
+        assert allowed_marks(op, data) == allowed_marks(op, s_data)

@@ -184,3 +184,18 @@ def test_source_line_names_a_survey_once_when_two_series_share_it():
     last = items[-1]
     assert last["kind"] == "source"
     assert last["text"] == "出典：{{stat_src:a@2020}}・{{stat_src:c@2020}}"
+
+
+def test_question_opening_shows_the_question_on_screen(s_data):
+    """入り方が「回の問いから」の回は、はじめの章の問いを答えをまとめる章と同じ形で画面に出す
+    （問いの続きは、そのすぐ下の行）。"""
+    data = replace(
+        s_data, plan={**s_data.plan, "layout": {"opening": "question", "order": "past_first"}}
+    )
+    text = (
+        "今回は、この問いから始めたい。{{question:t_after}}。{{question2:t_after}}。\n"
+        "数字と、昔の人の言葉と、一つの物語で考えていく。"
+    )
+    ch = chapter_with(data, "opening", text)
+    items = [(i["kind"], i["text"]) for i in screen_items(ch, data)]
+    assert items == [("thesis", "問い：{{question:t_after}}"), ("thesis", "{{question2:t_after}}")]

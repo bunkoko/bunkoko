@@ -960,3 +960,41 @@ def test_overlapping_names_and_plans_without_persona(s_data):
     bare = replace(s_data, plan={k: v for k, v in s_data.plan.items() if k != "persona"})
     text = GOOD["stats_now"].replace("森さん", "Aさん")
     assert s_chapter_issues(chapter_with(bare, "stats_now", text), bare) == []
+
+
+# --- 入り方（2026-12-20 オーナー 質問2。koten.plan.layout） ---------------------------------------
+
+
+def with_layout(data, opening, order="past_first"):
+    return replace(data, plan={**data.plan, "layout": {"opening": opening, "order": order}})
+
+
+QUESTION_OPENING = (
+    "今回は、この問いから始めたい。{{question:t_after}}。{{question2:t_after}}。\n"
+    "数字と、昔の人の言葉と、一つの物語で考えていく。"
+    "今回は、ある物流会社の事務員の一日を思い浮かべながら考える。"
+)
+
+
+def test_question_opening_needs_the_question_and_refuses_the_answer(s_data):
+    data = with_layout(s_data, "question")
+    assert s_chapter_issues(chapter_with(data, "opening", QUESTION_OPENING), data) == []
+    missing = s_chapter_issues(chapter_with(data, "opening", GOOD["opening"]), data)
+    assert heads(missing) == {"要る記号"} and any("{{question:t_after}}" in i for i in missing)
+    early = s_chapter_issues(
+        chapter_with(
+            data, "opening", QUESTION_OPENING + "\n私の答えはこうだ。{{answer:t_after}}。"
+        ),
+        data,
+    )
+    assert any("この章で使えない記号 {{answer:t_after}}" in i for i in early)
+
+
+def test_scene_opening_needs_no_stat_marks(s_data):
+    data = with_layout(s_data, "scene", "now_first")
+    text = (
+        "たとえば、森さんという物流会社の事務員がいるとしよう。夕方、紙の下のほうは、まだ手つかずの"
+        "まま残っている。\nこの人だけだろうか。数字で見てみる。"
+    )
+    issues = s_chapter_issues(chapter_with(data, "opening", text), data)
+    assert not [i for i in issues if "要る記号" in i], issues
