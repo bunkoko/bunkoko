@@ -4745,6 +4745,36 @@ def render_cmd(
     _run_steps(episode, ["render"], settings)
 
 
+@app.command("how-made")
+def how_made(settings: SettingsOpt = None) -> None:
+    """説明欄とチャンネルの概要に書く「作り方」の決まった文を出す（2026-12-20 オーナー 質問4）。
+
+    文は config/how_made.yaml。オーナーが確かめるまで回を承認できない。確かめたら checked_by に
+    「オーナー」、checked_sha にここで出る値を書く。
+    """
+    from koten.publish_kit.how_made import HowMadeError, how_made_blocker, load_how_made
+
+    s = _settings(settings)
+    try:
+        h = load_how_made(s.config_dir)
+    except HowMadeError as e:
+        typer.secho(str(e), fg="red", err=True)
+        raise typer.Exit(2) from e
+    if h is None:
+        typer.secho(how_made_blocker(None) or "", fg="red", err=True)
+        raise typer.Exit(2)
+    typer.echo("【説明欄（毎回、自動で入る）】")
+    typer.echo("\n".join(h.description_lines()))
+    typer.echo("\n【チャンネルの概要（一度だけ貼る）】")
+    typer.echo(h.about_text())
+    state = (
+        f"オーナーが確かめた（{h.checked_at}）"
+        if h.checked
+        else "まだオーナーが確かめていない（承認できない）"
+    )
+    typer.echo(f"\n確かめ：{state}　sha：{h.sha}")
+
+
 @app.command("kit")
 def kit_cmd(
     episode: Annotated[str, typer.Option(help="回の ID（latest でいちばん新しい回）")],

@@ -287,6 +287,8 @@ class KitInput:
         default_factory=list
     )  # ⑦参考にした本：title・url（空なら節ごと出さない）
     amazon_notice: str = ""  # ⑦の上に出す Amazon アソシエイトの決まった文言
+    # ⑦の下「▼この動画の作り方」の見出しと行（config/how_made.yaml。オーナーが確かめた決まった文）
+    how_made: list[str] = field(default_factory=list)
     credits: list[str] = field(default_factory=list)  # ⑧VOICEVOX のクレジットなど
     notices: list[str] = field(default_factory=list)  # ⑨決まった注意書き
     question: str = ""  # ⑩コメントへの問いかけ（G1 を通った文）

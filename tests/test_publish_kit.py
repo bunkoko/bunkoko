@@ -620,3 +620,19 @@ def test_details_keep_same_text_lines_of_different_studies():
     kit = _kit(details=["研究A：一文A", same, "研究B：一文B", same])
     text = build_description(kit, _manifest(CHAPTERS))
     assert text.count("調べた人：同じ人たち") == 2
+
+
+def test_description_has_how_made_before_credits():
+    """作り方の決まった文（2026-12-20 オーナー 質問4）は、本の一覧のあと・クレジットの前。"""
+    how = ["▼この動画の作り方", "・写真は、作り手が自分で撮ったものです。"]
+    kit = _kit(
+        books=[{"title": "嫉妬の本", "url": "https://example.com/b"}],
+        how_made=how,
+        credits=["音声：VOICEVOX:青山龍星"],
+    )
+    lines = build_description(kit, _manifest(CHAPTERS)).split("\n")
+    i = lines.index(how[0])
+    assert lines[i : i + 2] == how
+    assert lines.index("▼参考にした本") < i < lines.index("音声：VOICEVOX:青山龍星")
+    # 無ければ節ごと出さない
+    assert how[0] not in build_description(_kit(), _manifest(CHAPTERS))

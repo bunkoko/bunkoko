@@ -20,6 +20,7 @@ from koten.db import connect
 from koten.media import produce
 from koten.media.model import MANIFEST, media_dir
 from koten.media.prepare import used_ids
+from koten.publish_kit.how_made import OWNER, HowMade, load_how_made
 from koten.render.ffmpeg import probe_duration
 from koten.voice.voicevox import VoicevoxClient
 from tests.m4_corpus import build
@@ -137,6 +138,7 @@ def test_produce_from_script_to_approval(env, tmp_path, monkeypatch):
     assert len(kit["thumbnails"]) == 3
     desc = (media / "kit" / "description.txt").read_text("utf-8")
     assert "▼この動画で読んだ古典" in desc and "{{" not in desc
+    assert "▼この動画の作り方" in desc  # 決まった文（config/how_made.yaml。2026-12-20 オーナー）
     assert (media / "kit" / "subtitles.srt").read_text("utf-8").startswith("1\n")
 
     # 確認画面：承認できない理由（G7・クレジット・人の一言）が出る
@@ -145,6 +147,7 @@ def test_produce_from_script_to_approval(env, tmp_path, monkeypatch):
     html = page.read_text("utf-8")
     assert any(b.startswith("G7") for b in blockers)
     assert any("クレジット" in b for b in blockers) and any("人の一言" in b for b in blockers)
+    assert any("作り方の文を、オーナーがまだ確かめていません" in b for b in blockers)
     assert "VOICEVOX のクレジットが空" in html
 
     # CLI：承認は止まる。人の一言（オーナーの声）が入り、クレジットを書き、G7 を通したら承認できる
@@ -206,6 +209,14 @@ def test_produce_from_script_to_approval(env, tmp_path, monkeypatch):
     assert "まだ確かめていない統計・研究（オーナーか任せた確かめが要る）" not in res.output
     produce.step_kit(s2, conn, eid, log=logs.append)
     assert "音声：VOICEVOX:テスト" in (media / "kit" / "description.txt").read_text("utf-8")
+    # 作り方の文は、オーナーが確かめるまで承認できない
+    res = CliRunner().invoke(
+        app, ["episode", "approve", "--episode", eid, "--settings", str(s2.path)]
+    )
+    assert res.exit_code == 2 and "作り方の文" in res.output, res.output
+    how = load_how_made(s2.config_dir)
+    checked = HowMade(how.heading, how.about_heading, how.lines, OWNER, "2026-12-20", how.sha)
+    monkeypatch.setattr(produce, "load_how_made", lambda _d: checked)
     res = CliRunner().invoke(
         app, ["episode", "approve", "--episode", eid, "--note", "見た", "--settings", str(s2.path)]
     )

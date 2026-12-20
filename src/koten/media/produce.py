@@ -41,6 +41,7 @@ from koten.media.prepare import (
     uses_estat_api,
 )
 from koten.media.s_screens import s_card_specs
+from koten.publish_kit.how_made import HowMadeError, how_made_blocker, load_how_made
 from koten.review.actions import voice_decided
 from koten.stats.estat import ESTAT_API_CREDIT
 
@@ -488,7 +489,11 @@ def _kit(s: Settings, ep: Episode, conn: sqlite3.Connection):
     if uses_estat_api(ep.resolver.stats[k] for k in used if k in ep.resolver.stats):
         credits.append(ESTAT_API_CREDIT)
     source_ids = [c["source_id"] for c in ep.resolver.candidates.values() if c.get("source_id")]
-    return kit_input(
+    try:
+        how = load_how_made(s.config_dir)
+    except HowMadeError:  # 形の問題は承認の止め（blockers_for）が 1 行で言う
+        how = None
+    kit = kit_input(
         ep.script,
         ep.resolver,
         fact_sources=ep.data.fact_sources,
@@ -501,6 +506,9 @@ def _kit(s: Settings, ep: Episode, conn: sqlite3.Connection):
         channel_name=str(conf_kit.get("channel_name") or ""),
         source_renderings=load_renderings(conn, source_ids) if source_ids else {},
     )
+    # 作り方の決まった文（2026-12-20 オーナー 質問4）。確かめ前でも説明欄には入れ、承認で止める
+    kit.how_made = how.description_lines() if how else []
+    return kit
 
 
 def step_kit(
@@ -712,6 +720,11 @@ def blockers_for(
         )
     if estat := estat_credit_blocker(ep, desc):
         blockers.append(estat)
+    try:
+        if how := how_made_blocker(load_how_made(s.config_dir)):
+            blockers.append(how)
+    except HowMadeError as e:
+        blockers.append(str(e))
     if not voice_decided(ep.script.get("human_take") or {}):
         blockers.append(
             "人の一言がオーナーの声で入っていません（毎回、自分の声で録って "
