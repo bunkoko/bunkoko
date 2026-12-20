@@ -31,6 +31,9 @@ SOURCE_HEAD = "出典："
 POP_HEAD = "調べた人："
 LIMITS_HEAD = "限界："
 QUESTION_HEAD = "問い："
+# 答えの画面には、答えに頭を付け、問いも一緒に出す（2026-12-20 オーナー「画面上でもその画面さえ
+# 見れば大体言っていることが分かるようにしてほしい」）
+ANSWER_HEAD = "答え："
 QUESTION_ROLES = ("recap", "opening")  # 問いの記号を画面の項目にする章
 SPACE = "　"  # 名前と数のあいだ（全角の空白）
 
@@ -167,7 +170,8 @@ def screen_items(chapter: dict[str, Any], data: EpisodeData) -> list[dict[str, s
             )
         for kind, k in found:
             if kind == "answer":
-                add(sid, "thesis", mark("answer", k))
+                add(sid, "thesis", f"{QUESTION_HEAD}{mark('question', k)}", once=f"answer-q:{k}")
+                add(sid, "thesis", f"{ANSWER_HEAD}{mark('answer', k)}")
             elif kind == "question" and role in QUESTION_ROLES:
                 add(sid, "thesis", f"{QUESTION_HEAD}{mark('question', k)}")
             elif kind == "question2" and role == "opening":

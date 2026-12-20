@@ -30,7 +30,8 @@ def _decided(take: dict[str, Any]) -> bool:
 
 
 def voice_decided(take: dict[str, Any]) -> bool:
-    """オーナーの声が入っているか（承認に要る。2026-12-20 から、省く・文字だけでは承認しない）。"""
+    """オーナーの声の一言が入っているか（入っている回だけ、動画と説明欄に一言が入る。省く・文字だけ
+    は入れない。一言が無くても承認できる。2026-12-20 オーナー）。"""
     return bool(take.get("audio_path")) and not take.get("skip")
 
 

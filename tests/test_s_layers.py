@@ -110,10 +110,13 @@ def test_senjin_answer_and_question_on_screen(s_script, s_data):
     coping = [i["text"] for i in screen_items(by_role(s_script, "coping"), s_data)]
     assert "{{senjin_name:SJ-m}}：{{senjin_who:SJ-m}}" in coping
     assert "出典：{{senjin_src:SJ-m}}" in coping
-    assert "{{answer:t_after}}" in coping
-    assert not any(t.startswith("問い：") for t in coping)
+    # 答えの画面は、問いと「答え：」の頭つき（その画面だけで分かるように。2026-12-20 オーナー）
+    at = coping.index("答え：{{answer:t_after}}")
+    assert coping[at - 1] == "問い：{{question:t_after}}"
+    assert [t for t in coping if t.startswith("問い：")] == ["問い：{{question:t_after}}"]
     recap = [i["text"] for i in screen_items(by_role(s_script, "recap"), s_data)]
-    assert "問い：{{question:t_after}}" in recap and "{{answer:t_other}}" in recap
+    assert "問い：{{question:t_after}}" in recap and "答え：{{answer:t_other}}" in recap
+    assert recap.index("問い：{{question:t_other}}") == recap.index("答え：{{answer:t_other}}") - 1
 
 
 def test_story_screen(s_script, s_data):

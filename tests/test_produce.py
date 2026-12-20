@@ -140,14 +140,19 @@ def test_produce_from_script_to_approval(env, tmp_path, monkeypatch):
     desc = (media / "kit" / "description.txt").read_text("utf-8")
     assert "▼この動画で読んだ古典" in desc and "{{" not in desc
     assert "▼この動画の作り方" in desc  # 決まった文（config/how_made.yaml。2026-12-20 オーナー）
+    # 一言が無い回は、説明欄に一言の行を入れない（2026-12-20 オーナー）
+    assert "自分の声で録った" not in desc
     assert (media / "kit" / "subtitles.srt").read_text("utf-8").startswith("1\n")
 
-    # 確認画面：承認できない理由（G7・クレジット・人の一言）が出る
+    # 確認画面：承認できない理由（G7・クレジット）が出る。人の一言が無いことでは止めない
+    # （2026-12-20 オーナー「最後の一言をない場合でも動画が作成できるようにしておいてほしい」）
     page, blockers = produce.step_review(s, conn, eid, holds=[], log=logs.append)
     assert page.exists()
     html = page.read_text("utf-8")
     assert any(b.startswith("G7") for b in blockers)
-    assert any("クレジット" in b for b in blockers) and any("人の一言" in b for b in blockers)
+    assert any("クレジット" in b for b in blockers)
+    assert not any("人の一言" in b for b in blockers)
+    assert "一言の無いまま動画を作りました" in html
     assert any("作り方の文を、オーナーがまだ確かめていません" in b for b in blockers)
     assert "VOICEVOX のクレジットが空" in html
 
@@ -209,7 +214,12 @@ def test_produce_from_script_to_approval(env, tmp_path, monkeypatch):
     assert res.exit_code == 2 and "クレジットが無い" in res.output, res.output
     assert "まだ確かめていない統計・研究（オーナーか任せた確かめが要る）" not in res.output
     produce.step_kit(s2, conn, eid, log=logs.append)
-    assert "音声：VOICEVOX:テスト" in (media / "kit" / "description.txt").read_text("utf-8")
+    desc = (media / "kit" / "description.txt").read_text("utf-8")
+    assert "音声：VOICEVOX:テスト" in desc
+    # 一言を入れた回は、一言の章の題（▼目次と同じ題）で一言の行が入る
+    title = produce.take_chapter_title(produce.load_episode(conn, s2.ssd_root, eid, s2.config_dir))
+    assert title and "{{" not in title
+    assert f"・「{title}」の章の最後の一言だけは、チャンネルの作り手が自分の声で録った" in desc
     # 作り方の文は、オーナーが確かめるまで承認できない
     res = CliRunner().invoke(
         app, ["episode", "approve", "--episode", eid, "--settings", str(s2.path)]

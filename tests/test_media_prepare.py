@@ -22,13 +22,13 @@ from koten.media.prepare import (
     promise_line,
     uses_estat_api,
 )
-from koten.publish_kit.kit import DESCRIPTION_MAX, build_description
+from koten.publish_kit.kit import DESCRIPTION_MAX, PINNED_LINE, build_description
 from koten.script.placeholders import Resolver
 from koten.script.s_marks import endpoints
 from koten.stats.estat import ESTAT_API_CREDIT
 from koten.stats.keys import parse_key, series_entry
 from koten.stats.series import parse_points, parse_series, read_series_rows
-from koten.vague import vague_phrases
+from koten.vague import pointing_phrases, vague_phrases
 from koten.visuals.cards import stat_source
 from tests.stat_keys_fixture import point_row, series_row
 from tests.test_placeholders_s import _targets_by_tier, planned, s_env  # noqa: F401
@@ -663,8 +663,11 @@ def test_fixed_notices_name_the_sections_not_vague_words():
         NOTICE_REFS,
         promise_line("仕事が終わらない", stats=True, classics=True),
         promise_line("仕事が終わらない", stats=False, classics=True),
+        PINNED_LINE,
     ):
         assert vague_phrases(text) == [], text
+        # 前後や置き場所でも指さない（「その」「すぐ下の」など。2026-12-20 オーナー）
+        assert pointing_phrases(text, allow_self=True) == [], text
     for text in (NOTICE_DATA, NOTICE_DATA_STATS, NOTICE_DATA_FINDINGS, NOTICE_CHART):
         assert "「▼この動画で使った調査・データ」" in text
     assert "「▼背景と昔の資料の出典」" in NOTICE_REFS
@@ -705,3 +708,23 @@ def test_s_kit_notices_and_promise(s_env):  # noqa: F811
     assert kit.promise.startswith("この動画では、「") and "調査の数字と古典の一節" in kit.promise
     for text in (kit.promise, *kit.notices):
         assert vague_phrases(text) == [], text
+
+
+def test_only_a_recorded_take_goes_into_the_narration():
+    """人の一言は、作り手が自分の声で録った wav があるときだけ章の最後に入る。無い回・省く・
+    文字だけ（前の形）は入れない（2026-12-20 オーナー：一言が無くても動画は作れるように）。"""
+    from koten.media.prepare import prepare_lines
+
+    resolver = _resolver()
+    for take, n in (
+        ({"chapter_id": "ch0"}, 0),
+        ({"chapter_id": "ch0", "skip": True, "audio_path": "voice/human_take.wav"}, 0),
+        ({"chapter_id": "ch0", "text": "私もそうでした。"}, 0),
+        ({"chapter_id": "ch0", "text": "私も。", "audio_path": "voice/human_take.wav"}, 1),
+    ):
+        script = _script()
+        script["human_take"] = take
+        lines = prepare_lines(script, resolver)
+        takes = [x for x in lines if x.kind == "human_take"]
+        assert len(takes) == n, take
+        assert all(x.audio_path == "voice/human_take.wav" for x in takes)

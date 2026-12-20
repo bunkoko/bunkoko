@@ -41,7 +41,10 @@ LICENSE_NOTE = {
 DATA_HEADING = "「▼この動画で使った調査・データ」"
 CLASSICS_HEADING = "「▼この動画で読んだ古典」"
 BACKGROUND_HEADING = "「▼背景と昔の資料の出典」"
-NOTICE_ALWAYS = "古典の読み方はひとつではありません。この動画の読み方は、そのひとつです。"
+NOTICE_ALWAYS = (
+    "古典の読み方はひとつではありません。この動画の古典の読み方は、いくつもある読み方のうちの"
+    "ひとつです。"
+)
 NOTICE_DATA = (
     f"調査の数字と研究の結果は、{DATA_HEADING}に書いた調査と論文が調べた人と年のものです。"
     "ほかの人や年には当てはまらないことがあります。"
@@ -56,8 +59,7 @@ NOTICE_DATA_FINDINGS = (
 )
 NOTICE_CHART = f"グラフは、{DATA_HEADING}に書いた調査の数値から、このチャンネルが作りました。"
 NOTICE_REFS = (
-    f"昔の辞書や注釈は、{BACKGROUND_HEADING}に書いた本の、その本が書かれた時代の説明として"
-    "紹介しています。"
+    f"昔の辞書や注釈は、{BACKGROUND_HEADING}に書いた本が書かれた時代の説明として紹介しています。"
 )
 
 
@@ -137,7 +139,9 @@ def prepare_lines(
       読み違える語（層む→かさむ）を置き換える
     - 形式 S：画面の層（screen）に数字（kind が stat）の項目がある段落は hold_sec = number_hold
       （数字の画面を最低この秒出す。synthesize が無音で足す）。A〜D は 0
-    - 人の一言（human_take）は、その章の最後に足す（文字なら読み上げ、録った声ならその wav）
+    - 人の一言（human_take）は、作り手が自分の声で録った wav があるときだけ、その章の最後に足す。
+      無い回・「省く」の回・文字だけの一言（前の形）は足さない（2026-12-20 オーナー：一言は毎回
+      オーナーの声で、無い場合でも動画は作れるように）
     """
     from koten.voice.reading import apply_word_readings, modernize, override_for, speech_text
 
@@ -179,8 +183,10 @@ def prepare_lines(
                     hold_sec=number_hold if seg["seg_id"] in number_segs else 0.0,
                 )
             )
-        if take.get("chapter_id") == ch["chapter_id"] and (
-            take.get("text") or take.get("audio_path")
+        if (
+            take.get("chapter_id") == ch["chapter_id"]
+            and take.get("audio_path")
+            and not take.get("skip")
         ):
             text = (take.get("text") or "").strip()
             lines.append(

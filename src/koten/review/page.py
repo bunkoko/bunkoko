@@ -508,25 +508,21 @@ def _human_take(b: ReviewBundle) -> str:
     take = b.human_take or {}
     c = commands(b.episode_id)
     where = f"（{_e(take.get('chapter_id'))} の最後）" if take.get("chapter_id") else ""
-    redo = "今は毎回、自分の声で録って入れます（下のコマンド）。"
-    if take.get("skip"):
-        now = f'<span class="stop">「省く」になっています{where}。{redo}</span>'
-    elif take.get("audio_path"):
-        now = f"自分の声で入れます{where}：{_e(take['audio_path'])}"
+    none = "入っていません。一言の無いまま動画を作りました（このまま承認もできます）。"
+    if take.get("audio_path") and not take.get("skip"):
+        now = f"自分の声で入れました{where}：{_e(take['audio_path'])}"
         if take.get("text"):
             now += f"<br>字幕：「{_e(take['text'])}」"
-    elif take.get("text"):
-        now = (
-            f'<span class="stop">文字だけ（合成音声が読む）になっています{where}：'
-            f"「{_e(take['text'])}」。{redo}</span>"
-        )
+    elif take.get("text") and not take.get("skip"):
+        now = f"{none}前に入れた文字だけの一言「{_e(take['text'])}」は、動画に入れていません。"
     else:
-        now = f'<span class="stop">まだ入っていません{where}。</span>'
+        now = none
     return (
         f"<p>{now}</p>\n"
-        '<p class="small">物語で振り返る章の最後に、あなたの言葉を、あなたの声で入れます'
+        '<p class="small">物語で振り返る章の最後に、あなたの言葉を、あなたの声で入れられます'
         "（30秒〜1分ほど。スマホや Mac で録った m4a・mp3・wav のどれでもよく、"
-        "動画と同じ形式に自動でそろえます）。入れると、音声から作り直しになります：</p>\n"
+        "動画と同じ形式に自動でそろえます。入れた回だけ、説明欄の「▼この動画の作り方」に"
+        "一言の行が入ります）。入れると、音声から作り直しになります：</p>\n"
         f'<code class="cmd">{_e(c["take_audio"])}</code>'
     )
 

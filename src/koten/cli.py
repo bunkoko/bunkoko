@@ -4775,6 +4775,9 @@ def how_made(settings: SettingsOpt = None) -> None:
         raise typer.Exit(2)
     typer.echo("【説明欄（毎回、自動で入る）】")
     typer.echo("\n".join(h.description_lines()))
+    if h.take_line:
+        typer.echo("\n【作り手が自分の声で録った一言を入れた回だけ、説明欄の最後の行の前に入る行】")
+        typer.echo("・" + h.take_line.replace("{chapter}", "（一言を入れた章の題）"))
     typer.echo("\n【チャンネルの概要（一度だけ貼る）】")
     typer.echo(h.about_text())
     state = (
@@ -4849,7 +4852,8 @@ def episode_take(
     text: Annotated[str, typer.Option(help="録った言葉（字幕になる）")],
     settings: SettingsOpt = None,
 ) -> None:
-    """物語で振り返る章の「人の一言」を、オーナーの声で入れる（毎回。2026-12-20 オーナー）。
+    """物語で振り返る章の「人の一言」を、オーナーの声で入れる（入れるときは自分の声で。一言が
+    無くても動画は作れて承認できる。2026-12-20 オーナー）。
 
     録った音を動画と同じ形式（モノラル・24000Hz・16bit の wav）にそろえて回のフォルダの
     voice/human_take.wav に置き、台本に入れる。入れたら koten produce をやり直す。

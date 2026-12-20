@@ -67,3 +67,71 @@ def vague_phrases(text: str) -> list[str]:
         if m.group(0) not in out:
             out.append(m.group(0))
     return out
+
+
+# 前後や置き場所で指す言い方（2026-12-20 オーナー「コスワード言葉や以下のようになどを使わず
+# 絶対的に指定してほしい」（こそあど言葉のこと）「画面上でもその画面さえ見れば大体言っている
+# ことが分かるようにしてほしい。文脈などはあまり信用しないでください」）。
+# 説明欄の決まった文（作り方の文・注意書き）と、画面に出る見出し（章の題）・動画のタイトルで止める。
+# 語りでは止めない（「この数字は」は、その時に出ている画面と一緒に聞く）。
+# 「」の中（見出しの名前など）は見ない。説明欄の「この動画」「このチャンネル」は、読んでいる動画と
+# チャンネルそのものを指すので止めない（allow_self）。
+POINTING_PHRASES: tuple[str, ...] = (
+    "すぐ下",
+    "すぐ上",
+    "以下",
+    "下記",
+    "上記",
+    "前述",
+    "後述",
+    "先ほど",
+    "さきほど",
+    "次の",
+    "前の",
+    "上の",
+    "下の",
+    "右の",
+    "左の",
+)
+# こそあど言葉（指すものを前後から読み取らせる言い方）。前がひらがな・漢字・カタカナの語の
+# 続き（「おそれ」「向こう」）は止めない。ただし前が助詞（の・は・が・を・に・で・と・も・へ）
+# なら止める（「会社のその後」）。後ろが続く決まった言い方（それでも・それぞれ・これから・
+# これまで・そこそこ）は止めない
+KOSOADO: tuple[str, ...] = (
+    "あそこ",
+    "この",
+    "その",
+    "あの",
+    "これ",
+    "それ",
+    "あれ",
+    "ここ",
+    "そこ",
+    "こんな",
+    "そんな",
+    "あんな",
+)
+_KOSOADO_KEEP = r"(?!でも|ぞれ|から|まで|そこ)"
+_POINTING = re.compile(
+    "|".join(re.escape(p) for p in POINTING_PHRASES)
+    + r"|(?:(?<![ぁ-ゖァ-ヶー一-龥々])|(?<=[のはがをにでともへ]))(?:"
+    + "|".join(KOSOADO)
+    + ")"
+    + _KOSOADO_KEEP
+)
+_QUOTED = re.compile(r"「[^「」]*」|『[^『』]*』")
+SELF_REFERENCES: tuple[str, ...] = ("この動画", "このチャンネル")
+
+
+def pointing_phrases(text: str, *, allow_self: bool = False) -> list[str]:
+    """文の中の、前後や置き場所で指す言い方（出てきた順・重ねない）。「」『』の中は見ない。
+    allow_self なら「この動画」「このチャンネル」は止めない（説明欄の決まった文）。"""
+    bare = _QUOTED.sub("　", text or "")
+    if allow_self:
+        for s in SELF_REFERENCES:
+            bare = bare.replace(s, "　" * len(s))
+    out: list[str] = []
+    for m in _POINTING.finditer(bare):
+        if m.group(0) not in out:
+            out.append(m.group(0))
+    return out

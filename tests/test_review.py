@@ -247,27 +247,33 @@ def test_page_shows_gates_quotes_and_kit(tmp_path):
     assert "人の己を知らざるを患えず" in html
     assert "01:10" in html and "05:00" in html  # 広告位置の候補（章の切れ目）
     assert "00:00 はじめに" in html
-    assert "まだ入っていません" in html  # 人の一言
+    assert "一言の無いまま動画を作りました" in html  # 人の一言（無くても承認できる）
 
 
 @pytest.mark.parametrize(
-    ("take", "want"),
+    ("take", "want", "none"),
     [
-        # 前の作りで「省く」「文字だけ」にした回は、声で入れ直すよう知らせる（2026-12-20 オーナー）
-        ({"chapter_id": "ch5", "skip": True}, "「省く」になっています"),
-        ({"chapter_id": "ch5", "text": "私も昇進を逃しました"}, "文字だけ（合成音声が読む）"),
+        # 一言は作り手が自分の声で録ったときだけ入る。前の作りの「省く」「文字だけ」は動画に
+        # 入れない（2026-12-20 オーナー。一言が無くても動画は作れて、承認もできる）
+        ({"chapter_id": "ch5", "skip": True}, "一言の無いまま動画を作りました", True),
+        (
+            {"chapter_id": "ch5", "text": "私も昇進を逃しました"},
+            "文字だけの一言「私も昇進を逃しました」は、動画に入れていません",
+            True,
+        ),
         (
             {"chapter_id": "ch5", "audio_path": "voice/take.wav", "text": "字幕"},
-            "自分の声で入れます",
+            "自分の声で入れました",
+            False,
         ),
     ],
 )
-def test_human_take_states(tmp_path, take, want):
+def test_human_take_states(tmp_path, take, want, none):
     html = build_review_html(bundle(tmp_path, human_take=take), out_path(tmp_path)).read_text(
         "utf-8"
     )
     assert want in html
-    assert "まだ入っていません" not in html
+    assert ("一言の無いまま動画を作りました" in html) is none
 
 
 def test_page_opens_in_browser_and_loads_thumbnail(tmp_path):

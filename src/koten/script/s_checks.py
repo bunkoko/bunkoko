@@ -70,7 +70,7 @@ from koten.script.s_marks import (
 )
 from koten.shortlines import CHANGE_WORDS
 from koten.textnorm import normalize_for_match
-from koten.vague import vague_phrases
+from koten.vague import pointing_phrases, vague_phrases
 
 if TYPE_CHECKING:
     from koten.script.data import EpisodeData
@@ -338,8 +338,8 @@ def _copied(raw: str, sources: list[tuple[str, str, str]]) -> list[tuple[str, st
 def headline_issues(text: str, what: str, names: Sequence[str] = ()) -> list[str]:
     """AI が書く見出しの言い方（章の見出し・動画のタイトル・コメントへの問いかけ。what はその名前）
     の決まり：記号・数字・研究と調査と数と移り変わりの言葉・効き目・指すものがあいまいな言い方
-    （koten.vague。画面の文字になる）・記号で入れる名前（names。見出しには記号を置けない）を
-    入れない。問題の文の頭に CHECK は付けない。"""
+    と前後を指す言い方（koten.vague。画面の文字になる）・記号で入れる名前（names。見出しには
+    記号を置けない）を入れない。問題の文の頭に CHECK は付けない。"""
     bare = PLACEHOLDER.sub("", text)
     out = []
     if "{{" in text or "}}" in text:
@@ -355,6 +355,14 @@ def headline_issues(text: str, what: str, names: Sequence[str] = ()) -> list[str
         out.append(
             f"{what}に、指すものがあいまいな言い方（{'・'.join(found)}）を入れない（何を指すかを"
             f"名前で書く）{_q(text)}"
+        )
+    # 見出し・タイトル・問いかけは、それだけで読まれる（画面に一枚で出る・検索の一覧に出る）。
+    # 前後を指す言い方は使わない（2026-12-20 オーナー「画面上でもその画面さえ見れば大体言って
+    # いることが分かるようにしてほしい。文脈などはあまり信用しないでください」）
+    if found := pointing_phrases(bare):
+        out.append(
+            f"{what}に、前後を指す言い方（{'・'.join(found)}）を入れない（{what}だけを読んでも"
+            f"何の話か分かるように、指すものを言葉で書く）{_q(text)}"
         )
     out += [
         f"{what}に作品名・書いた人・昔の人の名前「{n}」を入れない{_q(text)}"

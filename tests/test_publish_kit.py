@@ -14,6 +14,7 @@ from koten.media.model import (
     Sentence,
     VoiceManifest,
 )
+from koten.media.prepare import NOTICE_ALWAYS
 from koten.publish_kit.kit import (
     DESCRIPTION_MAX,
     DETAILS_HEADING,
@@ -90,7 +91,7 @@ def _kit(**kw) -> KitInput:
                 license="PD_JP",
             )
         ],
-        notices=["古典の読み方はひとつではありません。この動画の読み方は、そのひとつです。"],
+        notices=[NOTICE_ALWAYS],
         question="あなたが比べてしまうのは、どんなときですか。",
         hashtags=["嫉妬", "#社会人", "#古典"],
     )

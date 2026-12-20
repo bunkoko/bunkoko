@@ -246,7 +246,7 @@ def step_voice(
         pause_chapter=float(conf.get("pause_chapter", 1.2)),
         log=log,
     )
-    note = "" if voice_decided(ep.script.get("human_take") or {}) else "（人の一言はまだ）"
+    note = "" if voice_decided(ep.script.get("human_take") or {}) else "（人の一言なし）"
     _set_state(
         conn,
         episode_id,
@@ -507,9 +507,20 @@ def _kit(s: Settings, ep: Episode, conn: sqlite3.Connection):
         channel_name=str(conf_kit.get("channel_name") or ""),
         source_renderings=load_renderings(conn, source_ids) if source_ids else {},
     )
-    # 作り方の決まった文（2026-12-20 オーナー 質問4）。確かめ前でも説明欄には入れ、承認で止める
-    kit.how_made = how.description_lines() if how else []
+    # 作り方の決まった文（2026-12-20 オーナー 質問4）。確かめ前でも説明欄には入れ、承認で止める。
+    # 作り手の声の一言を入れた回だけ、一言の章の題（▼目次と同じ）で一言の行を足す
+    kit.how_made = how.description_lines(take_chapter_title(ep)) if how else []
     return kit
+
+
+def take_chapter_title(ep: Episode) -> str:
+    """作り手の声の一言が入っている章の題（説明欄の▼目次と同じ、差し込んだあとの題）。
+    一言が無い回は空（2026-12-20 オーナー「最後の一言をない場合でも動画が作成できるように」）。"""
+    take = ep.script.get("human_take") or {}
+    if not voice_decided(take):
+        return ""
+    ch = next((c for c in ep.script["chapters"] if c["chapter_id"] == take.get("chapter_id")), None)
+    return ep.resolver.resolve(ch.get("title", "")).strip() if ch else ""
 
 
 def step_kit(
@@ -726,10 +737,14 @@ def blockers_for(
             blockers.append(how)
     except HowMadeError as e:
         blockers.append(str(e))
-    if not voice_decided(ep.script.get("human_take") or {}):
-        blockers.append(
-            "人の一言がオーナーの声で入っていません（毎回、自分の声で録って "
-            "koten episode take --audio 録った音 --text 録った言葉 で入れる）"
+    take = ep.script.get("human_take") or {}
+    if not voice_decided(take):
+        # 一言が無くても承認できる（2026-12-20 オーナー「最後の一言をない場合でも動画が作成
+        # できるようにしておいてほしい」）。文字だけの一言（前の形）は動画に入れない
+        extra = "（前に入れた文字だけの一言は、動画に入れていません）" if take.get("text") else ""
+        warnings.append(
+            f"人の一言は入っていません。入れずに承認できます{extra}。入れるなら "
+            f"koten episode take --episode {eid} --audio 録った音 --text 録った言葉"
         )
     return blockers, warnings
 
