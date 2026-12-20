@@ -45,6 +45,8 @@ NOTICE_ALWAYS = (
     "古典の読み方はひとつではありません。この動画の古典の読み方は、いくつもある読み方のうちの"
     "ひとつです。"
 )
+# 2026-12-20 オーナー 質問1：説明欄の作り方の節をやめ、その 5 行目だった 1 行を注意書きに移した
+NOTICE_ADVICE = "この動画は、医療・お金・法律について助言するものではありません。"
 NOTICE_DATA = (
     f"調査の数字と研究の結果は、{DATA_HEADING}に書いた調査と論文が調べた人と年のものです。"
     "ほかの人や年には当てはまらないことがあります。"
@@ -422,7 +424,7 @@ def kit_input(
         if line not in background:
             background.append(line)
 
-    notices = [NOTICE_ALWAYS]
+    notices = [NOTICE_ALWAYS, NOTICE_ADVICE]
     if note := data_notice(stats=bool(ids["stats"]), findings=bool(ids["findings"])):
         notices.append(note)
     # グラフを描いた回だけ（形式 S は画面の文字の層から実際に描くグラフ。A〜D は visual が chart）

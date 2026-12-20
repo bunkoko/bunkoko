@@ -41,7 +41,6 @@ from koten.media.prepare import (
     uses_estat_api,
 )
 from koten.media.s_screens import s_card_specs
-from koten.publish_kit.how_made import HowMadeError, how_made_blocker, load_how_made
 from koten.review.actions import voice_decided
 from koten.stats.estat import ESTAT_API_CREDIT
 
@@ -490,10 +489,6 @@ def _kit(s: Settings, ep: Episode, conn: sqlite3.Connection):
     if uses_estat_api(ep.resolver.stats[k] for k in used if k in ep.resolver.stats):
         credits.append(ESTAT_API_CREDIT)
     source_ids = [c["source_id"] for c in ep.resolver.candidates.values() if c.get("source_id")]
-    try:
-        how = load_how_made(s.config_dir)
-    except HowMadeError:  # 形の問題は承認の止め（blockers_for）が 1 行で言う
-        how = None
     kit = kit_input(
         ep.script,
         ep.resolver,
@@ -507,20 +502,7 @@ def _kit(s: Settings, ep: Episode, conn: sqlite3.Connection):
         channel_name=str(conf_kit.get("channel_name") or ""),
         source_renderings=load_renderings(conn, source_ids) if source_ids else {},
     )
-    # 作り方の決まった文（2026-12-20 オーナー 質問4）。確かめ前でも説明欄には入れ、承認で止める。
-    # 作り手の声の一言を入れた回だけ、一言の章の題（▼目次と同じ）で一言の行を足す
-    kit.how_made = how.description_lines(take_chapter_title(ep)) if how else []
     return kit
-
-
-def take_chapter_title(ep: Episode) -> str:
-    """作り手の声の一言が入っている章の題（説明欄の▼目次と同じ、差し込んだあとの題）。
-    一言が無い回は空（2026-12-20 オーナー「最後の一言をない場合でも動画が作成できるように」）。"""
-    take = ep.script.get("human_take") or {}
-    if not voice_decided(take):
-        return ""
-    ch = next((c for c in ep.script["chapters"] if c["chapter_id"] == take.get("chapter_id")), None)
-    return ep.resolver.resolve(ch.get("title", "")).strip() if ch else ""
 
 
 def step_kit(
@@ -732,11 +714,6 @@ def blockers_for(
         )
     if estat := estat_credit_blocker(ep, desc):
         blockers.append(estat)
-    try:
-        if how := how_made_blocker(load_how_made(s.config_dir)):
-            blockers.append(how)
-    except HowMadeError as e:
-        blockers.append(str(e))
     take = ep.script.get("human_take") or {}
     if not voice_decided(take):
         # 一言が無くても承認できる（2026-12-20 オーナー「最後の一言をない場合でも動画が作成

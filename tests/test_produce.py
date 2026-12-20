@@ -9,7 +9,6 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
-from dataclasses import replace
 
 import httpx
 import pytest
@@ -20,8 +19,7 @@ from koten.config import DEFAULT_CONFIG_DIR, load_settings
 from koten.db import connect
 from koten.media import produce
 from koten.media.model import MANIFEST, media_dir
-from koten.media.prepare import used_ids
-from koten.publish_kit.how_made import OWNER, load_how_made
+from koten.media.prepare import NOTICE_ADVICE, used_ids
 from koten.render.ffmpeg import probe_duration
 from koten.voice.voicevox import VoicevoxClient
 from tests.m4_corpus import build
@@ -87,7 +85,7 @@ def _settings_for(env, tmp_path, *, credit: str = ""):
     return load_settings(path)
 
 
-def test_produce_from_script_to_approval(env, tmp_path, monkeypatch):
+def test_produce_from_script_to_approval(env, tmp_path):
     eid = planned(env, "A", worry_id="W0001")
     r, _ = run(env, eid)
     assert r.state == "script_done"
@@ -139,9 +137,9 @@ def test_produce_from_script_to_approval(env, tmp_path, monkeypatch):
     assert len(kit["thumbnails"]) == 3
     desc = (media / "kit" / "description.txt").read_text("utf-8")
     assert "▼この動画で読んだ古典" in desc and "{{" not in desc
-    assert "▼この動画の作り方" in desc  # 決まった文（config/how_made.yaml。2026-12-20 オーナー）
-    # 一言が無い回は、説明欄に一言の行を入れない（2026-12-20 オーナー）
-    assert "自分の声で録った" not in desc
+    # 作り方の節は説明欄に入れない。助言ではない旨は注意書きに入る（2026-12-20 オーナー 質問1）
+    assert "▼この動画の作り方" not in desc and "自分の声で録った" not in desc
+    assert NOTICE_ADVICE in desc
     assert (media / "kit" / "subtitles.srt").read_text("utf-8").startswith("1\n")
 
     # 確認画面：承認できない理由（G7・クレジット）が出る。人の一言が無いことでは止めない
@@ -153,7 +151,8 @@ def test_produce_from_script_to_approval(env, tmp_path, monkeypatch):
     assert any("クレジット" in b for b in blockers)
     assert not any("人の一言" in b for b in blockers)
     assert "一言の無いまま動画を作りました" in html
-    assert any("作り方の文を、オーナーがまだ確かめていません" in b for b in blockers)
+    # チャンネルの概要の作り方の文は、回の承認を止めない（2026-12-20 オーナー 質問1）
+    assert not any("作り方の文" in b for b in blockers)
     assert "VOICEVOX のクレジットが空" in html
 
     # CLI：承認は止まる。人の一言（オーナーの声）が入り、クレジットを書き、G7 を通したら承認できる
@@ -216,18 +215,8 @@ def test_produce_from_script_to_approval(env, tmp_path, monkeypatch):
     produce.step_kit(s2, conn, eid, log=logs.append)
     desc = (media / "kit" / "description.txt").read_text("utf-8")
     assert "音声：VOICEVOX:テスト" in desc
-    # 一言を入れた回は、一言の章の題（▼目次と同じ題）で一言の行が入る
-    title = produce.take_chapter_title(produce.load_episode(conn, s2.ssd_root, eid, s2.config_dir))
-    assert title and "{{" not in title
-    assert f"・「{title}」の章の最後の一言だけは、チャンネルの作り手が自分の声で録った" in desc
-    # 作り方の文は、オーナーが確かめるまで承認できない
-    res = CliRunner().invoke(
-        app, ["episode", "approve", "--episode", eid, "--settings", str(s2.path)]
-    )
-    assert res.exit_code == 2 and "作り方の文" in res.output, res.output
-    how = load_how_made(s2.config_dir)
-    checked = replace(how, checked_by=OWNER, checked_at="2026-12-20", checked_sha=how.sha)
-    monkeypatch.setattr(produce, "load_how_made", lambda _d: checked)
+    # 一言を入れた回も、説明欄に一言の行は入れない（作り方の節をやめた。2026-12-20 オーナー 質問1）
+    assert "自分の声で録った" not in desc
     res = CliRunner().invoke(
         app, ["episode", "approve", "--episode", eid, "--note", "見た", "--settings", str(s2.path)]
     )

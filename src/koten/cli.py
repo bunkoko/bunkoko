@@ -4757,12 +4757,12 @@ def render_cmd(
 
 @app.command("how-made")
 def how_made(settings: SettingsOpt = None) -> None:
-    """説明欄とチャンネルの概要に書く「作り方」の決まった文を出す（2026-12-20 オーナー 質問4）。
+    """チャンネルの概要に一度だけ貼る「作り方」の決まった文を出す（2026-12-20 オーナー 質問1）。
 
-    文は config/how_made.yaml。オーナーが確かめるまで回を承認できない。確かめたら checked_by に
-    「オーナー」、checked_sha にここで出る値を書く。
+    文は config/how_made.yaml。動画ごとの説明欄には入らない。オーナーが貼る前に確かめたら、
+    checked_by に「オーナー」、checked_sha にここで出る値を書く。回の承認は止めない。
     """
-    from koten.publish_kit.how_made import HowMadeError, how_made_blocker, load_how_made
+    from koten.publish_kit.how_made import HOW_MADE_FILE, HowMadeError, load_how_made
 
     s = _settings(settings)
     try:
@@ -4771,19 +4771,15 @@ def how_made(settings: SettingsOpt = None) -> None:
         typer.secho(str(e), fg="red", err=True)
         raise typer.Exit(2) from e
     if h is None:
-        typer.secho(how_made_blocker(None) or "", fg="red", err=True)
+        missing = f"チャンネルの概要の作り方の文がありません（config/{HOW_MADE_FILE}）"
+        typer.secho(missing, fg="red", err=True)
         raise typer.Exit(2)
-    typer.echo("【説明欄（毎回、自動で入る）】")
-    typer.echo("\n".join(h.description_lines()))
-    if h.take_line:
-        typer.echo("\n【作り手が自分の声で録った一言を入れた回だけ、説明欄の最後の行の前に入る行】")
-        typer.echo("・" + h.take_line.replace("{chapter}", "（一言を入れた章の題）"))
-    typer.echo("\n【チャンネルの概要（一度だけ貼る）】")
+    typer.echo("【チャンネルの概要（一度だけ貼る）】")
     typer.echo(h.about_text())
     state = (
         f"オーナーが確かめた（{h.checked_at}）"
         if h.checked
-        else "まだオーナーが確かめていない（承認できない）"
+        else "まだオーナーが確かめていない（貼る前に確かめる）"
     )
     typer.echo(f"\n確かめ：{state}　sha：{h.sha}")
 

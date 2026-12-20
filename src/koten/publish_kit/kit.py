@@ -152,7 +152,8 @@ def build_description(
     ①つかみ ②約束（この2つで最初の2行） ③▼目次 ④▼この動画で読んだ古典
     ⑤▼この動画で使った調査・データ（形式 S は、その下に▼数字と研究のくわしい説明）
     ⑥▼背景と昔の資料の出典
-    ⑦（広告）・Amazon アソシエイトの文言・▼参考にした本 ▼この動画の作り方（決まった文）
+    ⑦（広告）・Amazon アソシエイトの文言・▼参考にした本（作り方の節は 2026-12-20 オーナー 質問1 で
+    やめ、チャンネルの概要にだけ書く。config/how_made.yaml）
     ⑧クレジット ⑨注意書き ⑩問いかけ ⑪ハッシュタグ（3つまで）
 
     details_in_comment：くわしい説明を固定コメント用の文（build_pinned_comment）に分けた回。
@@ -185,7 +186,6 @@ def build_description(
         ),
         _section("▼背景と昔の資料の出典", _bullets(kit.background_sources)),
         _books(kit),
-        _lines(kit.how_made),
         _lines(kit.credits),
         _lines(kit.notices),
         _lines([kit.question]),

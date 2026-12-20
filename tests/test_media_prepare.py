@@ -9,6 +9,7 @@ from koten.config import DEFAULT_CONFIG_DIR
 from koten.media import produce
 from koten.media.model import VoiceManifest
 from koten.media.prepare import (
+    NOTICE_ADVICE,
     NOTICE_ALWAYS,
     NOTICE_CHART,
     NOTICE_DATA,
@@ -363,6 +364,8 @@ def test_kit_lists_each_series_once_with_the_years_read():  # Review Focus 4
     # 「加工して作成」（D-039）
     assert kit.data_sources == [HOURS_LINE, HOURS_MADE]
     assert NOTICE_CHART in kit.notices
+    # 助言ではない旨は、どの回の注意書きにも入る（2026-12-20 オーナー 質問1。作り方の節から移した）
+    assert kit.notices[:2] == [NOTICE_ALWAYS, NOTICE_ADVICE]
     assert stat_source(
         {"survey": "社会・人口統計体系", "year": "2021", "period_label": "2021年度"}
     ) == ("出典：社会・人口統計体系（2021年度）")
@@ -654,8 +657,10 @@ def test_s_made_lines_follow_the_charts_drawn_from_the_screen_layer():
 def test_fixed_notices_name_the_sections_not_vague_words():
     """2026-12-20 オーナー「曖昧さを残した文章は説明欄でもそうだが、動画中でも使わないでほしい」。
     決まった注意書きは、指すものを説明欄の見出しの名前で書く。"""
+    assert NOTICE_ADVICE == "この動画は、医療・お金・法律について助言するものではありません。"
     for text in (
         NOTICE_ALWAYS,
+        NOTICE_ADVICE,
         NOTICE_DATA,
         NOTICE_DATA_STATS,
         NOTICE_DATA_FINDINGS,
