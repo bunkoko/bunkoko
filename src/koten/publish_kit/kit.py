@@ -19,6 +19,7 @@ from pathlib import Path
 from koten.license import is_usable
 from koten.media.model import ClassicSource, KitInput, VoiceManifest
 from koten.script.gates import NUMBER_CLAIM
+from koten.script.s_listener import CAT_PREFIX
 
 # YouTube の説明欄の上限（字）。D-036 で確かめる
 DESCRIPTION_MAX = 5000
@@ -362,6 +363,8 @@ def build_srt(manifest: VoiceManifest, *, max_chars: int = 28) -> str:
                 text = _one_line(sent.display)
                 if not text or sent.end <= sent.start:
                     continue
+                if seg.kind == "listener":
+                    text = CAT_PREFIX + text  # 聞き手の猫の文は、字幕の頭に「猫：」
                 cues += _cues(text, ch.offset + sent.start, ch.offset + sent.end, max_chars)
     blocks = [
         f"{i}\n{_srt_time(start)} --> {_srt_time(end)}\n" + "\n".join(lines)

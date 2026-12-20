@@ -414,3 +414,41 @@ def test_visuals_unsupported_cat_image_format_is_treated_as_missing(env, tmp_pat
     m.save(media / MANIFEST)
     produce.step_visuals(s, conn, eid, log=lambda _: None)
     assert any("猫の絵がまだありません" in w for w in produce.load_warnings(media))
+
+
+def _cat_script():
+    return {
+        "chapters": [
+            {
+                "segments": [
+                    {"kind": "narration", "text": "あ"},
+                    {"kind": "listener", "text": "へえ"},
+                ]
+            }
+        ]
+    }
+
+
+def test_listener_credit_joins_voice_credits_only_with_a_cat(env, tmp_path):
+    s = _settings_for(env, tmp_path, credit="VOICEVOX:青山龍星")
+    s.raw.setdefault("voicevox", {})["listener_credit"] = "VOICEVOX:猫使ビィ"
+    line = produce.voice_credit_line(s, _cat_script())
+    assert line == "音声：VOICEVOX:青山龍星、VOICEVOX:猫使ビィ"
+    no_cat = {"chapters": [{"segments": [{"kind": "narration", "text": "あ"}]}]}
+    assert produce.voice_credit_line(s, no_cat) == "音声：VOICEVOX:青山龍星"
+
+
+def test_listener_credit_blockers(env, tmp_path):
+    s = _settings_for(env, tmp_path, credit="VOICEVOX:青山龍星")
+    desc = tmp_path / "description.txt"
+    desc.write_text("音声：VOICEVOX:青山龍星\n", "utf-8")
+    s.raw.setdefault("voicevox", {})["listener_credit"] = ""
+    got = produce.listener_credit_blockers(s, _cat_script(), desc, "E1")
+    assert any("猫の声のクレジットが空" in x for x in got)
+    s.raw["voicevox"]["listener_credit"] = "VOICEVOX:猫使ビィ"
+    got = produce.listener_credit_blockers(s, _cat_script(), desc, "E1")
+    assert any("説明欄に猫の声のクレジットが無い" in x for x in got)
+    desc.write_text("音声：VOICEVOX:青山龍星、VOICEVOX:猫使ビィ\n", "utf-8")
+    assert produce.listener_credit_blockers(s, _cat_script(), desc, "E1") == []
+    no_cat = {"chapters": [{"segments": [{"kind": "narration", "text": "あ"}]}]}
+    assert produce.listener_credit_blockers(s, no_cat, desc, "E1") == []

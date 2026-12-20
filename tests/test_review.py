@@ -495,3 +495,32 @@ def test_take_after_script_rewrite_uses_the_saved_slot(tmp_path):
     take = set_human_take(conn, EP, audio_path="voice/human_take.wav", text="今の一言")
     assert take["chapter_id"] == "ch5"
     assert row(conn)["state"] == "script_done"
+
+
+def test_listener_lines_get_their_own_class(tmp_path):
+    b = bundle(
+        tmp_path,
+        script_lines=["# ch1", "  同期が先に昇進した夜。", "  猫：へえ。"],
+        audio=[
+            {
+                "title": "all",
+                "path": str(tmp_path / "all.wav"),
+                "sec": 2.0,
+                "lines": [
+                    {"t0": 0.0, "t1": 1.0, "text": "語り。", "reading": "", "kind": "narration"},
+                    {"t0": 1.0, "t1": 2.0, "text": "へえ。", "reading": "", "kind": "listener"},
+                ],
+            }
+        ],
+    )
+    html = build_review_html(b, out_path(tmp_path)).read_text("utf-8")
+    assert html.count('class="listener"') >= 2
+    assert '<p data-t0="1.000" class="listener">' in html and "猫：へえ。</p>" in html
+    assert '<span class="listener">  猫：へえ。</span>' in html
+    plain = bundle(tmp_path / "plain", script_lines=["  語り。"])
+    assert (
+        'class="listener"'
+        not in build_review_html(plain, out_path(tmp_path / "plain"))
+        .read_text("utf-8")
+        .split("</style>")[1]
+    )

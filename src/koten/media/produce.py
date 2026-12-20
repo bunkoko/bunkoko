@@ -545,12 +545,47 @@ def read_hashtags(config_dir: Path, themes: list[str], fixed: list[str]) -> list
     return out[:3]
 
 
+def has_listener(script: dict[str, Any]) -> bool:
+    """台本に聞き手の猫の段があるか。"""
+    return any(
+        seg.get("kind") == "listener"
+        for ch in script.get("chapters") or []
+        for seg in ch.get("segments") or []
+    )
+
+
+def voice_credit_line(s: Settings, script: dict[str, Any]) -> str:
+    """説明欄の「音声：」の行。猫の段がある回だけ、猫の声のクレジットを「、」でつなぐ。"""
+    credit = (s.section("voicevox").get("credit") or "").strip()
+    cat = (s.section("voicevox").get("listener_credit") or "").strip()
+    if cat and has_listener(script):
+        return f"音声：{credit}、{cat}"
+    return f"音声：{credit}"
+
+
+def listener_credit_blockers(
+    s: Settings, script: dict[str, Any], desc: Path, eid: str
+) -> list[str]:
+    """猫の段がある回の、猫の声のクレジットの確かめ（承認の止め）。"""
+    if not has_listener(script):
+        return []
+    cat = (s.section("voicevox").get("listener_credit") or "").strip()
+    if not cat:
+        return [
+            "猫の声のクレジットが空"
+            "（キャラクターの規約を確かめて settings の voicevox.listener_credit に書く）"
+        ]
+    if desc.exists() and cat not in desc.read_text("utf-8"):
+        return [f"説明欄に猫の声のクレジットが無い（koten produce --episode {eid} --from kit）"]
+    return []
+
+
 def _kit(s: Settings, ep: Episode, conn: sqlite3.Connection):
     from koten.ref.store import load_renderings
 
     conf_kit = s.section("kit")
     credit = (s.section("voicevox").get("credit") or "").strip()
-    credits = [f"音声：{credit}"] if credit else []
+    credits = [voice_credit_line(s, ep.script)] if credit else []
     # e-Stat の API で取った系列を使った回は、API の規約 第7条のクレジット（設計 §5.10・D-039）
     used = used_ids(ep.script)["stats"]
     if uses_estat_api(ep.resolver.stats[k] for k in used if k in ep.resolver.stats):
@@ -779,6 +814,7 @@ def blockers_for(
         blockers.append(
             f"説明欄に VOICEVOX のクレジットが無い（koten produce --episode {eid} --from kit）"
         )
+    blockers += listener_credit_blockers(s, ep.script, desc, eid)
     if estat := estat_credit_blocker(ep, desc):
         blockers.append(estat)
     take = ep.script.get("human_take") or {}

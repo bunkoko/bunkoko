@@ -18,6 +18,7 @@ from urllib.parse import quote
 
 from koten.media.model import ReviewBundle
 from koten.publish_kit.kit import COMMENT_MAX, DESCRIPTION_MAX
+from koten.script.s_listener import CAT_PREFIX
 
 GATES = ["G1", "G2", "G3", "G4", "G5", "G6", "G7"]
 GATE_NAMES = {
@@ -121,6 +122,7 @@ pre { white-space: pre-wrap; word-break: break-word; background: #fff; border: 1
 table { border-collapse: collapse; width: 100%; background: #fff; }
 th, td { border: 1px solid #ccc; padding: 6px 8px; vertical-align: top; text-align: left; }
 th { background: #eee; white-space: nowrap; }
+.listener { color: #00695c; }
 .quote { font-family: "Hiragino Mincho ProN", "Yu Mincho", "Noto Serif JP", serif; }
 .fixed { background: #fff3e0; }
 .tag { display: inline-block; font-size: 0.85em; padding: 0 6px; border-radius: 4px;
@@ -143,6 +145,7 @@ th { background: #eee; white-space: nowrap; }
 #sync-lines p { margin: 2px 0; padding: 4px 6px; border-radius: 4px; cursor: pointer; }
 #sync-lines p:hover { background: #eef3f7; }
 #sync-lines p.now { background: #fff59d; }
+#sync-lines p.listener { border-left: 3px solid #00897b; }
 #sync-lines p.quote { font-family: "Hiragino Mincho ProN", "Yu Mincho", "Noto Serif JP", serif;
   border-left: 3px solid #5d4037; }
 #sync-lines .reading { display: block; font-size: 0.85em; color: #6d4c41; }
@@ -313,13 +316,15 @@ def _sync(items: list[dict[str, Any]], base: Path) -> str:
         if "chapter" in x:
             rows.append(f'<h3 data-t0="{float(x["t0"]):.3f}">{_e(x["chapter"])}</h3>')
             continue
-        cls = ' class="quote"' if x.get("kind") == "quote" else ""
+        kind = x.get("kind")
+        cls = f' class="{kind}"' if kind in ("quote", "listener") else ""
+        text = CAT_PREFIX + x["text"] if kind == "listener" else x["text"]
         reading = (
             f'<span class="reading">読み：{_e(x["reading"])}</span>' if x.get("reading") else ""
         )
         rows.append(
             f'<p data-t0="{float(x["t0"]):.3f}"{cls}>'
-            f'<span class="t">{_e(_clock(float(x["t0"])))}</span>{_e(x["text"])}{reading}</p>'
+            f'<span class="t">{_e(_clock(float(x["t0"])))}</span>{_e(text)}{reading}</p>'
         )
     return (
         '<div class="sync-bar">'
@@ -367,7 +372,11 @@ def _thumbs(thumbs: list[str], base: Path) -> str:
 def _script(lines: list[str]) -> str:
     if not lines:
         return '<p class="none">台本がありません。</p>'
-    return f"<pre>{_e(chr(10).join(lines))}</pre>"
+    rows = [
+        f'<span class="listener">{_e(x)}</span>' if x.lstrip().startswith(CAT_PREFIX) else _e(x)
+        for x in lines
+    ]
+    return f"<pre>{chr(10).join(rows)}</pre>"
 
 
 def _flat(text: str) -> str:

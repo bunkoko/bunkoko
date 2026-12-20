@@ -632,3 +632,25 @@ def test_description_has_no_how_made_section():
     text = build_description(kit, _manifest(CHAPTERS))
     assert "▼この動画の作り方" not in text and "作り方" not in text
     assert not hasattr(kit, "how_made")
+
+
+def test_srt_prefixes_cat_lines():
+    sents = {
+        0: [Sentence("語りの文。", "語りの文。", 0.5, 2.0), Sentence("へえ。", "へえ。", 2.5, 3.0)]
+    }
+    m = _manifest([("a", 10.0)], sents)
+    m.chapters[0].segments[0].kind = "narration"
+    cat = SegmentTiming(
+        seg_id="ch0-l1",
+        kind="listener",
+        start=2.5,
+        end=3.0,
+        display="へえ。",
+        reading="へえ。",
+        visual={},
+        sentences=[sents[0][1]],
+    )
+    m.chapters[0].segments[0].sentences = [sents[0][0]]
+    m.chapters[0].segments.append(cat)
+    texts = [c[2][0] for c in _cues(build_srt(m))]
+    assert texts == ["語りの文。", "猫：へえ。"]
