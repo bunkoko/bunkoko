@@ -175,8 +175,8 @@ def test_nameless_people_around_the_parable_person_are_not_a_problem():
     s = SYSTEM
     allowed = s.split("問題としないもの")[1].split("迷うときは")[0]
     assert (
-        "- いまの数字の章で出した例え話の人物のまわりの、名前の無い人（上司・同僚・家族など）"
-        "を出す文" in allowed
+        "- 例え話の人物を出した章（いまの数字の章か、人の一場面から入る回のはじめの章）で出した、"
+        "その人のまわりの名前の無い人（上司・同僚・家族など）を出す文" in allowed
     )
 
 

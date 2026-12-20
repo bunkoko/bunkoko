@@ -847,6 +847,26 @@ def test_guides_follow_the_layout(s_data):
             assert guide_for(data, role)[0].split("：\n", 1)[1].strip() == GUIDE[role], role
 
 
+def test_scene_opening_owns_the_first_scene(s_data):
+    """人の一場面から入る回は、最初の場面ははじめの章で描く（場所と時の決まり FIRST_SCENES は
+    はじめの章の書き方に入り、いまの数字の章には入らない）。昔と比べる章は、もう出ている人物を
+    「まだ出さない」と書かない。"""
+    from koten.script.s_writer import FIRST_SCENES
+
+    for order in ("past_first", "now_first"):
+        scene = with_layout(s_data, "scene", order)
+        assert FIRST_SCENES in guide_for(scene, "opening")[0]
+        assert FIRST_SCENES not in guide_for(scene, "stats_now")[0]
+        past = guide_for(scene, "stats_past")[0]
+        assert "例え話の人物はまだ出さない" not in past
+        assert "例え話の人物の場面はこの章では描かない" in past
+    # ほかの入り方は、最初の場面をいまの数字の章で描く
+    for opening in ("numbers", "question"):
+        data = with_layout(s_data, opening)
+        assert FIRST_SCENES in guide_for(data, "stats_now")[0]
+        assert FIRST_SCENES not in guide_for(data, "opening")[0]
+
+
 def test_prompt_names_the_layout(s_data):
     _, p = guide_for(with_layout(s_data, "scene", "now_first"), "opening")
     assert f"\nこの回の例え話の人物：{persona_line(PERSONA)}\n" in p

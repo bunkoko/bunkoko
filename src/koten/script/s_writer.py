@@ -181,6 +181,8 @@ _PAST_BODY = (
     "ような動きの言葉を自分で書かない。"
 )
 _PAST_NO_PERSONA = "例え話の人物はまだ出さない。"
+# 人の一場面から入る回（scene）の昔と比べる章：人物ははじめの章で出ている
+_PAST_PERSONA_SHOWN = "例え話の人物の場面はこの章では描かない（呼び名を一度出すのはよい）。"
 # 今を見てから昔と比べる回（now_first）の昔と比べる章：いまの数字の章のあとに来る
 _PAST_AFTER_NOW = (
     "章の初めの一文は、今の数字から昔へ移る言い方にする（手本：「では、昔と比べるとどうか。」）。"
@@ -207,11 +209,12 @@ _NOW_BACK = (
     "一日も、この数字の中にある。」）。紹介し直さない（「たとえば〜がいるとしよう」と書かない）。"
     "はじめの章の場面と食い違わせず、その日の続きの場面を一つ足してよい。"
 )
-_NOW_TAIL = (
-    FIRST_SCENES + "場面は、この回の悩みに沿い、"
+_NOW_TAIL_BODY = (
+    "場面は、この回の悩みに沿い、"
     "あとの対処法の章で、その人が提案どおりにする場面につなげられるものにする。例えの中に、"
     "年数・件数・時刻・人数のような数を書かない。"
 )
+_NOW_TAIL = FIRST_SCENES + _NOW_TAIL_BODY
 # 今を見てから昔と比べる回（now_first）のいまの数字の章の終わり
 _NOW_TO_PAST = (
     "章の終わりに、昔はどうだったかを次に見ると一言で言う（手本：「では、昔はどうだったか。」）。"
@@ -295,7 +298,8 @@ S_OPENING_GUIDES = {
         "言う（手本：「数字で見てみる。」）。この章では数と年を読まない。統計の名前の記号は使ってよいが、無くて"
         "よい。例え話の断り（「たとえば〜がいるとしよう」）は、この章で一度だけ言う（ほかの章では言わない）。"
         "問い・答えの記号は使わない。物語や小説の予告はしない。挨拶・チャンネルの紹介・登録のお願いは入れない。"
-        "例えの中に、年数・件数・時刻・人数のような数を書かない。"
+        "例えの中に、年数・件数・時刻・人数のような数を書かない。" + FIRST_SCENES
+        # 人物の最初の場面はこの章で描く（場所と時が、あとの章の場面のもとになる）
     ),
     "question": (
         "つかみ（最初の三十秒ほど）。この回の問いを、問いの記号で言う（手本：「{{question:鍵}}」。後半の問いが"
@@ -320,10 +324,13 @@ def stats_now_guide(layout: dict[str, str]) -> str:
     """いまの数字の章の書き方（入り方と順で組む）：人の一場面からの回は、人物を紹介せずに、はじめの
     章の人物に戻る。今を見てから昔と比べる回は、昔と比べた統計の名前に触れず、章の終わりに昔へ
     移ると言う。"""
-    intro = _NOW_BACK if layout["opening"] == "scene" else _NOW_INTRO
+    scene = layout["opening"] == "scene"
+    intro = _NOW_BACK if scene else _NOW_INTRO
+    # 人の一場面からの回は、最初の場面ははじめの章で描いている（FIRST_SCENES ははじめの章の書き方）
+    tail = _NOW_TAIL_BODY if scene else _NOW_TAIL
     if layout["order"] == "now_first":
-        return _NOW_HEAD + intro + _NOW_TAIL + _NOW_TO_PAST
-    return _NOW_HEAD + _NOW_PAST_NAMES + intro + _NOW_TAIL
+        return _NOW_HEAD + intro + tail + _NOW_TO_PAST
+    return _NOW_HEAD + _NOW_PAST_NAMES + intro + tail
 
 
 def layout_guide(role: str, layout: dict[str, str]) -> str:
@@ -335,6 +342,8 @@ def layout_guide(role: str, layout: dict[str, str]) -> str:
         return stats_now_guide(layout)
     if role == "stats_past" and layout["order"] == "now_first":
         return S_NOW_FIRST_GUIDES["stats_past"]
+    if role == "stats_past" and layout["opening"] == "scene":
+        return _PAST_BODY + _PAST_PERSONA_SHOWN  # 人物ははじめの章で出ている
     return S_ROLE_GUIDE.get(role, "")
 
 
