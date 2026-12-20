@@ -27,6 +27,7 @@ from collections.abc import Sequence
 from itertools import chain
 from typing import TYPE_CHECKING, Any
 
+from koten.media.model import split_sentences
 from koten.number_words import NUMBER_CLAIM
 from koten.plan.layout import normalize_layout
 from koten.plan.planner import COPING_ROLES
@@ -58,6 +59,7 @@ from koten.script.placeholders import (
     UnresolvedPlaceholder,
     marks,
 )
+from koten.script.s_listener import is_listener
 from koten.script.s_marks import (
     BRACKETS,
     Sentence,
@@ -213,7 +215,7 @@ def _tails(chapter: dict[str, Any], resolver: Resolver) -> list[str]:
     見出し（transition）と物語の一節（quote）は見ない。記号で終わる文や、短い文末は出さない。"""
     out = []
     for seg in chapter.get("segments") or []:
-        if seg.get("kind") in ("transition", "quote"):
+        if seg.get("kind") in ("transition", "quote") or is_listener(seg):
             continue
         for s in sentences(seg.get("text") or "", resolver):
             if tail := _tail(s):
@@ -230,7 +232,7 @@ def _repeat_issues(
     earlier = [(p.get("chapter_id"), t) for p in previous for t in _tails(p, resolver)]
     issues = []
     for seg in chapter.get("segments") or []:
-        if seg.get("kind") in ("transition", "quote"):
+        if seg.get("kind") in ("transition", "quote") or is_listener(seg):
             continue
         for s in sentences(seg.get("text") or "", resolver):
             ending = _tail(s)
@@ -266,14 +268,14 @@ def _opinion_repeat_issues(
     used: dict[str, str] = {}  # 形の名前 -> どこで使ったか
     for p in previous:
         for seg in p.get("segments") or []:
-            if seg.get("kind") in ("transition", "quote"):
+            if seg.get("kind") in ("transition", "quote") or is_listener(seg):
                 continue
             for s in sentences(seg.get("text") or "", resolver):
                 if form := _opinion_form(s):
                     used.setdefault(form, f"前の章（{p.get('chapter_id')}）")
     issues = []
     for seg in chapter.get("segments") or []:
-        if seg.get("kind") in ("transition", "quote"):
+        if seg.get("kind") in ("transition", "quote") or is_listener(seg):
             continue
         for s in sentences(seg.get("text") or "", resolver):
             form = _opinion_form(s)
@@ -806,8 +808,65 @@ def _call_count(chapter: dict[str, Any]) -> int:
     return sum(
         len(CALL_TO_TRY.findall(PLACEHOLDER.sub("", s.get("text") or "")))
         for s in chapter.get("segments") or []
-        if s.get("kind") != "transition"
+        if s.get("kind") != "transition" and not is_listener(s)
     )
+
+
+LISTENER_PROPOSAL = re.compile(r"のがいい|といい(?:よ|ね)?|べき|してみて|やってみて")
+LISTENER_EVAL = re.compile(r"多い|少ない|すごい|効きそう|効く")
+LISTENER_BACKREF = re.compile(r"さっき|先ほど|さきほど")
+LISTENER_MAX_SENTENCES = 2
+
+
+def listener_issues(seg: dict[str, Any], data: EpisodeData, names: list[str]) -> list[str]:
+    """猫（聞き手）の 1 段の問題（空なら通る）。猫は数字・研究・提案・名前・評価を言わず、
+    前を指さず、です・ます体にせず、1〜2 文で話す。記号は 1 つも入れない。"""
+    text = (seg.get("text") or "").strip()
+    q = _q(text)
+
+    def stop(rule: str, why: str) -> str:
+        return f"{CHECK}猫：{rule}を言わない（{why}）{q}"
+
+    out: list[str] = []
+    if PLACEHOLDER.search(text):
+        return [stop("記号", "猫の文に {{…}} の記号を入れず、ふつうの言葉だけで書く")]
+    plain = PLACEHOLDER.sub("", text)
+    if DIGIT.search(plain) or NUMBER_CLAIM.search(plain) or QUANT_CLAIM.search(plain):
+        out.append(stop("数", "猫は数字・年・量を言わない。数のない素朴な感想にする"))
+    if LISTENER_EVAL.search(plain):
+        out.append(stop("評価", "多い・少ない・すごい・効くなどの評価は言わず、気持ちだけにする"))
+    if RESEARCH_WORD.search(plain) or RESEARCH_CLAIM.search(plain):
+        out.append(stop("研究", "研究・実験・論文の話は語り手の役。猫は気持ちだけを言う"))
+    if SURVEY_WORD.search(plain) or SURVEY_CLAIM.search(plain):
+        out.append(stop("調査", "調査の話は語り手の役。猫は気持ちだけを言う"))
+    if any(w in plain for w in EFFECT_WORDS) or LISTENER_PROPOSAL.search(plain):
+        out.append(
+            stop("効き目・提案", "猫は効き目を約束せず、提案もしない。気持ちを言うだけにする")
+        )
+    if HEARSAY.search(plain) or PLAIN_HEARSAY.search(plain):
+        out.append(stop("言い伝え", "「〜と言われている」のような伝え聞きは使わない"))
+    if vague := vague_phrases(plain):
+        out.append(
+            stop("あいまいな言い方", f"「{vague[0]}」は何を指すか名前で言う、または使わない")
+        )
+    if NARRATOR.search(plain) or any(pat.search(plain) for _, pat in OPINION_ENDS):
+        out.append(stop("語り手の言い方", "「私は〜」「〜と思う」は語り手の役。猫は猫の言葉で話す"))
+    if NAMED_BACKREF.search(plain) or LISTENER_BACKREF.search(plain):
+        out.append(stop("前を指す言い方", "「さっき」「前の章」など前の話を指さない"))
+    if pointing_phrases(plain):
+        out.append(stop("指す言葉", "「それ」「この」など、前後を指す言葉を使わない"))
+    sents = split_sentences(text)
+    if any(POLITE_END.search(s.rstrip("。．. ？?！!")) for s in sents):
+        out.append(stop("です・ます体", "猫はくだけた言い方（「〜だね」「〜かな」）で話す"))
+    if len(sents) > LISTENER_MAX_SENTENCES:
+        out.append(stop("3 文以上", f"1 か所は {LISTENER_MAX_SENTENCES} 文までにする"))
+    if names:
+        sent = Sentence(raw=text, ai=text, marks=[])
+        out += [
+            i.replace(f"{CHECK}", f"{CHECK}猫：", 1)
+            for i in _name_issues(sent, data, names, "", set())
+        ]
+    return list(dict.fromkeys(out))
 
 
 def s_chapter_issues(
@@ -820,7 +879,12 @@ def s_chapter_issues(
     resolver = resolver_for(data)
     allowed = allowed_marks(ch, data)
     sources = _copy_sources(data, resolver)
-    body = [s for s in chapter.get("segments") or [] if s.get("kind") != "transition"]
+    cats = [s for s in chapter.get("segments") or [] if is_listener(s)]
+    body = [
+        s
+        for s in chapter.get("segments") or []
+        if s.get("kind") != "transition" and not is_listener(s)
+    ]
     names = _typed_names(data)
     passage = _passage_text({"sources": ch.get("candidate_ids") or []}, data)
     facts = set(ch.get("fact_ids") or [])
@@ -857,6 +921,8 @@ def s_chapter_issues(
             ai_texts.append(s.ai)
         issues += _say_issues(text)
         issues += _story_after_issues(text)
+    for cat in cats:
+        issues += listener_issues(cat, data, names)
     issues += _repeat_issues(chapter, previous, resolver)
     issues += _opinion_repeat_issues(chapter, previous, resolver)
     issues += _need_issues(ch, data, body)

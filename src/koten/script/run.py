@@ -62,6 +62,8 @@ def chapter_length_issue(
     target = chapter["target_sec"] * cfg.chars_per_min / 60
     total = quotes = 0
     for seg in chapter["segments"]:
+        if seg["kind"] == "listener":  # 猫の段は語りに数えない
+            continue
         try:
             n = len(resolver.resolve(seg["text"]))
         except KeyError:

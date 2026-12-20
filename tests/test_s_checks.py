@@ -1088,3 +1088,83 @@ def test_vague_headline_is_stopped(s_data):
         "タイトルに、指すものがあいまいな言い方（元の資料）を入れない（何を指すかを名前で書く）"
         "（「元の資料を見る前に」）"
     ]
+
+
+# ---- 聞き手の猫の文（listener）。猫の段は語りに数えない ----
+LISTENER_PASS = [
+    "仕事が終わらないのって、段取りが下手なせいなのかな。",
+    "へえ。自分だけかと思ってた。",
+    "でも、全部ちゃんとやらないと、怒られる気がするんだけど……。",
+    "昔の人も、何かを手放せなくて困ったりしたのかな。",
+    "なんだか、わかる気がする。",
+]
+LISTENER_STOP = [
+    "4割もいるんだね。",
+    "多いね。",
+    "研究でもそう言われてるよね。",
+    "先に決めれば、きっと楽になるよ。",
+    "庄造も手放せなかったんだね。",
+    "さっきの数字、すごかったね。",
+    "それって本当かな。",
+    "{{stat_value:k@2025}}なんだ。",
+    "そうなんですね。",
+    "一つ目。二つ目。三つ目。",
+    "やってみるといいよ。",
+    "私はそう思う。",
+    "ある調査ではそうらしい。",
+]
+
+
+def listener_seg(text, cid="ch2", n=1):
+    return {"seg_id": f"{cid}-l{n}", "kind": "listener", "slot": "open", "text": text}
+
+
+@pytest.mark.parametrize("text", LISTENER_PASS)
+def test_listener_lines_that_pass(s_data, text):
+    from koten.script.s_checks import listener_issues
+
+    assert listener_issues(listener_seg(text), s_data, ["庄造"]) == []
+
+
+@pytest.mark.parametrize("text", LISTENER_STOP)
+def test_listener_lines_that_stop(s_data, text):
+    from koten.script.s_checks import listener_issues
+
+    issues = listener_issues(listener_seg(text), s_data, ["庄造"])
+    assert issues, text
+    assert all(i.startswith(CHECK + "猫：") for i in issues)
+    assert any(text[:6] in i for i in issues)
+
+
+def test_listener_segments_are_not_narration(s_data):
+    from koten.script.run import chapter_length_issue
+    from koten.script.s_checks import _call_count
+    from koten.script.writer import ScriptConfig
+
+    base = chapter_with(s_data, "coping", GOOD["coping"])
+    cat = listener_seg("なんだか、わかる気がする。", "ch4")
+    with_cat = {**base, "segments": [*base["segments"], cat]}
+    assert s_chapter_issues(with_cat, s_data) == s_chapter_issues(base, s_data)
+    # 猫の段は「試してみてほしい」を数えない・繰り返しの検査に入らない
+    call = {**cat, "text": "明日、試してみてほしい。"}
+    assert _call_count({"segments": [call]}) == 0
+    prev = chapter_with(s_data, "stats_now", "遠い昔の話だが今の職場から遠い話でもない。", "ch3")
+    twin = {**cat, "text": "遠い昔の話だが今の職場から遠い話でもない。"}
+    again = {**base, "segments": [*base["segments"], twin]}
+    assert not [i for i in s_chapter_issues(again, s_data, previous=[prev]) if "繰り返し" in i]
+    # 通らない猫の文は、猫の問題として返る
+    bad = {**base, "segments": [*base["segments"], listener_seg("多いね。", "ch4")]}
+    extra = [i for i in s_chapter_issues(bad, s_data) if i not in s_chapter_issues(base, s_data)]
+    assert extra and all(i.startswith(CHECK + "猫：") for i in extra)
+    # 章の字数に猫の文が入らない
+    cfg = ScriptConfig()
+    r = resolver_for(s_data)
+    ch = {
+        "chapter_id": "ch1",
+        "target_sec": 60,
+        "segments": [
+            {"seg_id": "ch1-s1", "kind": "narration", "text": "あ" * 300},
+            {"seg_id": "ch1-l1", "kind": "listener", "text": "い" * 200},
+        ],
+    }
+    assert chapter_length_issue(ch, r, cfg) is None
