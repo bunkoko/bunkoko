@@ -9,8 +9,11 @@ Sentence.ai）がそれを持ち込んでいないか、要る記号がそろい
   文を終えていないか（答えの文）は、どの章でも見る
 - 考えの言い方の繰り返し：「〜と私は思う」などの文末を、前の章・この章の前の文と同じ形で使わない
 - s_script_issues：回をまたぐ決まり（「試してみてほしい」の呼びかけは、回で一度だけ、おわりの章で）
-- 例え話の人物：企画の persona（台帳から回ごとに選んだ人）の呼び名をいまの数字の章で出し、ほかの
-  呼び名（ローマ字一文字＋さん・台帳のほかの人）と年代を書かない（2026-12-20 オーナー）
+- 例え話の人物：企画の persona（台帳から回ごとに選んだ人）の呼び名を、人物を初めて出す章（いまの
+  数字の章。入り方が「人の一場面から」の回は、はじめの章で出し、いまの数字の章でその人に戻る）で
+  出し、ほかの呼び名（ローマ字一文字＋さん・台帳のほかの人）と年代を書かない（2026-12-20 オーナー）
+- 指すものがあいまいな言い方（「元の資料」「ある調査」など。koten.vague）を、語りと見出しに
+  書かない（2026-12-20 オーナー）
 
 問題は 1 つにつき直し方の分かる 1 行で、頭は CHECK と決まりの名前（「検査：数字：…」）。決まりは
 docs/superpowers/plans/2026-12-09-stage3-script-v6.md の Task 4 の 1〜15 と、見出し（Ruling R2）。
@@ -25,6 +28,7 @@ from itertools import chain
 from typing import TYPE_CHECKING, Any
 
 from koten.number_words import NUMBER_CLAIM
+from koten.plan.layout import normalize_layout
 from koten.plan.planner import COPING_ROLES
 from koten.plan.targets import EFFECT_WORDS, POLITE_END
 from koten.script.gates import (
@@ -66,6 +70,7 @@ from koten.script.s_marks import (
 )
 from koten.shortlines import CHANGE_WORDS
 from koten.textnorm import normalize_for_match
+from koten.vague import vague_phrases
 
 if TYPE_CHECKING:
     from koten.script.data import EpisodeData
@@ -99,6 +104,8 @@ INFERENCE = re.compile(
     r"(?:た|ていた|でいた)、?と(?:も)?(?:言|い)(?:え(?:る|よう|そう)|って(?:も)?(?:いい|よい))"
 )
 PARABLE_INTRO = re.compile(r"例え話|たとえ話|実在しない|がいるとしよう")  # 例え話の人物の断り
+# 例え話の人物を初めて出す章の、問題の文での呼び方（s_writer の書き方と同じ言い方）
+INTRO_CHAPTERS = {"opening": "はじめの章", "stats_now": "いまの数字の章"}
 LATIN_SAN = re.compile(r"[A-Za-zＡ-Ｚａ-ｚ]さん")  # 手本の「Aさん」のような、ほかの呼び名
 CALL_TO_TRY = re.compile(r"試して(?:みて)?ほしい")  # おわりの章で一度だけの呼びかけ
 
@@ -330,8 +337,9 @@ def _copied(raw: str, sources: list[tuple[str, str, str]]) -> list[tuple[str, st
 
 def headline_issues(text: str, what: str, names: Sequence[str] = ()) -> list[str]:
     """AI が書く見出しの言い方（章の見出し・動画のタイトル・コメントへの問いかけ。what はその名前）
-    の決まり：記号・数字・研究と調査と数と移り変わりの言葉・効き目・記号で入れる名前（names。
-    見出しには記号を置けない）を入れない。問題の文の頭に CHECK は付けない。"""
+    の決まり：記号・数字・研究と調査と数と移り変わりの言葉・効き目・指すものがあいまいな言い方
+    （koten.vague。画面の文字になる）・記号で入れる名前（names。見出しには記号を置けない）を
+    入れない。問題の文の頭に CHECK は付けない。"""
     bare = PLACEHOLDER.sub("", text)
     out = []
     if "{{" in text or "}}" in text:
@@ -343,6 +351,11 @@ def headline_issues(text: str, what: str, names: Sequence[str] = ()) -> list[str
         out.append(f"{what}に研究・調査・数・移り変わりの言葉「{m.group(0)}」を入れない{_q(text)}")
     if w := next((w for w in EFFECT_WORDS if w in bare), None):
         out.append(f"{what}で効き目を約束しない（「{w}」）{_q(text)}")
+    if found := vague_phrases(bare):
+        out.append(
+            f"{what}に、指すものがあいまいな言い方（{'・'.join(found)}）を入れない（何を指すかを"
+            f"名前で書く）{_q(text)}"
+        )
     out += [
         f"{what}に作品名・書いた人・昔の人の名前「{n}」を入れない{_q(text)}"
         for n in names
@@ -436,14 +449,32 @@ def _old_time_issues(s: Sentence, role: str) -> list[str]:
     ]
 
 
-def _parable_issues(s: Sentence, role: str) -> list[str]:
-    """例え話の人物の断りは、いまの数字の章（stats_now）で一度だけ。"""
+def intro_role(data: EpisodeData) -> str:
+    """例え話の人物を初めて出す章の役：入り方が「人の一場面から」の回は opening、ほかは stats_now
+    （layout の無い企画も）。"""
+    scene = normalize_layout(data.plan.get("layout"))["opening"] == "scene"
+    return "opening" if scene else "stats_now"
+
+
+def _parable_issues(s: Sentence, role: str, intro: str = "stats_now") -> list[str]:
+    """例え話の人物の断りは、人物を初めて出す章（intro。ふつうは stats_now）で一度だけ。"""
     m = PARABLE_INTRO.search(s.ai)
-    if m and role != "stats_now":
+    if m and role != intro:
+        where = INTRO_CHAPTERS.get(intro, intro)
         return [
-            f"{CHECK}例え話：例え話の人物の断り（「{m.group(0)}」）は、いまの数字の章で一度だけ言う"
-            f"（この章では書かない）。この章で初めて出す人物がいるなら、その人を出さず、いまの数字の"
-            f"章の人物と、そのまわりの名前の無い人（上司・同僚・家族）で描く{_q(s.raw)}"
+            f"{CHECK}例え話：例え話の人物の断り（「{m.group(0)}」）は、人物を初めて出す章（{where}）"
+            f"で一度だけ言う（この章では書かない）。この章で初めて出す人物がいるなら、その人を出さず、"
+            f"{where}の人物と、そのまわりの名前の無い人（上司・同僚・家族）で描く{_q(s.raw)}"
+        ]
+    return []
+
+
+def _vague_issues(s: Sentence) -> list[str]:
+    """指すものがあいまいな言い方（koten.vague）を、AI の文（記号の外）に書かない。"""
+    if found := vague_phrases(s.ai):
+        return [
+            f"{CHECK}{_q(s.raw)}に、指すものがあいまいな言い方（{'・'.join(found)}）がある。"
+            "調査や研究は記号で名前を出し、ほかのものも何を指すかを名前で書く"
         ]
     return []
 
@@ -474,14 +505,23 @@ def _persona_issues(s: Sentence, persona: dict[str, Any], others: Sequence[str])
     return out
 
 
-def _persona_intro_issues(persona: dict[str, Any], ai: Sequence[str]) -> list[str]:
-    """いまの数字の章（stats_now）で、例え話の人物をこの回の呼び名で出す。"""
+def _persona_intro_issues(
+    persona: dict[str, Any], ai: Sequence[str], role: str = "stats_now", *, back: bool = False
+) -> list[str]:
+    """人物を初めて出す章（role。ふつうは stats_now）で、例え話の人物をこの回の呼び名で出す。
+    back なら、はじめの章で出した人物に、この章（いまの数字の章）で呼び名で戻る。"""
     name = persona["name"]
     if any(name in a for a in ai):
         return []
+    where = INTRO_CHAPTERS.get(role, role)
+    if back:
+        return [
+            f"{CHECK}例え話の人物：{where}で、{name}の一日に戻っていない（数を読み終えたら、"
+            f"はじめの章の{name}の場面に呼び名で戻る。紹介し直さない）"
+        ]
     job = persona.get("job") or ""
     return [
-        f"{CHECK}例え話の人物：いまの数字の章で、例え話の人物を『{name}』の呼び名で出す"
+        f"{CHECK}例え話の人物：{where}で、例え話の人物を『{name}』の呼び名で出す"
         f"（「たとえば、{name}という{job}がいるとしよう。」）"
     ]
 
@@ -778,6 +818,7 @@ def s_chapter_issues(
     facts = set(ch.get("fact_ids") or [])
     persona = _persona(data)
     others = [n for n in data.persona_names if persona and n != persona["name"]]
+    intro = intro_role(data)  # 例え話の人物を初めて出す章
     ai_texts: list[str] = []  # 章の AI の文（記号の外。例え話の人物の呼び名を見る）
     issues = _title_issues(chapter, names)
     for seg in body:
@@ -799,7 +840,8 @@ def s_chapter_issues(
             issues += _senjin_lead_issues(s)
             issues += _inference_issues(s)
             issues += _old_time_issues(s, role)
-            issues += _parable_issues(s, role)
+            issues += _parable_issues(s, role, intro)
+            issues += _vague_issues(s)
             issues += _story_sentence_issues(s)
             issues += _answer_sentence_issues(s)
             if persona:
@@ -810,8 +852,10 @@ def s_chapter_issues(
     issues += _repeat_issues(chapter, previous, resolver)
     issues += _opinion_repeat_issues(chapter, previous, resolver)
     issues += _need_issues(ch, data, body)
-    if persona and role == "stats_now":
-        issues += _persona_intro_issues(persona, ai_texts)
+    if persona and role == intro:
+        issues += _persona_intro_issues(persona, ai_texts, role)
+    elif persona and role == "stats_now":  # はじめの章で出した人物に戻る（人の一場面からの回）
+        issues += _persona_intro_issues(persona, ai_texts, role, back=True)
     if role in COPING_ROLES:
         issues += _order_issues(ch, body)
     if role == "story":

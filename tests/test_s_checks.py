@@ -670,7 +670,7 @@ def test_parable_intro_only_in_stats_now(s_data):
     text = "たとえば、森さんという物流会社の事務員がいるとしよう。"
     assert _parable(s_data, text, "stats_now") == []
     issues = _parable(s_data, text, "opening")
-    assert len(issues) == 1 and "いまの数字の章で一度だけ" in issues[0]
+    assert len(issues) == 1 and "人物を初めて出す章（いまの数字の章）で一度だけ" in issues[0]
     # あとの章で初めて出す人物は、断りを足すのではなく、出さずに描かせる（判定役 judge_v7 と同じ）
     assert (
         "この章で初めて出す人物がいるなら、その人を出さず、いまの数字の章の人物と、"
@@ -998,3 +998,93 @@ def test_scene_opening_needs_no_stat_marks(s_data):
     )
     issues = s_chapter_issues(chapter_with(data, "opening", text), data)
     assert not [i for i in issues if "要る記号" in i], issues
+
+
+INTRO = "たとえば、森さんという物流会社の事務員がいるとしよう。"
+SCENE_OPENING = (
+    INTRO
+    + "夕方、紙の下のほうは、まだ手つかずのまま残っている。\nこの人だけだろうか。数字で見てみる。"
+)
+NOW_NUMBERS = GOOD["stats_now"].rsplit("\n", 1)[0]  # いまの数字の章の、数を読む段落だけ
+# いまの数字の章で、はじめの章の人物に戻る（紹介し直さない）
+NOW_BACK = NOW_NUMBERS + "\n森さんの一日も、この数字の中にある。"
+
+
+def parable_heads(data, role, text):
+    return [
+        i
+        for i in s_chapter_issues(chapter_with(data, role, text), data)
+        if i.startswith(f"{CHECK}例え話")
+    ]
+
+
+def test_scene_layout_moves_the_parable_intro_to_the_opening(s_data):
+    data = with_layout(s_data, "scene", "now_first")
+    assert s_chapter_issues(chapter_with(data, "opening", SCENE_OPENING), data) == []
+    assert s_chapter_issues(chapter_with(data, "stats_now", NOW_BACK), data) == []
+    # いまの数字の章で断り直すと止まる（人物を初めて出す章は、はじめの章）
+    again = parable_heads(data, "stats_now", GOOD["stats_now"])
+    assert len(again) == 1 and "人物を初めて出す章（はじめの章）で一度だけ" in again[0]
+    assert "はじめの章の人物と、そのまわりの名前の無い人" in again[0]
+    # はじめの章に呼び名が無いと止まる
+    nameless = SCENE_OPENING.replace("森さん", "ある人")
+    issues = s_chapter_issues(chapter_with(data, "opening", nameless), data)
+    assert any("はじめの章で、例え話の人物を『森さん』の呼び名で出す" in i for i in issues)
+    # いまの数字の章に呼び名が無いと止まる（人物に戻っていない）
+    bare = NOW_NUMBERS
+    issues = s_chapter_issues(chapter_with(data, "stats_now", bare), data)
+    assert [i for i in issues if "例え話の人物" in i] == [
+        f"{CHECK}例え話の人物：いまの数字の章で、森さんの一日に戻っていない（数を読み終えたら、"
+        "はじめの章の森さんの場面に呼び名で戻る。紹介し直さない）"
+    ]
+
+
+@pytest.mark.parametrize("layout", [None, "numbers", "question"])
+def test_other_layouts_keep_the_parable_intro_in_stats_now(s_data, layout):
+    if layout is None:
+        data = replace(s_data, plan={k: v for k, v in s_data.plan.items() if k != "layout"})
+    else:
+        data = with_layout(s_data, layout)
+    assert parable_heads(data, "opening", INTRO)
+    assert s_chapter_issues(chapter_with(data, "stats_now", GOOD["stats_now"]), data) == []
+    issues = s_chapter_issues(chapter_with(data, "stats_now", NOW_NUMBERS), data)
+    assert any("いまの数字の章で、例え話の人物を『森さん』の呼び名で出す" in i for i in issues)
+
+
+@pytest.mark.parametrize("text", ["ある研究によると、眠りは大事だ。", "元の資料を見てほしい。"])
+def test_vague_references_are_stopped(s_data, text):
+    issues = s_chapter_issues(chapter_with(s_data, "ending", GOOD["ending"] + "\n" + text), s_data)
+    vague = [i for i in issues if "あいまい" in i]
+    assert len(vague) == 1 and vague[0].startswith(f"{CHECK}（「{text}」）に、指すものが"), issues
+    assert "調査や研究は記号で名前を出し" in vague[0]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "悩みがある人たちは多い。",
+        "これは私の考えだが、早めに帰るのがいいのではないだろうか。",
+        "今回は、ある物流会社の事務員の一日を思い浮かべながら考える。",
+    ],
+)
+def test_ordinary_sentences_are_not_vague(s_data, text):
+    issues = s_chapter_issues(
+        chapter_with(s_data, "opening", GOOD["opening"] + "\n" + text), s_data
+    )
+    assert not [i for i in issues if "あいまい" in i], issues
+
+
+def test_vague_headline_is_stopped(s_data):
+    from koten.script.s_checks import headline_issues
+
+    issues = s_chapter_issues(
+        chapter_with(s_data, "ending", GOOD["ending"], title="ある調査の話"), s_data
+    )
+    assert any(
+        i.startswith(f"{CHECK}見出し：見出しに、指すものがあいまいな言い方（ある調査）")
+        for i in issues
+    )
+    assert headline_issues("元の資料を見る前に", "タイトル") == [
+        "タイトルに、指すものがあいまいな言い方（元の資料）を入れない（何を指すかを名前で書く）"
+        "（「元の資料を見る前に」）"
+    ]
