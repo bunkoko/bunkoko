@@ -1,8 +1,10 @@
-"""形式 S（統計から考える回）の台本の書き手（段3-2。prompts/script_v12.md）。
+"""形式 S（統計から考える回）の台本の書き手（段3-2。prompts/script_v13.md）。
 
 AI が書くのは、章の見出し・語りのつなぎの文・例え話の人物の場面だけ。例え話の人物は企画の persona
 （台帳から回ごとに選んだ人。koten.plan.persona）で、プロンプトの決まりと章の書き方の手本の
 {persona_name}・{persona_job} に、その人の呼び名と仕事を章ごとに差し込む（2026-12-20 オーナー）。
+はじめの章とその前後の数字の章の書き方は、企画の入り方と数字の章の順（layout。koten.plan.layout）
+で選ぶ（_guide。2026-12-20 オーナー 質問2）。
 数・研究・昔の人・問い・答え・提案・物語の原文・背景の事実は記号（{{種類:鍵}}）で書かせ、プログラムが
 確かめた文を差し込む。
 章ごとに、使える記号と差し込まれる文の一覧（s_marks.allowed_marks）・要る記号（s_marks.needs）・
@@ -25,6 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from koten.llm import ChatLLM, fill, load_prompt, parse_json_object
+from koten.plan.layout import layout_line, normalize_layout
 from koten.plan.persona import persona_line
 from koten.plan.planner import COPING_ROLES
 from koten.script.data import EpisodeData
@@ -167,12 +170,60 @@ _STORY_TAIL = (
 # あらすじ・人物の状況の記号の無い物語の章の書き方（段3-4 より前と同じ文）
 STORY_GUIDE_WITHOUT_ROWS = _STORY_HEAD + _STORY_CONTEXT + _STORY_TAIL
 
+# 数字の 2 つの章の書き方の部品（入り方と順で組み替える。_guide）
+_PAST_BODY = (
+    "昔と比べる数字の章。比べる統計ごとに、名前・二つの年・二つの数・動きを記号で読む（手本："
+    "「まず、時間の数字から見る。{{stat_name:比べる鍵}}は、{{stat_year:年1の鍵}}の"
+    "{{stat_value:年1の鍵}}から、{{stat_year:年2の鍵}}には{{stat_value:年2の鍵}}に"
+    "{{stat_move:比べる鍵}}。」）。統計と統計のあいだは、短いつなぎだけにする（手本：「休みの"
+    "ほうも見てみる。」）。最後に段落を変えて、数字の上で何が言えるかを一言で言う（手本："
+    "「数字の上では、働き方は昔と同じではない。」）。この一言でも、増え・減り・上がり・下がりの"
+    "ような動きの言葉を自分で書かない。"
+)
+_PAST_NO_PERSONA = "例え話の人物はまだ出さない。"
+# 今を見てから昔と比べる回（now_first）の昔と比べる章：いまの数字の章のあとに来る
+_PAST_AFTER_NOW = (
+    "章の初めの一文は、今の数字から昔へ移る言い方にする（手本：「では、昔と比べるとどうか。」）。"
+    "例え話の人物の場面はこの章では描かない（呼び名を一度出すのはよい）。"
+)
+_NOW_HEAD = (
+    "いまの数字と、例え話の人物の章。今の値を一つずつ記号で読む（手本：「では、仕事の重さは"
+    "どうか。{{stat_name:鍵}}は、{{stat_year:鍵}}で{{stat_value:鍵}}だ。」）。"
+)
+_NOW_PAST_NAMES = (
+    "昔と比べた統計は、名前の記号 {{stat_name:…}} でだけ触れてよい（数・年は読まない）。"
+)
+_NOW_INTRO = (
+    "数を読み終えたら段落を"
+    "変え、例え話の人物を出す（手本：「ここで、ある一日を思い浮かべてみてほしい。たとえば、"
+    "{persona_name}という{persona_job}がいるとしよう。」）。そのあと、その人の一日の困りごとを、目に浮かぶ場面で"
+    "描く（手本：「週の初めの朝、{persona_name}は、今週やることを紙に書き出す。上から順に片づけていく。"
+    "昼過ぎ、上司から急ぎの頼まれごとが入る。夕方、紙の下のほうは、まだ手つかずのまま残って"
+    "いる。帰りの電車でも、残った仕事のことを考えている。」）。"
+)
+# 人の一場面から入る回（scene）のいまの数字の章：はじめの章で出した人物に戻る
+_NOW_BACK = (
+    "数を読み終えたら段落を変え、はじめの章の{persona_name}の場面に戻る（手本：「{persona_name}の"
+    "一日も、この数字の中にある。」）。紹介し直さない（「たとえば〜がいるとしよう」と書かない）。"
+    "はじめの章の場面と食い違わせず、その日の続きの場面を一つ足してよい。"
+)
+_NOW_TAIL = (
+    FIRST_SCENES + "場面は、この回の悩みに沿い、"
+    "あとの対処法の章で、その人が提案どおりにする場面につなげられるものにする。例えの中に、"
+    "年数・件数・時刻・人数のような数を書かない。"
+)
+# 今を見てから昔と比べる回（now_first）のいまの数字の章の終わり
+_NOW_TO_PAST = (
+    "章の終わりに、昔はどうだったかを次に見ると一言で言う（手本：「では、昔はどうだったか。」）。"
+)
+
 # 章の役ごとの書き方（見本 5 版の語りを手本に。手本は別の回の語りで、言い回しの参考）。
-# {persona_name}・{persona_job} は、_guide がこの回の人物の呼び名と仕事を差し込む
+# {persona_name}・{persona_job} は、_guide がこの回の人物の呼び名と仕事を差し込む。はじめの章と
+# 数字の 2 つの章は、入り方と順で _guide が選び直す（ここの文は「数字から」・「昔と比べてから今」）
 S_ROLE_GUIDE = {
     "opening": (
         "つかみ（最初の三十秒ほど）。見た人が「へえ」と思い、「なぜ？」と気になるようにする。"
-        "この章では数と年を読まない（数と年は、次の昔と比べる数字の章で読む。同じ数を続けて二度"
+        "この章では数と年を読まない（数と年は、このあとの数字の章で読む。同じ数を続けて二度"
         "読まないため）。昔と比べる統計の名前と動きを、記号で一つか二つ言う（手本："
         "「{{stat_name:比べる鍵}}は{{stat_move:比べる鍵}}。」）。動きの記号が一覧に無ければ、"
         "名前の記号 {{stat_name:鍵}} で、何の数字を見るかだけを言う。段落を変えて、動きを受けた"
@@ -184,29 +235,8 @@ S_ROLE_GUIDE = {
         "「実在しない」と書かない（例え話の断りは、いまの数字の章で一度だけ）。物語や小説の予告"
         "はしない。問い・答えの記号は使わない。挨拶・チャンネルの紹介・登録のお願いは入れない。"
     ),
-    "stats_past": (
-        "昔と比べる数字の章。比べる統計ごとに、名前・二つの年・二つの数・動きを記号で読む（手本："
-        "「まず、時間の数字から見る。{{stat_name:比べる鍵}}は、{{stat_year:年1の鍵}}の"
-        "{{stat_value:年1の鍵}}から、{{stat_year:年2の鍵}}には{{stat_value:年2の鍵}}に"
-        "{{stat_move:比べる鍵}}。」）。統計と統計のあいだは、短いつなぎだけにする（手本：「休みの"
-        "ほうも見てみる。」）。最後に段落を変えて、数字の上で何が言えるかを一言で言う（手本："
-        "「数字の上では、働き方は昔と同じではない。」）。この一言でも、増え・減り・上がり・下がりの"
-        "ような動きの言葉を自分で書かない。例え話の人物はまだ出さない。"
-    ),
-    "stats_now": (
-        "いまの数字と、例え話の人物の章。今の値を一つずつ記号で読む（手本：「では、仕事の重さは"
-        "どうか。{{stat_name:鍵}}は、{{stat_year:鍵}}で{{stat_value:鍵}}だ。」）。昔と比べた統計は、"
-        "名前の記号 {{stat_name:…}} でだけ触れてよい（数・年は読まない）。数を読み終えたら段落を"
-        "変え、例え話の人物を出す（手本：「ここで、ある一日を思い浮かべてみてほしい。たとえば、"
-        "{persona_name}という{persona_job}がいるとしよう。」）。そのあと、その人の一日の困りごとを、目に浮かぶ場面で"
-        "描く（手本：「週の初めの朝、{persona_name}は、今週やることを紙に書き出す。上から順に片づけていく。"
-        "昼過ぎ、上司から急ぎの頼まれごとが入る。夕方、紙の下のほうは、まだ手つかずのまま残って"
-        "いる。帰りの電車でも、残った仕事のことを考えている。」）。"
-        + FIRST_SCENES
-        + "場面は、この回の悩みに沿い、"
-        "あとの対処法の章で、その人が提案どおりにする場面につなげられるものにする。例えの中に、"
-        "年数・件数・時刻・人数のような数を書かない。"
-    ),
+    "stats_past": _PAST_BODY + _PAST_NO_PERSONA,
+    "stats_now": _NOW_HEAD + _NOW_PAST_NAMES + _NOW_INTRO + _NOW_TAIL,
     "study": (
         "今の人を調べた研究の章。例え話の人物の場面からつなぎ、研究を一つずつ、"
         "「{{finding_src:ID}}の研究によると、{{finding_say:ID}}」の一文で読む。つなぎの文には、"
@@ -253,6 +283,60 @@ S_ROLE_GUIDE = {
         "効き目を約束しない。長いあいさつで締めない。"
     ),
 }
+
+# はじめの章の書き方（入り方ごと。2026-12-20 オーナー 質問2）。数字から＝今までの書き方
+S_OPENING_GUIDES = {
+    "numbers": S_ROLE_GUIDE["opening"],
+    "scene": (
+        "つかみ（最初の三十秒ほど）。見た人が「自分のことだ」と思うようにする。例え話の人物を、例え話だと"
+        "分かる言い方で出す（手本：「たとえば、{persona_name}という{persona_job}がいるとしよう。」）。続けて、"
+        "この回の悩みが表れる一場面を、目に浮かぶように二つか三つの文で描く（場面は材料の暮らしの場面から選ぶ）。"
+        "段落を変えて、「この人だけだろうか。」のような問いかけを自分の言葉で一つ言い、数字はこのあと見ると一言で"
+        "言う（手本：「数字で見てみる。」）。この章では数と年を読まない。統計の名前の記号は使ってよいが、無くて"
+        "よい。例え話の断り（「たとえば〜がいるとしよう」）は、この章で一度だけ言う（ほかの章では言わない）。"
+        "問い・答えの記号は使わない。物語や小説の予告はしない。挨拶・チャンネルの紹介・登録のお願いは入れない。"
+        "例えの中に、年数・件数・時刻・人数のような数を書かない。"
+    ),
+    "question": (
+        "つかみ（最初の三十秒ほど）。この回の問いを、問いの記号で言う（手本：「{{question:鍵}}」。後半の問いが"
+        "あれば続けて「{{question2:鍵}}」）。問いの記号の文の言い回しは変えず、前後に自分の言葉で一文ずつ足して"
+        "よい（手本：「今回は、この問いから始めたい。」）。答えはまだ言わない（答えの記号は使えない。自分の言葉でも"
+        "答えを先に言わない）。段落を変えて、「数字と、昔の人の言葉と、一つの物語で考えていく。」のように、"
+        "この回で何を手がかりに考えるかを一言で言う。この章では数と年を読まない。最後に「今回は、ある"
+        "{persona_job}の一日を思い浮かべながら考える。」のように、例え話の人物の一日を通して考えると言う（人物の"
+        "紹介は、いまの数字の章でする。この章では「例え話」「実在しない」と書かない）。挨拶・チャンネルの紹介・"
+        "登録のお願いは入れない。"
+    ),
+}
+# 今を見てから昔と比べる回（now_first）の数字の 2 つの章の書き方（人の一場面からの回のいまの数字の
+# 章は _guide が組む）
+S_NOW_FIRST_GUIDES = {
+    "stats_now": _NOW_HEAD + _NOW_INTRO + _NOW_TAIL + _NOW_TO_PAST,
+    "stats_past": _PAST_BODY + _PAST_AFTER_NOW,
+}
+
+
+def stats_now_guide(layout: dict[str, str]) -> str:
+    """いまの数字の章の書き方（入り方と順で組む）：人の一場面からの回は、人物を紹介せずに、はじめの
+    章の人物に戻る。今を見てから昔と比べる回は、昔と比べた統計の名前に触れず、章の終わりに昔へ
+    移ると言う。"""
+    intro = _NOW_BACK if layout["opening"] == "scene" else _NOW_INTRO
+    if layout["order"] == "now_first":
+        return _NOW_HEAD + intro + _NOW_TAIL + _NOW_TO_PAST
+    return _NOW_HEAD + _NOW_PAST_NAMES + intro + _NOW_TAIL
+
+
+def layout_guide(role: str, layout: dict[str, str]) -> str:
+    """入り方と順で選ぶ、はじめの章と数字の 2 つの章の書き方（ほかの役は S_ROLE_GUIDE のまま）。
+    差し込み（{persona_name} など）の前の文。"""
+    if role == "opening":
+        return S_OPENING_GUIDES[layout["opening"]]
+    if role == "stats_now":
+        return stats_now_guide(layout)
+    if role == "stats_past" and layout["order"] == "now_first":
+        return S_NOW_FIRST_GUIDES["stats_past"]
+    return S_ROLE_GUIDE.get(role, "")
+
 
 # 記号の種類の名前（使える記号の一覧で見せる）
 MARK_NAMES = {
@@ -405,6 +489,8 @@ class SWriter:
             self.user_tpl,
             worries="\n".join(f"- {w['worry_id']}：{w['text']}" for w in data.plan["worries"]),
             persona=persona_line(persona_of(data)),
+            # 「この回の入り方：」の行に続けるので、layout_line の頭の「入り方：」は重ねない
+            layout=layout_line(normalize_layout(data.plan.get("layout"))).removeprefix("入り方："),
             outline=_outline(data.plan, chapter, previous),
             chapter_id=chapter["chapter_id"],
             role=role,
@@ -519,12 +605,14 @@ def drafted_comment(drafts: list[SChapterDraft]) -> str:
 
 
 def _guide(chapter: dict[str, Any], data: EpisodeData) -> str:
-    """章の書き方（手本の呼び名と仕事は、この回の人物のものを差し込む）。物語の章は、使える
+    """章の書き方（手本の呼び名と仕事は、この回の人物のものを差し込む）。はじめの章と数字の 2 つの
+    章は、企画の入り方と順（layout）で選ぶ（layout_guide）。物語の章は、使える
     あらすじ・人物の状況の記号があるかで組む（無い所は、原文の前の場面を前後の文脈で短く言う。
     どちらも無ければ段3-4 より前と同じ文）。"""
     role = chapter["role"]
     if role != "story":
-        return with_persona(S_ROLE_GUIDE.get(role, ""), data)
+        layout = normalize_layout(data.plan.get("layout"))  # 無い企画は今までの形
+        return with_persona(layout_guide(role, layout), data)
     kinds = {kind for kind, _ in story_marks(chapter, data)}
     if not kinds:
         return with_persona(STORY_GUIDE_WITHOUT_ROWS, data)

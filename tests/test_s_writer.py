@@ -1,4 +1,4 @@
-"""形式 S の台本の書き手（koten.script.s_writer と prompts/script_v12.md）。
+"""形式 S の台本の書き手（koten.script.s_writer と prompts/script_v13.md）。
 
 企画と鍵は tests/test_placeholders_s.py の s_data（ch0 opening・ch1 stats_past・ch2 stats_now・
 ch3 study・ch4 coping：t_after・ch5 coping_extra：t_other・ch6 recap・ch7 story・ch8 ending）。
@@ -62,7 +62,7 @@ PROMPTS = REPO_ROOT / "prompts"
 PERSONA = load_personas(DEFAULT_CONFIG_DIR)[0]  # s_data の企画の例え話の人物（P01）
 NAME = PERSONA["name"]
 SLOTS = {"persona_name": NAME, "persona_job": PERSONA["job"]}
-RAW_SYSTEM = load_prompt(PROMPTS, "script_v12")[0]
+RAW_SYSTEM = load_prompt(PROMPTS, "script_v13")[0]
 SYSTEM = fill(RAW_SYSTEM, **SLOTS)  # プロンプトの決まり（system。人物を差し込んだ文）
 GUIDE = {role: fill(g, **SLOTS) for role, g in S_ROLE_GUIDE.items()}  # 章の書き方（差し込み後）
 COPING = fill(_COPING, **SLOTS)
@@ -426,7 +426,7 @@ def test_written_chapters_pass_the_checks(s_data):
 
 def examples(text):
     """書き方の中の手本の文：「。」で終わるか、記号を含む「」（書かない言い方の例は「。」で終えず、
-    記号を含めない。prompts/script_v12.md の頭の注）。"""
+    記号を含めない。prompts/script_v13.md の頭の注）。"""
     return [
         ex
         for ex in EXAMPLE.findall(text)
@@ -805,3 +805,123 @@ def test_writer_refuses_a_plan_without_persona(s_data):
     with pytest.raises(ValueError, match="例え話の人物"):
         writer(fake).write_chapter(chapter(bare, "stats_now"), bare, previous=[], feedback=[])
     assert fake.prompts == []  # AI を呼ぶ前
+
+
+# --- 入り方と数字の章の順（2026-12-20 オーナー 質問2。script_v13） -------------------------------
+
+
+def with_layout(data, opening, order="past_first"):
+    return replace(data, plan={**data.plan, "layout": {"opening": opening, "order": order}})
+
+
+def guide_for(data, role):
+    fake = FakeSLLM()
+    writer(fake).write_chapter(chapter(data, role), data, previous=[], feedback=[])
+    return guide_part(fake.prompts[-1]), fake.prompts[-1]
+
+
+def test_guides_follow_the_layout(s_data):
+    job = PERSONA["job"]
+    scene = with_layout(s_data, "scene", "now_first")
+    g, _ = guide_for(scene, "opening")
+    assert f"たとえば、{NAME}という{job}がいるとしよう。" in examples(g)
+    assert "この章で一度だけ言う" in g and "stat_move" not in g
+    g, _ = guide_for(scene, "stats_now")
+    assert f"{NAME}の一日も、この数字の中にある。" in examples(g)
+    assert not [ex for ex in examples(g) if PARABLE_INTRO.search(ex)]  # 紹介し直さない
+    assert "では、昔はどうだったか。" in examples(g)
+    question = with_layout(s_data, "question")
+    g, _ = guide_for(question, "opening")
+    assert "{{question:鍵}}" in examples(g) and "今回は、この問いから始めたい。" in examples(g)
+    assert "答えはまだ言わない" in g
+    now_first = with_layout(s_data, "numbers", "now_first")
+    g, _ = guide_for(now_first, "stats_past")
+    assert "では、昔と比べるとどうか。" in examples(g) and "例え話の人物はまだ出さない" not in g
+    g, _ = guide_for(now_first, "stats_now")
+    assert "では、昔はどうだったか。" in examples(g) and "でだけ触れてよい" not in g
+    assert f"たとえば、{NAME}という{job}がいるとしよう。" in g
+    # layout の無い企画と「数字から・昔と比べてから今」は今までの文
+    old = replace(s_data, plan={k: v for k, v in s_data.plan.items() if k != "layout"})
+    for data in (s_data, old):
+        for role in ("opening", "stats_past", "stats_now"):
+            assert guide_for(data, role)[0].split("：\n", 1)[1].strip() == GUIDE[role], role
+
+
+def test_prompt_names_the_layout(s_data):
+    _, p = guide_for(with_layout(s_data, "scene", "now_first"), "opening")
+    assert f"\nこの回の例え話の人物：{persona_line(PERSONA)}\n" in p
+    assert "\nこの回の入り方：人の一場面から／数字の順：今を見てから昔と比べる\n" in p
+    assert not re.search(r"(?<!\{)\{[a-z_]+\}(?!\})", p)  # 差し込み忘れの {名前} が無い
+    _, p = guide_for(s_data, "opening")
+    assert "\nこの回の入り方：数字から／数字の順：昔と比べてから今\n" in p
+    assert "## 指すものをはっきり書く" in RAW_SYSTEM
+    assert "人物を初めて出す章で一度だけ言う" in SYSTEM
+
+
+def all_guides():
+    """書き手に見せうる章の書き方（入り方と順のどの組でも。差し込んだ文）。"""
+    from koten.script.s_writer import S_NOW_FIRST_GUIDES, S_OPENING_GUIDES, stats_now_guide
+
+    texts = [*S_ROLE_GUIDE.values(), *S_OPENING_GUIDES.values(), *S_NOW_FIRST_GUIDES.values()]
+    texts += [
+        stats_now_guide({"opening": o, "order": r})
+        for o in ("numbers", "scene", "question")
+        for r in ("past_first", "now_first")
+    ]
+    return [fill(t, **SLOTS) for t in texts]
+
+
+def test_guides_have_no_vague_references():
+    from koten.vague import vague_phrases
+
+    for g in all_guides():
+        assert vague_phrases(g) == [], g[:40]
+        for ex in examples(g):
+            assert vague_phrases(ex) == [], ex
+
+
+def test_layout_guide_examples_pass_the_checks(s_data):
+    """入り方と順で選ぶ書き方の手本の文は、その入り方の回のその章の検査を通る（手本が検査に
+    止められる書き方へ導かない）。回の問いの記号の「鍵」は回の問いの的。"""
+    from koten.script.s_writer import layout_guide
+    from tests.test_s_checks import NOW_BACK, QUESTION_OPENING, SCENE_OPENING
+
+    main = s_data.plan["thesis"]["target_id"]
+    cases = [
+        (("scene", "now_first"), "opening", SCENE_OPENING),
+        (("question", "past_first"), "opening", QUESTION_OPENING),
+        (("numbers", "now_first"), "stats_now", GOOD["stats_now"]),
+        (("numbers", "now_first"), "stats_past", GOOD["stats_past"]),
+        (("scene", "now_first"), "stats_now", NOW_BACK),
+        (("scene", "past_first"), "stats_now", NOW_BACK),
+    ]
+    checked = set()
+    for (opening, order), role, base in cases:
+        data = with_layout(s_data, opening, order)
+        ch = chapter(data, role)
+        allowed = allowed_marks(ch, data)
+        guide = fill(layout_guide(role, data.plan["layout"]), **SLOTS)
+        intro = "opening" if opening == "scene" else "stats_now"
+        for ex in examples(guide):
+            if PARABLE_INTRO.search(ex) and role != intro:
+                continue
+            key = ex.replace("{{question:鍵}}", "{{question:回の鍵}}")
+            key = key.replace("{{question2:鍵}}", "{{question2:回の鍵}}")
+            text = with_real_keys(key, ch, main)
+            if text is None or any(mark(k, v) not in allowed for k, v in marks(text)):
+                continue
+            issues = s_chapter_issues(chapter_with(data, role, base + "\n" + text), data)
+            assert issues == [], (opening, order, role, ex, issues)
+            checked.add(ex)
+    assert {
+        f"たとえば、{NAME}という{PERSONA['job']}がいるとしよう。",
+        "この人だけだろうか。",
+        "数字で見てみる。",
+        "{{question:鍵}}",
+        "{{question2:鍵}}",
+        "今回は、この問いから始めたい。",
+        "数字と、昔の人の言葉と、一つの物語で考えていく。",
+        "では、昔はどうだったか。",
+        "では、昔と比べるとどうか。",
+        f"{NAME}の一日も、この数字の中にある。",
+    } <= checked
