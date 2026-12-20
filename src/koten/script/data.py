@@ -17,6 +17,7 @@ from koten.facts.model import Fact
 from koten.facts.store import load_facts, load_sources, text_sha
 from koten.findings import load_findings
 from koten.index.build import cache_path
+from koten.plan.persona import load_personas
 from koten.ref.store import load_refs, load_renderings
 from koten.ref.texts import USABLE_STATUS
 from koten.senjin import Senjin, read_senjin, senjin_sha
@@ -193,6 +194,8 @@ class EpisodeData:
     senjin_issues: list[str] = field(default_factory=list)
     targets: dict[str, dict[str, Any]] = field(default_factory=dict)
     target_issues: list[str] = field(default_factory=list)  # 企画のあとで変わった・無くなった的
+    # 例え話の人物の台帳の呼び名（企画に persona がある形式 S の回。検査がほかの呼び名を止める）
+    persona_names: list[str] = field(default_factory=list)
     # 形式 S（config_dir が無くても SSD から読む）：企画の物語の章のあらすじ・人物の状況の行
     # （ID → 行。使える行だけ。load_plan_story）と、台帳に無い・使えない・企画のあとで変わった行
     story: dict[str, StoryRow] = field(default_factory=dict)
@@ -325,12 +328,15 @@ class EpisodeData:
         story, story_issues = load_plan_story(conn, plan) if plan.get("format") == "S" else ({}, [])
         short, short_missing, senjin, senjin_issues, targets = {}, [], {}, [], {}
         target_issues: list[str] = []
+        persona_names: list[str] = []
         if config_dir is not None and plan.get("format") == "S":
             short = usable_lines(config_dir)
             short_missing = short_todo(plan, config_dir)
             senjin, senjin_issues = load_plan_senjin(plan, config_dir)
             targets = plan_targets(plan)
             target_issues = plan_target_issues(plan, config_dir)
+            if plan.get("persona"):  # 台帳が読めなければ PersonaError（ほかの台帳と同じに断る）
+                persona_names = [p["name"] for p in load_personas(config_dir)]
         return cls(
             episode_id,
             plan,
@@ -356,6 +362,7 @@ class EpisodeData:
             senjin_issues=senjin_issues,
             targets=targets,
             target_issues=target_issues,
+            persona_names=persona_names,
             story=story,
             story_issues=story_issues,
         )

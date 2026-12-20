@@ -99,7 +99,7 @@ GOOD = {  # 役 → 段落（通すべき文は見本 5 版の語りから）
     "opening": (
         "{{stat_name:s_long@2018~2025}}は{{stat_move:s_long@2018~2025}}。\n"
         "それなのに、なぜ仕事が終わらないと感じるのか。数字は、このあと一つずつ見ていく。"
-        "今回は、ある会社員の一日を思い浮かべながら考える。"
+        "今回は、ある物流会社の事務員の一日を思い浮かべながら考える。"
     ),
     "stats_past": (
         "まず、時間の数字から見る。{{stat_name:s_long@2018~2025}}は、{{stat_year:s_long@2018}}の"
@@ -110,7 +110,7 @@ GOOD = {  # 役 → 段落（通すべき文は見本 5 版の語りから）
     "stats_now": (
         "では、仕事の重さはどうか。{{stat_name:s_stress@2025}}は、{{stat_year:s_stress@2025}}で"
         "{{stat_value:s_stress@2025}}だ。" + NOW_REST + "\n"
-        "ここで、ある一日を思い浮かべてみてほしい。たとえば、Aさんという会社員がいるとしよう。"
+        "ここで、ある一日を思い浮かべてみてほしい。たとえば、森さんという物流会社の事務員がいるとしよう。"
         "夕方、紙の下のほうは、まだ手つかずのまま残っている。"
     ),
     "study": "{{finding_src:FN-s-study1}}の研究によると、{{finding_say:FN-s-study1}}" + STUDY2,
@@ -127,24 +127,24 @@ GOOD = {  # 役 → 段落（通すべき文は見本 5 版の語りから）
     "story": (
         "最後に、小説の一場面を読む。{{title:aozora:101#1/q1}}という短い小説だ。\n"
         + QUOTE
-        + "\n夜の机に残した仕事を考えてしまう、あの夜のAさんと同じ向きの話に、私には見える。\n"
+        + "\n夜の机に残した仕事を考えてしまう、あの夜の森さんと同じ向きの話に、私には見える。\n"
         "もちろん、これは小説で、何かを確かめたものではない。"
     ),
     "ending": (
-        "Aさんの次の月曜日は、紙に書き出すところから始まる。\n"
+        "森さんの次の月曜日は、紙に書き出すところから始まる。\n"
         "あなたも、明日、この中のどれか一つを試してみてほしい。"
     ),
 }
 BAD = [  # (役, 段落, 問題に含まれる言葉)。止めるべき文は 1〜4 版で出た文から
     (
         "study",
-        "Aさんの帰り道と重なる研究がある。{{finding_src:FN-s-study1}}の研究によると、"
+        "森さんの帰り道と重なる研究がある。{{finding_src:FN-s-study1}}の研究によると、"
         "{{finding_say:FN-s-study1}}" + STUDY2,
         "研究",
     ),
     (
         "stats_now",
-        "ある一日を思い浮かべてみてほしい。入社3年目のAさんの、月曜日だ。"
+        "ある一日を思い浮かべてみてほしい。入社3年目の森さんの、月曜日だ。"
         "{{stat_name:s_stress@2025}}は{{stat_value:s_stress@2025}}だ。" + NOW_REST,
         "数字",
     ),
@@ -188,7 +188,7 @@ BAD = [  # (役, 段落, 問題に含まれる言葉)。止めるべき文は 1�
         "研究",
     ),
     ("recap", "{{answer:t_after}}。", "t_other"),
-    ("ending", "Aさんは、次の月曜日も働く。", "呼びかけ"),
+    ("ending", "森さんは、次の月曜日も働く。", "呼びかけ"),
 ]
 HEAD = {"t_other": "要る記号"}  # 問題に含まれる言葉が決まりの頭でない行
 
@@ -207,7 +207,7 @@ def test_bad_paragraphs_fail(s_data, role, text, word):
 
 def test_issue_quotes_the_sentence(s_data):
     issues = s_chapter_issues(chapter_with(s_data, "stats_now", BAD[1][1]), s_data)
-    assert issues == ["検査：数字：AI の文に数字を書かない（「入社3年目のAさんの、月曜日だ。」）"]
+    assert issues == ["検査：数字：AI の文に数字を書かない（「入社3年目の森さんの、月曜日だ。」）"]
 
 
 def test_recap_with_another_targets_question_fails(s_data):
@@ -240,7 +240,7 @@ def test_copied_thesis_text_is_an_issue(s_data):
     part = GOOD["coping"] + "\nだから、仕事の終わりは、決められるのだと思う。"
     assert heads(s_chapter_issues(chapter_with(s_data, "coping", part), s_data)) == {"書き写し"}
     # 提案の一部も
-    prop = GOOD["coping"] + "\nAさんは、仕事の作業ややりとりをしない時間を作る。"
+    prop = GOOD["coping"] + "\n森さんは、仕事の作業ややりとりをしない時間を作る。"
     issues = s_chapter_issues(chapter_with(s_data, "coping", prop), s_data)
     assert heads(issues) == {"書き写し"} and "{{proposal:t_after}}" in issues[0]
     # 11 字までの重なりは通す
@@ -257,7 +257,7 @@ def test_copied_thesis_text_is_an_issue(s_data):
     [
         (
             "ending",
-            GOOD["ending"] + "\nAさんは、仕事の作業ややりとりをしない時間を決めた。",
+            GOOD["ending"] + "\n森さんは、仕事の作業ややりとりをしない時間を決めた。",
             "{{proposal:t_after}}",
         ),
         (
@@ -281,7 +281,7 @@ def test_call_to_try_only_once(s_data):
     issues = s_script_issues([coping_with_call, ending_with_call])
     assert issues and heads(issues) == {"呼びかけ"} and "ch4（coping）" in issues[0]
     assert s_script_issues([chapter_with(s_data, "coping", GOOD["coping"]), ending_with_call]) == []
-    assert s_script_issues([chapter_with(s_data, "ending", "Aさんは働く。")])  # 1 回も無い
+    assert s_script_issues([chapter_with(s_data, "ending", "森さんは働く。")])  # 1 回も無い
     # 章の検査も、おわりの章のほかの呼びかけを止める
     assert heads(s_chapter_issues(coping_with_call, s_data)) == {"呼びかけ"}
     twice = chapter_with(s_data, "ending", GOOD["ending"] + "\n" + call)
@@ -318,7 +318,7 @@ EXTRA = [  # (役, 段落, 決まりの頭)。どれも GOOD に 1 つだけ足�
         "研究",
     ),
     # 4 調査
-    ("stats_now", GOOD["stats_now"] + "\n調査によると、Aさんのような人は少なくない。", "調査"),
+    ("stats_now", GOOD["stats_now"] + "\n調査によると、森さんのような人は少なくない。", "調査"),
     ("stats_now", GOOD["stats_now"] + "\n多くの会社員が、同じ夜を過ごす。", "調査"),
     (
         "stats_now",
@@ -331,10 +331,10 @@ EXTRA = [  # (役, 段落, 決まりの頭)。どれも GOOD に 1 つだけ足�
     ("ending", GOOD["ending"] + "\n夜も働くのは体に悪いと考えられている。", "調査"),
     ("ending", GOOD["ending"] + "\n夜に仕事を考える人は多いそうだ。", "調査"),
     ("ending", GOOD["ending"] + "\n夜に仕事を考えると眠りが浅くなることが分かった。", "調査"),
-    ("ending", GOOD["ending"] + "\nアンケートを取ると、Aさんのような人が多い。", "調査"),
+    ("ending", GOOD["ending"] + "\nアンケートを取ると、森さんのような人が多い。", "調査"),
     ("ending", GOOD["ending"] + "\nある大学が調べたところ、夜に働く人は多い。", "調査"),
     # 5 数字
-    ("stats_now", GOOD["stats_now"] + "\nAさんの同期の半数は、もう帰った。", "数字"),
+    ("stats_now", GOOD["stats_now"] + "\n森さんの同期の半数は、もう帰った。", "数字"),
     ("ending", GOOD["ending"].replace("次の", "３日後の"), "数字"),
     # 6 動き
     ("story", GOOD["story"] + "\n夜まで仕事を考える人は、増え続けている。", "動き"),
@@ -347,8 +347,8 @@ EXTRA = [  # (役, 段落, 決まりの頭)。どれも GOOD に 1 つだけ足�
     ("coping", COPING_PRE + "\n" + PROPOSAL + "夜の眠りも深くなる。", "効き目"),
     ("ending", GOOD["ending"] + "\nそれで、仕事が頭から離れる。", "効き目"),
     # 8 である調
-    ("ending", GOOD["ending"] + "\nAさんは、席を立ちます。", "である調"),
-    ("story", GOOD["story"] + "\n「あの。Aさんは、もう帰りました。", "である調"),
+    ("ending", GOOD["ending"] + "\n森さんは、席を立ちます。", "である調"),
+    ("story", GOOD["story"] + "\n「あの。森さんは、もう帰りました。", "である調"),
     # 10 順：試した研究は提案より前
     (
         "coping",
@@ -370,7 +370,7 @@ EXTRA = [  # (役, 段落, 決まりの頭)。どれも GOOD に 1 つだけ足�
         "研究の所",
     ),
     # 12 名前で指さない
-    ("ending", "前の章で見たAさんの、次の月曜日だ。\n" + GOOD["ending"], "名前で指さない"),
+    ("ending", "前の章で見た森さんの、次の月曜日だ。\n" + GOOD["ending"], "名前で指さない"),
     # 13 確かめ方
     ("ending", GOOD["ending"] + "\n試した日と試さない日を見比べてほしい。", "確かめ方"),
     # 14 物語
@@ -401,19 +401,19 @@ def test_unresolvable_mark_is_an_issue(s_data):
     "role,text",
     [
         # 会話の「」の中の丁寧な言い方は通す（文末は括弧の外で見る）
-        ("ending", GOOD["ending"] + "\nAさんは「お先に失礼します。」と言って、席を立った。"),
+        ("ending", GOOD["ending"] + "\n森さんは「お先に失礼します。」と言って、席を立った。"),
         ("story", GOOD["story"] + "\n「私」は、「もう帰ります。」とだけ言った。"),
         # 自分のことの増え方（PERSONAL_TREND）と、言った人がいる「言われる」（TOLD_BY）
         ("ending", GOOD["ending"] + "\nあなたの仕事が増えてきて、夜も考えてしまう。"),
-        ("ending", GOOD["ending"] + "\nAさんは、上司によく言われる。"),
-        ("ending", GOOD["ending"] + "\nAさんは、上司に「まだか」と言われている。"),
+        ("ending", GOOD["ending"] + "\n森さんは、上司によく言われる。"),
+        ("ending", GOOD["ending"] + "\n森さんは、上司に「まだか」と言われている。"),
         # 様子の「そうだ」と、会話の「そうだ」は言い伝えではない
         ("ending", GOOD["ending"] + "\n帰りの空は、雨が降りそうだ。"),
-        ("ending", GOOD["ending"] + "\nAさんは帰りたそうだ。課長は、まだ会社にいそうだ。"),
-        ("ending", GOOD["ending"] + "\nAさんは「そうだ、紙に書こう。」と思った。"),
+        ("ending", GOOD["ending"] + "\n森さんは帰りたそうだ。課長は、まだ会社にいそうだ。"),
+        ("ending", GOOD["ending"] + "\n森さんは「そうだ、紙に書こう。」と思った。"),
         # 統計の記号の無い段落の「今も」・提案の記号の無い段落の「眠り」
-        ("stats_now", GOOD["stats_now"] + "\nAさんは、今も机に向かっている。"),
-        ("coping", GOOD["coping"] + "\nAさんは、その夜はよく眠りについた。"),
+        ("stats_now", GOOD["stats_now"] + "\n森さんは、今も机に向かっている。"),
+        ("coping", GOOD["coping"] + "\n森さんは、その夜はよく眠りについた。"),
         # 対処法の章の研究の無い段落の「私は」
         ("coping", GOOD["coping"] + "\n私は、この方法がいいと思う。"),
     ],
@@ -464,10 +464,10 @@ def test_work_title_typed_directly_is_an_issue(s_data):
 
 def test_senjin_name_typed_directly_is_an_issue(s_data):
     name = s_data.senjin["SJ-m"].person_ja
-    typed = GOOD["coping"] + f"\n{name}のように、Aさんも書き留める。"
+    typed = GOOD["coping"] + f"\n{name}のように、森さんも書き留める。"
     issues = s_chapter_issues(chapter_with(s_data, "coping", typed), s_data)
     assert heads(issues) == {"名前"} and any(f"「{name}」" in i for i in issues)
-    marked = GOOD["coping"] + "\n{{senjin_name:SJ-m}}のように、Aさんも書き留める。"
+    marked = GOOD["coping"] + "\n{{senjin_name:SJ-m}}のように、森さんも書き留める。"
     assert s_chapter_issues(chapter_with(s_data, "coping", marked), s_data) == []
     # 先人の名前は、ほかの章（先人の記号の無い章）でも直接書かない
     ending = chapter_with(s_data, "ending", GOOD["ending"] + f"\n{name}だ。")
@@ -500,13 +500,13 @@ SOUDA = "「〜そうだ」は書かない"
 @pytest.mark.parametrize(
     "line",
     [
-        "Aさんは、何か言いたそうだ。",
-        "Aさんは、上司に会いたそうだ。",
-        "Aさんは、話したそうだ。",
-        "Aさんは、何か言いそうだ。",
-        "Aさんは、笑いそうだ。",
-        "Aさんは、疲れたそうだ。",  # 伝え聞き（過去形＋そうだ）
-        "Aさんは、もう寝たそうだ。",
+        "森さんは、何か言いたそうだ。",
+        "森さんは、上司に会いたそうだ。",
+        "森さんは、話したそうだ。",
+        "森さんは、何か言いそうだ。",
+        "森さんは、笑いそうだ。",
+        "森さんは、疲れたそうだ。",  # 伝え聞き（過去形＋そうだ）
+        "森さんは、もう寝たそうだ。",
         "夜に仕事を考える人は多いそうだ。",
         "上司から、明日は休みだそうだ。",  # 言った人がいても「そうだ」は書かない
     ],
@@ -667,7 +667,7 @@ def _parable(data, text, role):
 
 
 def test_parable_intro_only_in_stats_now(s_data):
-    text = "たとえば、Aさんという会社員がいるとしよう。"
+    text = "たとえば、森さんという物流会社の事務員がいるとしよう。"
     assert _parable(s_data, text, "stats_now") == []
     issues = _parable(s_data, text, "opening")
     assert len(issues) == 1 and "いまの数字の章で一度だけ" in issues[0]
@@ -685,8 +685,7 @@ def test_shall_we_is_not_a_parable_intro(s_data):
 
 def test_chapter_check_calls_the_three_new_checks(s_data):
     text = (
-        GOOD["opening"]
-        + "\n実在しない会社員を思い浮かべる。\n仕事の終わりを決めていた、と言える。"
+        GOOD["opening"] + "\n実在しない会社員を思い浮かべる。\n仕事の終わりを決めていた、と言える。"
     )
     heads_ = heads(s_chapter_issues(chapter_with(s_data, "opening", text), s_data))
     assert {"例え話", "言い直し"} <= heads_
@@ -707,7 +706,7 @@ BRIDGE = "これは、今の私たちの一日にも重なるところがある�
 
 def test_a_bridge_ending_repeated_from_an_earlier_chapter_is_stopped(s_data):
     before = prev_chapter(s_data, "stats_now", BRIDGE, "ch4")
-    text = GOOD["coping"] + "\nこれは、Aさんの朝にも重なるところがある。"
+    text = GOOD["coping"] + "\nこれは、森さんの朝にも重なるところがある。"
     now = chapter_with(s_data, "coping", text)
     issues = [i for i in s_chapter_issues(now, s_data, previous=[before]) if "繰り返し" in i]
     assert len(issues) == 1 and "検査：繰り返し" in issues[0] and "ch4" in issues[0]
@@ -728,7 +727,7 @@ def test_repeat_check_ignores_marks_quotes_headings_and_short_endings(s_data):
     assert repeats(tail + "\nあの夜の机に残した仕事を考えている。", tail) == []
     long_head = "遠い昔の話だが今の職場から遠い話でもない"
     assert repeats("関係のない話。", "あ。", title=long_head, prev_title=long_head) == []
-    assert repeats("Aさんは考える。", "Aさんは考える。") == []  # 10 字に満たない
+    assert repeats("森さんは考える。", "森さんは考える。") == []  # 10 字に満たない
     now = chapter_with(s_data, "coping", GOOD["coping"] + "\n" + BRIDGE)
     assert [i for i in s_chapter_issues(now, s_data) if "繰り返し" in i] == []
     twice = chapter_with(s_data, "coping", GOOD["coping"] + "\n" + BRIDGE + "\n" + BRIDGE)
@@ -846,7 +845,7 @@ def _era(data, role, text):
     "role,text,word",
     [
         ("coping", "ここで、ずいぶん昔に生きた一人の名前を挙げたい。", "ずいぶん昔"),
-        ("coping", "Aさんが開く手帳と、どこか似た紙が、遠い昔の机の上にもあった。", "遠い昔"),
+        ("coping", "森さんが開く手帳と、どこか似た紙が、遠い昔の机の上にもあった。", "遠い昔"),
     ],
 )
 def test_era_words_outside_marks_stop_in_coping(s_data, role, text, word):
@@ -874,7 +873,7 @@ def test_old_time_pattern_words():
 
 
 def test_aiming_time_words_like_soutou_jikan_are_not_era(s_data):
-    text = "Aさんなら、見積もりの直しに相当時間がかかりそうでも、昼までと決めて手を止める。"
+    text = "森さんなら、見積もりの直しに相当時間がかかりそうでも、昼までと決めて手を止める。"
     assert _era(s_data, "coping", text) == []
 
 
@@ -882,3 +881,82 @@ def test_tojin_still_stops_and_hints_at_parable_wording(s_data):
     issues = _era(s_data, "coping", "入社した当時のことを思い出す。")
     assert issues and "当時" in issues[0]
     assert "入社したころ" in issues[0]
+
+
+# --- 例え話の人物（2026-12-20 オーナー 質問3） ---------------------------------------------------
+
+PERSONA_HEAD = f"{CHECK}例え話の人物："
+
+
+def persona_issues(issues):
+    return [i for i in issues if i.startswith(PERSONA_HEAD)]
+
+
+def test_fixture_persona_is_the_first_of_the_ledger(s_data):
+    """GOOD の段落の呼び名「森さん」は、s_data の企画の例え話の人物（台帳の先頭 P01）。"""
+    p = s_data.plan["persona"]
+    assert (p["id"], p["name"], p["job"], p["age"]) == (
+        "P01",
+        "森さん",
+        "物流会社の事務員",
+        "二十代",
+    )
+    assert len(s_data.persona_names) == 12 and "森さん" in s_data.persona_names
+
+
+def test_stats_now_needs_the_persona_name(s_data):
+    text = GOOD["stats_now"].replace("森さんという物流会社の事務員", "ひとりの働く人")
+    issues = s_chapter_issues(chapter_with(s_data, "stats_now", text), s_data)
+    assert issues == [
+        f"{PERSONA_HEAD}いまの数字の章で、例え話の人物を『森さん』の呼び名で出す"
+        "（「たとえば、森さんという物流会社の事務員がいるとしよう。」）"
+    ]
+    # ほかの章では、呼び名が無くても止めない
+    assert s_chapter_issues(chapter_with(s_data, "study", GOOD["study"]), s_data) == []
+
+
+@pytest.mark.parametrize("other", ["Aさん", "Ｂさん", "kさん", "川村さん"])
+@pytest.mark.parametrize("role", ["stats_now", "coping", "story", "ending"])
+def test_other_names_are_stopped_in_every_chapter(s_data, other, role):
+    line = f"{other}は、まだ机に向かっている。"
+    issues = s_chapter_issues(chapter_with(s_data, role, GOOD[role] + "\n" + line), s_data)
+    assert persona_issues(issues) == [
+        f"{PERSONA_HEAD}ほかの呼び名（「{other}」）を使わない。この回の例え話の人物は『森さん』"
+        f"（ほかの人は、上司・同僚・家族のような名前の無い人で描く）（「{line}」）"
+    ]
+
+
+def test_the_persona_age_is_stopped(s_data):
+    line = "二十代の森さんは、少し早く家を出る。"
+    issues = s_chapter_issues(chapter_with(s_data, "ending", GOOD["ending"] + "\n" + line), s_data)
+    assert persona_issues(issues) == [
+        f"{PERSONA_HEAD}年代（「二十代」）を語りで言わない（年代は暮らしの様子で分かるように"
+        f"する）（「{line}」）"
+    ]
+
+
+def test_this_name_and_nameless_people_pass(s_data):
+    text = (
+        GOOD["ending"] + "\n上司も同僚も、もう帰った。森さんは、お客さんの電話のあと、家族に"
+        "電話をかける。"
+    )
+    assert s_chapter_issues(chapter_with(s_data, "ending", text), s_data) == []
+
+
+def test_overlapping_names_and_plans_without_persona(s_data):
+    """ほかの人の呼び名の一部がこの回の呼び名なら、この回の呼び名を除いて見る。人物の無い企画は
+    見ない（koten script が先に補う）。"""
+    kobayashi = {**s_data.plan["persona"], "name": "小林さん"}
+    data = replace(
+        s_data,
+        plan={**s_data.plan, "persona": kobayashi},
+        persona_names=["小林さん", "林さん"],
+    )
+    ok = "小林さんは、まだ机に向かっている。"
+    ch = chapter_with(data, "ending", GOOD["ending"].replace("森さん", "小林さん") + "\n" + ok)
+    assert s_chapter_issues(ch, data) == []
+    bad = chapter_with(data, "ending", GOOD["ending"] + "\n林さんは、もう帰った。")
+    assert any("（「林さん」）" in i for i in persona_issues(s_chapter_issues(bad, data)))
+    bare = replace(s_data, plan={k: v for k, v in s_data.plan.items() if k != "persona"})
+    text = GOOD["stats_now"].replace("森さん", "Aさん")
+    assert s_chapter_issues(chapter_with(bare, "stats_now", text), bare) == []

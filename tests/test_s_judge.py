@@ -1,4 +1,7 @@
-"""形式 S の判定役（koten.script.s_judge と prompts/judge_v8.md）。"""
+"""形式 S の判定役（koten.script.s_judge と prompts/judge_v9.md）。
+
+決まりの文は、s_data の企画の例え話の人物（台帳の先頭 P01）を差し込んだ system（SYSTEM）で見る。
+"""
 
 # ruff: noqa: F811
 from __future__ import annotations
@@ -7,8 +10,9 @@ import json
 
 import pytest
 
-from koten.config import REPO_ROOT
-from koten.llm import load_prompt
+from koten.config import DEFAULT_CONFIG_DIR, REPO_ROOT
+from koten.llm import fill, load_prompt
+from koten.plan.persona import load_personas, persona_line
 from koten.script.gates import resolver_for
 from koten.script.s_judge import JUDGE, PROBLEMS, S_JUDGE_SCHEMA, SJudge, s_verdict
 from koten.script.s_marks import sentences
@@ -17,6 +21,10 @@ from tests.test_placeholders_s import _targets_by_tier, load, planned, s_data, s
 from tests.test_s_checks import GOOD, chapter_with
 
 PROMPTS = REPO_ROOT / "prompts"
+PERSONA = load_personas(DEFAULT_CONFIG_DIR)[0]  # s_data の企画の例え話の人物（P01）
+NAME = PERSONA["name"]
+RAW_SYSTEM = load_prompt(PROMPTS, "judge_v9")[0]
+SYSTEM = fill(RAW_SYSTEM, persona_name=NAME, persona_job=PERSONA["job"])
 EXTRA = "仕事が終わらない日は、夜まで続くのかもしれない。"
 
 
@@ -153,18 +161,18 @@ def test_problems_match_schema():
     ["研究でも確かめられた", "漱石は見抜いていた", "興味深い研究だ", "それでも", "私の考え"],
 )
 def test_system_prompt_has_stop_examples(word):
-    assert word in load_prompt(PROMPTS, "judge_v8")[0]
+    assert word in SYSTEM
 
 
 def test_system_prompt_has_broader_group_example():
-    s = load_prompt(PROMPTS, "judge_v8")[0]
+    s = SYSTEM
     assert "見出しが" in s and "多くの日本人" in s
 
 
 def test_nameless_people_around_the_parable_person_are_not_a_problem():
     """あとの章で初めて出す人物には断りを足せない（検査が、いまの数字の章のほかで止める）。
     書き手は例え話の人物のまわりの名前の無い人で描くので、判定役はそれを止めない。"""
-    s = load_prompt(PROMPTS, "judge_v8")[0]
+    s = SYSTEM
     allowed = s.split("問題としないもの")[1].split("迷うときは")[0]
     assert (
         "- いまの数字の章で出した例え話の人物のまわりの、名前の無い人（上司・同僚・家族など）"
@@ -207,7 +215,7 @@ def test_judge_keeps_the_parable_introduction_the_writer_saw(s_data):
     SJudge(j, PROMPTS).judge(
         chapter_with(s_data, "ending", GOOD["ending"]), s_data, previous_text=previous
     )
-    assert "Aさんという会社員がいるとしよう" in j.prompts[-1]
+    assert f"{NAME}という{PERSONA['job']}がいるとしよう" in j.prompts[-1]
 
 
 # --- 例え話の人物の場面の食い違い（オーナーの見直し④） ------------------------------------------
@@ -220,13 +228,13 @@ def test_judge_prompt_lists_scene_mismatch(s_data):
     assert PROBLEMS["scene_mismatch"] == (
         "例え話の人物の場所・時・したことが、前の章で描いたことと食い違う"
     )
-    system = load_prompt(PROMPTS, "judge_v8")[0]
+    system = SYSTEM
     assert "- scene_mismatch：例え話の人物の場所・時・したことが、前の章で描いたことと食い違う" in (
         system
     )
     assert "台所で食器を洗っているとき" in system and "帰りの電車で" in system
     j = FakeJudge()
-    prev = "Aさんは、台所で食器を洗っているとき、自分を責める声を聞いた。"
+    prev = f"{NAME}は、台所で食器を洗っているとき、自分を責める声を聞いた。"
     SJudge(j, PROMPTS).judge(
         chapter_with(s_data, "ending", GOOD["ending"]), s_data, previous_text=prev
     )
@@ -240,30 +248,74 @@ def test_scene_mismatch_is_an_issue(s_data):
     ans["sentences"][0]["problems"] = ["scene_mismatch"]
     issues = SJudge(FakeJudge(ans), PROMPTS).judge(ch, s_data, previous_text="")
     assert issues == [
-        f"{JUDGE}1文目「Aさんの次の月曜日は、紙に書き出すところから始まる。」："
+        f"{JUDGE}1文目「{NAME}の次の月曜日は、紙に書き出すところから始まる。」："
         "例え話の人物の場所・時・したことが、前の章で描いたことと食い違う"
     ]
 
 
-def test_judge_v8_stops_a_hypothetical_retold_as_done():
-    """前の章の「Aさんなら〜」をその日にしたことのように書く文は scene_mismatch、提案で物事が
+def test_judge_v9_stops_a_hypothetical_retold_as_done():
+    """前の章の「（呼び名）なら〜」をその日にしたことのように書く文は scene_mismatch、提案で物事が
     うまく運んだと書く文は promise（Mac の報告 2026-12-14）。"""
-    s = load_prompt(PROMPTS, "judge_v8")[0]
+    s = SYSTEM
     mismatch = next(line for line in s.splitlines() if line.startswith("- scene_mismatch"))
-    assert "Aさんなら" in mismatch and "場所・時の食い違いは" in mismatch
+    assert f"{NAME}なら" in mismatch and "場所・時の食い違いは" in mismatch
     assert "次の日にその提案を実際にする場面は、この仮の話の問題にはしない" in mismatch
     promise = next(line for line in s.splitlines() if line.startswith("- promise"))
     assert "手が動いた" in promise and "仕事が片づいた" in promise
     assert "プログラムの検査が止める" in s.split("問題としないもの")[1]
 
 
-def test_judge_v8_names_era_additions_and_passes_word_reuse_bridges():
+def test_judge_v9_names_era_additions_and_passes_word_reuse_bridges():
     """橋渡しは記号の文の言葉だけなら通し、時代・物の言い足しは止める（Mac の報告 2026-12-15）。"""
-    s = load_prompt(PROMPTS, "judge_v8")[0]
+    s = SYSTEM
     fact = next(line for line in s.splitlines() if line.startswith("- fact_unsupported"))
     assert "ずいぶん昔に生きた一人" in fact
     assert "似た紙が、遠い昔の机の上にもあった" in fact
     allowed = s.split("問題としないもの")[1].split("迷うときは")[0]
-    assert "Aさんの手元にも、よく似た帳面がある。" in allowed
+    assert f"{NAME}の手元にも、よく似た帳面がある。" in allowed
     assert "名前の記号で人を出すと言うだけの前置き" in s
     assert "昔の人の時代・場所・持ち物・行いを、記号の文に無い言葉で足していれば" in s
+
+
+# --- 例え話の人物（2026-12-20 オーナー 質問3。judge_v9） -----------------------------------------
+
+
+def test_judge_gets_the_persona_and_a_filled_system(s_data):
+    persona = s_data.plan["persona"]
+    j = FakeJudge()
+    SJudge(j, PROMPTS).judge(
+        chapter_with(s_data, "ending", GOOD["ending"]), s_data, previous_text=""
+    )
+    assert f"\nこの回の例え話の人物：{persona_line(persona)}\n" in j.prompts[-1]
+    assert persona["age"] not in j.prompts[-1]  # 年代は渡さない
+    assert j.systems[-1] == SYSTEM and "{persona_" in RAW_SYSTEM
+    assert "{persona_" not in SYSTEM and "Aさん" not in SYSTEM and "会社員" not in SYSTEM
+    assert f"今回は、ある{PERSONA['job']}の一日を思い浮かべながら考える。" in SYSTEM
+
+
+def test_judge_v9_scene_mismatch_and_allowed_details():
+    mismatch = next(x for x in SYSTEM.splitlines() if x.startswith("- scene_mismatch"))
+    assert (
+        "この回の例え話の人物（user の「この回の例え話の人物」）の仕事・暮らしの様子と" in mismatch
+    )
+    assert "人物が保育士なのに、会社の会議の場面を、その人の仕事として描く" in mismatch
+    allowed = SYSTEM.split("問題としないもの")[1].split("迷うときは")[0]
+    assert (
+        "- この回の例え話の人物の行に書いていない家族・持ち物・場面を、その人の仕事と暮らしの様子に"
+        "食い違わない範囲で描く文。" in allowed
+    )
+    assert load_prompt(PROMPTS, "judge_v9")[1].startswith(
+        "章：「{chapter_title}」（{role}）\n\nこの回の例え話の人物：{persona}\n"
+    )
+
+
+def test_judge_refuses_a_plan_without_persona(s_data):
+    from dataclasses import replace
+
+    bare = replace(s_data, plan={k: v for k, v in s_data.plan.items() if k != "persona"})
+    j = FakeJudge()
+    with pytest.raises(ValueError, match="例え話の人物"):
+        SJudge(j, PROMPTS).judge(
+            chapter_with(bare, "ending", GOOD["ending"]), bare, previous_text=""
+        )
+    assert j.prompts == []

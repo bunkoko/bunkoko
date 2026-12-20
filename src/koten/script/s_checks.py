@@ -9,6 +9,8 @@ Sentence.ai）がそれを持ち込んでいないか、要る記号がそろい
   文を終えていないか（答えの文）は、どの章でも見る
 - 考えの言い方の繰り返し：「〜と私は思う」などの文末を、前の章・この章の前の文と同じ形で使わない
 - s_script_issues：回をまたぐ決まり（「試してみてほしい」の呼びかけは、回で一度だけ、おわりの章で）
+- 例え話の人物：企画の persona（台帳から回ごとに選んだ人）の呼び名をいまの数字の章で出し、ほかの
+  呼び名（ローマ字一文字＋さん・台帳のほかの人）と年代を書かない（2026-12-20 オーナー）
 
 問題は 1 つにつき直し方の分かる 1 行で、頭は CHECK と決まりの名前（「検査：数字：…」）。決まりは
 docs/superpowers/plans/2026-12-09-stage3-script-v6.md の Task 4 の 1〜15 と、見出し（Ruling R2）。
@@ -97,6 +99,7 @@ INFERENCE = re.compile(
     r"(?:た|ていた|でいた)、?と(?:も)?(?:言|い)(?:え(?:る|よう|そう)|って(?:も)?(?:いい|よい))"
 )
 PARABLE_INTRO = re.compile(r"例え話|たとえ話|実在しない|がいるとしよう")  # 例え話の人物の断り
+LATIN_SAN = re.compile(r"[A-Za-zＡ-Ｚａ-ｚ]さん")  # 手本の「Aさん」のような、ほかの呼び名
 CALL_TO_TRY = re.compile(r"試して(?:みて)?ほしい")  # おわりの章で一度だけの呼びかけ
 
 DIGIT = re.compile(r"[0-9０-９]")
@@ -445,6 +448,44 @@ def _parable_issues(s: Sentence, role: str) -> list[str]:
     return []
 
 
+def _persona(data: EpisodeData) -> dict[str, Any] | None:
+    """企画の例え話の人物（呼び名のある persona。無い企画は検査しない）。"""
+    persona = data.plan.get("persona")
+    return persona if isinstance(persona, dict) and persona.get("name") else None
+
+
+def _persona_issues(s: Sentence, persona: dict[str, Any], others: Sequence[str]) -> list[str]:
+    """例え話の人物：ほかの呼び名（ローマ字一文字＋さん・台帳のほかの人）と、この人の年代を
+    AI の文（記号の外）に書かない。ほかの人の呼び名の一部がこの人の呼び名なら、この人の呼び名を
+    除いた文で見る（「小林さん」の回の「林さん」のような重なりで止めない）。"""
+    name, ai, q = persona["name"], s.ai, _q(s.raw)
+    found = [m.group(0) for m in LATIN_SAN.finditer(ai) if m.group(0) != name]
+    found += [o for o in others if o in (ai if name in o else ai.replace(name, "\0"))]
+    out = [
+        f"{CHECK}例え話の人物：ほかの呼び名（「{w}」）を使わない。この回の例え話の人物は"
+        f"『{name}』（ほかの人は、上司・同僚・家族のような名前の無い人で描く）{q}"
+        for w in dict.fromkeys(found)
+    ]
+    if (age := persona.get("age")) and age in ai:
+        out.append(
+            f"{CHECK}例え話の人物：年代（「{age}」）を語りで言わない（年代は暮らしの様子で分かる"
+            f"ようにする）{q}"
+        )
+    return out
+
+
+def _persona_intro_issues(persona: dict[str, Any], ai: Sequence[str]) -> list[str]:
+    """いまの数字の章（stats_now）で、例え話の人物をこの回の呼び名で出す。"""
+    name = persona["name"]
+    if any(name in a for a in ai):
+        return []
+    job = persona.get("job") or ""
+    return [
+        f"{CHECK}例え話の人物：いまの数字の章で、例え話の人物を『{name}』の呼び名で出す"
+        f"（「たとえば、{name}という{job}がいるとしよう。」）"
+    ]
+
+
 def _mark_issues(text: str, role: str, allowed: dict[str, str], resolver: Resolver) -> list[str]:
     """1 記号・14 物語（置かない記号と一節の置き方）・15 提案の場所。"""
     out = []
@@ -735,6 +776,9 @@ def s_chapter_issues(
     names = _typed_names(data)
     passage = _passage_text({"sources": ch.get("candidate_ids") or []}, data)
     facts = set(ch.get("fact_ids") or [])
+    persona = _persona(data)
+    others = [n for n in data.persona_names if persona and n != persona["name"]]
+    ai_texts: list[str] = []  # 章の AI の文（記号の外。例え話の人物の呼び名を見る）
     issues = _title_issues(chapter, names)
     for seg in body:
         text = seg.get("text") or ""
@@ -758,11 +802,16 @@ def s_chapter_issues(
             issues += _parable_issues(s, role)
             issues += _story_sentence_issues(s)
             issues += _answer_sentence_issues(s)
+            if persona:
+                issues += _persona_issues(s, persona, others)
+            ai_texts.append(s.ai)
         issues += _say_issues(text)
         issues += _story_after_issues(text)
     issues += _repeat_issues(chapter, previous, resolver)
     issues += _opinion_repeat_issues(chapter, previous, resolver)
     issues += _need_issues(ch, data, body)
+    if persona and role == "stats_now":
+        issues += _persona_intro_issues(persona, ai_texts)
     if role in COPING_ROLES:
         issues += _order_issues(ch, body)
     if role == "story":

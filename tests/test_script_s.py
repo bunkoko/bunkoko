@@ -50,7 +50,7 @@ from tests.test_senjin import write_senjin
 
 PROMPTS = REPO_ROOT / "prompts"
 CHAPTER = re.compile(r"これから書く章：(ch\d+)（(\w+)）")
-BAD_NUMBER = BAD[1][1]  # stats_now：「入社3年目のAさんの、月曜日だ。」（検査の「数字」）
+BAD_NUMBER = BAD[1][1]  # stats_now：「入社3年目の森さんの、月曜日だ。」（検査の「数字」）
 
 
 class Writer(FakeSLLM):
@@ -827,7 +827,9 @@ def test_repeated_ending_across_chapters_triggers_a_rewrite(s_env, eid):
     bridge = "これは、今の私たちの一日にも重なるところがある。"
 
     def coping(n):
-        return GOOD["coping"] + "\n" + (bridge if n == 1 else "Aさんの机の上にも、似た迷いがある。")
+        return (
+            GOOD["coping"] + "\n" + (bridge if n == 1 else "森さんの机の上にも、似た迷いがある。")
+        )
 
     w = Writer(over={"study": GOOD["study"] + "\n" + bridge, "coping": coping})
     r, _ = run(s_env, eid, writer=w)
@@ -899,10 +901,31 @@ def test_backfilled_persona_differs_from_other_s_episodes(s_env, eid):
     assert plan_of(s_env, eid)["persona"] == ledger[1]
 
 
-def test_broken_persona_ledger_is_saved_as_an_error(s_env, eid):
-    without_persona(s_env, eid)
+@pytest.mark.parametrize("has_persona", [False, True])
+def test_broken_persona_ledger_is_saved_as_an_error(s_env, eid, has_persona):
+    """人物を選ぶときも、検査のために台帳の呼び名を読むときも、台帳が読めなければ AI を呼ぶ前に
+    止める（ほかの台帳と同じ「台帳を読めない」）。"""
+    if not has_persona:
+        without_persona(s_env, eid)
     (s_env.config_dir / PERSONAS_FILE).write_text("personas: []\n", "utf-8")
     counting = Counting()
     r, _ = run(s_env, eid, writer=counting, judge=counting)
-    assert r.state == "error" and PERSONAS_FILE in r.state_msg and counting.calls == 0
-    assert "persona" not in plan_of(s_env, eid)
+    assert r.state == "error" and counting.calls == 0
+    assert r.state_msg.startswith("台帳を読めない：") and PERSONAS_FILE in r.state_msg
+    assert ("persona" in plan_of(s_env, eid)) is has_persona
+
+
+def test_a_writer_using_another_name_is_rewritten(s_env, eid):
+    """書き手が手本の「Aさん」を写すと、検査が止めて書き直させる（止める文にこの回の呼び名）。"""
+    name = plan_of(s_env, eid)["persona"]["name"]
+
+    def stats_now(n):
+        return GOOD["stats_now"].replace(name, "Aさん") if n == 1 else GOOD["stats_now"]
+
+    w = Writer(over={"stats_now": stats_now})
+    r, _ = run(s_env, eid, writer=w)
+    assert r.state == "script_done", r.state_msg
+    again = w.prompts_for("ch2")[1]
+    assert "検査：例え話の人物：ほかの呼び名（「Aさん」）を使わない。" in again
+    assert f"この回の例え話の人物は『{name}』" in again
+    assert f"いまの数字の章で、例え話の人物を『{name}』の呼び名で出す" in again

@@ -201,7 +201,7 @@ def run_s_script(
     # 2. データと、LLM を呼ぶ前のゲート（今の A〜D と同じ）
     try:
         data = EpisodeData.load(conn, ssd_root, episode_id, config_dir=config_dir)
-    except (ShortLinesError, SenjinError, TargetsError) as e:
+    except (ShortLinesError, SenjinError, TargetsError, PersonaError) as e:
         return error(f"台帳を読めない：{e}")
     if msg := _early_gates(conn, data, categories, verification, work_episodes, author_episodes):
         return error(msg)

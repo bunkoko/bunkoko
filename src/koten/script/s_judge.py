@@ -1,9 +1,10 @@
-"""形式 S の台本の判定役（prompts/judge_v8.md）。
+"""形式 S の台本の判定役（prompts/judge_v9.md）。
 
 プログラムの検査（s_checks）が止める機械的な問題のあと、意味の問題を LLM に 1 文ずつ見せる：
 提案に無い行いの足し・効き目の約束・研究の言い過ぎと感想・例えの中の数・記号の外の事実・
 例え話の人物の出し方・調べた人より広い話・物語の言い直しの行き過ぎ・数の比べ違い・例え話の人物の
-場面の、前の章との食い違い（前の章までの語りと比べる）。
+場面の、前の章との食い違い（前の章までの語りと比べる）と、この回の例え話の人物（企画の persona）の
+仕事・暮らしとの食い違い。system の手本の呼び名と仕事には、この回の人物のものを差し込む。
 どれか 1 つでも返れば、章は書き直しになる（合否はコードが決める）。判定役は [llm.judge]。
 """
 
@@ -13,6 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from koten.llm import ChatLLM, fill, load_prompt, parse_json_object
+from koten.plan.persona import persona_line
 from koten.script.gates import resolver_for
 from koten.script.placeholders import PLACEHOLDER, UnresolvedPlaceholder
 from koten.script.s_checks import _planned
@@ -25,7 +27,7 @@ from koten.script.s_marks import (
     stat_keys_for,
     story_marks,
 )
-from koten.script.s_writer import NO_PREVIOUS, tail_cut
+from koten.script.s_writer import NO_PREVIOUS, persona_of, tail_cut, with_persona
 
 if TYPE_CHECKING:
     from koten.script.data import EpisodeData
@@ -122,7 +124,7 @@ def s_verdict(
 
 
 class SJudge:
-    def __init__(self, llm: ChatLLM, prompts_dir: Path, prompt: str = "judge_v8"):
+    def __init__(self, llm: ChatLLM, prompts_dir: Path, prompt: str = "judge_v9"):
         self.llm = llm
         self.system, self.user_tpl = load_prompt(prompts_dir, prompt)
 
@@ -172,10 +174,12 @@ class SJudge:
         numbered = "\n".join(
             f"{n}. {_mark_resolved(s.raw, resolver)[0]}" for n, s in enumerate(shown, start=1)
         )
+        system = with_persona(self.system, data)  # 人物が無ければ ValueError（AI を呼ぶ前）
         user = fill(
             self.user_tpl,
             chapter_title=chapter.get("title") or "",
             role=ch.get("role") or "",
+            persona=persona_line(persona_of(data)),
             marks=self._listing(ch, data, resolver),
             original=self._original(ch, data),
             previous=tail_cut(previous_text) or NO_PREVIOUS,
@@ -183,7 +187,7 @@ class SJudge:
         )
         for _ in range(TRIES):
             try:
-                got = parse_json_object(self.llm.complete(self.system, user, S_JUDGE_SCHEMA))
+                got = parse_json_object(self.llm.complete(system, user, S_JUDGE_SCHEMA))
             except ValueError:
                 continue
             if isinstance(got.get("sentences"), list):

@@ -78,6 +78,7 @@ def load_episode(
     conn: sqlite3.Connection, ssd_root: Path, episode_id: str, config_dir: Path | None = None
 ) -> Episode:
     """回を読む。config_dir を渡すと、形式 S の回は短い言い方・先人・的の台帳も読む。"""
+    from koten.plan.persona import PersonaError
     from koten.plan.targets import TargetsError
     from koten.script import gates
     from koten.script.data import EpisodeData
@@ -105,7 +106,7 @@ def load_episode(
         if config_dir is None:
             raise ProduceError(f"台帳を読めない：{e}") from e
         raise ProduceError(ledger_read_error(config_dir, e)) from e
-    except (ShortLinesError, SenjinError) as e:
+    except (ShortLinesError, SenjinError, PersonaError) as e:
         raise ProduceError(f"台帳を読めない：{e}") from e
     return Episode(
         episode_id,

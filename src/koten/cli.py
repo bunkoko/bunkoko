@@ -2032,6 +2032,7 @@ def script(
 
     from koten.db import connect
     from koten.llm import LLMError, make_llm
+    from koten.plan.persona import PersonaError
     from koten.plan.targets import TargetsError
     from koten.script import gates
     from koten.script.data import EpisodeData
@@ -2061,7 +2062,7 @@ def script(
             data = EpisodeData.load(
                 conn, s.ssd_root, episode, config_dir=s.config_dir if s_episode else None
             )
-        except (ShortLinesError, SenjinError, TargetsError) as e:
+        except (ShortLinesError, SenjinError, TargetsError, PersonaError) as e:
             typer.secho(f"台帳を読めない：{e}", fg="red", err=True)
             raise typer.Exit(2) from e
         typer.echo(f"状態：{row['state']}（{row['state_msg']}）")
@@ -4043,6 +4044,7 @@ def _episode_claims(s: Settings, episode: str, *, everything: bool = True):
 
     from koten.check.claims import claims
     from koten.db import connect
+    from koten.plan.persona import PersonaError
     from koten.plan.targets import TargetsError
     from koten.script import gates
     from koten.script.data import EpisodeData
@@ -4059,7 +4061,7 @@ def _episode_claims(s: Settings, episode: str, *, everything: bool = True):
     script = json.loads(row["script_json"])
     try:
         data = EpisodeData.load(conn, s.ssd_root, episode, config_dir=s.config_dir)
-    except (ShortLinesError, SenjinError, TargetsError) as e:  # 形式 S の台帳
+    except (ShortLinesError, SenjinError, TargetsError, PersonaError) as e:  # 形式 S の台帳
         typer.secho(f"台帳を読めない：{e}", fg="red", err=True)
         raise typer.Exit(2) from e
     resolver = gates.resolver_for(data, script)
@@ -4983,6 +4985,7 @@ def episode_visuals_cmd(
     import os
 
     from koten.db import connect
+    from koten.plan.persona import PersonaError
     from koten.plan.targets import TargetsError
     from koten.script import gates
     from koten.script.data import EpisodeData
@@ -5015,7 +5018,7 @@ def episode_visuals_cmd(
     for r in rows:
         try:
             data = EpisodeData.load(conn, s.ssd_root, r["episode_id"], config_dir=s.config_dir)
-        except (ShortLinesError, SenjinError, TargetsError) as e:
+        except (ShortLinesError, SenjinError, TargetsError, PersonaError) as e:
             typer.secho(f"{r['episode_id']}：台帳を読めない：{e}", fg="red", err=True)
             raise typer.Exit(1) from e
         v = episode_visuals(
