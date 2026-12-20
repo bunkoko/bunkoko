@@ -827,16 +827,17 @@ def test_guides_follow_the_layout(s_data):
     assert f"たとえば、{NAME}という{job}がいるとしよう。" in examples(g)
     assert "この章で一度だけ言う" in g and "stat_move" not in g
     g, _ = guide_for(scene, "stats_now")
-    assert f"{NAME}の一日も、この数字の中にある。" in examples(g)
+    assert f"{NAME}の一日に戻ってみる。" in examples(g)
     assert not [ex for ex in examples(g) if PARABLE_INTRO.search(ex)]  # 紹介し直さない
     assert "では、昔はどうだったか。" in examples(g)
     question = with_layout(s_data, "question")
     g, _ = guide_for(question, "opening")
-    assert "{{question:鍵}}" in examples(g) and "今回は、この問いから始めたい。" in examples(g)
+    assert "{{question:鍵}}。{{question2:鍵}}。" in examples(g)
+    assert "今回は、この問いから始めたい。" in examples(g)
     assert "答えはまだ言わない" in g
     now_first = with_layout(s_data, "numbers", "now_first")
     g, _ = guide_for(now_first, "stats_past")
-    assert "では、昔と比べるとどうか。" in examples(g) and "例え話の人物はまだ出さない" not in g
+    assert "昔の数字と並べてみる。" in examples(g) and "例え話の人物はまだ出さない" not in g
     g, _ = guide_for(now_first, "stats_now")
     assert "では、昔はどうだったか。" in examples(g) and "でだけ触れてよい" not in g
     assert f"たとえば、{NAME}という{job}がいるとしよう。" in g
@@ -937,11 +938,10 @@ def test_layout_guide_examples_pass_the_checks(s_data):
         f"たとえば、{NAME}という{PERSONA['job']}がいるとしよう。",
         "この人だけだろうか。",
         "数字で見てみる。",
-        "{{question:鍵}}",
-        "{{question2:鍵}}",
+        "{{question:鍵}}。{{question2:鍵}}。",
         "今回は、この問いから始めたい。",
         "数字と、昔の人の言葉と、一つの物語で考えていく。",
         "では、昔はどうだったか。",
-        "では、昔と比べるとどうか。",
-        f"{NAME}の一日も、この数字の中にある。",
+        "昔の数字と並べてみる。",
+        f"{NAME}の一日に戻ってみる。",
     } <= checked

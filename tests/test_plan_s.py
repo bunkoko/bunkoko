@@ -1857,6 +1857,19 @@ def test_a_plan_without_a_question_never_opens_with_the_question(s_env, monkeypa
     assert seen[1:] == [False] * 4 and "question" not in openings
 
 
+def test_broken_layout_in_an_earlier_plan_is_a_plan_error(s_env):
+    """前の形式 S の企画の layout が壊れていれば、企画は PlanError で止まる（トレースバックを
+    出さない）。"""
+    p = make_planner(s_env, cfg=S_CFG)
+    first = p.plan("S", worry_id="W0007", now=NOW)
+    p.save(first, now=NOW)
+    bad = {**first, "layout": {"opening": "story", "order": "past_first"}}
+    with p.conn:
+        p.conn.execute("UPDATE episodes SET plan_json = ?", (json.dumps(bad, ensure_ascii=False),))
+    with pytest.raises(PlanError, match="入り方"):
+        p.plan("S", worry_id="W0007", now=NOW, force=True)
+
+
 def test_dry_run_shows_the_layout(s_env, monkeypatch):
     st = cli_args(s_env.path, monkeypatch)
     r = CliRunner().invoke(app, ["plan", "--worry", "W0007", "--dry-run", *st])

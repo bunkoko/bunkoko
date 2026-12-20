@@ -45,7 +45,7 @@ from koten.index.build import ndc_kind
 from koten.index.search import Filter, HotIndex
 from koten.llm import ChatLLM, fill, load_prompt, parse_json_object
 from koten.number_words import KANJI_NUM, NUMBER_CLAIM
-from koten.plan.layout import LEGACY, choose_layout, has_question, order_chapters
+from koten.plan.layout import LEGACY, LayoutError, choose_layout, has_question, order_chapters
 from koten.plan.persona import PersonaError, choose_persona, load_personas
 from koten.plan.storyline import Storyline, StorylineError, choose
 from koten.plan.targets import (
@@ -846,10 +846,13 @@ class Planner:
         )
         story_ids = story_ids_for(self.conn, self._row(pick))
         # 入り方と数字の章の順（2026-12-20 オーナー 質問2）：直前の形式 S の回と違うもの
-        layout = choose_layout(
-            [p.get("layout") for p in self._recent_plans() if p.get("format") == "S"],
-            question=has_question({"thesis": thesis}),
-        )
+        try:
+            layout = choose_layout(
+                [p.get("layout") for p in self._recent_plans() if p.get("format") == "S"],
+                question=has_question({"thesis": thesis}),
+            )
+        except LayoutError as e:  # 前の企画の layout が壊れている
+            raise PlanError(f"前の回の企画の入り方が読めません：{e}") from e
         chapters = self._chapters_s(
             [worry],
             line,

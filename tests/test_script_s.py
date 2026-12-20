@@ -956,11 +956,16 @@ def test_plan_without_layout_gets_an_opening_and_keeps_its_chapters(s_env, eid):
     plan = plan_of(s_env, eid)
     assert plan["layout"] == {"opening": "numbers", "order": "past_first"}
     assert plan["chapters"] == before["chapters"]  # 章の ID・並び・付けた事実と語釈は同じ
-    assert logs.count("  入り方を選んだ：入り方：数字から／数字の順：昔と比べてから今") == 1
+    assert (
+        logs.count(
+            "  入り方：数字から／数字の順：昔と比べてから今（入り方を選んで企画に書き足した）"
+        )
+        == 1
+    )
     r, logs = run(s_env, eid, force=True)
     assert r.state == "script_done", r.state_msg
     assert plan_of(s_env, eid)["layout"] == plan["layout"]
-    assert not [x for x in logs if "入り方を選んだ" in x]
+    assert not [x for x in logs if "入り方を選んで" in x]
 
 
 def test_backfilled_opening_differs_from_the_last_s_episode(s_env, eid):

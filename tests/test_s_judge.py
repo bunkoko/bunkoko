@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 
 import pytest
 
@@ -336,6 +337,38 @@ def test_judge_v10_names_vague_references_and_early_answers():
     assert "断りが無くても parable_unmarked ではない" in allowed
     for key in PROBLEMS:
         assert f"- {key}：" in SYSTEM, key  # どの問題の鍵も判定役に説明してある
+
+
+def test_opening_judge_sees_the_answers_and_the_layout(s_data):
+    """はじめの章は、答えを先に言っていないか（early_answer）を見るため、回の答えと提案を一覧に
+    載せる。判定役には、この回の入り方も渡す（人の一場面から入る回の人物の出し方を見るため）。"""
+    data = replace(
+        s_data, plan={**s_data.plan, "layout": {"opening": "scene", "order": "now_first"}}
+    )
+    j = FakeJudge()
+    SJudge(j, PROMPTS).judge(chapter_with(data, "opening", GOOD["opening"]), data, previous_text="")
+    prompt = j.prompts[-1]
+    listing = prompt.split("差し込まれる文の一覧（確かめ済みの本文）：")[1]
+    listing = listing.split("物語の原文と前後の文脈：")[0]
+    coping = [
+        c for c in data.plan["chapters"] if c["role"] in ("coping_work", "coping", "coping_extra")
+    ]
+    for c in coping:
+        assert f"- 回の答え：{data.targets[c['target_id']]['answer']}" in listing
+        assert f"- 回の提案：{data.targets[c['target_id']]['proposal']['text']}" in listing
+    assert "\nこの回の入り方：人の一場面から／数字の順：今を見てから昔と比べる\n" in prompt
+    assert "{layout}" not in prompt
+    # ほかの章（いまの数字の章）には回の答えを載せない
+    SJudge(j, PROMPTS).judge(
+        chapter_with(data, "stats_now", GOOD["stats_now"]), data, previous_text=""
+    )
+    assert "回の答え：" not in j.prompts[-1]
+
+
+def test_judge_v10_does_not_call_the_guide_examples_vague():
+    allowed = SYSTEM.split("問題としないもの")[1].split("迷うときは")[0]
+    assert "「数字と、昔の人の言葉と、一つの物語で考えていく。」" in allowed
+    assert "「ここで、ある一日を思い浮かべてみてほしい。」" in allowed
 
 
 @pytest.mark.parametrize(

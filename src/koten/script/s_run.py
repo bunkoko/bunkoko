@@ -223,7 +223,7 @@ def run_s_script(
             )
         except LayoutError as e:
             return error(f"ほかの回の企画の入り方を読めない：{e}")
-        added.append(f"  入り方を選んだ：{layout_line(plan['layout'])}")
+        added.append(f"  {layout_line(plan['layout'])}（入り方を選んで企画に書き足した）")
     else:
         try:
             normalize_layout(plan["layout"])

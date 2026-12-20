@@ -247,7 +247,7 @@ dry-run（と保存のとき）の行：`  入り方：人の一場面から／�
 - s_run：人物を書き足す所（`recent_personas` を使う所）の隣で、企画に `layout` が無ければ
   `choose_opening(recent_layouts, question=…)` で選び、plan_json に書き足して保存する（章は並べ替えない）。
   `recent_layouts` は `recent_personas` と同じ SQL で layout を返す関数 `recent_layouts(conn, episode_id)` を
-  足す。ログに `入り方を選んだ：{layout_line(...)}`。
+  足す。ログに `{layout_line(...)}（入り方を選んで企画に書き足した）`（見直しで直した）。
 - テスト：
   - judge_v10 が読め、`vague_reference`・`early_answer` の言葉が出る（今の s_judge のテストにならう）。
   - 設定の既定が script_v13・judge_v10。

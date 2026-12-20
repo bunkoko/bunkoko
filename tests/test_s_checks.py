@@ -1007,7 +1007,7 @@ SCENE_OPENING = (
 )
 NOW_NUMBERS = GOOD["stats_now"].rsplit("\n", 1)[0]  # いまの数字の章の、数を読む段落だけ
 # いまの数字の章で、はじめの章の人物に戻る（紹介し直さない）
-NOW_BACK = NOW_NUMBERS + "\n森さんの一日も、この数字の中にある。"
+NOW_BACK = NOW_NUMBERS + "\n森さんの一日に戻ってみる。"
 
 
 def parable_heads(data, role, text):

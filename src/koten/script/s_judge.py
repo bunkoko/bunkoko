@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from koten.llm import ChatLLM, fill, load_prompt, parse_json_object
+from koten.plan.layout import layout_line, normalize_layout
 from koten.plan.persona import persona_line
 from koten.script.gates import resolver_for
 from koten.script.placeholders import PLACEHOLDER, UnresolvedPlaceholder
@@ -22,6 +23,7 @@ from koten.script.s_checks import _planned
 from koten.script.s_marks import (
     Sentence,
     allowed_marks,
+    episode_answers,
     episode_proposals,
     mark,
     sentences,
@@ -140,7 +142,10 @@ class SJudge:
         with_id = {mark(kind, rid) for kind, rid in story}
         lines = [t for name, t in allowed_marks(chapter, data).items() if t and name not in with_id]
         lines += [f"〔{rid}〕{data.story[rid].text_ja}" for _, rid in story]
-        if chapter.get("role") in PROPOSAL_ROLES:
+        if chapter.get("role") == "opening":
+            # 答えを先に言っていないか（early_answer）を見るため。はじめの章には差し込まれない
+            lines += [f"回の答え：{a}" for a in episode_answers(data)]
+        if chapter.get("role") in PROPOSAL_ROLES or chapter.get("role") == "opening":
             lines += [f"回の提案：{p}" for p in episode_proposals(data)]
         for fid in chapter.get("finding_ids") or []:
             for kind in ("finding", *EXTRA_KINDS):
@@ -183,6 +188,8 @@ class SJudge:
             chapter_title=chapter.get("title") or "",
             role=ch.get("role") or "",
             persona=persona_line(persona_of(data)),
+            # 「この回の入り方：」の行に続けるので、layout_line の頭の「入り方：」は重ねない
+            layout=layout_line(normalize_layout(data.plan.get("layout"))).removeprefix("入り方："),
             marks=self._listing(ch, data, resolver),
             original=self._original(ch, data),
             previous=tail_cut(previous_text) or NO_PREVIOUS,
