@@ -812,7 +812,15 @@ def _call_count(chapter: dict[str, Any]) -> int:
     )
 
 
-LISTENER_PROPOSAL = re.compile(r"のがいい|といい(?:よ|ね)?|べき|してみて|やってみて")
+LISTENER_PROPOSAL = re.compile(r"のがいい|といい(?!つつ)(?:よ|ね)?|べき|してみて|やってみて")
+# 猫が言わない数の言葉。一人・ひとり・一つ・一緒・一番・一度・唯一は猫の気持ちの言葉なので止めない。
+# 十分（足りている）も止めない
+LISTENER_NUMBER_WORD = re.compile(
+    r"(?!十分)[〇二三四五六七八九十百千万][〇一二三四五六七八九十百千万]*"
+    r"(?:つ|人|個|回|日|年|割|倍|歳|時間|分|か月|ヶ月|ヵ月|週|本|枚|度|番|目|点|円|件|冊)"
+    r"|ふたつ|みっつ|よっつ|(?<!い)いつつ|むっつ|ななつ|やっつ|ここのつ|とお(?![りいくるし])|ふたり"
+    r"|半分|何割"
+)
 LISTENER_EVAL = re.compile(r"多い|少ない|すごい|効きそう|効く")
 LISTENER_BACKREF = re.compile(r"さっき|先ほど|さきほど")
 LISTENER_MAX_SENTENCES = 2
@@ -833,6 +841,10 @@ def listener_issues(seg: dict[str, Any], data: EpisodeData, names: list[str]) ->
     plain = PLACEHOLDER.sub("", text)
     if DIGIT.search(plain) or NUMBER_CLAIM.search(plain) or QUANT_CLAIM.search(plain):
         out.append(stop("数", "猫は数字・年・量を言わない。数のない素朴な感想にする"))
+    if m := LISTENER_NUMBER_WORD.search(plain):
+        out.append(
+            stop("数", f"「{m.group()}」のような数の言葉は猫は言わない。数のない言い方にする")
+        )
     if LISTENER_EVAL.search(plain):
         out.append(stop("評価", "多い・少ない・すごい・効くなどの評価は言わず、気持ちだけにする"))
     if RESEARCH_WORD.search(plain) or RESEARCH_CLAIM.search(plain):
