@@ -33,6 +33,13 @@ from koten.plan.planner import COPING_ROLES
 from koten.script.data import EpisodeData
 from koten.script.gates import resolver_for
 from koten.script.placeholders import FINDING_KINDS, PLACEHOLDER, STAT_KINDS, Resolver, marks
+from koten.script.s_listener import (
+    chapter_schema,
+    is_listener,
+    listener_guide,
+    place,
+    plan_slots,
+)
 from koten.script.s_marks import (
     allowed_marks,
     episode_answers,
@@ -384,6 +391,11 @@ S_CHAPTER_SCHEMA = {
 }
 
 
+def human_chapter(plan: dict[str, Any]) -> dict[str, Any]:
+    """人の一言の枠の章：企画で human_take の章、無ければ最後の章。"""
+    return next((c for c in plan["chapters"] if c.get("human_take")), plan["chapters"][-1])
+
+
 @dataclass
 class SChapterDraft:
     chapter: dict[str, Any]
@@ -466,18 +478,24 @@ class SWriter:
         読めなければ、見出しの段落だけの章に問題 UNREADABLE を付けて返す（流れが書き直させる）。"""
         system = with_persona(self.system, data)  # 人物が無ければ ValueError（AI を呼ぶ前）
         user = self.user_prompt(chapter, data, previous=previous, feedback=feedback)
+        slots = plan_slots(data.plan).get(chapter["chapter_id"], ())
+        take = human_chapter(data.plan)["chapter_id"] == chapter["chapter_id"]
+        schema = chapter_schema(S_CHAPTER_SCHEMA, slots)
         for _ in range(3):
             try:
-                raw = parse_json_object(self.llm.complete(system, user, S_CHAPTER_SCHEMA))
+                raw = parse_json_object(self.llm.complete(system, user, schema))
             except ValueError:
                 continue
             if isinstance(raw.get("paragraphs"), list):
                 return SChapterDraft(
-                    self.build(chapter, raw, data.candidates),
+                    self.build(chapter, raw, data.candidates, slots=slots, take_chapter=take),
                     episode_title=str(raw.get("episode_title") or "").strip(),
                     comment_prompt=str(raw.get("comment_prompt") or "").strip(),
                 )
-        return SChapterDraft(self.build(chapter, {}, data.candidates), issues=[UNREADABLE])
+        return SChapterDraft(
+            self.build(chapter, {}, data.candidates, slots=slots, take_chapter=take),
+            issues=[UNREADABLE],
+        )
 
     def user_prompt(
         self,
@@ -490,6 +508,10 @@ class SWriter:
         role = chapter["role"]
         aim, lo, hi = _seconds(chapter, self.cfg.length_tolerance)
         per_min = self.cfg.chars_per_min
+        guide = _guide(chapter, data)
+        slots = plan_slots(data.plan).get(chapter["chapter_id"], ())
+        if slots:  # 猫を入れる回の、置ける所のある章だけ（ほかは今と同じ文）
+            guide = f"{guide}\n\n{listener_guide(slots)}"
         fb = ""
         if feedback:
             fb = "\n前回の語りの問題（必ず直す）：\n" + "\n".join(f"- {x}" for x in feedback)
@@ -503,7 +525,7 @@ class SWriter:
             chapter_id=chapter["chapter_id"],
             role=role,
             role_name=S_ROLE_NAMES.get(role, role),
-            guide=_guide(chapter, data),
+            guide=guide,
             notes=_notes(chapter, data),
             target_chars=int(aim * per_min / 60),
             min_chars=int(lo * per_min / 60),
@@ -520,6 +542,9 @@ class SWriter:
         chapter: dict[str, Any],
         raw: dict[str, Any],
         candidates: dict[str, dict[str, Any]] | None = None,
+        *,
+        slots: tuple[str, ...] = (),
+        take_chapter: bool = False,
     ) -> dict[str, Any]:
         """段落の並びを台本の章にする。段落がちょうど {{quote:候補}} なら物語の原文（quote）、ほかは
         語り（一節の read_as は候補の仮名づかい）。画面は段落の記号のうち、最初の統計・研究・
@@ -562,7 +587,22 @@ class SWriter:
             if findings:
                 seg["findings"] = findings
             segs.append(seg)
-        segments = [{"seg_id": f"{cid}-s{i}", **s} for i, s in enumerate(segs, start=1)]
+        if slots:  # 猫の段を差し込む。置く所が無い鍵・空の文は置かない
+            lines = raw.get("listener")
+            segs = place(
+                segs,
+                role,
+                slots,
+                lines if isinstance(lines, dict) else {},
+                take_chapter=take_chapter,
+            )
+        # 猫でない段は chN-s…、猫の段は chN-l… と別々に数える
+        counts = {"s": 0, "l": 0}
+        segments = []
+        for s in segs:
+            tag = "l" if is_listener(s) else "s"
+            counts[tag] += 1
+            segments.append({"seg_id": f"{cid}-{tag}{counts[tag]}", **s})
         out: dict[str, Any] = {
             "chapter_id": cid,
             "role": role,
@@ -582,7 +622,7 @@ class SWriter:
         """章を台本 JSON にする。題は opening の episode_title（無ければ悩みの文）、問いかけは
         ending の comment_prompt（無ければ S_FALLBACK_QUESTION）。人の一言の枠は企画の物語の章。"""
         plan = data.plan
-        human = next((c for c in plan["chapters"] if c.get("human_take")), plan["chapters"][-1])
+        human = human_chapter(plan)
         title, comment = drafted_title(drafts), drafted_comment(drafts)
         return {
             "schema_version": S_SCHEMA_VERSION,

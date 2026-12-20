@@ -136,3 +136,52 @@ def place(
     for pos, _, seg in sorted(inserts, key=lambda t: (t[0], t[1]), reverse=True):
         out.insert(pos, seg)
     return out
+
+
+# 書き手への指示（猫を入れる回の、置ける所のある章だけに渡す。決まった文。手本の文は書かない：
+# 写させないため）
+S_LISTENER_GUIDE = (
+    "この章には、聞き手の猫の合いの手を入れる。"
+    "猫は、見ている人の驚き・気持ち・素朴な問いを、語り手より先に口にする役。\n"
+    "- 猫が言ってよいのは、驚き・気持ち・素朴な問いだけ\n"
+    "- 猫は、数字（0〜9・０〜９と、数を表す言葉）・年・研究・調査・提案・"
+    "事実（人名・作品名・地名・出来事）・評価（多い・少ない・効きそう など）を言わない。"
+    "記号（{{…}}）も入れない\n"
+    "- 猫は、語り手の言葉を言い直さない。語り手がこれから言うことを先取りして答えない\n"
+    "- 猫は、前を指さない（「さっき」「前の章」・こそあど言葉）。"
+    "指すものがあいまいな言い方もしない\n"
+    "- 猫は、効き目を約束しない\n"
+    "- くだけた言い方（です・ます体にしない）で、1 か所に 1〜2 文\n"
+    "- 出力の listener に、下に書く鍵ごとに 1 か所ずつ書く。鍵の位置に合う内容にする\n"
+    "- 言い回しは毎回変える。同じ出だし・同じ終わりを繰り返さない"
+)
+
+_SLOT_NOTES = {
+    "open": "open：章の頭（対処法の章は、提案を語る段落の前）。見ている人の素朴な問い",
+    "after_stat": "after_stat：章で初めて数字が出た段落のすぐあと。数字を聞いた驚き",
+    "after_story": "after_story：物語の一節のあとの、最初の語りの段落のあと。聞いた気持ち",
+}
+
+
+def listener_guide(slots: tuple[str, ...]) -> str:
+    """S_LISTENER_GUIDE に、この章で書く鍵とその位置の説明を足した文。"""
+    notes = "\n".join(f"- {_SLOT_NOTES[k]}" for k in slots if k in _SLOT_NOTES)
+    return f"{S_LISTENER_GUIDE}\n\nこの章で書く所：\n{notes}"
+
+
+def chapter_schema(base: dict[str, Any], slots: tuple[str, ...]) -> dict[str, Any]:
+    """書き手の出力の形に、必須の listener（鍵は slots、どれも必須の文字列）を足した写し。
+    slots が空なら base をそのまま返す。"""
+    if not slots:
+        return base
+    listener = {
+        "type": "object",
+        "properties": {k: {"type": "string"} for k in slots},
+        "required": list(slots),
+        "additionalProperties": False,
+    }
+    return {
+        **base,
+        "properties": {**base["properties"], "listener": listener},
+        "required": [*base["required"], "listener"],
+    }

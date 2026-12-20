@@ -41,11 +41,13 @@ from koten.script.s_checks import (
     STILL,
     s_chapter_issues,
 )
+from koten.script.s_listener import S_LISTENER_GUIDE, listener_guide
 from koten.script.s_marks import allowed_marks, episode_answers, mark, needs
 from koten.script.s_writer import (
     _COPING,
     FIRST_SCENES,
     OWN_SCENES,
+    S_CHAPTER_SCHEMA,
     S_FALLBACK_QUESTION,
     S_ROLE_GUIDE,
     S_ROLE_TITLES,
@@ -945,3 +947,103 @@ def test_layout_guide_examples_pass_the_checks(s_data):
         "昔の数字と並べてみる。",
         f"{NAME}の一日に戻ってみる。",
     } <= checked
+
+
+class ListenerLLM(FakeSLLM):
+    """猫の合いの手つきで返す偽の書き手。渡された schema も覚える。"""
+
+    def __init__(self, listener=None):
+        super().__init__()
+        self.schemas = []
+        self.listener = listener
+
+    def complete(self, system, user, schema=None):
+        self.schemas.append(schema)
+        role = re.search(r"これから書く章：ch\d+（(\w+)）", user).group(1)
+        if role != "stats_now":
+            return super().complete(system, user, schema)
+        self.systems.append(system)
+        self.prompts.append(user)
+        out = {
+            "title": "いま",
+            "paragraphs": ["{{stat_value:k@2025}}だった。", "では。"],
+            "episode_title": "",
+            "comment_prompt": "",
+        }
+        if self.listener is not None:
+            out["listener"] = self.listener
+        return json.dumps(out, ensure_ascii=False)
+
+
+def _with_listener(data, on=True):
+    return replace(data, plan={**data.plan, "listener": True}) if on else data
+
+
+def test_listener_guide_and_schema_only_when_on(s_data):
+    head = S_LISTENER_GUIDE.splitlines()[0]
+    off = ListenerLLM()
+    writer(off).write_chapter(chapter(s_data, "stats_now"), s_data, previous=[], feedback=[])
+    assert head not in off.prompts[0] and off.schemas[0] == S_CHAPTER_SCHEMA
+    on_data = _with_listener(s_data)
+    on = ListenerLLM({"open": "a", "after_stat": "b"})
+    writer(on).write_chapter(chapter(on_data, "stats_now"), on_data, previous=[], feedback=[])
+    assert listener_guide(("open", "after_stat")) in on.prompts[0]
+    sch = on.schemas[0]
+    assert "listener" in sch["required"]
+    assert sch["properties"]["listener"]["required"] == ["open", "after_stat"]
+    assert sch["properties"]["listener"]["additionalProperties"] is False
+    assert "listener" not in S_CHAPTER_SCHEMA["properties"]  # 元の形は変えない
+
+
+def test_build_places_listener_with_own_ids(s_data):
+    raw = {
+        "title": "いま",
+        "paragraphs": ["{{stat_value:k@2025}}だった。", "では。"],
+        "episode_title": "",
+        "comment_prompt": "",
+        "listener": {"open": "ほかにもいるのかな。", "after_stat": "へえ。"},
+    }
+    ch = writer().build(
+        chapter(s_data, "stats_now"), raw, slots=("open", "after_stat"), take_chapter=False
+    )
+    assert [(s["seg_id"], s["kind"]) for s in ch["segments"]] == [
+        ("ch2-s1", "transition"),
+        ("ch2-l1", "listener"),
+        ("ch2-s2", "narration"),
+        ("ch2-l2", "listener"),
+        ("ch2-s3", "narration"),
+    ]
+    cat = [s for s in ch["segments"] if s["kind"] == "listener"]
+    assert all(not ({"visual", "facts", "findings"} & set(s)) for s in cat)
+
+
+def test_build_without_listener_keeps_ids(s_data):
+    raw = {
+        "title": "いま",
+        "paragraphs": ["{{stat_value:k@2025}}だった。", "では。"],
+        "episode_title": "",
+        "comment_prompt": "",
+        "listener": {"open": "ほかにもいるのかな。", "after_stat": "へえ。"},
+    }
+    ch = writer().build(chapter(s_data, "stats_now"), raw)
+    assert [s["seg_id"] for s in ch["segments"]] == ["ch2-s1", "ch2-s2", "ch2-s3"]
+    assert not any(s["kind"] == "listener" for s in ch["segments"])
+
+
+def test_take_chapter_passed_for_human_take_chapter(s_data):
+    seen = {}
+    w = writer()
+    orig = w.build
+
+    def spy(ch, raw, candidates=None, **kw):
+        seen[ch["chapter_id"]] = kw.get("take_chapter")
+        return orig(ch, raw, candidates, **kw)
+
+    w.build = spy
+    chapters = [
+        {**c, "human_take": True} if c["role"] == "story" else c for c in s_data.plan["chapters"]
+    ]
+    data = replace(s_data, plan={**s_data.plan, "listener": True, "chapters": chapters})
+    for role in ("story", "study"):
+        w.write_chapter(chapter(data, role), data, previous=[], feedback=[])
+    assert seen["ch7"] is True and seen["ch3"] is False
