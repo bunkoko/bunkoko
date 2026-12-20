@@ -4799,35 +4799,43 @@ def produce_cmd(
 @episode_app.command("take")
 def episode_take(
     episode: Annotated[str, typer.Option(help="回の ID（latest でいちばん新しい回）")],
-    text: Annotated[str | None, typer.Option(help="人の一言（文字。読み上げる）")] = None,
     audio: Annotated[
-        str | None,
-        typer.Option(help="自分の声で録った wav（media/<回>/ からの相対パスか、絶対パス）"),
-    ] = None,
-    skip: Annotated[bool, typer.Option(help="この回は人の一言を入れない")] = False,
+        str,
+        typer.Option(
+            help="自分の声で録った音（m4a・mp3・wav など）。"
+            "絶対パスか、今いる場所・回のフォルダからの相対パス"
+        ),
+    ],
+    text: Annotated[str, typer.Option(help="録った言葉（字幕になる）")],
     settings: SettingsOpt = None,
 ) -> None:
-    """まとめの章の「人の一言」を決める（文字・自分の声・省く）。
+    """物語で振り返る章の「人の一言」を、オーナーの声で入れる（毎回。2026-12-20 オーナー）。
 
-    入れたら koten produce をやり直す。
+    録った音を動画と同じ形式（モノラル・24000Hz・16bit の wav）にそろえて回のフォルダの
+    voice/human_take.wav に置き、台本に入れる。入れたら koten produce をやり直す。
     """
     from koten.db import connect
-    from koten.review.actions import ReviewError, set_human_take
+    from koten.media.model import media_dir
+    from koten.review.actions import ReviewError, check_take_state, set_human_take
+    from koten.voice.take import TAKE_PATH, TakeError, convert_take, resolve_source
 
-    conn = connect(_settings(settings).ssd_root)
+    s = _settings(settings)
+    conn = connect(s.ssd_root)
     episode = _episode_id(episode, conn)
     try:
-        take = set_human_take(conn, episode, text=text, audio_path=audio, skip=skip)
-    except ReviewError as e:
+        if not (text or "").strip():
+            raise ReviewError("録った言葉を --text に書いてください（字幕になります）")
+        check_take_state(conn, episode)
+        media = media_dir(s.require_hdd(), episode)
+        seconds = convert_take(resolve_source(audio, media), media)
+        set_human_take(conn, episode, audio_path=TAKE_PATH, text=text)
+    except (ReviewError, TakeError, HddNotConnectedError) as e:
         typer.secho(str(e), fg="red", err=True)
         raise typer.Exit(2) from e
-    if take.get("skip"):
-        typer.echo(f"{episode}：人の一言は入れません")
-    else:
-        typer.echo(
-            f"{episode}：人の一言を入れました。"
-            f"動画に入れるには：uv run koten produce --episode {episode}"
-        )
+    typer.echo(
+        f"{episode}：人の一言（{seconds:.1f} 秒）を入れました。"
+        f"動画に入れるには：uv run koten produce --episode {episode}"
+    )
 
 
 @episode_app.command("approve")

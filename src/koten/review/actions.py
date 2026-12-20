@@ -2,9 +2,9 @@
 
 - 承認：動画ができた回（rendered）で、承認できない理由（blockers）が無いときだけ reviewed にする
 - 差し戻し：理由を必ず書き、planned か script_done に戻す（SPEC §8.12）
-- 人の一言：文字か、自分の声の wav か、省くかを決める。音声や動画を作ったあとに中身を変えたら
-  （声の wav を入れ直したときはいつも）、その音声・動画には入っていないので、script_done に戻して
-  音声から作り直してもらう
+- 人の一言：オーナーが自分の声で録った音（そろえた wav）と、その言葉（字幕）を入れる。
+  2026-12-20 オーナー：1 本目から毎回、自分の声で入れる（省く・文字だけ＝合成音声が読む、は無し）。
+  声を入れたら、その音声・動画には入っていないので、script_done に戻して音声から作り直してもらう
 """
 
 from __future__ import annotations
@@ -25,7 +25,13 @@ class ReviewError(RuntimeError):
 
 
 def _decided(take: dict[str, Any]) -> bool:
+    """何か決めてあるか（前の作りの「省く」「文字だけ」も含む）。作り直した台本へ戻すときに使う。"""
     return bool(take.get("text") or take.get("audio_path") or take.get("skip"))
+
+
+def voice_decided(take: dict[str, Any]) -> bool:
+    """オーナーの声が入っているか（承認に要る。2026-12-20 から、省く・文字だけでは承認しない）。"""
+    return bool(take.get("audio_path")) and not take.get("skip")
 
 
 def _row(conn: sqlite3.Connection, episode_id: str) -> sqlite3.Row:
@@ -106,40 +112,8 @@ def reject(
         )
 
 
-def _voiced(take: dict[str, Any]) -> tuple[Any, Any]:
-    """音声に入る中身（文字と声）。省くときは何も入らない。"""
-    if take.get("skip"):
-        return (None, None)
-    return (take.get("text") or None, take.get("audio_path") or None)
-
-
-def set_human_take(
-    conn: sqlite3.Connection,
-    episode_id: str,
-    *,
-    text: str | None = None,
-    audio_path: str | None = None,
-    skip: bool = False,
-) -> dict[str, Any]:
-    """人の一言を決める。episodes.human_take と、台本（script_json）の human_take を同じ中身にする。
-
-    - text：読み上げる文字。audio_path と一緒なら、その声の字幕になる
-    - audio_path：自分の声で録った wav（media_dir からの相対パスか、絶対パス）
-    - skip：この回は人の一言を入れない（text・audio_path とは一緒に使えない）
-
-    音声（voiced）や動画（rendered）を作ったあとに中身が変わったら（声の wav を入れたときは
-    いつも）、script_done に戻す。戻り値は新しい human_take。
-    """
-    text = (text or "").strip() or None
-    audio_path = (audio_path or "").strip() or None
-    if skip and (text or audio_path):
-        raise ReviewError("省く（--skip）ときは、文字も声も入れません")
-    if not skip and not (text or audio_path):
-        raise ReviewError(
-            "人の一言は、文字（--text）か声の wav（--audio）を入れるか、--skip で省いてください"
-        )
-    if audio_path and not audio_path.lower().endswith(".wav"):
-        raise ReviewError(f"人の一言の声は wav にしてください（{audio_path}）")
+def check_take_state(conn: sqlite3.Connection, episode_id: str) -> None:
+    """人の一言を入れられる回か（台本ができてから承認するまで・台本に枠がある）。"""
     row = _row(conn, episode_id)
     state = row["state"]
     if state not in TAKE_STATES:
@@ -150,24 +124,62 @@ def set_human_take(
         )
     if not row["script_json"]:
         raise ReviewError(f"{episode_id} の台本がありません（koten script が先）")
+    if not (json.loads(row["script_json"]).get("human_take") or {}).get("chapter_id"):
+        saved = json.loads(row["human_take"]) if row["human_take"] else {}
+        if not (isinstance(saved, dict) and saved.get("chapter_id")):
+            raise ReviewError(
+                f"{episode_id} の台本に人の一言の枠がありません（koten script で作り直す）"
+            )
+
+
+def set_human_take(
+    conn: sqlite3.Connection,
+    episode_id: str,
+    *,
+    audio_path: str | None,
+    text: str | None,
+) -> dict[str, Any]:
+    """人の一言を決める。episodes.human_take と、台本（script_json）の human_take を同じ中身にする。
+
+    - audio_path：オーナーが自分の声で録り、そろえた wav（media_dir からの相対パスか、絶対パス）
+    - text：録った言葉（字幕になる）
+
+    声を入れたら（同じパスでも録り直したかもしれないので、いつも）、音声（voiced）や動画（rendered）
+    を作ったあとなら script_done に戻す。戻り値は新しい human_take。
+    """
+    text = (text or "").strip() or None
+    audio_path = (audio_path or "").strip() or None
+    if not audio_path:
+        raise ReviewError(
+            "人の一言は、毎回オーナーが自分の声で録って入れます（--audio に録った音のファイル）。"
+            "省く・文字だけ（合成音声が読む）は使えません（2026-12-20 オーナー）"
+        )
+    if not text:
+        raise ReviewError("録った言葉を --text に書いてください（字幕になります）")
+    if not audio_path.lower().endswith(".wav"):
+        raise ReviewError(f"人の一言の声は、そろえた wav にしてください（{audio_path}）")
+    check_take_state(conn, episode_id)
+    row = _row(conn, episode_id)
+    state = row["state"]
     script = json.loads(row["script_json"])
     old = dict(script.get("human_take") or {})
     # koten script（作り直し）は台本の人の一言を空にする。音声に入っているのは列に残した一言
-    # （koten.media.produce.load_episode と同じ戻し方）なので、それと比べる
+    # （koten.media.produce.load_episode と同じ戻し方）なので、それを枠の場所に使う
     saved = json.loads(row["human_take"]) if row["human_take"] else {}
     if isinstance(saved, dict) and not _decided(old) and _decided(saved):
         old = {**old, **saved}
+    if isinstance(saved, dict) and not old.get("chapter_id") and saved.get("chapter_id"):
+        old["chapter_id"] = saved["chapter_id"]  # check_take_state と同じく、列の枠も使う
     if not old.get("chapter_id"):
         raise ReviewError(
             f"{episode_id} の台本に人の一言の枠がありません（koten script で作り直す）"
         )
-    take = {"chapter_id": old["chapter_id"], "text": text, "audio_path": audio_path, "skip": skip}
+    take = {"chapter_id": old["chapter_id"], "text": text, "audio_path": audio_path, "skip": False}
     script["human_take"] = take
     new_state, msg = state, None
-    # 声の wav は、同じパスでも録り直したかもしれない（中身までは比べない）ので、いつも作り直す
-    if state != "script_done" and (_voiced(old) != _voiced(take) or audio_path):
+    if state != "script_done":
         new_state = "script_done"
-        msg = "人の一言を変えた。音声から作り直す（koten produce）"
+        msg = "人の一言を入れた。音声から作り直す（koten produce）"
     with conn:
         conn.execute(
             "UPDATE episodes SET human_take = ?, script_json = ?, state = ?, "

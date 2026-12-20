@@ -159,9 +159,10 @@ def commands(episode_id: str) -> dict[str, str]:
         "approve": f"{head} approve --episode {e}",
         "reject_script": f'{head} reject --episode {e} --to script_done --note "直すところ"',
         "reject_plan": f'{head} reject --episode {e} --to planned --note "直すところ"',
-        "take_text": f'{head} take --episode {e} --text "人の一言"',
-        "take_audio": f"{head} take --episode {e} --audio voice/take.wav",
-        "take_skip": f"{head} take --episode {e} --skip",
+        "take_audio": (
+            f'{head} take --episode {e} --audio "録った音のファイル" '
+            '--text "録った言葉（字幕になる）"'
+        ),
     }
 
 
@@ -507,23 +508,26 @@ def _human_take(b: ReviewBundle) -> str:
     take = b.human_take or {}
     c = commands(b.episode_id)
     where = f"（{_e(take.get('chapter_id'))} の最後）" if take.get("chapter_id") else ""
+    redo = "今は毎回、自分の声で録って入れます（下のコマンド）。"
     if take.get("skip"):
-        now = f"この回は省きます{where}。"
+        now = f'<span class="stop">「省く」になっています{where}。{redo}</span>'
     elif take.get("audio_path"):
         now = f"自分の声で入れます{where}：{_e(take['audio_path'])}"
         if take.get("text"):
             now += f"<br>字幕：「{_e(take['text'])}」"
     elif take.get("text"):
-        now = f"文字を読み上げます{where}：「{_e(take['text'])}」"
+        now = (
+            f'<span class="stop">文字だけ（合成音声が読む）になっています{where}：'
+            f"「{_e(take['text'])}」。{redo}</span>"
+        )
     else:
-        now = f'<span class="stop">まだ決まっていません{where}。</span>'
+        now = f'<span class="stop">まだ入っていません{where}。</span>'
     return (
         f"<p>{now}</p>\n"
-        '<p class="small">決める・変えるときは次のどれか（音声や動画を作ったあとに中身を変えると、'
-        "音声から作り直しになります）：</p>\n"
-        f'<code class="cmd">{_e(c["take_text"])}</code>\n'
-        f'<code class="cmd">{_e(c["take_audio"])}</code>\n'
-        f'<code class="cmd">{_e(c["take_skip"])}</code>'
+        '<p class="small">物語で振り返る章の最後に、あなたの言葉を、あなたの声で入れます'
+        "（30秒〜1分ほど。スマホや Mac で録った m4a・mp3・wav のどれでもよく、"
+        "動画と同じ形式に自動でそろえます）。入れると、音声から作り直しになります：</p>\n"
+        f'<code class="cmd">{_e(c["take_audio"])}</code>'
     )
 
 

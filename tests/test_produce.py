@@ -147,12 +147,30 @@ def test_produce_from_script_to_approval(env, tmp_path, monkeypatch):
     assert any("クレジット" in b for b in blockers) and any("人の一言" in b for b in blockers)
     assert "VOICEVOX のクレジットが空" in html
 
-    # CLI：承認は止まる。人の一言を省き、クレジットを書き、G7 を通したら承認できる
+    # CLI：承認は止まる。人の一言（オーナーの声）が入り、クレジットを書き、G7 を通したら承認できる
     st = ["--settings", str(s.path)]
     res = CliRunner().invoke(app, ["episode", "approve", "--episode", eid, *st])
     assert res.exit_code == 2 and "G7" in res.output, res.output
-    res = CliRunner().invoke(app, ["episode", "take", "--episode", eid, "--skip", *st])
-    assert res.exit_code == 0, res.output
+    # 声を入れて作り直した後と同じ形にする（作り直しは時間がかかるので、列を直接書く）
+    take_row = json.loads(
+        conn.execute("SELECT script_json FROM episodes WHERE episode_id = ?", (eid,)).fetchone()[0]
+    )
+    take = {
+        "chapter_id": take_row["human_take"]["chapter_id"],
+        "text": "私も同じ年がありました。",
+        "audio_path": "voice/human_take.wav",
+        "skip": False,
+    }
+    take_row["human_take"] = take
+    with conn:
+        conn.execute(
+            "UPDATE episodes SET human_take = ?, script_json = ? WHERE episode_id = ?",
+            (
+                json.dumps(take, ensure_ascii=False),
+                json.dumps(take_row, ensure_ascii=False),
+                eid,
+            ),
+        )
     s2 = _settings_for(env, tmp_path / "with_credit", credit="VOICEVOX:テスト")
     v["G7"] = {"ok": True, "issues": []}
     with conn:
@@ -160,11 +178,6 @@ def test_produce_from_script_to_approval(env, tmp_path, monkeypatch):
             "UPDATE episodes SET verification_json = ? WHERE episode_id = ?",
             (json.dumps(v, ensure_ascii=False), eid),
         )
-    # 人の一言を省いても、状態は rendered のまま（声を入れ直したときだけ戻る）
-    assert (
-        conn.execute("SELECT state FROM episodes WHERE episode_id = ?", (eid,)).fetchone()[0]
-        == "rendered"
-    )
     # この回で使った統計・研究を人が元の資料で確かめるまで、承認できない
     used = used_ids(
         json.loads(

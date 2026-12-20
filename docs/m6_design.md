@@ -193,9 +193,11 @@ SPEC §8.8 G7・§8.9 音声・§8.10 映像・§8.11 公開用キット・§8.1
     blockers があれば ReviewError（理由を並べる）。state を reviewed、reviewer_note に note。
   - `reject(conn, episode_id: str, *, note: str, to_state: str = "script_done") -> None`：to_state は planned か
     script_done。note は必須。
-  - `set_human_take(conn, episode_id: str, *, text: str | None = None, audio_path: str | None = None,
-    skip: bool = False) -> dict`：episodes.human_take（JSON）と script_json の human_take を更新。text と audio_path
-    のどちらか、または skip。
+  - `set_human_take(conn, episode_id: str, *, audio_path: str, text: str) -> dict`：episodes.human_take（JSON）と
+    script_json の human_take を更新。声（audio_path・.wav）と字幕の文（text）の両方が要る。省く・文字だけは
+    使えない（2026-12-20 オーナー：毎回、自分の声で入れる）。入れたら state を script_done に戻す。
+    録音は `koten.voice.take.convert_take` が ffmpeg でモノラル・24000Hz・16bit にそろえて
+    `voice/human_take.wav` に置く。承認の前提は `voice_decided`（声があり、省くでない）。
   - `class ReviewError(RuntimeError)`
 - テスト：HTML のエスケープ・相対パス・blockers の表示、approve・reject・set_human_take の状態の移り方。
 

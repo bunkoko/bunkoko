@@ -9,7 +9,14 @@ import pytest
 
 from koten.db import connect
 from koten.media.model import ReviewBundle
-from koten.review.actions import ReviewError, approve, reject, set_human_take
+from koten.review.actions import (
+    ReviewError,
+    approve,
+    check_take_state,
+    reject,
+    set_human_take,
+    voice_decided,
+)
 from koten.review.page import build_review_html, commands
 
 EP = "E20261120-01"
@@ -222,7 +229,9 @@ def test_commands_are_shown_for_copying(tmp_path):
         f"uv run koten episode reject --episode {EP} --to script_done"
     )
     assert c["reject_plan"].startswith(f"uv run koten episode reject --episode {EP} --to planned")
-    for key in ("approve", "reject_script", "reject_plan", "take_text", "take_skip"):
+    assert set(c) == {"approve", "reject_script", "reject_plan", "take_audio"}
+    assert "--audio" in c["take_audio"] and "--text" in c["take_audio"]
+    for key in ("approve", "reject_script", "reject_plan", "take_audio"):
         assert f'<code class="cmd">{c[key].replace(chr(34), "&quot;")}</code>' in html
 
 
@@ -238,14 +247,15 @@ def test_page_shows_gates_quotes_and_kit(tmp_path):
     assert "人の己を知らざるを患えず" in html
     assert "01:10" in html and "05:00" in html  # 広告位置の候補（章の切れ目）
     assert "00:00 はじめに" in html
-    assert "まだ決まっていません" in html  # 人の一言
+    assert "まだ入っていません" in html  # 人の一言
 
 
 @pytest.mark.parametrize(
     ("take", "want"),
     [
-        ({"chapter_id": "ch5", "skip": True}, "この回は省きます"),
-        ({"chapter_id": "ch5", "text": "私も昇進を逃しました"}, "文字を読み上げます"),
+        # 前の作りで「省く」「文字だけ」にした回は、声で入れ直すよう知らせる（2026-12-20 オーナー）
+        ({"chapter_id": "ch5", "skip": True}, "「省く」になっています"),
+        ({"chapter_id": "ch5", "text": "私も昇進を逃しました"}, "文字だけ（合成音声が読む）"),
         (
             {"chapter_id": "ch5", "audio_path": "voice/take.wav", "text": "字幕"},
             "自分の声で入れます",
@@ -257,7 +267,7 @@ def test_human_take_states(tmp_path, take, want):
         "utf-8"
     )
     assert want in html
-    assert "まだ決まっていません" not in html
+    assert "まだ入っていません" not in html
 
 
 def test_page_opens_in_browser_and_loads_thumbnail(tmp_path):
@@ -394,68 +404,48 @@ def test_reject_error_only_to_planned(tmp_path):
     assert row(conn)["state"] == "planned"
 
 
-def test_set_human_take_text_updates_both_places_and_redoes_voice(tmp_path):
+def test_set_human_take_voice_updates_both_places_and_redoes_voice(tmp_path):
     conn = db(tmp_path, state="rendered")
-    take = set_human_take(conn, EP, text="  私も昇進を逃した年がありました。 ")
+    take = set_human_take(
+        conn, EP, audio_path="voice/human_take.wav", text="  私も昇進を逃した年がありました。 "
+    )
     assert take == {
         "chapter_id": "ch5",
         "text": "私も昇進を逃した年がありました。",
-        "audio_path": None,
+        "audio_path": "voice/human_take.wav",
         "skip": False,
     }
     r = row(conn)
     assert json.loads(r["human_take"]) == take
     assert json.loads(r["script_json"])["human_take"] == take
-    # 動画には入っていない一言なので、音声から作り直す
+    # 動画には入っていない声なので、音声から作り直す
     assert r["state"] == "script_done"
     assert "作り直す" in r["state_msg"]
 
 
-def test_set_human_take_skip_keeps_rendered(tmp_path):
-    conn = db(tmp_path, state="rendered")
-    take = set_human_take(conn, EP, skip=True)
-    assert take["skip"] is True and take["text"] is None
-    # もともと一言の無い動画なので、作り直さずに承認へ進める
-    assert row(conn)["state"] == "rendered"
-    approve(conn, EP, blockers=[])
-    assert row(conn)["state"] == "reviewed"
-
-
-def test_set_human_take_skip_after_voiced_take_redoes_voice(tmp_path):
-    old = {"chapter_id": "ch5", "text": "前の一言", "audio_path": None, "skip": False}
-    conn = db(tmp_path, state="voiced", take=old)
-    set_human_take(conn, EP, skip=True)
-    assert row(conn)["state"] == "script_done"
-
-
-def test_set_human_take_same_content_keeps_state(tmp_path):
-    old = {"chapter_id": "ch5", "text": "同じ一言", "audio_path": None, "skip": False}
-    conn = db(tmp_path, state="rendered", take=old)
-    set_human_take(conn, EP, text="同じ一言")
-    assert row(conn)["state"] == "rendered"
-
-
 def test_set_human_take_same_audio_path_redoes_voice(tmp_path):
-    # 同じパスでも録り直したかもしれないので、声の wav を入れたら音声から作り直す
-    old = {"chapter_id": "ch5", "text": None, "audio_path": "voice/take.wav", "skip": False}
+    # 同じパスでも録り直したかもしれないので、声を入れたら音声から作り直す
+    old = {"chapter_id": "ch5", "text": "字幕", "audio_path": "voice/human_take.wav", "skip": False}
     conn = db(tmp_path, state="rendered", take=old)
-    set_human_take(conn, EP, audio_path="voice/take.wav")
+    set_human_take(conn, EP, audio_path="voice/human_take.wav", text="字幕")
     assert row(conn)["state"] == "script_done"
 
 
-def test_set_human_take_audio_with_subtitle(tmp_path):
+def test_set_human_take_keeps_script_done(tmp_path):
     conn = db(tmp_path, state="script_done")
-    take = set_human_take(conn, EP, audio_path="voice/take.wav", text="字幕の文")
-    assert take["audio_path"] == "voice/take.wav" and take["text"] == "字幕の文"
+    take = set_human_take(conn, EP, audio_path="voice/human_take.wav", text="字幕の文")
+    assert take["audio_path"] == "voice/human_take.wav" and take["text"] == "字幕の文"
     assert row(conn)["state"] == "script_done"
 
 
 @pytest.mark.parametrize(
     ("kw", "match"),
     [
-        ({}, "--skip"),
-        ({"text": "一言", "skip": True}, "省く"),
-        ({"audio_path": "take.mp3"}, "wav"),
+        # 2026-12-20 オーナー：毎回、自分の声で入れる。文字だけ・省くは使えない
+        ({"audio_path": None, "text": "一言"}, "自分の声"),
+        ({"audio_path": None, "text": None}, "自分の声"),
+        ({"audio_path": "voice/human_take.wav", "text": "  "}, "--text"),
+        ({"audio_path": "take.mp3", "text": "一言"}, "wav"),
     ],
 )
 def test_set_human_take_rejects_bad_input(tmp_path, kw, match):
@@ -465,22 +455,37 @@ def test_set_human_take_rejects_bad_input(tmp_path, kw, match):
     assert row(conn)["human_take"] is None
 
 
+def test_set_human_take_has_no_skip():
+    with pytest.raises(TypeError):
+        set_human_take(None, EP, skip=True)  # type: ignore[call-arg]
+
+
 @pytest.mark.parametrize("state", ["planned", "reviewed", "published"])
 def test_set_human_take_only_before_approval(tmp_path, state):
     conn = db(tmp_path, state=state)
     with pytest.raises(ReviewError):
-        set_human_take(conn, EP, text="一言")
+        set_human_take(conn, EP, audio_path="voice/human_take.wav", text="一言")
+    with pytest.raises(ReviewError):
+        check_take_state(conn, EP)
     assert row(conn)["state"] == state
 
 
-def test_take_compares_with_the_voiced_take_after_script_rewrite(tmp_path):
-    """koten script の作り直しで台本の一言が空になっても、音声に入っているのは列に残した一言。
-    それを省いたら、音声から作り直す（rendered のままにしない）。"""
+def test_voice_decided_needs_the_owners_voice():
+    assert voice_decided({"audio_path": "voice/human_take.wav", "text": "字幕"})
+    assert not voice_decided({"text": "文字だけ"})
+    assert not voice_decided({"skip": True})
+    assert not voice_decided({"audio_path": "voice/human_take.wav", "skip": True})
+    assert not voice_decided({})
+
+
+def test_take_after_script_rewrite_uses_the_saved_slot(tmp_path):
+    """koten script の作り直しで台本の一言が空になっても、列に残した一言の枠に声を入れる。"""
     conn = db(tmp_path, state="rendered")
     with conn:
         conn.execute(
             "UPDATE episodes SET human_take = ? WHERE episode_id = ?",
             (json.dumps({"chapter_id": "ch5", "text": "前の一言", "audio_path": None}), EP),
         )
-    set_human_take(conn, EP, skip=True)
+    take = set_human_take(conn, EP, audio_path="voice/human_take.wav", text="今の一言")
+    assert take["chapter_id"] == "ch5"
     assert row(conn)["state"] == "script_done"

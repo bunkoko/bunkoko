@@ -41,6 +41,7 @@ from koten.media.prepare import (
     uses_estat_api,
 )
 from koten.media.s_screens import s_card_specs
+from koten.review.actions import voice_decided
 from koten.stats.estat import ESTAT_API_CREDIT
 
 TEMPLATES = REPO_ROOT / "templates"
@@ -243,7 +244,7 @@ def step_voice(
         pause_chapter=float(conf.get("pause_chapter", 1.2)),
         log=log,
     )
-    note = "" if _take_decided(ep.script.get("human_take") or {}) else "（人の一言はまだ）"
+    note = "" if voice_decided(ep.script.get("human_take") or {}) else "（人の一言はまだ）"
     _set_state(
         conn,
         episode_id,
@@ -711,9 +712,10 @@ def blockers_for(
         )
     if estat := estat_credit_blocker(ep, desc):
         blockers.append(estat)
-    if not _take_decided(ep.script.get("human_take") or {}):
+    if not voice_decided(ep.script.get("human_take") or {}):
         blockers.append(
-            "人の一言が決まっていません（koten episode take で文字か声を入れるか、--skip で省く）"
+            "人の一言がオーナーの声で入っていません（毎回、自分の声で録って "
+            "koten episode take --audio 録った音 --text 録った言葉 で入れる）"
         )
     return blockers, warnings
 
