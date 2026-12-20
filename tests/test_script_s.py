@@ -216,7 +216,7 @@ def test_s_script_reaches_script_done(s_env, eid):
     r, logs = run(s_env, eid, writer=w, judge=j)
     assert r.state == "script_done", r.state_msg
     assert [c["role"] for c in r.script["chapters"]] == ROLES
-    assert r.script["schema_version"] == "1.5" and r.script["format"] == "S"
+    assert r.script["schema_version"] == "1.6" and r.script["format"] == "S"
     assert r.script["description"]
     assert all("screen" in c for c in r.script["chapters"])
     assert schema_errors(r.script) == []

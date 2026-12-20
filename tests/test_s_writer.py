@@ -613,7 +613,7 @@ def test_assemble_is_s_15(s_data):
     w = writer()
     drafts = write_all(s_data, w)
     sc = w.assemble(s_data, drafts)
-    assert sc["schema_version"] == S_SCHEMA_VERSION == "1.5" and sc["format"] == "S"
+    assert sc["schema_version"] == S_SCHEMA_VERSION == "1.6" and sc["format"] == "S"
     assert sc["episode_id"] == s_data.episode_id
     assert sc["title"] == EPISODE_TITLE and sc["comment_prompt"] == COMMENT
     assert sc["human_take"] == {"chapter_id": "ch7", "text": None, "audio_path": None}

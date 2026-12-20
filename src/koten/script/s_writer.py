@@ -42,7 +42,7 @@ from koten.script.s_marks import (
 )
 from koten.script.writer import ScriptConfig, _cut, featured_books, read_as
 
-S_SCHEMA_VERSION = "1.5"  # 1.5：形式 S（章の screen・台本の description は Task 7）
+S_SCHEMA_VERSION = "1.6"  # 1.6：聞き手の猫の段（kind listener）。形式 S はいつも 1.6
 S_FALLBACK_QUESTION = "動画で話した提案のうち、明日試してみたいものはあっただろうか"
 PREVIOUS_MAX = 6000  # 前の章までの語りを渡す字数（古い章から切る。判定役も同じ）
 GAP = "\n\n"  # 前の章の語りの、章のあいだ
