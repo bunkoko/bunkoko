@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+from dataclasses import replace
 
 import httpx
 import pytest
@@ -20,7 +21,7 @@ from koten.db import connect
 from koten.media import produce
 from koten.media.model import MANIFEST, media_dir
 from koten.media.prepare import used_ids
-from koten.publish_kit.how_made import OWNER, HowMade, load_how_made
+from koten.publish_kit.how_made import OWNER, load_how_made
 from koten.render.ffmpeg import probe_duration
 from koten.voice.voicevox import VoicevoxClient
 from tests.m4_corpus import build
@@ -215,7 +216,7 @@ def test_produce_from_script_to_approval(env, tmp_path, monkeypatch):
     )
     assert res.exit_code == 2 and "作り方の文" in res.output, res.output
     how = load_how_made(s2.config_dir)
-    checked = HowMade(how.heading, how.about_heading, how.lines, OWNER, "2026-12-20", how.sha)
+    checked = replace(how, checked_by=OWNER, checked_at="2026-12-20", checked_sha=how.sha)
     monkeypatch.setattr(produce, "load_how_made", lambda _d: checked)
     res = CliRunner().invoke(
         app, ["episode", "approve", "--episode", eid, "--note", "見た", "--settings", str(s2.path)]

@@ -9,10 +9,17 @@ from koten.config import DEFAULT_CONFIG_DIR
 from koten.media import produce
 from koten.media.model import VoiceManifest
 from koten.media.prepare import (
+    NOTICE_ALWAYS,
     NOTICE_CHART,
+    NOTICE_DATA,
+    NOTICE_DATA_FINDINGS,
+    NOTICE_DATA_STATS,
+    NOTICE_REFS,
     card_specs,
     chapter_ranges,
+    data_notice,
     kit_input,
+    promise_line,
     uses_estat_api,
 )
 from koten.publish_kit.kit import DESCRIPTION_MAX, build_description
@@ -21,6 +28,7 @@ from koten.script.s_marks import endpoints
 from koten.stats.estat import ESTAT_API_CREDIT
 from koten.stats.keys import parse_key, series_entry
 from koten.stats.series import parse_points, parse_series, read_series_rows
+from koten.vague import vague_phrases
 from koten.visuals.cards import stat_source
 from tests.stat_keys_fixture import point_row, series_row
 from tests.test_placeholders_s import _targets_by_tier, planned, s_env  # noqa: F401
@@ -641,3 +649,59 @@ def test_s_made_lines_follow_the_charts_drawn_from_the_screen_layer():
     resolver = _series_resolver({"hours_fy@2021": point})
     kit = kit_input(script, resolver, fact_sources={}, credits=[], hashtags=[])
     assert HOURS_MADE not in kit.data_sources
+
+
+def test_fixed_notices_name_the_sections_not_vague_words():
+    """2026-12-20 オーナー「曖昧さを残した文章は説明欄でもそうだが、動画中でも使わないでほしい」。
+    決まった注意書きは、指すものを説明欄の見出しの名前で書く。"""
+    for text in (
+        NOTICE_ALWAYS,
+        NOTICE_DATA,
+        NOTICE_DATA_STATS,
+        NOTICE_DATA_FINDINGS,
+        NOTICE_CHART,
+        NOTICE_REFS,
+        promise_line("仕事が終わらない", stats=True, classics=True),
+        promise_line("仕事が終わらない", stats=False, classics=True),
+    ):
+        assert vague_phrases(text) == [], text
+    for text in (NOTICE_DATA, NOTICE_DATA_STATS, NOTICE_DATA_FINDINGS, NOTICE_CHART):
+        assert "「▼この動画で使った調査・データ」" in text
+    assert "「▼背景と昔の資料の出典」" in NOTICE_REFS
+
+
+def test_data_notice_says_only_what_the_episode_used():
+    assert data_notice(stats=True, findings=True) == NOTICE_DATA
+    assert data_notice(stats=True, findings=False) == NOTICE_DATA_STATS
+    assert "論文" not in NOTICE_DATA_STATS
+    assert data_notice(stats=False, findings=True) == NOTICE_DATA_FINDINGS
+    assert "調査の数字" not in NOTICE_DATA_FINDINGS
+    assert data_notice(stats=False, findings=False) == ""
+
+
+def test_promise_puts_the_numbers_first_and_names_the_sections():
+    """約束（説明欄の 2 行目）は調査の数字が主で、古典は手がかり。作者の名前で始めない
+    （2026-12-20 オーナー「古典や小説は援用する程度」）。"""
+    both = promise_line("仕事が終わらない", stats=True, classics=True)
+    assert both == (
+        "この動画では、「仕事が終わらない」という悩みを、調査の数字と古典の一節から考えます。"
+        "使った調査は「▼この動画で使った調査・データ」、古典は「▼この動画で読んだ古典」に"
+        "書いています。"
+    )
+    only = promise_line("仕事が終わらない", stats=False, classics=True)
+    assert "調査" not in only and "「▼この動画で読んだ古典」" in only
+    assert promise_line("", stats=True, classics=True) == ""
+    assert promise_line("仕事が終わらない", stats=False, classics=False) == ""
+
+
+def test_s_kit_notices_and_promise(s_env):  # noqa: F811
+    from koten.db import connect
+
+    eid = planned(s_env)
+    r, _ = run(s_env, eid)
+    assert r.state == "script_done", r.state_msg
+    ep = produce.load_episode(connect(s_env.ssd_root), s_env.ssd_root, eid, s_env.config_dir)
+    kit = kit_input(ep.script, ep.resolver, fact_sources={}, credits=[], hashtags=[])
+    assert kit.promise.startswith("この動画では、「") and "調査の数字と古典の一節" in kit.promise
+    for text in (kit.promise, *kit.notices):
+        assert vague_phrases(text) == [], text

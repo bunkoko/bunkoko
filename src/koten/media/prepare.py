@@ -35,13 +35,60 @@ LICENSE_NOTE = {
     "CC_BY": "CC BY（改変なし）",
 }
 
-# 決まった注意書き（AI に書かせない。docs/research/2026-11-05-description-and-evidence.md §4）
+# 決まった注意書き（AI に書かせない。docs/research/2026-11-05-description-and-evidence.md §4）。
+# 指すものは説明欄の見出しの名前で書く。「上の資料」「ある時期・ある人たち」のような、何を指すか
+# 分からない言い方は使わない（2026-12-20 オーナー。koten.vague の検査がテストで通る）
+DATA_HEADING = "「▼この動画で使った調査・データ」"
+CLASSICS_HEADING = "「▼この動画で読んだ古典」"
+BACKGROUND_HEADING = "「▼背景と昔の資料の出典」"
 NOTICE_ALWAYS = "古典の読み方はひとつではありません。この動画の読み方は、そのひとつです。"
 NOTICE_DATA = (
-    "調査や研究は、ある時期・ある人たちを調べた結果で、すべての人に当てはまるものではありません。"
+    f"調査の数字と研究の結果は、{DATA_HEADING}に書いた調査と論文が調べた人と年のものです。"
+    "ほかの人や年には当てはまらないことがあります。"
 )
-NOTICE_CHART = "グラフは、上の資料の数値をもとに当チャンネルが作りました。"
-NOTICE_REFS = "昔の辞書や注釈は、その時代の説明として紹介しています。"
+NOTICE_DATA_STATS = (
+    f"調査の数字は、{DATA_HEADING}に書いた調査が調べた人と年のものです。"
+    "ほかの人や年には当てはまらないことがあります。"
+)
+NOTICE_DATA_FINDINGS = (
+    f"研究の結果は、{DATA_HEADING}に書いた論文が調べた人と年のものです。"
+    "ほかの人や年には当てはまらないことがあります。"
+)
+NOTICE_CHART = f"グラフは、{DATA_HEADING}に書いた調査の数値から、このチャンネルが作りました。"
+NOTICE_REFS = (
+    f"昔の辞書や注釈は、{BACKGROUND_HEADING}に書いた本の、その本が書かれた時代の説明として"
+    "紹介しています。"
+)
+
+
+def data_notice(*, stats: bool, findings: bool) -> str:
+    """調査の数字・研究の結果の注意書き（使ったものだけを言う）。どちらも無ければ空。"""
+    if stats and findings:
+        return NOTICE_DATA
+    if stats:
+        return NOTICE_DATA_STATS
+    return NOTICE_DATA_FINDINGS if findings else ""
+
+
+def promise_line(worry: str, *, stats: bool, classics: bool) -> str:
+    """説明欄の 2 行目（約束）。調査の数字が主で、古典の一節は手がかり（2026-12-20 オーナー「古典や
+    小説は援用する程度」）。どの調査・古典かは見出しの名前で指す。"""
+    if not worry or not (stats or classics):
+        return ""
+    parts = [x for x, used in (("調査の数字", stats), ("古典の一節", classics)) if used]
+    where = [
+        x
+        for x, used in (
+            (f"使った調査は{DATA_HEADING}", stats),
+            (f"古典は{CLASSICS_HEADING}", classics),
+        )
+        if used
+    ]
+    return (
+        f"この動画では、「{worry}」という悩みを、{'と'.join(parts)}から考えます。"
+        f"{'、'.join(where)}に書いています。"
+    )
+
 
 # 系列の記号の答えの種類（1点・比べる2点。koten.stats.keys）
 SERIES_KINDS = ("point", "compare")
@@ -291,16 +338,8 @@ def kit_input(
     source_renderings = source_renderings or {}
     ids = used_ids(script)
     cands = [resolver.candidates[c] for c in ids["quotes"] if c in resolver.candidates]
-    # 主役の作品：最初の一節の作品（出てきた順）
-    main = cands[0] if cands else None
     worry = next(iter(resolver.worries.values()), "")
-    data_note = "悩みの背景として、調査のデータも紹介します。" if ids["stats"] else ""
-    promise = ""
-    if main is not None:
-        promise = (
-            f"この動画では、{author_label(main)}『{main['title']}』などの古典の一節を手がかりに、"
-            f"「{worry}」という悩みを考えます。{data_note}"
-        )
+    promise = promise_line(worry, stats=bool(ids["stats"]), classics=bool(cands))
 
     classics: list[ClassicSource] = []
     seen_works: set[str] = set()
@@ -378,9 +417,10 @@ def kit_input(
             background.append(line)
 
     notices = [NOTICE_ALWAYS]
-    if ids["stats"] or ids["findings"]:
-        notices.append(NOTICE_DATA)
-    if any((seg.get("visual") or {}).get("type") == "chart" for _, seg in _segments(script)):
+    if note := data_notice(stats=bool(ids["stats"]), findings=bool(ids["findings"])):
+        notices.append(note)
+    # グラフを描いた回だけ（形式 S は画面の文字の層から実際に描くグラフ。A〜D は visual が chart）
+    if _charted_series(script, resolver):
         notices.append(NOTICE_CHART)
     if ids["refs"]:
         notices.append(NOTICE_REFS)
