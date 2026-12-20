@@ -2026,6 +2026,10 @@ def script(
         bool, typer.Option(help="作らずに、保存済みの台本を差し込んだ形で出す")
     ] = False,
     force: Annotated[bool, typer.Option(help="script_done などの回も作り直す")] = False,
+    listener: Annotated[
+        bool | None,
+        typer.Option("--listener/--no-listener", help="聞き手の猫を入れる（形式 S。試しの回だけ）"),
+    ] = None,
     settings: SettingsOpt = None,
 ) -> None:
     """台本JSONを作り、検証ゲート G1〜G6 を通す（planned → script_done、不合格なら error）。
@@ -2121,6 +2125,9 @@ def script(
         force=force,
         log=typer.echo,
     )
+    if listener is not None and not s_episode and not show:
+        typer.secho("--listener・--no-listener は形式 S の回だけです", fg="red", err=True)
+        raise typer.Exit(2)
     try:
         if s_episode:
             r = run_s_script(
@@ -2132,6 +2139,7 @@ def script(
                 SJudge(make_llm(s.section("llm.judge")), prompts, cfg.s_judge_prompt),
                 load_blocked_keywords(s.config_dir),
                 cfg,
+                listener=listener,
                 **common,
             )
         else:

@@ -60,6 +60,7 @@ from koten.script.run import (
 from koten.script.s_checks import headline_issues, s_chapter_issues, s_script_issues
 from koten.script.s_judge import SJudge
 from koten.script.s_layers import description_lines, screen_items
+from koten.script.s_listener import CAT_PREFIX, is_listener
 from koten.script.s_writer import (
     S_FALLBACK_QUESTION,
     SChapterDraft,
@@ -178,6 +179,7 @@ def run_s_script(
     work_episodes: int = 10,
     author_episodes: int = 5,
     force: bool = False,
+    listener: bool | None = None,
     log: Callable[[str], None] = lambda _: None,
     now: datetime | None = None,
 ) -> ScriptResult:
@@ -229,6 +231,13 @@ def run_s_script(
             normalize_layout(plan["layout"])
         except LayoutError as e:
             return error(str(e))
+    # 聞き手の猫の指定（None なら企画のまま）。書き手が読む企画（EpisodeData.load は保存した
+    # plan_json を読む）にも届くよう、データを読む前に企画へ書いて保存する
+    if listener is not None and plan.get("listener") is not listener:
+        plan["listener"] = listener
+        added.append(f"  聞き手の猫：{'入れる' if listener else '入れない'}")
+    elif listener is not None:
+        log(f"  聞き手の猫：{'入れる' if listener else '入れない'}")
     if added:
         with conn:
             conn.execute(
@@ -384,7 +393,12 @@ def render_s(script: dict[str, Any], data: EpisodeData) -> list[str]:
             if seg["kind"] == "transition":
                 continue  # 見出しは上の行
             text = r(seg["text"])
-            lines.append(f"  【物語の一節】「{text}」" if seg["kind"] == "quote" else f"  {text}")
+            if seg["kind"] == "quote":
+                lines.append(f"  【物語の一節】「{text}」")
+            elif is_listener(seg):
+                lines.append(f"  {CAT_PREFIX}{text}")
+            else:
+                lines.append(f"  {text}")
             for i, item in enumerate(screen):
                 if item["seg_id"] == seg["seg_id"]:
                     lines.append(f"    画面：{r(item['text'])}")

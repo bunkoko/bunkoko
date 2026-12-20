@@ -27,7 +27,7 @@ from koten.plan.persona import PERSONAS_FILE, load_personas, persona_line
 from koten.script.gates import resolver_for
 from koten.script.run import ScriptStateError, run_script, schema_errors
 from koten.script.s_judge import PROBLEMS, SJudge
-from koten.script.s_run import MIN_PLAN_VERSION, run_s_script
+from koten.script.s_run import MIN_PLAN_VERSION, render_s, run_s_script
 from koten.script.s_writer import S_FALLBACK_QUESTION, SWriter
 from koten.script.writer import ScriptConfig
 from koten.senjin import SENJIN_COLUMNS, SENJIN_FILE
@@ -101,6 +101,7 @@ class Judge:
 
     def complete(self, system, user, schema=None):
         self.prompts.append(user)
+        user = user.split("\n\n番号つきの文のうち「猫：」")[0]  # 猫の注意書きは番号の外
         body = user.split("番号つきの文")[-1]
         ns = [int(n) for n in re.findall(r"^(\d+)\. ", body, flags=re.M)]
         return json.dumps({"sentences": [{"n": n, "problems": self.problems} for n in ns]})
@@ -997,3 +998,80 @@ def test_broken_layout_is_saved_as_an_error(s_env, eid):
     r, _ = run(s_env, eid, writer=counting, judge=counting)
     assert r.state == "error" and "入り方と数字の順の形が違う" in r.state_msg
     assert counting.calls == 0
+
+
+class CatWriter(Writer):
+    """どの章にも猫の言葉を 3 つの鍵ぶん返す偽の書き手（置ける鍵だけが使われる）。"""
+
+    def complete(self, system, user, schema=None):
+        out = json.loads(super().complete(system, user, schema))
+        out["listener"] = {
+            "open": "ほかにもいるのかな。",
+            "after_stat": "へえ。",
+            "after_story": "そっか。",
+        }
+        return json.dumps(out, ensure_ascii=False)
+
+
+def _cat_segments(script):
+    return [s for ch in script["chapters"] for s in ch["segments"] if s["kind"] == "listener"]
+
+
+def test_listener_flag_saves_plan_and_places_lines(s_env, eid):
+    r, logs = run(s_env, eid, writer=CatWriter(), listener=True)
+    assert r.state == "script_done", r.state_msg
+    saved = json.loads(
+        connect(s_env.ssd_root)
+        .execute("SELECT plan_json FROM episodes WHERE episode_id = ?", (eid,))
+        .fetchone()[0]
+    )
+    assert saved["listener"] is True
+    assert _cat_segments(r.script)  # 書き手が読む企画にも反映され、猫の段が実際に入る
+    assert any("聞き手の猫：入れる" in x for x in logs)
+    # 台本はスキーマを通っている（script_done は G の検査を通った印）
+    assert all(s["text"] for s in _cat_segments(r.script))
+
+
+def test_no_listener_flag_keeps_plan(s_env, eid):
+    r, logs = run(s_env, eid, writer=CatWriter())
+    assert r.state == "script_done", r.state_msg
+    assert not _cat_segments(r.script)
+    saved = json.loads(
+        connect(s_env.ssd_root)
+        .execute("SELECT plan_json FROM episodes WHERE episode_id = ?", (eid,))
+        .fetchone()[0]
+    )
+    assert "listener" not in saved
+    assert not any("聞き手の猫" in x for x in logs)
+
+
+def test_listener_false_turns_it_off(s_env, eid):
+    set_plan(s_env, eid, listener=True)
+    r, logs = run(s_env, eid, writer=CatWriter(), listener=False)
+    assert r.state == "script_done", r.state_msg
+    assert not _cat_segments(r.script)
+    assert any("聞き手の猫：入れない" in x for x in logs)
+
+
+def test_render_s_shows_cat_lines(s_env, eid):
+    r, _ = run(s_env, eid, writer=CatWriter(), listener=True)
+    out = render_s(r.script, load(s_env, eid))
+    assert "  猫：ほかにもいるのかな。" in out or "  猫：へえ。" in out or "  猫：そっか。" in out
+
+
+def test_cli_script_passes_listener(s_env, eid, monkeypatch):
+    seen = {}
+
+    def fake(*a, **kw):
+        seen.update(kw)
+        raise ScriptStateError("止める")
+
+    monkeypatch.setattr("koten.script.s_run.run_s_script", fake)
+    monkeypatch.setattr("koten.llm.make_llm", lambda conf, model=None: BothLLM())
+    st = ["--settings", str(s_env.path)]
+    CliRunner().invoke(app, ["script", "--episode", "latest", "--listener", *st])
+    assert seen["listener"] is True
+    CliRunner().invoke(app, ["script", "--episode", "latest", "--no-listener", *st])
+    assert seen["listener"] is False
+    CliRunner().invoke(app, ["script", "--episode", "latest", *st])
+    assert seen["listener"] is None
