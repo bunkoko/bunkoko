@@ -4,15 +4,16 @@
 <meta charset="utf-8">
 <!--
   聞き手の猫の重ね絵（1920×1080 を基準に作る。koten.visuals.cards.render_overlays が値を差し込み、
-  背景を透明にして撮る）。左下に、猫の絵と言葉の枠だけを置く。ほかは透明。
-  猫の絵（${cat}）は data: URI。空のあいだは絵を出さず、「猫」の名札を出す。
+  背景を透明にして撮る）。どのカードの文字の枠よりも外（下の余白）に置く：
+  言葉の帯は y 990〜1068・x 136〜1784、猫の絵は左下の x 0〜124 の列だけ。ほかは透明。
+  猫の絵は data: URI で差し込む。絵が無いあいだは絵を出さず、帯の左に「猫」の名札を出す。
   外のフォント・画像・スクリプトは読まない。#fit の中が枠に収まるまで --fs を下げる。
 -->
 <style>
   :root {
-    --fs: 44px;
+    --fs: 38px;
     --ink: #1c2024;
-    --paper: rgba(246, 241, 228, 0.94);
+    --paper: #f6f1e4;
     --sub: #8a7a4e;
   }
   * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -23,57 +24,59 @@
       "Noto Serif CJK JP", "Noto Serif JP", "IPAexMincho", "IPAMincho",
       "Noto Sans CJK JP", "IPAexGothic", "IPAGothic", serif;
   }
-  .overlay {
+  .cat {
     position: absolute;
-    left: 48px;
-    bottom: 48px;
-    display: flex;
-    align-items: flex-end;
-    gap: 20px;
+    left: 2px;
+    bottom: 12px;
+    width: auto;
+    height: auto;
+    max-width: 120px;
+    max-height: 200px;
   }
-  .cat { height: 280px; width: auto; max-width: 280px; object-fit: contain; }
-  .nocat .cat { display: none; }
+  .no-cat .cat { display: none; }
   .box {
-    position: relative;
-    width: 1100px;
-    padding: 28px 36px;
+    position: absolute;
+    left: 136px;
+    bottom: 12px;
+    width: 1648px;
+    height: 78px;
+    padding: 8px 24px;
+    display: flex;
+    align-items: center;
+    gap: 20px;
     background: var(--paper);
     border: 3px solid var(--sub);
-    border-radius: 22px;
+    border-radius: 18px;
   }
   .tag {
     display: none;
-    position: absolute;
-    left: 24px;
-    top: -26px;
-    padding: 2px 22px;
+    flex: none;
+    padding: 2px 18px;
     background: var(--sub);
     color: #fffaf0;
-    font-size: 30px;
+    font-size: 28px;
     font-weight: 600;
     letter-spacing: 0.2em;
-    border-radius: 14px;
+    border-radius: 12px;
   }
-  .nocat .tag { display: block; }
-  #fit { width: 1028px; height: 150px; display: flex; align-items: center; }
+  .no-cat .tag { display: block; }
+  #fit { flex: 1; height: 58px; display: flex; align-items: center; }
   .text {
     max-width: 100%;
     font-size: var(--fs);
     font-weight: 600;
-    line-height: 1.45;
-    letter-spacing: 0.06em;
+    line-height: 1.2;
+    letter-spacing: 0.04em;
     word-break: auto-phrase;
     overflow-wrap: anywhere;
   }
 </style>
 </head>
 <body class="${mode}">
-<main class="overlay">
-  <img class="cat" src="${cat}" alt="">
-  <div class="box">
-    <div class="tag">猫</div>
-    <div id="fit"><div class="text">${text}</div></div>
-  </div>
+<img class="cat" src="${cat}" alt="">
+<main class="box">
+  <div class="tag">猫</div>
+  <div id="fit"><div class="text">${text}</div></div>
 </main>
 </body>
 </html>

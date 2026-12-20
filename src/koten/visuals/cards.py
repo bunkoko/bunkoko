@@ -50,7 +50,7 @@ SIZES = {
 }
 # 画面の文字のカード（stat の行の大きさ）
 SIZES["screen_card"] = (60, 54, 48, 43, 39, 35, 32, 29, 26, 23)
-SIZES["listener"] = (44, 40, 36, 32, 29, 26)  # 聞き手の猫の言葉の枠
+SIZES["listener"] = (38, 34, 30, 27, 24)  # 聞き手の猫の言葉の帯（高さ 78px。下の余白）
 SIZES["line_chart"] = SIZES["chart"]  # 折れ線のカードの見出しと出典（線と点の大きさは決まり）
 DESIGN_HEIGHT = 1080  # カードのテンプレートの基準の高さ
 THUMB_SIZE = (1280, 720)
@@ -463,7 +463,7 @@ def render_overlays(
     cat = photo_data_uri(cat_image) if cat_image is not None else ""
     template = _read_template(templates_dir, OVERLAY_TEMPLATE, {})
     pages = [
-        fill(template, {"text": text, "cat": cat, "mode": "cat" if cat else "nocat"})
+        fill(template, {"text": text, "cat": cat, "mode": "has-cat" if cat else "no-cat"})
         for _, text in items
     ]
     out: dict[str, str] = {}

@@ -318,7 +318,7 @@ def _listener_overlays(
     猫の絵は settings の [listener] cat_image（相対パスはリポジトリの頭から）。空か、ファイルが
     無いときは、「猫」の名札つきの言葉の枠だけにして、画面の注意に書く（承認は止めない）。
     """
-    from koten.visuals.cards import render_overlays
+    from koten.visuals.cards import PHOTO_MIME, render_overlays
 
     items = [
         (seg.seg_id, seg.display)
@@ -333,7 +333,8 @@ def _listener_overlays(
     if name:
         path = Path(name)
         path = path if path.is_absolute() else TEMPLATES.parent / path
-        cat = path if path.is_file() else None
+        # 読めない形式（gif・svg など）は、無いのと同じに扱う
+        cat = path if path.is_file() and path.suffix.lower() in PHOTO_MIME else None
     if cat is None:
         warnings.append(
             "猫の絵がまだありません（settings の [listener] cat_image）。言葉の枠だけを重ねました"

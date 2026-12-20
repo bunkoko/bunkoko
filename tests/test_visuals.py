@@ -869,7 +869,7 @@ def test_render_overlays_transparent(tmp_path, chromium):
     assert _png_size(png) == (1920, 1080)
     raw = _rgba(png)
     assert _px(raw, 5, 5)[3] == 0  # 左上は透明
-    assert _px(raw, 400, 1080 - 100)[3] > 0  # 左下の言葉の枠
+    assert _px(raw, 900, 1080 - 40)[3] == 255  # 下の帯（透けない）
     # 小さな猫の絵（赤）を渡すと、その絵が左下に入る
     cat = tmp_path / "cat.png"
     subprocess.run(
@@ -888,7 +888,7 @@ def test_render_overlays_transparent(tmp_path, chromium):
     raw = _rgba(png)
     reds = [
         (x, y)
-        for x in range(0, 400, 4)
+        for x in range(0, 124, 2)
         for y in range(600, 1080, 4)
         if _px(raw, x, y)[0] > 240
         and _px(raw, x, y)[1:] == (0, 0, 255)  # 赤（ffmpeg の変換で 253）
@@ -898,5 +898,36 @@ def test_render_overlays_transparent(tmp_path, chromium):
 
 def test_listener_overlay_template_escapes_text():
     tpl = (TEMPLATES / "listener_overlay.html").read_text("utf-8")
-    page = fill(tpl, {"text": "<b>x</b>", "cat": "", "mode": "nocat"})
+    page = fill(tpl, {"text": "<b>x</b>", "cat": "", "mode": "no-cat"})
     assert "<b>x</b>" not in page and "&lt;b&gt;x&lt;/b&gt;" in page
+
+
+@pytest.mark.skipif(not FFMPEG, reason="ffmpeg がありません")
+@pytest.mark.parametrize("with_cat", [False, True])
+def test_overlay_stays_outside_every_card_content_area(tmp_path, chromium, with_cat):
+    """透明でない画素は、下の余白（y 984 以降）か、猫の絵の列（x 124 以下）だけ。"""
+    cat = None
+    if with_cat:  # 大きな絵でも、猫の列からはみ出さない
+        cat = tmp_path / "cat.png"
+        subprocess.run(
+            ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=red:s=400x600"]
+            + ["-frames:v", "1", "-update", "1", str(cat)],
+            check=True,
+        )
+    render_overlays(
+        [("a", "えっ、そうなの？ ちょっとびっくりした。" * 3)],
+        tmp_path,
+        cat_image=cat,
+        templates_dir=TEMPLATES,
+    )
+    raw = _rgba(tmp_path / "overlays" / "a.png")
+    bad = [
+        (x, y)
+        for y in range(1080)
+        for x in range(1920)
+        if raw[(y * 1920 + x) * 4 + 3] and y < 984 and x > 124
+    ]
+    assert not bad
+    assert _px(raw, 900, 1040)[3] == 255  # 帯は透けない
+    if with_cat:
+        assert any(_px(raw, x, 900)[3] for x in range(0, 125))

@@ -395,3 +395,22 @@ def test_visuals_overlay_listener_segments_without_a_cat_image(env, tmp_path):
     assert got and all(o["image"] == f"overlays/{seg.seg_id}.png" for o in got)
     assert not any(x.overlays for x in before.shots)
     assert any("猫の絵がまだありません" in w for w in produce.load_warnings(media))
+
+
+def test_visuals_unsupported_cat_image_format_is_treated_as_missing(env, tmp_path):
+    eid = planned(env, "A", worry_id="W0001")
+    run(env, eid)
+    s = _settings_for(env, tmp_path)
+    gif = tmp_path / "cat.gif"
+    gif.write_bytes(b"GIF89a")
+    s.raw.setdefault("listener", {})["cat_image"] = str(gif)
+    conn = connect(s.ssd_root)
+    engine = FakeEngine()
+    client = VoicevoxClient(ENDPOINT, 3, client=httpx.Client(transport=httpx.MockTransport(engine)))
+    m = produce.step_voice(s, conn, eid, client=client, log=lambda _: None)
+    media = media_dir(s.require_hdd(), eid)
+    ch = next(c for c in m.chapters if len(c.segments) >= 2)
+    ch.segments[1].kind = "listener"
+    m.save(media / MANIFEST)
+    produce.step_visuals(s, conn, eid, log=lambda _: None)
+    assert any("猫の絵がまだありません" in w for w in produce.load_warnings(media))
