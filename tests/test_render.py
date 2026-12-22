@@ -370,6 +370,25 @@ def test_encode_shot_overlay_only_in_window(tmp_path):
 
 
 @needs_ffmpeg
+@pytest.mark.parametrize("motion", ["still", "zoom"])
+def test_encode_shot_back_to_back_overlays_leave_no_empty_frame(tmp_path, motion):
+    """続けて並べた重ね絵（ずっと座る猫）は、丸めた秒でも、1 コマも消えない。"""
+    media = tmp_path / "m"
+    red = _image(media / "cards" / "red.png", f"color=c=red:s={W}x{H}")
+    white = _image(media / "overlays" / "white.png", f"color=c=white:s={W}x{H}")
+    gray = _image(media / "overlays" / "gray.png", f"color=c=0xb0b0b0:s={W}x{H}")
+    shots = ShotList(EP, W, H, 30, [])
+    out = tmp_path / "o.mp4"
+    # 11 コマのショット：最後のコマは 0.3333 秒。終わりの 0.333 秒（丸めた値）より後ろ
+    windows = [(media / white, 0.0, 0.167), (media / gray, 0.167, 0.333)]
+    _encode_shot("ffmpeg", media / red, motion, 11, shots, "1M", out, windows)
+    mid = H // 2 * W + W // 2
+    levels = [f[mid] for f in _gray_frames(out)]
+    assert len(levels) == 11
+    assert all(x > 220 for x in levels[:5]) and all(140 < x < 200 for x in levels[5:]), levels
+
+
+@needs_ffmpeg
 def test_encode_shot_without_overlay_keeps_the_command(tmp_path, monkeypatch):
     from koten.render import ffmpeg as mod
 

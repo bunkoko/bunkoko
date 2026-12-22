@@ -320,11 +320,17 @@ def _encode_shot(
     if overlays:
         inputs = list(src)
         for path, _, _ in overlays:
-            inputs += ["-loop", "1", "-framerate", str(fps), "-i", str(path)]
+            inputs += ["-i", str(path)]  # 1 枚だけ読む（overlay は最後の絵を出し続ける）
         graph = [f"[0:v]{vf},setsar=1[b0]"]
         for i, (_, a, b) in enumerate(overlays, start=1):
             graph.append(f"[{i}:v]scale={w}:{h}[o{i}]")
-            graph.append(f"[b{i - 1}][o{i}]overlay=0:0:enable='between(t,{a:.3f},{b:.3f})'[b{i}]")
+            # コマの番号で区切る（続きの重ね絵とのあいだに、すき間も重なりも作らない）。最後の
+            # 重ね絵の終わりがショットの終わりまで 1 コマなら、丸めのずれなので最後まで出す
+            first, end = round(a * fps), round(b * fps)
+            if i == len(overlays) and end >= n - 1:
+                end = n
+            window = f"between(n,{first},{end - 1})"
+            graph.append(f"[b{i - 1}][o{i}]overlay=0:0:enable='{window}'[b{i}]")
         graph.append(f"[b{len(overlays)}]format=yuv420p[v]")
         _run(
             [ffmpeg, *inputs, "-filter_complex", ";".join(graph), "-map", "[v]", *encode]

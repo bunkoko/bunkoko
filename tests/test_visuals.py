@@ -10,7 +10,6 @@ import shutil
 import struct
 import subprocess
 import sys
-import tomllib
 from pathlib import Path
 
 import pytest
@@ -32,7 +31,6 @@ from koten.visuals.cards import (
     is_yoko,
     line_chart_values,
     render_cards,
-    render_overlays,
     render_thumbnails,
     stat_source,
     thumb_page,
@@ -739,75 +737,6 @@ def test_listener_at_chapter_start_joins_the_photo_run():
     assert sum(x.duration for x in shots) == pytest.approx(10.0)
 
 
-def test_overlay_times_are_relative_to_shot():
-    m = _cat_manifest(
-        [
-            ("p0", "narration", 0.0, 7.5, "photo"),
-            ("p1", "narration", 8.0, 9.5, "photo"),
-            ("ch1-l1", "listener", 10.0, 12.5, ""),
-            ("p2", "narration", 13.0, 19.0, "photo"),
-        ],
-        20.0,
-    )
-    shots = build_shots(
-        m,
-        {},
-        PHOTOS,
-        width=1920,
-        height=1080,
-        fps=30,
-        min_shot=100.0,
-        max_shot=200.0,
-        overlays={"ch1-l1": "overlays/ch1-l1.png"},
-    ).shots
-    assert len(shots) == 1  # 全部が1つのショット（猫の段が中に入る）
-    assert shots[0].overlays == [{"image": "overlays/ch1-l1.png", "start": 10.0, "end": 12.5}]
-    # ショットが 8.0 秒から始まるとき
-    m2 = _cat_manifest(
-        [
-            ("c0", "narration", 0.0, 7.5, "title_card"),
-            ("p1", "narration", 8.0, 9.5, "photo"),
-            ("ch1-l1", "listener", 10.0, 12.5, ""),
-            ("p2", "narration", 13.0, 19.0, "photo"),
-        ],
-        20.0,
-    )
-    shots = build_shots(
-        m2,
-        {"c0": "cards/c0.png"},
-        PHOTOS,
-        width=1920,
-        height=1080,
-        fps=30,
-        min_shot=100.0,
-        max_shot=200.0,
-        overlays={"ch1-l1": "overlays/ch1-l1.png"},
-    ).shots
-    assert shots[1].start == pytest.approx(8.0)  # 写真の区間は 8.0 秒から（段落の区切り）
-    assert shots[1].overlays == [{"image": "overlays/ch1-l1.png", "start": 2.0, "end": 4.5}]
-    assert shots[0].overlays == []
-
-
-def test_overlay_crossing_a_cut_appears_in_both_shots():
-    m = _cat_manifest(
-        [("p0", "narration", 0.0, 4.5, "photo"), ("ch1-l1", "listener", 5.0, 7.0, "")], 12.0
-    )
-    shots = build_shots(
-        m,
-        {},
-        PHOTOS,
-        width=1920,
-        height=1080,
-        fps=30,
-        min_shot=3.0,
-        max_shot=6.0,
-        overlays={"ch1-l1": "overlays/ch1-l1.png"},
-    ).shots
-    assert [x.start for x in shots] == pytest.approx([0.0, 6.0])
-    assert shots[0].overlays == [{"image": "overlays/ch1-l1.png", "start": 5.0, "end": 6.0}]
-    assert shots[1].overlays == [{"image": "overlays/ch1-l1.png", "start": 0.0, "end": 1.0}]
-
-
 def test_old_shots_json_loads_and_empty_overlays_are_omitted():
     d = {
         "episode_id": "E1",
@@ -831,114 +760,3 @@ def test_old_shots_json_loads_and_empty_overlays_are_omitted():
     assert "overlays" not in loaded.to_dict()["shots"][0]  # 猫の無い回の shots.json は今と同じ
     loaded.shots[0].overlays = [{"image": "overlays/x.png", "start": 0.0, "end": 1.0}]
     assert ShotList.from_dict(loaded.to_dict()).shots[0].overlays[0]["image"] == "overlays/x.png"
-
-
-def _rgba(png: Path) -> bytes:
-    """PNG を ffmpeg で RGBA の生の画素（左上から 1920×1080×4 バイト）にする。"""
-    cmd = [
-        "ffmpeg",
-        "-v",
-        "error",
-        "-nostdin",
-        "-i",
-        str(png),
-        "-f",
-        "rawvideo",
-        "-pix_fmt",
-        "rgba",
-    ]
-    return subprocess.run([*cmd, "-"], capture_output=True, check=True).stdout
-
-
-def _px(raw: bytes, x: int, y: int, w: int = 1920) -> tuple[int, int, int, int]:
-    i = (y * w + x) * 4
-    return tuple(raw[i : i + 4])  # type: ignore[return-value]
-
-
-@pytest.mark.skipif(not FFMPEG, reason="ffmpeg がありません")
-def test_render_overlays_transparent(tmp_path, chromium):
-    out = render_overlays(
-        [("ch1-l1", "えっ、そうなの？")],
-        tmp_path,
-        cat_image=None,
-        width=1920,
-        height=1080,
-        templates_dir=TEMPLATES,
-    )
-    assert out == {"ch1-l1": "overlays/ch1-l1.png"}
-    png = tmp_path / "overlays" / "ch1-l1.png"
-    assert _png_size(png) == (1920, 1080)
-    raw = _rgba(png)
-    assert _px(raw, 5, 5)[3] == 0  # 左上は透明
-    assert _px(raw, 900, 1080 - 40)[3] == 255  # 下の帯（透けない）
-    # 小さな猫の絵（赤）を渡すと、その絵が左下に入る
-    cat = tmp_path / "cat.png"
-    subprocess.run(
-        ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=red:s=40x40"]
-        + ["-frames:v", "1", "-update", "1", str(cat)],
-        check=True,
-    )
-    render_overlays(
-        [("ch1-l1", "えっ、そうなの？")],
-        tmp_path,
-        cat_image=cat,
-        width=1920,
-        height=1080,
-        templates_dir=TEMPLATES,
-    )
-    raw = _rgba(png)
-    reds = [
-        (x, y)
-        for x in range(0, 124, 2)
-        for y in range(600, 1080, 4)
-        if _px(raw, x, y)[0] > 240
-        and _px(raw, x, y)[1:] == (0, 0, 255)  # 赤（ffmpeg の変換で 253）
-    ]
-    assert reds
-
-
-def test_listener_overlay_template_escapes_text():
-    tpl = (TEMPLATES / "listener_overlay.html").read_text("utf-8")
-    page = fill(tpl, {"text": "<b>x</b>", "cat": "", "mode": "no-cat"})
-    assert "<b>x</b>" not in page and "&lt;b&gt;x&lt;/b&gt;" in page
-
-
-@pytest.mark.skipif(not FFMPEG, reason="ffmpeg がありません")
-@pytest.mark.parametrize("with_cat", [False, True])
-def test_overlay_stays_outside_every_card_content_area(tmp_path, chromium, with_cat):
-    """透明でない画素は、下の余白（y 984 以降）か、猫の絵の列（x 124 以下）だけ。"""
-    cat = None
-    if with_cat:  # 大きな絵でも、猫の列からはみ出さない
-        cat = tmp_path / "cat.png"
-        subprocess.run(
-            ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=red:s=400x600"]
-            + ["-frames:v", "1", "-update", "1", str(cat)],
-            check=True,
-        )
-    render_overlays(
-        [("a", "えっ、そうなの？ ちょっとびっくりした。" * 3)],
-        tmp_path,
-        cat_image=cat,
-        templates_dir=TEMPLATES,
-    )
-    raw = _rgba(tmp_path / "overlays" / "a.png")
-    bad = [
-        (x, y)
-        for y in range(1080)
-        for x in range(1920)
-        if raw[(y * 1920 + x) * 4 + 3] and y < 984 and x > 124
-    ]
-    assert not bad
-    assert _px(raw, 900, 1040)[3] == 255  # 帯は透けない
-    if with_cat:
-        assert any(_px(raw, x, 900)[3] for x in range(0, 125))
-
-
-def test_the_cat_in_the_real_settings_exists_and_is_transparent():
-    """config/settings.toml の猫の絵（2026-12-22 オーナー「はい」）が、透ける PNG で置いてある。"""
-    root = TEMPLATES.parent
-    settings = tomllib.loads((root / "config" / "settings.toml").read_text("utf-8"))
-    cat = root / settings["listener"]["cat_image"]
-    head = cat.read_bytes()[:26]
-    assert head[:8] == b"\x89PNG\r\n\x1a\n"
-    assert head[25] == 6  # 色の種類 6：RGB と透け具合

@@ -223,7 +223,8 @@ class Shot:
     motion: str  # zoom（写真：ゆっくり寄る）か still
     kind: str  # photo・quote_card・title_card・chart
     seg_ids: list[str] = field(default_factory=list)
-    # 聞き手の猫の重ね絵：{"image": media からの相対パス, "start": ショットの頭からの秒, "end": 秒}
+    # 聞き手の猫の重ね絵（猫がいる回は、切れ目なく続く）：
+    # {"image": media からの相対パス, "start": ショットの頭からの秒, "end": 秒}
     overlays: list[dict[str, Any]] = field(default_factory=list)
 
 

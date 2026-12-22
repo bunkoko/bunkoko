@@ -315,53 +315,68 @@ def photo_window(s: Settings) -> int:
     return int(s.section("recency").get("photo_episodes", PHOTO_EPISODES))
 
 
-def _listener_overlays(
+def _cat_images(s: Settings) -> dict[str, Path]:
+    """聞き手の猫の絵：姿 → ファイル（settings の [listener] cat_dir の idle.png など。相対パスは
+    リポジトリの頭から）。黙っている姿（idle）が無ければ {}（ほかの姿だけでは座らせられない）。"""
+    from koten.visuals.listener import IDLE, POSES
+
+    name = str(s.section("listener").get("cat_dir") or "").strip()
+    if not name:
+        return {}
+    folder = Path(name)
+    folder = folder if folder.is_absolute() else TEMPLATES.parent / folder
+    found = {pose: folder / f"{pose}.png" for pose in POSES if (folder / f"{pose}.png").is_file()}
+    return found if IDLE in found else {}
+
+
+def _has_cat(manifest: VoiceManifest) -> bool:
+    return any(seg.kind == "listener" for ch in manifest.chapters for seg in ch.segments)
+
+
+def _add_listener(
     s: Settings,
+    script: dict[str, Any],
+    specs: list[CardSpec],
     manifest: VoiceManifest,
+    shots: ShotList,
     media: Path,
-    width: int,
-    height: int,
     warnings: list[str],
     log: Callable[[str], None],
-) -> dict[str, str]:
-    """猫の段（kind が listener）の重ね絵を overlays/<seg_id>.png に作る。猫の無い回は {}。
+) -> None:
+    """聞き手の猫がいる回：どの画面にも猫を座らせ、話すあいだは吹き出しを出す（shots の overlays
+    を埋め、overlays/ に重ね絵を作る）。猫の絵が無ければ、話すあいだの名札つきの吹き出しだけに
+    して、画面の注意に書く（承認は止めない）。"""
+    from koten.visuals.cards import render_overlays
+    from koten.visuals.listener import place_cat
 
-    猫の絵は settings の [listener] cat_image（相対パスはリポジトリの頭から）。空か、ファイルが
-    無いときは、「猫」の名札つきの言葉の枠だけにして、画面の注意に書く（承認は止めない）。
-    """
-    from koten.visuals.cards import PHOTO_MIME, render_overlays
-
-    items = [
-        (seg.seg_id, seg.display)
-        for ch in manifest.chapters
-        for seg in ch.segments
-        if seg.kind == "listener"
-    ]
-    if not items:
-        return {}
-    name = str(s.section("listener").get("cat_image") or "").strip()
-    cat = None
-    if name:
-        path = Path(name)
-        path = path if path.is_absolute() else TEMPLATES.parent / path
-        # 読めない形式（gif・svg など）は、無いのと同じに扱う
-        cat = path if path.is_file() and path.suffix.lower() in PHOTO_MIME else None
-    if cat is None:
+    cats = _cat_images(s)
+    if not cats:
         warnings.append(
-            "猫の絵がまだありません（settings の [listener] cat_image）。言葉の枠だけを重ねました"
+            "猫の絵がまだありません（settings の [listener] cat_dir）。吹き出しだけを重ねました"
         )
+    frames = place_cat(
+        shots,
+        manifest,
+        title_cards={spec.seg_id for spec in specs if spec.type == "title_card"},
+        slots={
+            seg["seg_id"]: seg["slot"]
+            for ch in script["chapters"]
+            for seg in ch["segments"]
+            if seg.get("slot")
+        },
+        idle=bool(cats),
+    )
     out = render_overlays(
-        items,
+        frames,
         media,
-        cat_image=cat,
-        width=width,
-        height=height,
+        cats=cats,
+        width=shots.width,
+        height=shots.height,
         templates_dir=TEMPLATES,
         warnings=warnings,
         log=log,
     )
     log(f"猫の重ね絵 {len(out)} 枚")
-    return out
 
 
 def step_visuals(
@@ -392,11 +407,11 @@ def step_visuals(
         width=width,
         height=height,
         templates_dir=TEMPLATES,
+        cat=_has_cat(manifest),
         warnings=warnings,
         log=log,
     )
     log(f"カード {len(cards)} 枚")
-    overlays = _listener_overlays(s, manifest, media, width, height, warnings, log)
     folder = photos_dir(s)
     window = photo_window(s)
     all_photos = list_photos(folder) if folder.exists() else []
@@ -449,9 +464,9 @@ def step_visuals(
             f"使える自分の写真がありません（{folder}。直近{window}回で使った写真は使わない）。"
             "色だけの画面で作りました"
         )
-    shots = build_shots(
-        manifest, cards, rels, overlays=overlays or None, width=width, height=height, fps=fps
-    )
+    shots = build_shots(manifest, cards, rels, width=width, height=height, fps=fps)
+    if _has_cat(manifest):
+        _add_listener(s, ep.script, specs, manifest, shots, media, warnings, log)
     shown = {x.image for x in shots.shots}
     shots.photos_used = sorted(
         src.relative_to(folder).as_posix() for src, rel in seen.items() if rel in shown

@@ -4,9 +4,12 @@
 <meta charset="utf-8">
 <!--
   聞き手の猫の重ね絵（1920×1080 を基準に作る。koten.visuals.cards.render_overlays が値を差し込み、
-  背景を透明にして撮る）。どのカードの文字の枠よりも外（下の余白）に置く：
-  言葉の帯は y 990〜1068・x 136〜1784、猫の絵は左下の x 0〜124 の列だけ。ほかは透明。
-  猫の絵は data: URI で差し込む。絵が無いあいだは絵を出さず、帯の左に「猫」の名札を出す。
+  背景を透明にして撮る）。どのカードの文字の枠よりも外に置く。ほかは透明。
+  body の class：置き場所（left・right・top）、quiet（黙っている猫だけ）、no-cat（絵が無い）。
+  - left・right：猫は隅の幅 176 の列、吹き出しは下の余白の y 990〜1068
+  - top：猫は章の題の上の線（y 194）の上に座る。吹き出しは猫の右の y 40 から
+  猫の絵は左を向いた隅のために描いてあるので、right では左右を返す。
+  絵は data: URI で差し込む。絵が無いあいだは、吹き出しの頭に「猫」の名札を出す。
   外のフォント・画像・スクリプトは読まない。#fit の中が枠に収まるまで --fs を下げる。
 -->
 <style>
@@ -24,30 +27,39 @@
       "Noto Serif CJK JP", "Noto Serif JP", "IPAexMincho", "IPAMincho",
       "Noto Sans CJK JP", "IPAexGothic", "IPAGothic", serif;
   }
-  .cat {
-    position: absolute;
-    left: 2px;
-    bottom: 12px;
-    width: auto;
-    height: auto;
-    max-width: 120px;
-    max-height: 200px;
-  }
+  .cat { position: absolute; max-width: 170px; max-height: 310px; }
+  .left .cat { left: 6px; bottom: 6px; }
+  .right .cat { right: 6px; bottom: 6px; transform: scaleX(-1); }
+  .top .cat { left: 50%; bottom: calc(100vh - 198px); max-height: 186px; transform: translateX(-50%); }
   .no-cat .cat { display: none; }
+
   .box {
     position: absolute;
-    left: 136px;
-    bottom: 12px;
-    width: 1648px;
-    height: 78px;
-    padding: 8px 24px;
+    width: fit-content;
     display: flex;
     align-items: center;
     gap: 20px;
+    padding: 6px 34px;
     background: var(--paper);
     border: 3px solid var(--sub);
-    border-radius: 18px;
+    border-radius: 39px;
   }
+  .left .box, .right .box { bottom: 12px; height: 78px; max-width: 1560px; }
+  .left .box { left: 180px; }
+  .right .box { right: 180px; }
+  .top .box { left: 1052px; top: 40px; min-height: 78px; max-width: 800px; }
+  .quiet .box { display: none; }
+
+  /* 猫へ向く三角（ふちの色の上に、紙の色を少し小さく重ねる） */
+  .box::before, .box::after { content: ""; position: absolute; border: solid transparent; }
+  .box::before { top: 20px; border-width: 13px 24px; }
+  .box::after { top: 23px; border-width: 10px 20px; }
+  .left .box::before, .top .box::before { left: -24px; border-left-width: 0; border-right-color: var(--sub); }
+  .left .box::after, .top .box::after { left: -18px; border-left-width: 0; border-right-color: var(--paper); }
+  .right .box::before { right: -24px; border-right-width: 0; border-left-color: var(--sub); }
+  .right .box::after { right: -18px; border-right-width: 0; border-left-color: var(--paper); }
+  .no-cat .box::before, .no-cat .box::after { display: none; }
+
   .tag {
     display: none;
     flex: none;
@@ -60,9 +72,10 @@
     border-radius: 12px;
   }
   .no-cat .tag { display: block; }
-  #fit { flex: 1; height: 58px; display: flex; align-items: center; }
+  /* 上下の 3px は、行の高さより背の高い字の分（枠に収まるかの判定に入る） */
+  #fit { flex: 0 1 auto; min-width: 0; max-height: 60px; padding-block: 3px; }
+  .top #fit { max-height: 126px; }
   .text {
-    max-width: 100%;
     font-size: var(--fs);
     font-weight: 600;
     line-height: 1.2;

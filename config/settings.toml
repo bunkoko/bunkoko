@@ -232,10 +232,12 @@ pause_segment = 0.6           # 段落と段落のあいだ（秒）
 pause_chapter = 1.2           # 章の終わり（秒）
 
 [listener]
-# 聞き手の猫の絵：Claude が描いた黒い猫（2026-12-22 オーナー「1.はい」。もとの絵は
-# docs/research/2026-12-22-black-cat/）。透明な PNG で、相対パスはリポジトリの頭から。
-# 空にすると、「猫」の名札つきの言葉の枠だけを重ねる
-cat_image = "config/assets/cat.png"
+# 聞き手の猫の絵のフォルダ：Claude が描いた黒い猫（2026-12-22 オーナー「1.はい」。もとの絵は
+# docs/research/2026-12-22-black-cat/expressions.py）。透明な PNG を姿ごとに 1 枚（オーナー「2.はい」）：
+# idle（黙って座る）・open（章の頭：首をかしげる）・after_stat（数字のあと：はっとする）・
+# after_story（物語のあと：目を閉じる）。相対パスはリポジトリの頭から。
+# 空にすると、話すあいだに「猫」の名札つきの吹き出しだけを重ねる
+cat_dir = "config/assets/cat"
 
 [kit]
 channel_name = ""             # Amazon アソシエイトの決まった文言に入れる（参考にした本を載せるときだけ）

@@ -454,6 +454,10 @@ def test_produce_with_a_cat_from_voice_to_review(env, tmp_path):
         ),
         "utf-8",
     )
+    with path.open("a", encoding="utf-8") as f:
+        f.write(
+            f'\n[listener]\ncat_dir = "{produce.TEMPLATES.parent / "config" / "assets" / "cat"}"\n'
+        )
     sc = load_settings(path)
     engine = FakeEngine()
 
@@ -471,6 +475,8 @@ def test_produce_with_a_cat_from_voice_to_review(env, tmp_path):
     shots = produce.step_visuals(sc, conn, eid, log=log)
     media = media_dir(sc.require_hdd(), eid)
     assert any(o["image"] == f"overlays/{cat.seg_id}.png" for x in shots.shots for o in x.overlays)
+    assert all(x.overlays for x in shots.shots)  # どの画面にも猫が座っている
+    assert not any("猫の絵" in w for w in produce.load_warnings(media))
     out, _ = produce.step_render(sc, conn, eid, log=log)
     assert out.exists()
     produce.step_kit(sc, conn, eid, log=log)
@@ -504,23 +510,18 @@ def test_visuals_overlay_listener_segments_without_a_cat_image(env, tmp_path):
     assert any("猫の絵がまだありません" in w for w in produce.load_warnings(media))
 
 
-def test_visuals_unsupported_cat_image_format_is_treated_as_missing(env, tmp_path):
-    eid = planned(env, "A", worry_id="W0001")
-    run(env, eid)
+def test_visuals_without_the_quiet_pose_is_treated_as_no_cat(env, tmp_path):
+    """黙っている姿の絵が無いフォルダは、猫の絵が無いのと同じ（話すときだけ現れる猫にしない）。"""
     s = _settings_for(env, tmp_path)
-    gif = tmp_path / "cat.gif"
-    gif.write_bytes(b"GIF89a")
-    s.raw.setdefault("listener", {})["cat_image"] = str(gif)
-    conn = connect(s.ssd_root)
-    engine = FakeEngine()
-    client = VoicevoxClient(ENDPOINT, 3, client=httpx.Client(transport=httpx.MockTransport(engine)))
-    m = produce.step_voice(s, conn, eid, client=client, log=lambda _: None)
-    media = media_dir(s.require_hdd(), eid)
-    ch = next(c for c in m.chapters if len(c.segments) >= 2)
-    ch.segments[1].kind = "listener"
-    m.save(media / MANIFEST)
-    produce.step_visuals(s, conn, eid, log=lambda _: None)
-    assert any("猫の絵がまだありません" in w for w in produce.load_warnings(media))
+    folder = tmp_path / "cat"
+    folder.mkdir()
+    (folder / "open.png").write_bytes(b"x")
+    s.raw["listener"] = {"cat_dir": str(folder)}
+    assert produce._cat_images(s) == {}
+    (folder / "idle.png").write_bytes(b"x")
+    assert set(produce._cat_images(s)) == {"idle", "open"}
+    s.raw["listener"] = {"cat_dir": ""}
+    assert produce._cat_images(s) == {}
 
 
 def _cat_script():
