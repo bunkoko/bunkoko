@@ -17,7 +17,7 @@ from .stats import expected_max_z
 PRODUCTS = {"OI-1a": {"name": "原油", "bars": "fut_wti", "index": "ovx", "label": "OVX", "from": 2010, "step": pd.Timestamp("2020-05-01")},
             "OI-1b": {"name": "金", "bars": "fut_gold", "index": "gvz", "label": "GVZ", "from": 2011, "step": None}}
 #   step: この日から 1 になる数字を、予想 A と B の両方に足す（原油の ETF が、2020-04 に中身の持ち方を変えたため。docs/option_vol.md 2.3）
-RESULT: dict = {}                      # 計算したら書く: {"date": "2026-12-23", "words": {"OI-1a": "…", "OI-1b": "…"}, "trials": 105}
+RESULT: dict = {"date": "2026-12-22", "words": {"OI-1a": "足しになる", "OI-1b": "足しにならない"}, "trials": 105}  # 1 回計算して docs/option_vol.md 10 章に書いた（書いてあれば、印のファイルが無い別の機械でも動かさない）
 MARKER = Path("data") / "context" / "OI1_DONE.json"            # 計算した印（消さない）
 TRIALS = 115                           # 参考の列の線に使う数: 今までの 103 ＋ この 2 つ ＋ 順番待ちの 10 個。どの順番で計算しても、甘くならない（docs/option_vol.md 2.5）
 AHEAD = 5                              # 当てるのは、その日の後の 5 営業日の値幅の平均

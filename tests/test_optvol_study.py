@@ -32,8 +32,9 @@ def go(root, *argv):
     return load_script().main(list(argv), root=root, today=TODAY)
 
 
-def test_nothing_has_been_computed_yet():
-    assert V.RESULT == {}
+def test_the_result_is_recorded():
+    """2026-12-22 に 1 回計算した（docs/option_vol.md 10 章）。fixture で空にする前の、プログラムに書いた値を確かめる。"""
+    assert V.RESULT == {"date": "2026-12-22", "words": {"OI-1a": V.GOOD, "OI-1b": V.BAD}, "trials": 105}
 
 
 def test_the_check_writes_nothing_and_can_be_repeated(root, capsys):
