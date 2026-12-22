@@ -14,14 +14,12 @@ from koten.vague import pointing_phrases, vague_phrases
 
 CONFIG = Path(__file__).resolve().parents[1] / "config"
 
-# 2026-12-20 の報告の質問1 で、オーナーに見せて「はい」をもらった 6 行
+# 2026-12-22 オーナー「AIに頼んでいますと明示することには違和感がある」を受けて直した 5 行
 ASKED = (
     "毎回ひとつの悩みを取り上げ、国の調査の数字と研究、昔の人が書いた文章の一節を合わせて"
     "考えるチャンネルです。",
     "数字と研究の出典は、各動画の説明欄の「▼この動画で使った調査・データ」に書いています。",
-    "数字と研究の文が調査と論文の中身に合っているかは、チャンネルの作り手か、作り手が頼んだ AI"
-    "（Anthropic の Claude）が、調査と論文を開いて確かめています。",
-    "動画は毎回、チャンネルの作り手が見て承認してから公開しています。",
+    "研究で分かっていることと、語り手の考えは、分けて話しています。",
     "語りの声は、音声合成ソフトの VOICEVOX です（キャラクターの名前は、各動画の説明欄の「音声：」"
     "で始まる行に書いています）。",
     "このチャンネルの動画は、医療・お金・法律について助言するものではありません。",
@@ -33,7 +31,7 @@ def _write(tmp_path: Path, body: str) -> Path:
     return tmp_path
 
 
-def test_repo_text_is_the_six_lines_the_owner_saw():
+def test_repo_text_is_the_lines_shown_to_the_owner():
     h = load_how_made(CONFIG)
     assert h is not None
     assert h.about_lines == ASKED
@@ -43,6 +41,9 @@ def test_repo_text_is_the_six_lines_the_owner_saw():
     assert pointing_phrases(text, allow_self=True) == []
     # 2026-12-20 オーナー「写真は…まだ決めないでほしい」「台本の下書きの行は不要」
     assert "写真" not in text and "台本" not in text
+    # 2026-12-22 オーナー：AI に頼んだことは書かない。代わりに「作り手が確かめた」とも書かない
+    # （Claude だけが確かめた数字もあるので、うそになる）
+    assert "AI" not in text and "Claude" not in text and "確かめ" not in text
     # オーナーが貼る前に確かめる文。Claude は確かめた印を書かない
     assert h.checked_by != OWNER or h.checked_sha == h.sha
 

@@ -139,7 +139,7 @@ uv run koten episode reject --episode E20261107-01 --to script_done --note "直�
 - 公開のあとで YouTube が自動で AI のラベルを付けたときや、審査から知らせが来たときは、Claude に伝えてください（docs/decisions.md の 2026-12-20 の節に書きます）。
 - 説明欄が長い回は、`kit/pinned_comment.txt` をコメントに貼り、いちばん上に固定します（上の「確認画面で見ること」）。
 
-チャンネルの概要には、作り方の 6 行を一度だけ書きます（`config/how_made.yaml` の about_lines。2026-12-20 オーナー 質問1「はい」）。貼る文は `uv run koten how-made` で出ます。貼る前にオーナーが確かめ、確かめたら Claude が checked_by・checked_at・checked_sha を書きます。回の承認は止めません。指すものがあいまいな言い方（「元の資料」「ある調査」など）と、前後や置き場所で指す言い方は、この文に書けません（読み込みで止まる）。
+チャンネルの概要には、チャンネルの説明の 5 行を一度だけ書きます（`config/how_made.yaml` の about_lines。2026-12-20 オーナー 質問1「はい」。2026-12-22 に、AI に頼んだことの行を外した）。貼る文は `uv run koten how-made` で出ます。貼る前にオーナーが確かめ、確かめたら Claude が checked_by・checked_at・checked_sha を書きます。回の承認は止めません。指すものがあいまいな言い方（「元の資料」「ある調査」など）と、前後や置き場所で指す言い方は、この文に書けません（読み込みで止まる）。
 
 ## 尺（G7）が合わないとき
 
