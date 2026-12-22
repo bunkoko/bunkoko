@@ -77,9 +77,10 @@ publishers:
     use: ok
     reader: claude
     terms_url: https://www.lycbiz.com/jp/column/line-research/service-information/20171026/
-    terms: 引用・転載のときは「出典：LINEリサーチ」と書く。ウェブページ（メディア・ブログなど）に載せるときは、元の記事の URL へのリンクも付ける。報道の人は連絡を求められている。商用かどうかの区別は書いていない。
+    terms: 引用・転載のときは「出典：LINEリサーチ」と書く。ウェブページ（メディア・ブログなど）に載せるときは、元の記事の URL へのリンクも付ける。報道の人は連絡を求められている。商用かどうかの区別は書いていない（広告の付く動画で使うと、2026-12-22 にオーナーが決めた）。
     checked_at: "2026-12-22"
     care: 元の記事の URL を出典にする。
+    note: 出典：LINEリサーチ
 
   - name: 博報堂生活総合研究所
     hosts: [seikatsusoken.jp]

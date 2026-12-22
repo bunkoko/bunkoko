@@ -166,3 +166,11 @@ def test_description_says_private_and_follows_the_citation_form():
     assert lines[3] == "労働安全衛生調査（2025年）　https://www.mhlw.go.jp/a"
     text = build_description(_kit(data_sources=lines), _manifest(CHAPTERS))
     assert all(x in text for x in lines)
+
+
+def test_line_research_is_credited_in_its_own_words():
+    pubs = load_publishers(DEFAULT_CONFIG_DIR)
+    url = "https://lineresearch-platform.blog.jp/archives/1.html"
+    row = {**ROW, "url": url, "survey": "LINEリサーチ「生成AIの利用」"}
+    lines = _data_lines({"chapters": []}, Resolver({}, {"a": row}, {}), ["a"], pubs)
+    assert url in lines[0] and lines[1] == "出典：LINEリサーチ"
