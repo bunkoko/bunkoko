@@ -1,6 +1,9 @@
 """黒い猫の 8 つの姿（2026-12-22 Claude が一から描いた）。足もとの中心が (0, 0)。"""
 
-from catlib import A, Cat, LineString, blob, box, ell, head, join, limb, smooth, soft, unary_union
+from catlib import Cat, blob, ell, head, join, limb, smooth, soft
+from shapely import affinity as A
+from shapely.geometry import LineString, box
+from shapely.ops import unary_union
 
 GROUND = box(-400, -600, 400, 0)
 
