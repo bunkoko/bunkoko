@@ -1752,3 +1752,11 @@ Mac で `koten eval grade --redo --model …`（grader_v4）→ `eval agreement`
 
 - 描き方の決まり：黒い人が悩んでいる本人、灰色の人はまわりの人。床にいる猫は、しっぽを垂らして寝そべる姿を使わず座る。
 - これで、的のある 6 つのテーマはどれも場面の絵がある（tests/test_thumbs.py で確かめる）。新しいテーマの的を足すときは、場面も足す。
+
+## 2026-12-22 民間の調査の引用の決まりと、似たチャンネルの参考資料を調べた
+- きっかけ：オーナー「民間の調査やシンクタンクの調査結果などは現在入っている？アンケートのような形でもあった方が良い気がします」「類似のチャンネルの概要欄なども巡回して確認して欲しい」。くわしくは docs/research/2026-12-22-private-surveys-and-similar-channels.md。
+- 今、民間の調査で動画に使えるものは 0 件（2 件とも保留）。
+- 引用の決まりを公式のページで読み、数字を出典つきで使ってよいと読めたのは 3 つ：リクルートワークス研究所・パーソル総合研究所・Pew Research Center。マイナビ・日本財団・リクルートマネジメントソリューションズは使わない。
+- 似たチャンネルの参考資料（オーナーがくれた 33 件）は、論文 16・今の本 9 が中心で、民間の調査は 2、役所の統計は 0。
+- 通信先を 9 つ足した（オーナーが承認のカードで許可）：rc.persol-group.co.jp・www.works-i.com・career-research.mynavi.jp・shushokumirai.recruit.co.jp・www.recruit-ms.co.jp・www.nippon-foundation.or.jp・www.dlri.co.jp・www.nli-research.co.jp・www.pewresearch.org。
+- **オーナーに尋ねている**：この 3 つの発行元に限り、Claude が調査の公開ページを開いて数字を下書きしてよいか（今の決まりでは開かない。D-035）。「はい」までは開かない。
