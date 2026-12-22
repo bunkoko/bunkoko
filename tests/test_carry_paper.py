@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import re
 from argparse import Namespace
 from pathlib import Path
 
@@ -93,3 +94,19 @@ def test_paper_command_logs_once_and_keeps_going_when_a_contract_fails(tmp_path,
     mod.paper_stage(Namespace(root=str(tmp_path / "carry"), out=str(tmp_path / "out"), no_fetch=True),
                     now=pd.Timestamp("2027-01-06 06:30"))
     assert len(pd.read_csv(tmp_path / "carry" / "paper" / "log.csv")) == 3                    # 同じ月末は二度書かない
+
+
+def test_the_report_says_how_often_each_word_comes_out(tmp_path):
+    """「3 年でもほぼ「まだ分からない」」は言いすぎだった（docs/carry.md 8.2 の注）。報告に書く割合が、判定の決まりから出る数と合うかを見る。"""
+    raw, front = _contracts(end="2027-01-15")
+    args = Namespace(root=str(tmp_path / "carry"), out=str(tmp_path / "out"), no_fetch=False)
+    path = _script().paper_stage(args, getter=lambda t, since: front if t == P.FRONT else raw[t], now=pd.Timestamp("2027-01-05 06:30"), sleep=lambda s: None)
+    text = path.read_text(encoding="utf-8")
+    assert "3 年でもほぼ" not in text
+    line = next(x for x in text.splitlines() if "過去と同じ効き" in x)
+    same_good, same_bad, none_good, none_bad = (int(x) for x in re.findall(r"(\d+)%", line))
+    k, rng = P.LOOKS[0], np.random.default_rng(0)
+    for strength, good, bad in ((0.33, same_good, same_bad), (0.0, none_good, none_bad)):       # 0.33 ＝ 過去に見えた強さ（docs/reading_aids.md 7.3）
+        x = rng.standard_normal((200_000, k)) + strength / 12 ** 0.5
+        t = x.mean(axis=1) / (x.std(axis=1, ddof=1) / k ** 0.5)
+        assert abs(100 * (t >= P.T_CONTINUES).mean() - good) < 1 and abs(100 * (x.sum(axis=1) <= 0).mean() - bad) < 1
