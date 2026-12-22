@@ -70,6 +70,8 @@ case "$cmd" in
   riskcheck) need_venv; exec "$PY" scripts/risk_check.py "$@" ;;
   optvol) need_venv; exec "$PY" scripts/optvol_study.py "$@" ;;
   reading) need_venv; exec "$PY" scripts/reading_aids.py "$@" ;;
+  arxiv)  need_venv; exec "$PY" scripts/arxiv_study.py "$@" ;;
+  trendvol) need_venv; exec "$PY" scripts/trendvol_study.py "$@" ;;
   jquants) need_venv; exec "$PY" scripts/jquants.py "$@" ;;
   edinet) need_venv; exec "$PY" scripts/edinet.py "$@" ;;
   edgar)  need_venv; exec "$PY" scripts/edgar.py "$@" ;;
@@ -136,6 +138,8 @@ case "$cmd" in
   riskcheck  リスクとお金の置き方の点検（docs/risk_plan.md 8 章）。持つ年数ごとの元本割れ・戻し方 3 通りの比べ・ありえた別の道・金と米国債・借りて大きく持つ形。判定しない（数十秒）
   optvol     オプションの指数（OVX・GVZ）が、原油・金の次の週の値動きの大きさの予想に足しになるか（docs/option_vol.md）。--check は点検だけ。計算は 1 回だけ
   reading    読み方の材料（docs/reading_aids.md）。今までの結果の割り引き・順番待ちの検証の見分ける力・先の記録の読みすぎ。文書の表だけを使う。判定しない（10 秒ほど）
+  arxiv      論文の手法の計算（docs/arxiv_calc.md）。calc = 値段の要らない表（クラウドで計算済み）、look = 手元の値段で出す「見るだけ」の表（Mac で。何度でもよい。判定しない）
+  trendvol   一方向に強く動いているときほど、その先も荒れやすいか（docs/trend_vol.md）。--fetch → --check → 引数なしで判定（1 回だけ。利用者の「計算してよい」の後）
   jquants  J-Quants の無料プランで、過去の上場銘柄一覧に後で消えた会社が入るかなどを確かめる（key でキーを保存 → check。docs/survivorship.md）。fetch --from 日 --to 日 で日足・財務・月末の一覧を data/jquants/ に取る（続きから。Free は 13 秒に 1 件）→ status。recheck --check は、確かめ直しの計算の前の点検（数と名前だけ。つながない）。days は、営業日の突き合わせに使う表（Yahoo の 1306 の日付だけ）を data/jquants_days.csv に書く。--check を付けない recheck は 1 回だけの計算（有料のデータと、指令役の合図の後だけ）
   edinet   EDINET の有報の本文で文章の信号を確かめる（key → check → fetch → momentum・lazy。docs/text_signals.md）
   edgar    米国の 10-K のリスク要因（案 2-US）。まず universe（点検 1: 時点ごとの S&P500 と値段。docs/us_text.md）
