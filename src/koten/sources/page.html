@@ -139,7 +139,7 @@ button:disabled { opacity: .45; cursor: default; }
 const ITEMS = /*__ITEMS__*/[];
 const MADE = /*__MADE__*/"";
 const PARTS = [
-  ["stat", "統計（国・公的機関）", "画像の赤い枠の数字と、誰のうちの数か・調査の年が、台本に入る文と同じなら「合っている」。"],
+  ["stat", "統計", "画像の赤い枠の数字（民間の調査は、元の資料を開いて見る数字）と、誰のうちの数か・調査の年が、台本に入る文と同じなら「合っている」。"],
   ["series", "統計の系列（年ごとの数）", "何の数か・分類・変わり目・読む文が元の資料のとおりなら「合っている」。数そのものは見比べません（プログラムが写した数）。違えば「違う」。"],
   ["finding", "研究（誰でも読める論文）", "論文の該当の文で、一文・限界・調べた人を確かめ、取り下げが無いのを見たら「合っている」。"],
   ["senjin", "先人のやり方", "出典を開き、行いの文が出典に書いてあることだけで、作り話や言い換えでないのを確かめたら「合っている」。"],
@@ -311,9 +311,15 @@ function cardStat(it) {
   const f = form(it);
   const line = el("p", { class: "line" }, statLine(f.fix));
   const kids = [
-    el("div", { class: "kind" }, `統計｜${it.theme}｜${it.id}`),
+    el("div", { class: "kind" }, `${it.private ? "民間の調査の統計" : "統計"}｜${it.theme}｜${it.id}`),
     el("div", {}, el("span", { class: "label" }, "台本に入る文"), line),
   ];
+  if (it.private) {
+    kids.push(el("p", { class: "note" }, "民間の調査なので、ページの画像は出しません。元の資料を開いて、数字を見比べてください。"));
+    if (it.private.care) kids.push(el("p", { class: "small" }, `${it.private.publisher}の数字を使うときに守ること：${it.private.care}`));
+    if (it.private.terms) kids.push(el("details", {}, el("summary", {}, `${it.private.publisher}の引用の決まり`), el("div", {},
+      el("p", { class: "small" }, it.private.terms), opener(firstWeb(it.private.terms_url), "引用の決まりを開く"))));
+  }
   if (it.zoom) {
     kids.push(el("figure", {},
       el("img", { src: it.zoom, alt: `元の資料の${it.page}ページの数字のまわり`, loading: "lazy" }),

@@ -1,0 +1,105 @@
+# 民間の調査（会社・シンクタンク・財団）の発行元の一覧。
+# 2026-12-22 オーナー「民間の調査も商用利用可能なら使って良いように変更して」。
+#
+# - use: ok＝決まりが、広告の付く動画でも出典を書いて数字を使うことを認めている／no＝使わない／
+#   hold＝決まりが分からない（問い合わせるまで使わない）
+# - reader: claude＝Claude が公開ページを開いて数字を下書きしてよい／owner＝人だけが読む
+#   （発行元が AI に読ませることを断っているときなど）
+# - terms は決まりの要約、checked_at は決まりのページを読んだ日
+# - care は使うときに守ること（確かめのページに出る）、note は動画の説明欄の出典のあとに足す文
+# - cites は、出典の形が決まっている発行元だけ：調査のページの URL と、出典の文
+# - 一覧に無い発行元の数字は、台帳に入らない（koten sources merge・koten db init が止める）
+# 決まりは変わることがあるので、下書きを作るたびに terms_url を開き直し、checked_at を直す。
+
+official: [go.jp, lg.jp, oecd.org, un.org, ilo.org, who.int]  # 国・公的機関・国際機関
+
+publishers:
+  - name: リクルートワークス研究所
+    hosts: [www.works-i.com]
+    use: ok
+    reader: claude
+    terms_url: https://www.works-i.com/inquiry/reproduce/
+    terms: 出典（研究所の名前・調査名・年月）を書けば、個別の承諾は要らない。編集・加工したら、そのことも書く。機関誌 Works は転載できない。報道・マスメディアは連絡が要る。
+    checked_at: "2026-12-22"
+    care: 機関誌 Works の数字は使わない。数を足す・割るなどの加工をしない。
+
+  - name: パーソル総合研究所
+    hosts: [rc.persol-group.co.jp]
+    use: ok
+    reader: claude
+    terms_url: https://rc.persol-group.co.jp/faq/
+    terms: 出所を書くなど著作権法の「引用」の要件を満たせば、連絡は要らない。用語を変える・大幅に要約するときは相談。免責事項のページには「書面の許可なく個人の目的以外で使わない」ともあるが、調査の引用を名指しした「よくあるご質問」に従う。
+    checked_at: "2026-12-22"
+    care: 調査の用語を言いかえない。選択肢の言葉は元のまま使う。
+
+  - name: Pew Research Center
+    hosts: [www.pewresearch.org]
+    use: ok
+    reader: claude
+    terms_url: https://www.pewresearch.org/about/terms-and-conditions/
+    terms: 出典を決まった形で書けば、複製・放送・販売までよい。訳したら断り書きが要る。特定の意見・商品を Pew が支持しているように見せない。大部分の転載は許可が要る。
+    checked_at: "2026-12-22"
+    care: Pew が動画の考えを支持しているように言わない。
+    note: Pew Research Center has published the original content in English but has not reviewed or approved this translation.
+    cites:
+      https://www.pewresearch.org/global/2021/11/18/what-makes-life-meaningful-views-from-17-advanced-economies/: "“What Makes Life Meaningful? Views From 17 Advanced Economies.” Pew Research Center, Washington, D.C. (November 18, 2021) https://www.pewresearch.org/global/2021/11/18/what-makes-life-meaningful-views-from-17-advanced-economies/"
+
+  - name: マイナビ
+    hosts: [career-research.mynavi.jp]
+    use: "no"
+    terms_url: https://career-research.mynavi.jp/sitepolicy/
+    terms: 非商用だけ。引用も事前にフォームで連絡。商用の利用は断っている。
+    checked_at: "2026-12-22"
+
+  - name: 日本財団
+    hosts: [www.nippon-foundation.or.jp]
+    use: "no"
+    terms_url: https://www.nippon-foundation.or.jp/usage
+    terms: 個人の使用の範囲を超える無断の使用は禁止。
+    checked_at: "2026-12-22"
+
+  - name: リクルートマネジメントソリューションズ
+    hosts: [www.recruit-ms.co.jp]
+    use: "no"
+    terms_url: https://www.recruit-ms.co.jp/terms/
+    terms: 法律で認める範囲を超える複製・転載は書面の承諾。営利を目的とした情報提供は禁止。
+    checked_at: "2026-12-22"
+
+  - name: 第一ライフ資産運用経済研究所
+    hosts: [www.dlri.co.jp]
+    use: hold
+    terms_url: https://www.dlri.co.jp/site_policy.html
+    terms: 著作権法で認める範囲を超える複製は不可。数字の引用の決まりは無い。
+    checked_at: "2026-12-22"
+
+  - name: LINEリサーチ
+    hosts: [lineresearch-platform.blog.jp]
+    use: ok
+    reader: claude
+    terms_url: https://www.lycbiz.com/jp/column/line-research/service-information/20171026/
+    terms: 引用・転載のときは「出典：LINEリサーチ」と書く。ウェブページ（メディア・ブログなど）に載せるときは、元の記事の URL へのリンクも付ける。報道の人は連絡を求められている。商用かどうかの区別は書いていない。
+    checked_at: "2026-12-22"
+    care: 元の記事の URL を出典にする。
+
+  - name: 博報堂生活総合研究所
+    hosts: [seikatsusoken.jp]
+    use: ok
+    reader: owner  # 「生活定点」のページが、AI に入力して要約・再生成することを断っている（検索の抜粋で確かめた）
+    terms_url: https://seikatsusoken.jp/copyright/
+    terms: 出典【博報堂生活総合研究所】を書けば、データの表示・複製などができる（未来年表は除く）。改変は不可。「生活定点」は、AI への入力とスクレイピングを断っている。
+    checked_at: "2026-12-22"
+    care: 数字を加工しない。Claude に中身を貼らない（数字と言葉だけをページに書く）。
+
+  - name: エン・ジャパン
+    hosts: [corp.en-japan.com]
+    use: "no"
+    terms_url: https://corp.en-japan.com/terms/
+    terms: 非営利で自分だけの利用に限る。営利の使用は書面の許諾が要る。
+    checked_at: "2026-12-22"
+
+  - name: パーソルキャリア
+    hosts: [www.persol-career.co.jp, doda.jp]
+    use: hold  # サイトが自動の読み取りを断るので、決まりの文を直接は読めていない
+    terms_url: https://www.persol-career.co.jp/newsroom/news/research/2026/20261102_2356/
+    terms: 検索の抜粋では「データを引用・転載する際は、出典を必ず書く」（転職サービス「doda」の調査の発表）。オーナーがブラウザで確かめたら ok にする。
+    checked_at: ""

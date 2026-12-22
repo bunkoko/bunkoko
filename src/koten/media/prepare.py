@@ -27,6 +27,7 @@ from koten.script.placeholders import (
 )
 from koten.stats.keys import parse_key
 from koten.stats.series import DERIVED
+from koten.survey_publishers import Publishers, credit
 
 # 画面に出すライセンスの短い表示（R7。詳しくは説明欄）
 LICENSE_NOTE = {
@@ -337,8 +338,11 @@ def kit_input(
     channel_name: str = "",
     books: list[dict[str, str]] | None = None,
     source_renderings: dict[str, dict[str, Any]] | None = None,
+    publishers: Publishers | None = None,
 ) -> KitInput:
     """説明欄の材料。
+
+    publishers：民間の調査の発行元の一覧（出典の決まった形・足す文。_data_lines）。
 
     source_renderings：古典の一節（canon。M8b）の画面の原文がどの版のものか（候補の source_id →
     renderings の行。ref_credit・ref_url・ref_pid・locator）。底本と URL の代わりに出す（R7）。
@@ -386,7 +390,7 @@ def kit_input(
             )
         )
 
-    data_sources = _data_lines(script, resolver, ids["stats"])
+    data_sources = _data_lines(script, resolver, ids["stats"], publishers)
     for fid in ids["findings"]:
         f = resolver.findings.get(fid) or {}
         # 説明欄には書誌（著者 (年). 題. 雑誌, 巻(号). DOI）。語りの言い方（〇〇大学の研究）ではない
@@ -499,10 +503,16 @@ def _charted_series(script: dict[str, Any], resolver: Resolver) -> list[dict[str
     return out
 
 
-def _data_lines(script: dict[str, Any], resolver: Resolver, used: list[str]) -> list[str]:
+def _data_lines(
+    script: dict[str, Any],
+    resolver: Resolver,
+    used: list[str],
+    publishers: Publishers | None = None,
+) -> list[str]:
     """説明欄の「この動画で使った調査・データ」の統計の行（設計 §5.10・D-039）。
 
-    - stats.csv の行：今の行「調査名（年）　URL」
+    - stats.csv の行：今の行「調査名（年）　URL」。民間の調査は頭に「民間の調査：」を付け、
+      発行元の決まった出典の形・足す文があれば従う（survey_publishers.credit）
     - 系列：系列ごとに1行「「調査名」（作成機関）使った期　URL」。使った期は、その系列の記号の期
       （比べる2点は2つ）を年の順に「・」で、重ねない
     - グラフ（visual が chart）の段落で使った系列は、全部の行のあとに、はじめて使った順で
@@ -526,8 +536,7 @@ def _data_lines(script: dict[str, Any], resolver: Resolver, used: list[str]) -> 
             y = str(s.get("year") or "").strip().removesuffix("年")
             year = f"（{y}年）" if y else ""
             line = f"{s.get('survey') or s.get('label')}{year}　{s.get('url') or ''}".strip()
-        if line not in lines:
-            lines.append(line)
+        lines += [x for x in credit(s, line, publishers) if x not in lines]
     for s in _charted_series(script, resolver):
         if s.get("kind") in SERIES_KINDS:
             made = f"{_survey_head(s)}を加工して作成"

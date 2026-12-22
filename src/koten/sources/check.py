@@ -150,6 +150,7 @@ from koten.stats.series import (
     year_note_text,
 )
 from koten.stats.series import POINTS_COLUMNS as POINT_COLUMNS
+from koten.survey_publishers import PublisherError, Publishers, load_publishers
 from koten.worries.master import load_blocked_keywords
 
 TEMPLATE = Path(__file__).with_name("page.html")
@@ -996,12 +997,16 @@ def page_items(
     renderings: Mapping[str, str] | None = None,
     config_dir: Path | None = None,
 ) -> list[dict[str, Any]]:
-    """ページに出す1件ずつ。統計・研究は下書きの文、民間の調査・有料の論文は書誌だけ。
+    """ページに出す1件ずつ。統計・研究は下書きの文、有料の論文と、Claude が読まない民間の調査
+    （leads）は書誌だけ。Claude が下書きした民間の調査（stats）は、数字と場所だけ。
 
     先人の行には、interp_id の文を renderings（rendering_id -> 文）から interp_text に入れる。"""
     drafts = normalize_drafts(drafts)
     out: list[dict[str, Any]] = []
+    publishers = load_publishers(config_dir) if config_dir else None
     for d in drafts["stats"]:
+        private = publishers and publishers.private(d.get("url", ""))
+        maker = publishers.of(d.get("url", "")) if private else None
         out.append(
             {
                 "k": stat_key(d),
@@ -1014,12 +1019,21 @@ def page_items(
                 "published": d.get("published", ""),
                 "url": d.get("url", ""),
                 # 元の資料の該当ページ（koten sources locate）：画像・ページの番号・飛ぶリンク
-                "img": d.get("img", ""),
-                "zoom": d.get("zoom", ""),
+                "img": "" if private else d.get("img", ""),
+                "zoom": "" if private else d.get("zoom", ""),
                 "page": d.get("page") or "",
                 "jump": d.get("jump") or d.get("doc_url") or d.get("url", ""),
                 "where": d.get("where", ""),
-                "evidence": d.get("evidence", ""),
+                "evidence": "" if private else d.get("evidence", ""),
+                # 民間の調査：発行元の引用の決まりと、使うときに守ること。画像と文は出さない
+                "private": {
+                    "publisher": maker.name if maker else "",
+                    "terms": maker.terms if maker else "",
+                    "terms_url": maker.terms_url if maker else "",
+                    "care": maker.care if maker else "",
+                }
+                if private
+                else None,
                 "trend": d.get("trend", "") if trend_offered("stat", d) else "",
                 "trend_note": d.get("trend_note", "") if trend_offered("stat", d) else "",
                 "replaces": d.get("replaces", ""),
@@ -1801,6 +1815,7 @@ def _replace_all(writes: list[tuple[Path, str]]) -> None:
 
 
 LEAD_SKIP = "民間の調査・有料の論文はオーナーが確かめる"
+EVIDENCE_SKIP = "民間の調査の文は写さない（evidence を空にする）"
 SHORT_SKIP = "短い言い方・先人は任せた確かめでは入れない"
 OWNER_SKIP = "オーナーが確かめた行は書き換えない"
 HELD_SKIP = "保留・下書きに戻った行は任せた確かめでは入れない（オーナーが確かめる）"
@@ -1817,6 +1832,7 @@ def _delegated_refusal(
     d: Mapping[str, Any],
     owner: Mapping[str, set[str]],
     held: Mapping[str, set[str]],
+    publishers: Publishers | None = None,
 ) -> str:
     """任せた確かめ（DELEGATED_CHECKER）の「合っている」「違う」を断るわけ（入れてよければ ""）。
 
@@ -1825,6 +1841,8 @@ def _delegated_refusal(
     台帳の行の ID：保留の統計・系列と、draft の研究。M3）、本文を読めない研究（CC BY・CC0 でない。
     有料の論文と同じくオーナー）。増え方のある行は断らない（押しに増え方の印があるときだけ増え方を書く）。"""
     if kind in ("private_survey", "paid_paper"):
+        return LEAD_SKIP
+    if kind == "stat" and publishers and publishers.private(d.get("url", "")):
         return LEAD_SKIP
     if kind in ("short", "senjin"):
         return SHORT_SKIP
@@ -1837,6 +1855,22 @@ def _delegated_refusal(
     if kind == "finding" and d.get("license") not in OPEN_LICENSES:
         return LEAD_SKIP
     return ""
+
+
+def _private_refusal(
+    d: Mapping[str, Any], c: Mapping[str, Any] | None, publishers: Publishers | None
+) -> str:
+    """統計の下書きのうち、民間の調査を台帳に入れないわけ（よければ ""）。
+
+    商用で使えると確かめた発行元だけ（2026-12-22 オーナー）。文は写さない（D-035）。オーナーが
+    カードで調査の名前を直したときは、直した名前で見る。"""
+    if publishers is None or not publishers.private(d.get("url", "")):
+        return ""
+    if _text(d.get("evidence")):
+        return EVIDENCE_SKIP
+    fix = (c or {}).get("fix") or {}
+    survey = _text(fix.get("survey")) or d.get("survey", "")
+    return publishers.refusal({**d, "survey": survey}, by_claude=True)
 
 
 def _own_edits(d: Mapping[str, Any], c: Mapping[str, Any]) -> bool:
@@ -1935,6 +1969,10 @@ def merge_checks(
 
     res = MergeResult()
     drafts = with_series_data(normalize_drafts(drafts), config_dir)
+    try:
+        publishers = load_publishers(config_dir)
+    except PublisherError as e:
+        raise SourcesError(str(e)) from e
     themes = _themes(config_dir)
     ai_day = str(drafts.get("made") or date.today().isoformat())
     by_key: dict[str, tuple[str, dict[str, Any]]] = {}
@@ -2033,7 +2071,7 @@ def merge_checks(
         if checker != HUMAN_CHECKER and isinstance(c, dict) and c.get("v") in ("ok", "ng"):
             # 任せた確かめ（独立した Opus）：断る押しは何も書かない。ほかはオーナーと同じ道で、
             # 押した人を checker にして書く
-            if why := _delegated_refusal(kind, d, owner, held):
+            if why := _delegated_refusal(kind, d, owner, held, publishers):
                 res.skipped.append(f"{name}：{why}")
                 continue
             if c.get("v") == "ok" and _own_edits(d, c):
@@ -2046,6 +2084,9 @@ def merge_checks(
                 res.skipped.append(f"{name}：{OWNER_SKIP}（置き換える元の {rep}）")
                 continue
         ng = isinstance(c, dict) and c.get("v") == "ng"
+        if kind == "stat" and not ng and (why := _private_refusal(d, c, publishers)):
+            res.skipped.append(f"{name}：{why}")
+            continue
         state = d.get("selector_state") if kind == "series" else None
         if state in _REFUSED_STATES and not ng:
             # 台帳の行の選び方は変えない（AI の行も人の行も）。行も数もそのまま
@@ -2163,6 +2204,11 @@ def merge_checks(
                 continue
             if not (_text(entry.get("label")) and re.search(r"\d", _text(entry.get("value")))):
                 res.skipped.append(f"{name}：何の数字か（label）と数字（value）が要る")
+                continue
+            url = _text(entry.get("url")) or d.get("url", "")
+            named = {"url": url, "survey": entry.get("survey") or d.get("survey", "")}
+            if publishers and (why := publishers.refusal(named)):
+                res.skipped.append(f"{name}：{why}")
                 continue
             sid = str(d.get("stat_id") or "").strip() or f"priv_{d['lead_id']}"
             if not ASCII_ID.match(sid):

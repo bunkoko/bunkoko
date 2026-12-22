@@ -3369,9 +3369,11 @@ def sources_locate(
     from collections import Counter
     from pathlib import Path
 
-    from koten.sources.locate import check_passages, locate_stat
+    from koten.sources.locate import check_passages, link_private, locate_stat
+    from koten.survey_publishers import load_publishers
 
     s = _settings(settings)
+    publishers = load_publishers(s.config_dir)
     path = Path(drafts)
     data = json.loads(path.read_text("utf-8"))
     fetcher = _make_fetcher(s, Path(cache))
@@ -3382,6 +3384,10 @@ def sources_locate(
     how: Counter[str] = Counter()
     missing = []
     for d in data.get("stats", []):
+        if publishers and publishers.private(d.get("url", "")):
+            link_private(d)
+            how["private"] += 1
+            continue
         try:
             got = locate_stat(d, fetch, Path(img))
         except Exception as e:  # 1件の失敗で全部を止めない（資料が開けない・壊れた PDF など）
@@ -3409,7 +3415,7 @@ def sources_locate(
                 typer.secho(f"  {d['finding_id']}：本文に無い文を外した：{t}", fg="yellow")
     path.write_text(json.dumps(data, ensure_ascii=False, indent=1) + "\n", "utf-8")
     words = {"whole": "行に印", "parts": "行に印", "html": "文に飛ぶ", "page": "ページだけ"}
-    words |= {"hint": "ページだけ", "none": "見つからない"}
+    words |= {"hint": "ページだけ", "none": "見つからない", "private": "民間の調査（リンクだけ）"}
     typer.echo("統計：" + "・".join(f"{words.get(k, k)} {n}" for k, n in sorted(how.items())))
     if missing:
         typer.secho(f"  見つからない：{'、'.join(missing)}", fg="yellow")

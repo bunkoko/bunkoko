@@ -403,6 +403,17 @@ def _cache_name(url: str, suffix: str) -> str:
     return f"sources/{hashlib.sha256(url.encode()).hexdigest()[:24]}{suffix}"
 
 
+def link_private(d: dict[str, Any]) -> None:
+    """民間の調査の1行：資料を取らず、ページの画像も作らない（D-035）。元の資料へのリンクだけ。"""
+    for k in ("img", "zoom", "page"):
+        d.pop(k, None)
+    url = d.get("doc_url") or d["url"]
+    d["jump"], d["located"] = url, "private"
+    if str(d.get("page_hint") or "").isdigit() and url.split("#")[0].lower().endswith(".pdf"):
+        d["page"] = int(d["page_hint"])
+        d["jump"] = f"{url.split('#')[0]}#page={d['page']}"
+
+
 def locate_stat(
     d: dict[str, Any],
     fetch: Callable[[str, str], Path],

@@ -449,6 +449,15 @@ def load_stats(conn: sqlite3.Connection, csv_path: Path) -> int:
     with csv_path.open(encoding="utf-8") as f:
         rows = list(csv.DictReader(f))
     problems = stats_problems(rows)
+    # 民間の調査は、商用で使えると確かめた発行元だけ（2026-12-22 オーナー）
+    from koten.survey_publishers import PublisherError, load_publishers, publisher_problems
+
+    try:
+        publishers = load_publishers(csv_path.parent)
+    except PublisherError as e:
+        raise StatsError(str(e)) from e
+    if publishers is not None:
+        problems += publisher_problems(rows, publishers)
     if problems:
         raise StatsError(f"{csv_path} に問題があります：" + "、".join(problems))
     with conn:

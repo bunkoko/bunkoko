@@ -607,6 +607,7 @@ def listener_credit_blockers(
 
 def _kit(s: Settings, ep: Episode, conn: sqlite3.Connection):
     from koten.ref.store import load_renderings
+    from koten.survey_publishers import load_publishers
 
     conf_kit = s.section("kit")
     credit = (s.section("voicevox").get("credit") or "").strip()
@@ -628,6 +629,7 @@ def _kit(s: Settings, ep: Episode, conn: sqlite3.Connection):
         ),
         channel_name=str(conf_kit.get("channel_name") or ""),
         source_renderings=load_renderings(conn, source_ids) if source_ids else {},
+        publishers=load_publishers(s.config_dir),
     )
     return kit
 
