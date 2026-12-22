@@ -22,6 +22,7 @@ from koten.eval.retrieval import (
 from koten.index.search import Hit, HotIndex
 from koten.plan.planner import PlanConfig, PlanError, Planner
 from koten.retrieve.search import apply_rerank, rrf_fuse, transform_query
+from koten.survey_publishers import load_publishers
 from tests.m4_corpus import MODEL, FakePlanLLM, build
 
 NOW = datetime(2026, 11, 1, 9, 0, tzinfo=UTC)
@@ -178,11 +179,16 @@ def test_plan_c(env):
     assert 4 <= len(plan["selection"]) <= 6
     assert len(set(_works(plan))) == len(plan["selection"])
     context = next(c for c in plan["chapters"] if c["role"] == "context")
-    # 孤独の統計（内閣府の人々のつながりに関する基礎調査）を2つまで
-    assert context["stat_ids"] == [
-        "tsunagari_r7_lonely_often",
-        "tsunagari_r7_no_talk_partner_lonely",
-    ]
+    # 孤独の統計を2つまで。どれも AI が確かめた行なので、国の調査が民間の調査より先
+    pubs = load_publishers(DEFAULT_CONFIG_DIR)
+    url = dict(
+        connect(env.ssd_root)
+        .execute("SELECT stat_id, url FROM stats WHERE theme = '孤独'")
+        .fetchall()
+    )
+    assert min(url) == "cross_2025_best_friend"  # ID の順だけなら民間の行が先に来る
+    assert len(context["stat_ids"]) == 2
+    assert not any(pubs.private(url[i]) for i in context["stat_ids"])
     # 人が元の資料で確かめた行を先に使う（仕事の量は、3行とも人が確かめた）
     assert make_planner(env)._stats_for(["仕事の量"]) == ["anzen_r7_amount", "anzen_r7_amount_20s"]
     # 人が確かめた行が無いテーマは、AI が確かめた行を ID の順に

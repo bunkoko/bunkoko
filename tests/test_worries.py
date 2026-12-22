@@ -209,7 +209,7 @@ def test_priority_score():
 
 def test_load_stats(conn, tmp_path):
     # 受け入れ条件：stats.csv が読み込まれる
-    assert load_stats(conn, DEFAULT_CONFIG_DIR / "stats.csv") == 85
+    assert load_stats(conn, DEFAULT_CONFIG_DIR / "stats.csv") == 98
     row = conn.execute("SELECT * FROM stats WHERE stat_id = 'anzen_r7_relations'").fetchone()
     assert row["value"] == "32.9" and row["url"].startswith("https://")
     bad = tmp_path / "stats.csv"
@@ -222,7 +222,7 @@ def test_load_stats(conn, tmp_path):
     )
     with pytest.raises(StatsError, match="数字が無い"):
         load_stats(conn, bad)
-    assert conn.execute("SELECT COUNT(*) FROM stats").fetchone()[0] == 85  # 壊れたら入れ替えない
+    assert conn.execute("SELECT COUNT(*) FROM stats").fetchone()[0] == 98  # 壊れたら入れ替えない
 
 
 def test_cli_flow(settings_file, monkeypatch):
@@ -231,7 +231,7 @@ def test_cli_flow(settings_file, monkeypatch):
     st = ["--settings", str(settings_file)]
     run = CliRunner().invoke
     r = run(app, ["db", "init", *st])
-    assert r.exit_code == 0 and "統計 85 件" in r.output
+    assert r.exit_code == 0 and "統計 98 件" in r.output
     r = run(app, ["worries", "import", "--from", str(SEED), *st])
     assert r.exit_code == 0 and "取り込み 30 件" in r.output
     r = run(app, ["worries", "normalize", *st])

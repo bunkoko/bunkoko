@@ -44,6 +44,7 @@ publishers:
     cites:
       https://www.pewresearch.org/global/2021/11/18/what-makes-life-meaningful-views-from-17-advanced-economies/: "“What Makes Life Meaningful? Views From 17 Advanced Economies.” Pew Research Center, Washington, D.C. (November 18, 2021) https://www.pewresearch.org/global/2021/11/18/what-makes-life-meaningful-views-from-17-advanced-economies/"
       https://www.pewresearch.org/short-reads/2025/12/01/where-most-people-trust-others-and-where-they-dont-around-the-world/: "“Where most people trust others and where they don’t around the world.” Pew Research Center, Washington, D.C. (December 1, 2025) https://www.pewresearch.org/short-reads/2025/12/01/where-most-people-trust-others-and-where-they-dont-around-the-world/"
+      https://www.pewresearch.org/religion/2024/06/17/religion-and-spirituality-in-east-asian-societies/: "“Religion and Spirituality in East Asian Societies.” Pew Research Center, Washington, D.C. (June 17, 2024) https://www.pewresearch.org/religion/2024/06/17/religion-and-spirituality-in-east-asian-societies/"
 
   - name: マイナビ
     hosts: [career-research.mynavi.jp]
