@@ -78,7 +78,7 @@ uv run koten produce --episode latest
 | 確かめること | 見る所 | 違ったとき |
 |---|---|---|
 | 猫の声の番号 | VOICEVOX のエンジンの /speakers（ブラウザで 127.0.0.1:50021/speakers）に、「猫使ビィ」の「ノーマル」が 58 番で出ている | 出ている番号に、config/settings.toml の `[voicevox]` の `listener_speaker_id` を直す |
-| 猫の絵 | config/settings.toml の `[listener]` の `cat_image` に、ChatGPT で作った透明な PNG のファイルの場所を書く（リポジトリのいちばん上からの相対パス。例：`config/assets/cat.png`） | 空か、ファイルが無いか、PNG でないあいだは、猫の絵は出ず、「猫」と書いた名札つきの言葉の帯だけが出る |
+| 猫の絵 | config/assets/cat.png がある（Claude が描いた黒い猫。2026-12-22 オーナー「1.はい」。`git pull` で入る） | ファイルが無いか、config/settings.toml の `[listener]` の `cat_image` が空か、PNG・JPEG・WebP でないあいだは、猫の絵は出ず、「猫」と書いた名札つきの言葉の帯だけが出る |
 
 - 画面：猫の言葉は、画面のいちばん下の帯に出ます（画面は切り替えません）。猫の絵は帯の左端の細い列に出ます。数字の画面の「出典」の行には重なりません。
 - 猫の絵がまだ無いとき、確認画面の「注意」に「猫の絵がまだありません」と出ます。承認は止めません。

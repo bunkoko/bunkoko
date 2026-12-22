@@ -10,6 +10,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -931,3 +932,13 @@ def test_overlay_stays_outside_every_card_content_area(tmp_path, chromium, with_
     assert _px(raw, 900, 1040)[3] == 255  # 帯は透けない
     if with_cat:
         assert any(_px(raw, x, 900)[3] for x in range(0, 125))
+
+
+def test_the_cat_in_the_real_settings_exists_and_is_transparent():
+    """config/settings.toml の猫の絵（2026-12-22 オーナー「はい」）が、透ける PNG で置いてある。"""
+    root = TEMPLATES.parent
+    settings = tomllib.loads((root / "config" / "settings.toml").read_text("utf-8"))
+    cat = root / settings["listener"]["cat_image"]
+    head = cat.read_bytes()[:26]
+    assert head[:8] == b"\x89PNG\r\n\x1a\n"
+    assert head[25] == 6  # 色の種類 6：RGB と透け具合
