@@ -35,7 +35,8 @@ def fetch_eia_daily(code: str) -> pd.DataFrame:
         import xlrd  # type: ignore  # noqa: F401
     except ImportError:
         raise RuntimeError("Excel（.xls）を読む xlrd が無い。./cfd update で入る") from None
-    raw = _get(f"https://www.eia.gov/dnav/pet/hist_xls/{code}d.xls", timeout=60, tries=2)
+    area = "ng" if code.startswith("RNG") else "pet"   # 天然ガスは ng/、原油は pet/ の下にある
+    raw = _get(f"https://www.eia.gov/dnav/{area}/hist_xls/{code}d.xls", timeout=60, tries=2)
     book = pd.read_excel(io.BytesIO(raw), sheet_name=None, header=None, engine="xlrd")
     name = "Data 1" if "Data 1" in book else next((k for k in book if k.lower().startswith("data")), None)
     if name is None:
@@ -135,12 +136,13 @@ def switch_days(curve: pd.DataFrame) -> pd.Series:
     return out
 
 
-def front_returns(curve: pd.DataFrame, roll_lead: int = ROLL_LEAD) -> pd.DataFrame:
+def front_returns(curve: pd.DataFrame, roll_lead: int = ROLL_LEAD, sw: pd.Series | None = None) -> pd.DataFrame:
     """限月 1 を持ち、切り替わる roll_lead 営業日前に限月 2 へ乗り換えたときの日々の損益（1 単位の値段に対する割合）。
 
     列: ret（損益 ÷ 前日の持っている限月の値段の絶対値）、held（持っている限月: 1 か 2）、switch（切り替わった日）。
+    sw を渡せば、切り替わった日をデータから探さずにそれを使う（限月を規則で決めた場合。8 章）。
     """
-    sw = switch_days(curve)
+    sw = switch_days(curve) if sw is None else sw
     swa = sw.to_numpy()
     n = len(curve)
     held = np.ones(n, int)
