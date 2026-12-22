@@ -525,7 +525,7 @@ def test_the_report_puts_the_words_the_chance_and_the_reading_together(tmp_path,
     assert "| 年 | 原油 | 金 |" in text and "| 2020 |" in text
     assert "株の指数ではない" in text[: text.index("## 1. 判定")]                                                  # 報告だけを読んでも「指数」が分かるように
     two = text[text.index("## 2. 参考"): text.index("**年ごとの")]
-    assert "「弱い相手」" in two and "下手なため" in two and "指数が良い証拠ではない" in two                      # いちばん大きく出る行を、本当の強さと読まない
+    assert "「弱い相手」の行は、% が大きく出やすい" in two and "下手なため" in two and "大きくても、指数が良い証拠ではない" in two                      # いちばん大きく出る行を、本当の強さと読まない
 
 
 @pytest.mark.parametrize("t, reads", [(2.0, V.BAD), (2.6, V.UNSURE)])
@@ -544,7 +544,7 @@ def test_the_row_of_the_judgement_table(tmp_path, monkeypatch, t, reads):
     assert head[7].startswith("参考: 今までの数え方で読んだ場合") and "2.58" in head[7] and len(head) == 8
     said = next(x for x in lines if x.startswith("- ふつうの言い方だと"))
     note = lines[lines.index(said) + 1]
-    assert "2 乗" in note and "向きが食い違うこともある" in note and "判定は、上の表" in note and "−" in note and "差はわずか" in note      # 表の % と、ふつうの言い方の差が、違って見える
+    assert "2 乗して平均" in note and "まん中の日" in note and "向きが食い違うこともある" in note and "わずかなとき" not in note and "判定は、上の表" in note and "−" in note and "差はわずか" in note      # 表の % と、ふつうの言い方の差が、違って見える
     assert "原油で 19.9% → 18.9%" in said and "金で 19.6% → 19.2%" in said and lines.index(said) < next(n for n, x in enumerate(lines) if "偶然でもいくつ通るか" in x)
     luck = next(x for x in lines if "偶然でもいくつ通るか" in x)
     assert "今回「足しになる」と出たのは 1 つ" in luck and "先を読んでいるという意味ではない" in luck                      # 「まだ判断できない」は、通った数に入れない（金だけが通った）
@@ -556,7 +556,7 @@ def test_the_report_of_an_index_that_knows_nothing(tmp_path, monkeypatch):
     monkeypatch.setattr(V, "FLIPS", 500)
     res, c = result_of(tmp_path, 0.0)
     text = "\n".join(V.report_lines(res, c, "2026-12-23 10:00"))
-    assert "**足しになる**" not in text and "証拠ではない" in text and "- 次: 荒れ具合で売り買いの量を変える検証（OI-2）は、しない" in text
+    assert "**足しになる**" not in text and "証拠ではない" in text and "- 次: 荒れ具合で売り買いの量を変える検証（OI-2）は、閉じる（しない）" in text
     assert "今回「足しになる」と出たのは 0 つ" in text and "先を読んでいるという意味ではない" not in text
 
 
@@ -590,6 +590,19 @@ def test_too_few_oil_months_drop_brent_and_never_crash(tmp_path, monkeypatch, st
     assert res["judged"]["OI-1a"]["word"] == V.SHORT and res["judged"]["OI-1b"]["word"] == V.GOOD
     assert res["judged"]["OI-1a"]["months"] == seen["rows"]["OI-1a"]["months"] < 60                         # 点検と、同じ数え方
     assert res["brent"] is None and "ブレント" not in text and "nan" not in text
+
+
+@pytest.mark.parametrize("start", ("2020-06-01", "2022-01-03", "2025-06-02"))
+@pytest.mark.filterwarnings("error")
+def test_a_short_brent_file_only_drops_its_own_row(tmp_path, monkeypatch, start):
+    """点検はブレントを見ない。ブレントだけが短くても、判定まで止めず、おかしな数字も出さない。"""
+    monkeypatch.setattr(V, "FLIPS", 100)
+    data = write_files(tmp_path, seed=5, info=0.7)
+    edit(data, "yahoo/fut_brent.csv", lambda t: t[t["date"] >= start])
+    res = V.run(data)
+    text = "\n".join(V.report_lines(res, V.check(data, TODAY), "x"))
+    assert "ブレント: 計算できなかった（予想できる月が" in text and "| ブレント |" not in text and "nan" not in text
+    assert res["judged"]["OI-1a"]["word"] == V.GOOD
 
 
 def test_a_missing_brent_file_only_drops_its_own_row(tmp_path, monkeypatch):

@@ -399,7 +399,11 @@ def run(data, without: str | None = None) -> dict:
         return out
     try:
         d, index = load(data, BRENT)
-        out["brent"] = cuts(forecast(d.index, inputs(d, BRENT["step"]), index_before(d.index, index), target(d)), d.index)
+        day, x, v, y = d.index, inputs(d, BRENT["step"]), index_before(d.index, index), target(d)
+        n = len(judged_months(day, _usable(x, v, y)))
+        if n < MIN_MONTHS:                                                                             # 点検はブレントを見ないので、ここで数える
+            raise NotReady(f"予想できる月が {n} か月で、{MIN_MONTHS} に届かない")
+        out["brent"] = cuts(forecast(day, x, v, y), day)
     except NotReady as e:
         out["brent"] = str(e)
     return out
@@ -421,7 +425,7 @@ def reading(words: list[str]) -> tuple[str, str, str]:
     if all(w in (SHORT, OUT) for w in words):
         return ("計算できたものが 1 つも無い（「数が足りない」か、点検の ⚠）", "何も言えない", "閉じる。お金は入れない")
     return ("「足しになる」が 1 つも無い", "この長さのデータでは、足しになるとは言えなかった。「過去の値動きで足りている」という証拠ではない（先の手がかりが半分入った指数でも、作り物では 100 回のうち 30〜50 回ほどは通らない）",
-            "荒れ具合で売り買いの量を変える検証（OI-2）は、しない。この検証も、同じ形で計算し直さない。お金は入れない")
+            "荒れ具合で売り買いの量を変える検証（OI-2）は、閉じる（しない）。この検証も、同じ形で計算し直さない。お金は入れない")
 
 
 def _s(x: float, digits: int = 1) -> str:
@@ -458,7 +462,7 @@ def report_lines(res: dict, c: dict, made: str) -> list[str]:
     if mains:
         L += ["- ふつうの言い方だと: 来週の荒れ具合の見込みが、ふつう何 % 外れるか（まん中の日）は、"
               + "、".join(f"{n}で {m['usual'][0]:.1f}% → {m['usual'][1]:.1f}%" for n, m in mains.items()) + "（指数を足す前 → 足した後）",
-              "- 上の表の % は、外れを 2 乗してくらべるので（大きく外れた日が強く効く）、このふつうの言い方とは大きさが違い、向きが食い違うこともある。判定は、上の表でする（+ は外れが小さくなった、− は大きくなった印）。"
+              "- 上の表の % は、外れを 2 乗して平均した数字（大きく外れた日ほど、重く数える）。ふつうの言い方は、まん中の日だけの数字。だから、大きさが違い、向きが食い違うこともある。判定は、上の表でする（+ は外れが小さくなった、− は大きくなった印）。"
               "ふつうの言い方の数字がほとんど同じなら、「足しになる」と出ても、差はわずか"]
     L += [f"- 線: 前半・後半とも、外れが小さくなった（2 章の「判定した形」の行）／t 値が全期間・後半とも {T_MIN:g} 以上／日付をずらした偶然より良い割合が {SHARE_MIN:g}% 以上"]
     if res["flips"] is not None:
@@ -481,7 +485,7 @@ def report_lines(res: dict, c: dict, made: str) -> list[str]:
     elif res["brent"]:
         L += ["", f"- ブレント: 計算できなかった（{res['brent']}）"]
     if mains:
-        L += ["", "- 「弱い相手」の行の % が大きく出るのは、くらべる予想が下手なため（先のことを何も知らない数字を足しても、大きく出る）。「その日の値」の行は、次の日まで手に入らない数字を使った形。どちらも、指数が良い証拠ではない"]
+        L += ["", "- 「弱い相手」の行は、% が大きく出やすい（くらべる予想が下手なため。先のことを何も知らない数字を足しても、大きく出る）。「その日の値」の行は、次の日まで手に入らない数字を使った形。どちらも、大きくても、指数が良い証拠ではない"]
         L += ["", "**年ごとの、外れが何 % 小さくなったか**", "", "| 年 | " + " | ".join(mains) + " |", "|---|" + "---|" * len(mains)]
         L += [f"| {y} | " + " | ".join(f"{_s(m['years'][y])}%" if y in m["years"] else "–" for m in mains.values()) + " |"
               for y in sorted({y for m in mains.values() for y in m["years"]})]

@@ -385,7 +385,7 @@ def test_chapter_four_says_where_to_look_and_never_tells_to_sell(tmp_path, few_p
     assert "米国の指数だけなら" in look and "個別株" in look and "悪くなることがある" in look           # 自分の数字を、指数だけの表より安心に読まない
     assert "「いちばん深い下げ」の 4 列" in four and "太字から右の 3 列" in four and "左の 4 列" not in four
     ways = next(x for x in lines if x.startswith("- 「20 年後に元本を割っている道」"))
-    assert "1 章・6 章" in ways and "数え方が違う" in ways and "安心" in ways                             # 1 章の 0% と、4 章の 0% でない数字が、食い違って見える
+    assert "1 章・6 章" in ways and "数え方が違う" in ways and "どちらかが間違いなのではない" in ways and "安心" in ways and "「20 年持って元本を割った」" not in ways                             # 1 章の 0% と、4 章の 0% でない数字が、食い違って見える
 
 
 def test_chapter_five_answers_in_one_line_and_shows_no_gains(tmp_path, few_paths):
@@ -403,10 +403,11 @@ def test_chapter_five_answers_in_one_line_and_shows_no_gains(tmp_path, few_paths
     assert "いちばん大きくて 6.0 ポイント" in answer and "差は無い" not in answer and "替える、の勧めではない" in answer
     heads = [cells(x) for x in five if x.startswith("| 形 |")]
     assert len(heads) == 2 and all("下げ" in c for h in heads for c in h[1:])                          # % だけの列が「その年に増えた割合」に見えないように、どの列の名前にも「下げ」
-    assert "増えた割合ではない" in text and text.index("増えた割合ではない") < text.index("| 形 |")
+    deep = next(x for x in five if x.startswith("表の % は、どれも"))
+    assert "山から底まで" in deep and "増えた割合ではない" in deep and "右の列は、その時期の中だけ" in deep and text.index(deep) < text.index("| 形 |")      # 左の列は、全部の期間で見た深さ
     steady = next(x for x in five if x.startswith(f"- {M.STEADY}"))
     assert "値動きの小さいものほど多く持つ" in steady and "株が少ない" in steady and "良いとは読まない" in steady
-    assert "月末の値" in text and "月の途中の下げは入っていない" in text
+    assert "月末の値" in text and "月の途中の下げは入っていない" in text and "2020 年は、とくに浅く出る" in text      # 短い間に大きく下げて、月末までに少し戻した年
     gold = next(k for k, x in enumerate(five) if x.startswith("- 金の先物の点検"))
     assert not any(x.startswith("- ") for x in five[gold + 1:]) and "ドルで見て" in five[gold]            # 指令役が見る行は、章の終わりに
 

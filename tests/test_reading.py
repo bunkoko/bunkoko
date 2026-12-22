@@ -372,8 +372,8 @@ def test_the_reading_report(table):
     assert "+1.62" in picked and "%" not in picked and "割り引けない" in text[: text.index(picked)]            # 選んだ後の数字は、見えた強さだけ
     good = text[text.index("### 1."): text.index("### 2.")]
     kept = next(x for x in lines if x.startswith("**良く見えた数字は"))
-    share = float(kept.split("見えた分の ")[1].split("%")[0])
-    assert "ほどが残る" in kept and "割り引いて読む" not in kept and f"年 {4 * share / 100:.1f}%" in kept      # 「75% に割り引く」は「75% 引き」と読める
+    assert "平均で、見えた分の" in kept and "ほどが残る" in kept and "割り引いて読む" not in kept                  # 「75% に割り引く」は「75% 引き」と読める
+    assert "1 つずつの残る割合は、下の表のとおり" in kept and "年 " not in kept                                # 年 % のたとえは、先の儲けの見込みに見えるので、書かない
     assert good.index("（short:M2）") < good.index("（E1）") < good.index("（J7）") < good.index("（CY-carry）")      # 表に出てくる順
 
 
@@ -381,21 +381,23 @@ def test_the_report_says_which_way_is_good_and_what_to_do_next(table):
     lines = G.report_lines(table, "x", paths=20_000)
     text = "\n".join(lines)
     two, three = text[text.index("### 2."): text.index("### 3.")], text[text.index("### 3."):]
-    assert two.index("儲かる見込みではない") < two.index("| 検証 | 月の数 | 効き目 0") and "大きいほど、見分けにくい" in two
+    need = next(x for x in lines if x.startswith("「要る儲け」は、儲かる見込みではない"))
+    assert two.index(need) < two.index("| 検証 | 月の数 | 効き目 0") and "なら、半々（10 回に 8 回）で通る" in need and "でないと通らない" not in need      # 効き目が無くても 50 回に 1 回は通る
+    assert "かっこの中の「強さ」が大きいほど、見分けにくい" in need                                                    # 年 % は、ふれの大きい検証ほど大きいので、くらべられない
     again = next(x for x in lines if x.startswith("| 検証 | 月の数 | 元の t 値"))
     assert again.endswith("| 効き目 0 でも通る | 割り引いた強さが本当なら通る |") and "割り引いていない" not in two and "割り引きは入っていない" not in two
     assert "まっさらな検証より、ずっと通りやすい" in two and "同じくらい通る" not in two
     assert "J-Quants の 6 個では" in two and "手元の 4 個の高いほうは、J7 の割り引いた強さが本当だった場合の数" in two and "この 2 つの数は" not in two      # どの数の話か、分かるように
     assert "訂正の開示を除いた" in two                                               # 1 の表の E1 と、2 の表の E1 で、見えた強さが違って見える
     failed = next(x for x in lines if x.startswith("- 通らなかったら"))
-    assert "もう見た期間の 4 つ" in failed and "docs/survivorship.md 4.5" in failed and "お金は入れない" in failed
+    assert "もう見た期間の 4 つ" in failed and "docs/survivorship.md 4.5 と 8.2 の 8" in failed and "この表の言葉は足さない" in failed and "お金は入れない" in failed
     assert "J-Quants を契約するかは、利用者が決める" in two and "消えた会社" in two
     assert "続いている」がいくつ出ても" in three and "1 つ出ただけ" not in three
     crypto = next(x for x in lines if x.startswith("- 暗号資産の「始めてよい」だけは別"))
-    assert "始める合図ではない" in crypto and "まだ始めていない" in crypto
-    assert "**良い言葉が出た後に、本物だと言える見込み**" in three
+    assert "判定を待たずにしてよい" in crypto and "まだ始めていない" in crypto and "合図" not in crypto                    # 「始めてよい」は、登録済みの判定の言葉。意味を書き替えない
+    assert "**良い言葉が出た後の、本物である見込み**" in three
     books = three[three.index("閉じる割合"):]
-    assert books.index("お金を入れる検討から外す") < books.index("| 帳 |") and "左の 2 列" in books and "小さいほど良い" in books
+    assert books.index("お金を入れる検討から外すこと（記録は続けてよい）") < books.index("| 帳 |") and "左の 2 列" in books and "効き目が本当にあるなら" in books and "小さいほど良い" in books
 
 
 def test_the_nearest_past_result_is_named_in_words(table):
@@ -418,12 +420,6 @@ def test_only_the_tests_that_are_too_short_get_the_soft_words(table, monkeypatch
     for r in fresh:
         r["seen"] = r["most"] + 0.1
     assert "長さが足りない" not in next(x for x in G._chapter2(rows, total) if x.startswith("- 通らなかったら"))
-
-
-def test_no_example_when_nothing_is_left(table):
-    ys = {n: {**y, "share": s} for (n, y), s in zip(G.yardsticks(table).items(), (0.01, 0.02, 0.0, 0.03))}
-    kept = next(x for x in G._chapter1(table, ys) if x.startswith("**良く見えた数字は"))
-    assert "たとえば" not in kept
 
 
 def test_how_the_kept_share_is_read():
