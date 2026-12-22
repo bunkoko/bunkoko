@@ -174,3 +174,15 @@ def test_line_research_is_credited_in_its_own_words():
     row = {**ROW, "url": url, "survey": "LINEリサーチ「生成AIの利用」"}
     lines = _data_lines({"chapters": []}, Resolver({}, {"a": row}, {}), ["a"], pubs)
     assert url in lines[0] and lines[1] == "出典：LINEリサーチ"
+
+
+def test_mail_association_permits_only_the_2026_survey():
+    pubs = load_publishers(DEFAULT_CONFIG_DIR)
+    name = "一般社団法人日本ビジネスメール協会「ビジネスメール実態調査2026」"
+    url = "https://businessmail.or.jp/research/2026-result/"
+    assert pubs.refusal({"url": url, "survey": name}, by_claude=True) == ""
+    # 2025年より前の調査は、協会が商用の引用を認めていない
+    assert pubs.refusal({"url": url.replace("2026", "2025"), "survey": name})
+    row = {**ROW, "url": url, "survey": name}
+    lines = _data_lines({"chapters": []}, Resolver({}, {"a": row}, {}), ["a"], pubs)
+    assert name in lines[0] and url in lines[0]  # 名前とリンクの両方が要る

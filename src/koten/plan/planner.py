@@ -90,6 +90,7 @@ from koten.story.ledger import (
     scene_id,
     synopsis_id,
 )
+from koten.survey_publishers import load_publishers
 from koten.worries.master import load_blocked_keywords
 
 # 1.3：章の finding_ids（研究の一文。D-034）と、回の findings（一文の指紋の写し）
@@ -1269,11 +1270,14 @@ class Planner:
         # オーナーか任せた確かめが元の資料で確かめた行を先に使う（AI が確かめた行は、回で使うと
         # 承認の前に確かめが要る）
         rows = self.conn.execute(
-            f"SELECT stat_id FROM stats WHERE theme IN ({marks}) "
-            "AND COALESCE(status, '') = '' "
-            f"ORDER BY COALESCE(checked_by, '') IN ({who}) DESC, stat_id",
-            [*themes, *CHECKERS],
+            f"SELECT stat_id, COALESCE(url, ''), COALESCE(checked_by, '') IN ({who}) AS done "
+            f"FROM stats WHERE theme IN ({marks}) AND COALESCE(status, '') = '' "
+            "ORDER BY done DESC, stat_id",
+            [*CHECKERS, *themes],
         ).fetchall()
+        if pubs := load_publishers(self.config_dir):
+            # 同じ確かめ方の行の中では、国の調査を民間の調査より先に
+            rows.sort(key=lambda r: (not r[2], pubs.private(r[1])))
         return [r[0] for r in rows][:2]
 
     def _chapters(
