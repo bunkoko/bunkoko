@@ -40,6 +40,12 @@ def test_a_day_without_trading_is_taken_out_of_the_row_of_days(tmp_path):
     assert d.attrs["dropped"] == [pd.Timestamp("2021-01-05"), pd.Timestamp("2021-01-06")]
 
 
+def test_the_move_after_a_day_without_trading_starts_from_that_day(tmp_path):
+    f = csv(tmp_path / "g.csv", ["2021-01-04,100,101,99,100,1,x", "2021-01-05,100,102,99,101,1,x", "2021-01-06,101,101.04,101,101.04,0,x", "2021-01-07,101,103,101,102,1,x"])
+    d = V.days(V.read_bars(f))
+    assert d["change"].tolist() == pytest.approx([np.log(101 / 100), np.log(102 / 101.04)])      # 1/6 を外した後で、数え直さない
+
+
 def test_the_index_is_read_with_its_source(tmp_path):
     a = V.read_index(csv(tmp_path / "ovx.csv", ["2008-01-02,30", "2008-01-03,", "2008-01-04,31"], head="date,value"))
     assert a.to_dict() == {pd.Timestamp("2008-01-02"): 30.0, pd.Timestamp("2008-01-04"): 31.0} and a.attrs["via"] == "FRED"
@@ -216,6 +222,13 @@ def market(seed, info=0.0, n=2600, start="2012-01-02", stale=0.15):
     return d, pd.Series(value, index=day)
 
 
+def test_the_registered_numbers():
+    """計算の前に決めた数（docs/option_vol.md 2 章・5 章）。変えるときは、文書を先に直す。"""
+    assert (V.TRIALS, V.AHEAD, V.MIN_RANGE, V.MAX_AGE, V.FLOOR, V.CLIP, V.WARMUP) == (115, 5, 0.0005, 7, 1e-4, 4.0, 500)
+    assert (V.T_MIN, V.SHARE_MIN, V.SHIFTS, V.EDGE, V.LINK, V.MIN_MONTHS, V.FLIPS) == (1.65, 95.0, 200, 250, 3, 60, 10_000)
+    assert (V.FEW, V.OLD, V.UNUSED, V.ODD, V.NO_INDEX, V.LEVELS, V.NARROW, V.NARROW_ODD) == (150, 10, 1.0, 10.0, 1.0, (5.0, 500.0), 1.5, 0.9)
+
+
 def test_judging_a_world_where_the_index_knows_something_and_one_where_it_does_not():
     good = V.judge(*market(1, info=1.0))
     assert good["word"] == V.GOOD and good["first"] > 0 and good["later"] > 0 and good["share"] == 100.0 and good["t"] > 3
@@ -239,6 +252,18 @@ def test_the_real_dates_are_compared_with_two_hundred_shifted_ones():
     assert j["shifted"][0] == pytest.approx(want, rel=1e-9)
 
 
+def test_a_record_that_fades_in_the_second_half_is_not_called_useful(monkeypatch):
+    """前半が強く後半が弱い記録: 全期間の t 値は線を超え、後半だけでは届かない → 「まだ判断できない」。"""
+    months = pd.period_range("2010-01", periods=120, freq="M")
+    d = pd.Series(np.r_[np.full(60, 1.0), np.full(60, 0.1)] + np.tile([1.0, -1.0], 60), index=months)
+    made = iter([d] + [d - 5.0] * 200)                                              # 日付をずらした 200 回は、どれも悪い
+    monkeypatch.setattr(V, "forecast", lambda *a, **k: None)
+    monkeypatch.setattr(V, "monthly", lambda *a, **k: next(made))
+    j = V.judge(*market(1))
+    assert j["t_later"] == pytest.approx(0.1 * np.sqrt(59)) and j["t"] > 1.65 and j["share"] == 100.0      # 後半は、平均 0.1・散らばり 1
+    assert j["word"] == V.UNSURE
+
+
 def test_too_few_months_are_not_judged_and_show_no_number():
     d, s = market(4, info=1.0, n=1700)
     j = V.judge(d, s)
@@ -247,7 +272,7 @@ def test_too_few_months_are_not_judged_and_show_no_number():
 
 def test_the_learning_agrees_with_an_ordinary_fit():
     d, s = market(5, info=0.3)
-    x, v, y = V.inputs(d), V.index_before(d.index, s), V.target(d)
+    x, v, y = V.inputs(d, pd.Timestamp("2016-05-02")), V.index_before(d.index, s), V.target(d)      # 段差の数字も、A と B の両方に入る
     e = V.forecast(d.index, x, v, y)
     both = np.column_stack([x, v])
     ok = np.isfinite(both).all(axis=1) & np.isfinite(y)
@@ -272,6 +297,16 @@ def test_the_flips_count_how_many_pass_by_luck():
     np.testing.assert_array_equal(c, V.flips({"a": a, "b": b}, n=4000))             # 種を決めてあるので、いつも同じ
     twins = V.flips({"a": a, "b": a}, n=2000)
     assert set(np.unique(twins)) <= {0, 2}                                          # 同じ系列は、月ごとに同じ向きに入れ替わる
+
+
+def test_the_flips_ask_for_the_same_conditions_as_the_judgement():
+    x = np.random.default_rng(6).normal(0.0, 1.0, 101)
+    c = V.flips({"a": pd.Series(x, index=pd.period_range("2010-01", periods=101, freq="M"))}, n=1000)
+    want = []
+    for sign in np.random.default_rng(V.SEED).choice((-1.0, 1.0), size=(1000, 101)):
+        z = sign * x
+        want.append(V.word(z[:50].mean(), z[50:].mean(), V.t_value(z[50:]), V.t_value(z), 100.0) == V.GOOD)      # 奇数なので、後半が 1 つ多い
+    assert c.tolist() == want
 
 
 # --------------------------------------------------------------------------- 手元のファイル・点検（5 章）
@@ -346,7 +381,9 @@ def spoiled(t, rows, cols, value):
                                                                   ["open", "high", "low"], np.nan)), "取引の記録が無い"),
     (4, lambda d: edit(d, "yahoo/fut_gold.csv", lambda t: spoiled(t, t.index % 7 == 0, ["open", "high", "low"], np.nan)), "高値と安値"),
     (5, lambda d: edit(d, "fred/ovx.csv", lambda t: t[(t["date"] < "2015-01-01") | (t["date"] > "2015-05-01")]), "指数の無い日"),
-    (6, lambda d: edit(d, "fred/ovx.csv", lambda t: spoiled(t, t.index == 900, "value", 0.4)), "5〜500")])
+    (6, lambda d: edit(d, "fred/ovx.csv", lambda t: spoiled(t, t.index == 900, "value", 0.4)), "5〜500"),
+    (2, lambda d: edit(d, "yahoo/fut_wti.csv", lambda t: t[t["date"] < "2026-12-01"]), "日足の終わりが 2026-11-30"),
+    (6, lambda d: edit(d, "fred/gvz.csv", lambda t: spoiled(t, t.index == 900, "value", 5000)), "5〜500")])
 def test_each_warning_stops_the_run(tmp_path, n, spoil, word):
     data = write_files(tmp_path)
     spoil(data)
@@ -359,6 +396,36 @@ def test_narrow_records_are_noted_but_do_not_stop_the_run(tmp_path):
     assert not clean["rows"]["OI-1a"]["narrow"] and not clean["rows"]["OI-1b"]["narrow"]
     assert thin["rows"]["OI-1b"]["narrow"] and not thin["rows"]["OI-1a"]["narrow"] and thin["warnings"] == []
     assert "狭く記録されている" in "\n".join(V.check_lines(thin)) and "狭く記録されている" not in "\n".join(V.check_lines(clean))
+
+
+def test_only_the_days_after_the_index_began_are_counted(tmp_path):
+    """指数の始まる前の記録の穴（ここでは 10 日に 1 日）は、点検の割合に入れない（5 章の 3「指数の始まりの後で」）。"""
+    data = write_files(tmp_path)
+    def holes(t):
+        old = (t.index % 10 == 5) & (t["date"] < "2007-01-01")
+        return spoiled(t.assign(close=t["close"].where(~old, t["close"].shift(1))), old, ["open", "high", "low"], np.nan)
+    edit(data, "yahoo/fut_wti.csv", holes)
+    c = V.check(data, TODAY)
+    assert c["rows"]["OI-1a"]["unused"] == 0 and c["warnings"] == []
+
+
+@pytest.mark.parametrize("part,share", [(7, 10.0), (4, 0.0)])
+def test_a_day_is_called_very_narrow_below_a_fifth_of_the_usual(tmp_path, part, share):
+    """ふだんの幅は 2%。10 日に 1 日だけ、その 7 分の 1（数える）か、4 分の 1（数えない）にする。"""
+    data = write_files(tmp_path)
+    def bars(t):
+        half = np.exp(np.where(t.index % 10 == 0, 0.02 / part, 0.02) / 2)
+        close = 60.0 * np.exp(0.001 * (t.index % 2))
+        return t.assign(open=close, close=close, high=close * half, low=close / half)
+    edit(data, "yahoo/fut_wti.csv", bars)
+    assert V.check(data, TODAY)["rows"]["OI-1a"]["odd_share"] == pytest.approx(share, abs=0.1)
+
+
+def test_odd_months_that_are_narrower_are_noted_even_when_every_year_is_wide_enough():
+    day = pd.bdate_range("2019-01-01", "2020-12-31")
+    for ratio, said in ((1.7, True), (1.9, False)):                                 # 偶数の月の比は 2.0。奇数の月が 1.8（9 割）に届かなければ、注を出す
+        d = pd.DataFrame({"range": np.where(day.month % 2 == 1, ratio, 2.0) * 0.01, "change": 0.01}, index=day)
+        assert V._narrow(d, V._width(d)) == said
 
 
 def test_a_missing_file_stops_with_its_name(tmp_path):
@@ -379,6 +446,22 @@ def test_the_cut_is_how_much_smaller_the_misses_became():
     assert no2020["months"] == 11 and no2020["all"] == pytest.approx(30.0)
 
 
+def test_the_cut_compares_the_means_and_the_usual_miss_is_in_percent():
+    day = pd.bdate_range("2020-01-01", "2020-04-30")
+    jan = day.month == 1
+    c = V.cuts(pd.DataFrame({"a": np.where(jan, 4.0, 1.0), "b": np.where(jan, 2.0, 1.0)}, index=day).iloc[:-5], day)
+    assert c["months"] == 3 and c["all"] == pytest.approx((1 - 4 / 6) * 100)        # 月の外れは A が 4・1・1、B が 2・1・1（比を先に出すと 16.7% になる）
+    c = V.cuts(pd.DataFrame({"a": np.where(jan, 0.09, 0.04), "b": 0.01}, index=day).iloc[:-5], day)
+    assert c["usual"] == pytest.approx([(np.exp(0.2) - 1) * 100, (np.exp(0.1) - 1) * 100])      # 外れの 2 乗のまん中 0.04・0.01 → 22.1%・10.5%
+
+
+def test_the_usual_miss_looks_only_at_the_judged_months():
+    day = pd.bdate_range("2020-01-01", "2020-03-31")                                # 判定するのは 1 月と 2 月（3 月は、終わりの 5 日がまだ終わっていない）
+    a = np.where(day.month == 3, 0.0025, np.where(np.arange(len(day)) < 23, 0.04, 0.0025))
+    c = V.cuts(pd.DataFrame({"a": a, "b": 0.01}, index=day).iloc[:-5], day)
+    assert c["months"] == 2 and c["usual"][0] == pytest.approx((np.exp(0.2) - 1) * 100)      # 43 日のうち 23 日が 0.04。3 月も入れると、まん中は 0.0025
+
+
 def test_the_reference_forms(tmp_path):
     d, s = market(11, info=0.5)
     r = V.references(d, s, None)
@@ -391,6 +474,15 @@ def test_the_reference_forms(tmp_path):
     assert x[30, 2] == pytest.approx(np.log(np.maximum(d["change"].iloc[26:31].abs(), 0.001).mean()))
 
 
+def test_each_reference_form_is_its_own_calculation():
+    d, s = market(11, info=0.5)
+    main, day1, weak, same, _ = V.references(d, s, None).values()
+    day, x = d.index, V.inputs(d)
+    assert day1["all"] == pytest.approx(V.cuts(V.forecast(day, x, V.index_before(day, s), V.target(d, 1), 1), day, 1)["all"])
+    assert same["all"] == pytest.approx(V.cuts(V.forecast(day, x, V.index_before(day, s, same_day=True), V.target(d)), day)["all"])
+    assert len({round(r["all"], 3) for r in (main, day1, weak, same)}) == 4          # どれも、判定した形とは別の数字
+
+
 @pytest.mark.parametrize("words,start", [
     ((V.GOOD, V.GOOD), "2 つとも"), ((V.GOOD, V.UNSURE), "片方だけ"), ((V.BAD, V.GOOD), "片方だけ"), ((V.SHORT, V.GOOD), "片方だけ"),
     ((V.UNSURE, V.UNSURE), "1 つも無い"), ((V.UNSURE, V.BAD), "1 つも無い"), ((V.BAD, V.BAD), "1 つも無い"), ((V.BAD, V.SHORT), "1 つも無い"),
@@ -398,6 +490,18 @@ def test_the_reference_forms(tmp_path):
 def test_every_pair_of_words_has_a_reading_written_beforehand(words, start):
     head, read, after = V.reading(list(words))
     assert start in head and read and "お金は入れない" in after
+
+
+def test_the_readings_are_the_sentences_written_in_the_document():
+    """7 章の表と、道具の出す言葉が、同じか（文書に「道具も、この言葉をそのまま出す」と書いた）。"""
+    import re
+    from pathlib import Path
+    doc = (Path(__file__).resolve().parents[1] / "docs" / "option_vol.md").read_text(encoding="utf-8")
+    part = doc[doc.index("## 7. 結果の読み方"):doc.index("## 8. 手順")]
+    for words in ((V.GOOD, V.GOOD), (V.GOOD, V.BAD), (V.BAD, V.UNSURE), (V.SHORT, V.OUT)):
+        for said in V.reading(list(words)):
+            for piece in re.split("[。（）]", said.replace("足しになった商品では、", "")):
+                assert piece in part, piece
 
 
 def result_of(tmp_path, info):
@@ -415,11 +519,74 @@ def test_the_report_puts_the_words_the_chance_and_the_reading_together(tmp_path,
     assert "| 年 | 原油 | 金 |" in text and "| 2020 |" in text
 
 
+@pytest.mark.parametrize("t, reads", [(2.0, V.BAD), (2.6, V.UNSURE)])
+def test_the_row_of_the_judgement_table(tmp_path, monkeypatch, t, reads):
+    monkeypatch.setattr(V, "FLIPS", 200)
+    res, c = result_of(tmp_path, 1.0)
+    j, r = res["judged"]["OI-1a"], res["refs"]["OI-1a"][V.MAIN]
+    j.update(t=t, t_later=1.23, share=98.5, word=V.UNSURE)
+    r["usual"], res["refs"]["OI-1b"][V.MAIN]["usual"] = [19.94, 18.91], [19.6, 19.2]
+    lines = V.report_lines(res, c, "x")
+    k = next(k for k, x in enumerate(lines) if x.startswith("| 原油（OI-1a） |"))
+    cells = [x.strip() for x in lines[k].strip("| ").split("|")]
+    assert cells == ["原油（OI-1a）", "OVX", V._s(r["all"]) + "%", V._s(t, 2), "+1.23", "98.5%", "**まだ判断できない**", reads]      # 参考の列は、全期間の線だけを 2.58 にして読んだ言葉
+    head = [x.strip() for x in lines[k - 2].strip("| ").split("|")]
+    assert head[:7] == ["商品", "足した指数", "外れが何 % 小さくなったか（2 乗でくらべて）", "t 値（全期間）", "t 値（後半）", "日付をずらした偶然より良い割合", "**判定**"]
+    assert head[7].startswith("参考: 今までの数え方で読んだ場合") and "2.58" in head[7] and len(head) == 8
+    said = next(x for x in lines if x.startswith("- ふつうの言い方だと"))
+    assert "原油で 19.9% → 18.9%" in said and "金で 19.6% → 19.2%" in said and lines.index(said) < next(n for n, x in enumerate(lines) if "偶然でもいくつ通るか" in x)
+    luck = next(x for x in lines if "偶然でもいくつ通るか" in x)
+    assert "今回「足しになる」と出たのは 1 つ" in luck and "先を読んでいるという意味ではない" in luck                      # 「まだ判断できない」は、通った数に入れない（金だけが通った）
+    text = "\n".join(lines)
+    assert "本物は" not in text and "偶然ではなさそう" not in text and "たまたまのことも多い" not in text                 # 食い違って見える言葉を並べない
+
+
 def test_the_report_of_an_index_that_knows_nothing(tmp_path, monkeypatch):
     monkeypatch.setattr(V, "FLIPS", 500)
     res, c = result_of(tmp_path, 0.0)
     text = "\n".join(V.report_lines(res, c, "2026-12-23 10:00"))
     assert "**足しになる**" not in text and "証拠ではない" in text and "OI-2 は閉じる" in text
+    assert "今回「足しになる」と出たのは 0 つ" in text and "先を読んでいるという意味ではない" not in text
+
+
+def test_a_product_with_too_few_months_shows_no_number_in_the_report(tmp_path, monkeypatch):
+    monkeypatch.setattr(V, "FLIPS", 200)
+    data = write_files(tmp_path, info=1.0)
+    edit(data, "fred/gvz.csv", lambda t: t[t["date"] >= "2020-06-01"])
+    res = V.run(data)
+    assert res["judged"]["OI-1b"]["word"] == V.SHORT and list(res["refs"]) == ["OI-1a"]
+    text = "\n".join(V.report_lines(res, V.check(data, TODAY), "x"))
+    assert "\n| 金 | " not in text and "金は、過去の値動きだけで" not in text              # 参考の表にも出さない
+
+
+def test_a_missing_brent_file_only_drops_its_own_row(tmp_path, monkeypatch):
+    monkeypatch.setattr(V, "FLIPS", 200)
+    data = write_files(tmp_path)
+    (data / "context/yahoo/fut_brent.csv").unlink()
+    text = "\n".join(V.report_lines(V.run(data), V.check(data, TODAY), "x"))
+    assert "ブレント: 計算できなかった" in text and "| 原油（OI-1a） |" in text
+
+
+def test_the_step_is_used_in_the_judgement_the_table_and_brent(tmp_path, monkeypatch):
+    """段差の日を渡し忘れても、数字はふつうに出てしまう。2.3 の決まりどおりの材料で計算したものと見比べる。"""
+    monkeypatch.setattr(V, "FLIPS", 200)
+    data = write_files(tmp_path, info=0.6)
+    res, step = V.run(data), pd.Timestamp("2020-05-01")
+    for bars, got in (("fut_wti", res["refs"]["OI-1a"][V.MAIN]), ("fut_brent", res["brent"])):
+        d, s = V.load(data, {"bars": bars, "index": "ovx"})
+        e, plain = (V.forecast(d.index, x, V.index_before(d.index, s), V.target(d)) for x in (V.inputs(d, step), V.inputs(d)))
+        want, without = (V.cuts(k, d.index)["all"] for k in (e, plain))
+        assert got["all"] == pytest.approx(want) and got["all"] != pytest.approx(without)
+        if bars == "fut_wti":
+            pd.testing.assert_series_equal(res["judged"]["OI-1a"]["d"], V.monthly(e, d.index))
+
+
+def test_brent_is_left_out_together_with_oil(tmp_path, monkeypatch):
+    """ブレントも OVX を使うので、原油を外したときは出さない（4 章）。"""
+    monkeypatch.setattr(V, "FLIPS", 200)
+    data = write_files(tmp_path, info=1.0)
+    res = V.run(data, without="OI-1a")
+    assert res["brent"] is None and "ブレント" not in "\n".join(V.report_lines(res, V.check(data, TODAY), "x"))
 
 
 def test_a_narrow_record_is_said_next_to_the_words(tmp_path, monkeypatch):
@@ -436,12 +603,23 @@ def test_a_product_left_out_is_not_computed_and_says_so(tmp_path, monkeypatch):
     res = V.run(data, without="OI-1b")
     assert res["judged"]["OI-1b"] == {"word": V.OUT} and "OI-1b" not in res["refs"] and res["judged"]["OI-1a"]["word"] == V.GOOD
     text = "\n".join(V.report_lines(res, V.check(data, TODAY), "2026-12-23 10:00"))
-    assert f"| OI-1b | 金 | GVZ | – | – | – | – | – | – | – | **{V.OUT}** | – |" in text
+    assert f"| 金（OI-1b） | GVZ | – | – | – | – | **{V.OUT}** | – |" in text
     assert "片方だけが「足しになる」" in text and "試した数は 1 つ増える" in text
 
 
 def test_the_report_says_how_many_trials_were_spent(tmp_path, monkeypatch):
     assert "試した数は 2 つ増える" in "\n".join(result_of_lines(tmp_path, monkeypatch))
+
+
+def test_a_product_that_is_not_judged_is_not_counted_as_a_trial(tmp_path, monkeypatch):
+    monkeypatch.setattr(V, "FLIPS", 200)
+    data = write_files(tmp_path, info=1.0)
+    edit(data, "fred/gvz.csv", lambda t: t[t["date"] >= "2020-06-01"])
+    text = "\n".join(V.report_lines(V.run(data), V.check(data, TODAY), "x"))
+    assert f"| 金（OI-1b） | GVZ | – | – | – | – | **{V.SHORT}**（" in text and "試した数は 1 つ増える" in text
+    edit(data, "fred/ovx.csv", lambda t: t[t["date"] >= "2019-06-03"])               # 2022 年から当てるので 59 か月
+    text = "\n".join(V.report_lines(V.run(data), V.check(data, TODAY), "x"))
+    assert "試した数は増えない" in text and "何も言えない" in text
 
 
 def result_of_lines(tmp_path, monkeypatch):

@@ -191,6 +191,7 @@ def test_report_shows_the_tables_and_judges_nothing(tmp_path):
     assert sum("株だけ（戻す先が無い）" in x for x in lines) == 2      # 株 100% は、円・ドルそれぞれ 1 行だけ
     assert sum(x.startswith("| 90% |") for x in lines) == 6        # 90% は、戻し方 3 通り × 円・ドル
     assert "使えそう" not in text and "使えない" not in text and "配当" in text and "円高" in text
+    assert "「終わりの株の割合」は、最後の 12 月末に戻した後の値" in text   # 年 1 回必ず戻す形は、いつも決めた割合になる（ぶれていない、という意味ではない）
 
 
 def test_report_shows_gains_and_losses_with_a_sign():

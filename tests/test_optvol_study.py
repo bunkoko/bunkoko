@@ -67,22 +67,41 @@ def test_a_written_result_also_stops_it(root, monkeypatch):
         go(root)
 
 
-def test_a_warning_stops_the_run_until_the_commander_has_seen_it(root):
+def test_a_warning_stops_the_run_until_the_commander_has_seen_it(root, capsys):
     edit(root / "data", "fred/ovx.csv", lambda t: t[(t["date"] < "2015-01-01") | (t["date"] > "2015-05-01")])
-    with pytest.raises(SystemExit, match="⚠"):
+    todo = "点検の行を全部、docs/option_vol.md の 9 章に書き写して、指令役に見せる"                                       # ⚠ の行だけでは、指令役が決められない
+    go(root, "--check")
+    assert todo in capsys.readouterr().out.splitlines()[-1]
+    with pytest.raises(SystemExit, match=f"⚠.*{todo}"):
         go(root)
     assert not (root / V.MARKER).exists()
     assert go(root, "--warnings-seen").exists()
+
+
+def test_the_check_after_the_run_says_it_is_already_done(root, capsys):
+    go(root)
+    capsys.readouterr()
+    go(root, "--check")
+    out = capsys.readouterr().out
+    assert "計算は、もう済んでいる" in out and "10 章" in out and "まだ計算していない" not in out and "判定は ./cfd optvol" not in out
 
 
 def spoil_oil(root):
     edit(root / "data", "fred/ovx.csv", lambda t: t[(t["date"] < "2015-01-01") | (t["date"] > "2015-05-01")])
 
 
+def test_no_argument_gets_past_the_mark(root):
+    spoil_oil(root)
+    go(root, "--warnings-seen")
+    for argv in ((), ("--warnings-seen",), ("--without", "OI-1a")):
+        with pytest.raises(SystemExit, match="1 回計算してある"):
+            go(root, *argv)
+
+
 def test_the_product_with_a_warning_can_be_left_out(root, capsys):
     spoil_oil(root)
     text = go(root, "--without", "OI-1a").read_text(encoding="utf-8")
-    assert f"**{V.OUT}**" in text and "| OI-1b | 金 |" in text
+    assert f"**{V.OUT}**" in text and "| 金（OI-1b） |" in text
     assert json.loads((root / V.MARKER).read_text(encoding="utf-8"))["words"]["OI-1a"] == V.OUT
 
 

@@ -352,7 +352,7 @@ def cuts(e: pd.DataFrame, day: pd.DatetimeIndex, ahead: int = AHEAD, without: in
     def cut(k) -> float:
         return float((1 - b[k].mean() / a[k].mean()) * 100)
 
-    kept = e[(e.index.year != without) & (e.index < day[-ahead])]
+    kept = e[(e.index.year != without) & (e.index.to_period("M") < day[-ahead].to_period("M"))]           # 判定に使った月の日だけ
     usual = [float(np.exp(np.sqrt(kept[k]).median()) - 1) * 100 for k in ("a", "b")]
     return {"months": len(a), "all": cut(slice(None)), "first": cut(slice(0, half)), "later": cut(slice(half, None)), "t": t_value(a - b), "usual": usual,
             "years": {int(y): cut(a.index.year == y) for y in sorted(set(a.index.year))}}
@@ -392,6 +392,8 @@ def run(data, without: str | None = None) -> dict:
     series = {k: j["d"] for k, j in out["judged"].items() if "d" in j}
     if series:
         out["flips"] = flips(series)
+    if without == "OI-1a":                                                                             # ブレントも、同じ OVX を使うので出さない
+        return out
     try:
         d, index = load(data, BRENT)
         out["brent"] = cuts(forecast(d.index, inputs(d, BRENT["step"]), index_before(d.index, index), target(d)), d.index)
@@ -411,7 +413,7 @@ def reading(words: list[str]) -> tuple[str, str, str]:
         return ("2 つとも「足しになる」", PASSED,
                 "EA は変えない・お金は入れない。量の決め方に使う検証（OI-2）を登録するかは、利用者が決める。指令役の勧めは「しない」（19 年のデータでは、量を変えた効き目は見分けられない見込み）")
     if good:
-        return ("片方だけが「足しになる」", f"足しになった商品では、{PASSED}。片方だけなので、たまたまのことも多い",
+        return ("片方だけが「足しになる」", f"足しになった商品では、{PASSED}。片方だけなので、原油と金の差とは読まない（2 つとも手がかりがあっても、片方しか通らないことは、よくある。偶然で 1 つ通ることもある）",
                 "EA は変えない・お金は入れない。指令役の勧めは、OI-2 を「しない」。するなら、原油と金の両方で（通った片方だけを選ばない）")
     if all(w in (SHORT, OUT) for w in words):
         return ("計算できたものが 1 つも無い（「数が足りない」か、点検の ⚠）", "何も言えない", "閉じる。お金は入れない")
@@ -427,46 +429,55 @@ def _cut_cells(c: dict) -> str:
     return f"{c['months']} | {_s(c['all'])}% | {_s(c['first'])}% | {_s(c['later'])}% | {_s(c['t'], 2)}"
 
 
-def report_lines(res: dict, c: dict, made: str) -> list[str]:
-    judged = res["judged"]
+def _verdict_rows(res: dict) -> list[str]:
+    """1 章の表（判定）。"""
     line = expected_max_z(TRIALS)
-    L = ["# オプションの指数は、原油・金の「次の週の値動きの大きさ」の予想に足しになるか（OI-1）", "",
-         f"計算した日時: {made}。決まりは docs/option_vol.md（計算の前に書いたもの）。**儲けの検証ではない**（上がるか下がるかは当てない）。1 回だけの計算で、やり直さない。", "",
-         "## 1. 判定（1 回目として）", "",
-         f"| 記号 | 商品 | 足した指数 | 月の数 | 外れが小さくなった割合（全期間） | 前半 | 後半 | t 値（全期間） | t 値（後半） | 日付をずらした偶然より良い割合 | **判定** | 参考: 今までの数え方の線（通し番号 {TRIALS} 個で {line:.2f}） |",
-         "|---|---|---|---|---|---|---|---|---|---|---|---|"]
-    for key, j in judged.items():
+    L = [f"| 商品 | 足した指数 | 外れが何 % 小さくなったか（2 乗でくらべて） | t 値（全期間） | t 値（後半） | 日付をずらした偶然より良い割合 | **判定** "
+         f"| 参考: 今までの数え方で読んだ場合（全期間の t 値の線を、通し番号 {TRIALS} 個の {line:.2f} に） |", "|---|---|---|---|---|---|---|---|"]
+    for key, j in res["judged"].items():
         p = PRODUCTS[key]
+        name = f"| {p['name']}（{key}） | {p['label']} |"
         if j["word"] in (SHORT, OUT):
-            L.append(f"| {key} | {p['name']} | {p['label']} | {j.get('months', '–')} | – | – | – | – | – | – | **{j['word']}** | – |")
+            L.append(f"{name} – | – | – | – | **{j['word']}**{'（予想できた月 ' + str(j['months']) + ' か月）' if 'months' in j else ''} | – |")
             continue
         r = res["refs"][key][MAIN]
-        L.append(f"| {key} | {p['name']} | {p['label']} | {j['months']}（{j['start']}〜{j['end']}） | {_s(r['all'])}% | {_s(r['first'])}% | {_s(r['later'])}% "
-                 f"| {_s(j['t'], 2)} | {_s(j['t_later'], 2)} | {j['share']:.1f}% | **{j['word']}** | {'超える' if j['t'] >= line else '届かない'} |")
-    L += ["", f"- 線: 前半・後半ともプラス／t 値が全期間・後半とも {T_MIN:g} 以上／日付をずらした偶然より良い割合が {SHARE_MIN:g}% 以上"]
+        L.append(f"{name} {_s(r['all'])}% | {_s(j['t'], 2)} | {_s(j['t_later'], 2)} | {j['share']:.1f}% | **{j['word']}** | {j['word'] if j['t'] >= line else BAD} |")
+    return L
+
+
+def report_lines(res: dict, c: dict, made: str) -> list[str]:
+    judged = res["judged"]
+    mains = {PRODUCTS[k]["name"]: r[MAIN] for k, r in res["refs"].items()}
+    L = ["# オプションの指数は、原油・金の「次の週の値動きの大きさ」の予想に足しになるか（OI-1）", "",
+         f"計算した日時: {made}。決まりは docs/option_vol.md（計算の前に書いたもの）。**儲けの検証ではない**（上がるか下がるかは当てない）。1 回だけの計算で、やり直さない。", "",
+         "## 1. 判定（1 回目として）", "", *_verdict_rows(res), ""]
+    if mains:
+        L += ["- ふつうの言い方だと: 来週の荒れ具合の見込みが、ふつう何 % 外れるか（まん中の日）は、"
+              + "、".join(f"{n}で {m['usual'][0]:.1f}% → {m['usual'][1]:.1f}%" for n, m in mains.items()) + "（指数を足す前 → 足した後）"]
+    L += [f"- 線: 前半・後半とも、外れが小さくなった（2 章の「判定した形」の行）／t 値が全期間・後半とも {T_MIN:g} 以上／日付をずらした偶然より良い割合が {SHARE_MIN:g}% 以上"]
     if res["flips"] is not None:
         f = res["flips"]
         n = sum(j["word"] == GOOD for j in judged.values())
-        L.append(f"- **偶然でもいくつ通るか**: 本物は {n} つ。月ごとに符号をでたらめに入れ替えた {len(f):,} 回では、平均 {f.mean():.3f} つ・1 つ以上通った回が {(f >= 1).mean() * 100:.1f}%")
+        L.append(f"- **偶然でもいくつ通るか**: 今回「足しになる」と出たのは {n} つ。月ごとに符号をでたらめに入れ替えた {len(f):,} 回では、平均 {f.mean():.3f} つ（1 つ以上出た回が {(f >= 1).mean() * 100:.1f}%）"
+                 + ("。通っても、先を読んでいるという意味ではない" if n else ""))
     L += ["- 「日付をずらした偶然より良い割合」は、値動きと無関係な数字を足した場合との比べ。過去の値動きを写しただけの指数でも、まん中で 80% ほどになり、t 値の線を超えれば、ほぼ必ず 95% を超える。高くても「独自の手がかりがある」証拠とは読まない"]
     L += [f"- {PRODUCTS[k]['name']}: 値幅が狭く記録されている年がある。{NARROW_NOTE}" for k, r in c["rows"].items() if r["narrow"] and judged[k]["word"] != OUT]
-    L += [f"- `docs/review.md` の試した数は {sum(j['word'] != OUT for j in judged.values())} つ増える"]
+    spent = sum(j["word"] not in (SHORT, OUT) for j in judged.values())                                # 判定した分だけ数える
+    L += [f"- `docs/review.md` の試した数は{f' {spent} つ増える' if spent else '増えない'}"]
     head, read, after = reading([j["word"] for j in judged.values()])
     L += ["", f"**読み方（計算の前に決めたもの）**: {head}", "", f"- {read}", f"- 次: {after}", "- どの結果でも、オプションの口座を開く・オプションを売り買いする話にはつなげない", "",
           "## 2. 参考（判定しない。ここから良いものを選ばない・作り直さない）", "",
-          "| 商品 | 形 | 月の数 | 外れが小さくなった割合（全期間） | 前半 | 後半 | t 値 |", "|---|---|---|---|---|---|---|"]
+          "| 商品 | 形 | 月の数 | 外れが何 % 小さくなったか（全期間） | 前半 | 後半 | t 値 |", "|---|---|---|---|---|---|---|"]
     for key, refs in res["refs"].items():
         L += [f"| {PRODUCTS[key]['name']} | {name} | {_cut_cells(x)} |" for name, x in refs.items()]
     if isinstance(res["brent"], dict):
         L += [f"| ブレント | OVX を足した形（次の 5 日） | {_cut_cells(res['brent'])} |"]
     elif res["brent"]:
         L += ["", f"- ブレント: 計算できなかった（{res['brent']}）"]
-    if res["refs"]:
-        mains = {PRODUCTS[k]["name"]: r[MAIN] for k, r in res["refs"].items()}
-        L += ["", "**年ごとの、外れが小さくなった割合**", "", "| 年 | " + " | ".join(mains) + " |", "|---|" + "---|" * len(mains)]
+    if mains:
+        L += ["", "**年ごとの、外れが何 % 小さくなったか**", "", "| 年 | " + " | ".join(mains) + " |", "|---|" + "---|" * len(mains)]
         L += [f"| {y} | " + " | ".join(f"{_s(m['years'][y])}%" if y in m["years"] else "–" for m in mains.values()) + " |"
               for y in sorted({y for m in mains.values() for y in m["years"]})]
-        L += ["", "- ふつうの外れ（まん中）: " + "、".join(f"{n}は、過去の値動きだけで {m['usual'][0]:.1f}% → 指数を足して {m['usual'][1]:.1f}%" for n, m in mains.items())]
     return [*L, "", "## 3. 計算の前の点検（書き写し）", "", *check_lines(c), ""]
 
 

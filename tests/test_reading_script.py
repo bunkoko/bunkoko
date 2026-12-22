@@ -13,6 +13,7 @@ def test_it_prints_and_saves_the_report_and_can_be_repeated(tmp_path, capsys):
     spec = importlib.util.spec_from_file_location("reading_aids", ROOT / "scripts" / "reading_aids.py")
     m = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(m)
+    assert m.main.__defaults__[-1] == G.PATHS == 200_000                        # 何も付けなければ 20 万回（docs/reading_aids.md 3.1）
     (tmp_path / G.PAST).parent.mkdir(parents=True)
     (tmp_path / G.PAST).write_text(ROWS, encoding="utf-8")
     path = m.main(root=tmp_path, paths=2_000)

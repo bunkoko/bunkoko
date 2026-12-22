@@ -36,6 +36,7 @@ MIX_BOND = (("株 70・預金 30", {"株": 0.7}), ("株 70・米国債 10・預�
             ("株 70・金 10・米国債 10・預金 10", {"株": 0.7, "金": 0.1, "米国債": 0.1}), ("株 60・預金 40", {"株": 0.6}),
             ("株 60・米国債 10・預金 30", {"株": 0.6, "米国債": 0.1}), ("株 60・金 10・米国債 10・預金 20", {"株": 0.6, "金": 0.1, "米国債": 0.1}),
             (STEADY, None), ("株 100", {"株": 1.0}))
+CLOSE = 0.05                                   # 形どうしの下げの差が、これより小さければ、差とは読まない
 EPISODES = {"IT の株の下げ（2000-09〜2003-12）": ("2000-09", "2003-12"), "2008 年の前後（2007-06〜2009-12）": ("2007-06", "2009-12"),
             "2020 年": ("2020-01", "2020-12"), "2022 年": ("2022-01", "2022-12")}
 # 8.7
@@ -43,6 +44,7 @@ TIMES = (1.0, 1.5, 2.0)                        # 倍率
 SPREAD = 0.005                                 # 米国の 3 か月の金利に足す、借りる費用（年）
 TRADING_DAYS = 252                             # 借りる費用を 1 日分に割る日の数
 APART_MIN = 2.0                                # 重ならない 20 年が 2 つに届かない期間では、20 年持った回を数えない
+SAME_SPAN = "① と同じ期間の、配当なしの S&P500"      # 配当の大きさを見るためだけの分（表には出さず、1 行の注にする）
 
 
 # --------------------------------------------------------------------------- 8.5 ありえた別の道
@@ -77,14 +79,13 @@ def deepest(values: np.ndarray) -> np.ndarray:
 
 def other_ways(r: np.ndarray, block: int = MAIN, n: int | None = None, seed: int = SEED, shares=SHARES) -> dict:
     """株の割合ごとの、20 年の道のいちばん深い下げ（まん中 mid・悪いほうから 20 本に 1 本 bad）と、道の割合:
-    高い所から 4 割・5 割以上減る over40・over50、始めの額の半分を割る half、1 度も戻さずに 5 割以上減る left、元本を割って終わる below。"""
+    高い所から 5 割以上減る over50、始めの額の半分を割る half、1 度も戻さずに 5 割以上減る left、元本を割って終わる below。"""
     paths = block_paths(r, 12 * YEARS, block, PATHS if n is None else n, np.random.default_rng(seed))
     out = {}
     for s in shares:
         v = share_paths(paths, s)
         d = deepest(v)
-        out[s] = {"mid": float(np.median(d)), "bad": float(np.quantile(d, 0.95)), "over40": float((d >= 0.4).mean()),
-                  "over50": float((d >= 0.5).mean()), "half": float((v.min(axis=1) < 0.5).mean()),
+        out[s] = {"mid": float(np.median(d)), "bad": float(np.quantile(d, 0.95)), "over50": float((d >= 0.5).mean()), "half": float((v.min(axis=1) < 0.5).mean()),
                   "left": float((deepest(share_paths(paths, s, back=False)) >= 0.5).mean()), "below": float((v[:, -1] < 1.0 - 1e-12).mean())}
     return out
 
@@ -221,18 +222,16 @@ def _ways_part(data) -> dict:
     main = other_ways(x)
     over = {b: over50(main if b == MAIN else other_ways(x, block=b)) for b in BLOCKS}
     over["lower"], over["higher"] = over50(other_ways(x - SHIFT / 12)), over50(other_ways(x + SHIFT / 12))
-    nikkei = None
-    try:
-        nk = R.month_ends(R.read_index(data, "^N225")[R.INDEXES["^N225"][1]:])
-        over["nikkei"], nikkei = over50(other_ways(nk.pct_change().dropna().to_numpy())), _real(nk)
-    except base.NotReady:
-        over["nikkei"] = {s: float("nan") for s in SHARES}
     over["left"] = {s: t["left"] for s, t in main.items()}
+    try:
+        nikkei = _real(R.month_ends(R.read_index(data, "^N225")[R.INDEXES["^N225"][1]:]))
+    except base.NotReady:
+        nikkei = None
     return {"start": r.index[0], "end": r.index[-1], "main": main, "band": band(x), "others": over, "real": _real(m), "nikkei": nikkei}
 
 
 def _mix_table(key: str, r: pd.DataFrame, start: str, forms) -> dict:
-    """形ごとの、いちばん深い下げ・時期ごとの下げ・1 年のふれ・年率（参考）。start の月の終わりから。"""
+    """形ごとの、いちばん深い下げと時期ごとの下げ。start の月の終わりから。"""
     first = pd.Period(start, "M").to_timestamp(how="end").normalize()
     use = sorted({k for _, w in forms if w for k in w} | (set(r.columns) if any(w is None for _, w in forms) else set()))
     have = r[use].dropna()
@@ -242,9 +241,7 @@ def _mix_table(key: str, r: pd.DataFrame, start: str, forms) -> dict:
     rows, steady = {}, None
     for name, w in forms:
         v, parts = mix_value(held, first, (lambda when, w=w: w) if w is not None else (lambda when: inverse_vol(have, when)))
-        change = v.pct_change().dropna()
-        rows[name] = {**worst_fall(v), "episodes": {k: episode(v, *span) for k, span in EPISODES.items()}, "sd": float(change.std(ddof=1) * np.sqrt(12)),
-                      "annual": float(v.iloc[-1] ** (12 / len(held)) - 1.0)}
+        rows[name] = {**worst_fall(v), "episodes": {k: episode(v, *span) for k, span in EPISODES.items()}}
         if w is None:
             steady = {k: float(np.mean([p[k] for p in parts])) for k in parts[0]}
     return {"key": key, "start": first, "end": held.index[-1], "rows": rows, "weights": steady}
@@ -265,7 +262,7 @@ def _gold_check(gold: pd.Series, fund: pd.Series) -> dict:
 
 
 def _mixes_part(data) -> tuple[list[dict], dict | None, dict]:
-    """8.6 の 2 つの表と、金の点検。金の先物が使えなければ、金の入る形を抜いて、理由を返す。"""
+    """8.6 の 2 つの表と、金の点検。金が使えない（値動きが違う・始まりが遅い）表は、金の入る形だけを抜いて、理由を返す。"""
     usdjpy = R.read_usdjpy(data)
     etf = w1._load(Path(data))
     prices, skipped, check = {"株": etf["SPY"].dropna(), "米国債": etf["IEF"].dropna()}, {}, None
@@ -279,10 +276,14 @@ def _mixes_part(data) -> tuple[list[dict], dict | None, dict]:
         skipped["金を混ぜた形"] = str(e)
     r = _yen_changes(prices, usdjpy)
     tables = []
-    if "金" in prices:
-        tables.append(_mix_table("gold", r[["株", "金"]], START_GOLD, MIX_GOLD))
-    forms = tuple((n, w) for n, w in MIX_BOND if "金" in prices or (w is not None and "金" not in w))
-    tables.append(_mix_table("bond", r, START_BOND, forms))
+    for key, start, forms in (("gold", START_GOLD, MIX_GOLD), ("bond", START_BOND, MIX_BOND)):
+        plain = tuple((n, w) for n, w in forms if w is not None and "金" not in w)
+        for use, name in (((forms, "金を混ぜた形"),) if "金" in prices else ()) + ((plain, f"{start} からの表"),):
+            try:
+                tables.append(_mix_table(key, r, start, use))
+                break
+            except base.NotReady as e:
+                skipped[name] = str(e)
     return tables, check, skipped
 
 
@@ -299,7 +300,7 @@ def _lever_block(name: str, daily: pd.Series, usdjpy: pd.Series | None, cost) ->
 
 
 def _lever_part(data) -> tuple[list[dict], dict]:
-    """8.7 の 4 つのかたまり。"""
+    """8.7 の 3 つのかたまりと、配当の大きさを見る分（SAME_SPAN）。"""
     blocks, skipped = [], {}
 
     def add(name, make):
@@ -325,9 +326,9 @@ def _lever_part(data) -> tuple[list[dict], dict]:
         return c, R.read_usdjpy(data)[R.YEN_SINCE:], cost_for(c.index)
 
     add("① 配当込みの米国株", spy)
-    add("② 配当なしの S&P500（① と同じ期間）", lambda: spx(w1._load(Path(data))["SPY"].dropna().index[0]))
-    add("③ 配当なしの S&P500", lambda: spx(R.YEN_SINCE))
-    add("④ 日経平均", lambda: (R.read_index(data, "^N225")[R.INDEXES["^N225"][1]:], None, 0.0))
+    add("② 配当なしの S&P500", lambda: spx(R.YEN_SINCE))
+    add("③ 日経平均", lambda: (R.read_index(data, "^N225")[R.INDEXES["^N225"][1]:], None, 0.0))
+    add(SAME_SPAN, lambda: spx(w1._load(Path(data))["SPY"].dropna().index[0]))
     return blocks, skipped
 
 
@@ -351,7 +352,7 @@ def run(data) -> dict:
 # --------------------------------------------------------------------------- 報告
 def _ways(x: float) -> str:
     """道の割合。0 ではないのに四捨五入で 0% になるときは「1% 未満」。"""
-    if np.isfinite(x) and 0 < x < 0.005:
+    if np.isfinite(x) and 0 < x <= 0.005:
         return "1% 未満"
     return R._pct(x)
 
@@ -369,6 +370,106 @@ def _signed(x: float, digits: int = 1) -> str:
     return f"{x * 100:+.{digits}f}".replace("-", "−")
 
 
+def _chapter4(w: dict) -> list[str]:
+    deep = "いちばん深い下げ: "
+    L = [f"円で見た S&P500（{w['start']:%Y-%m}〜{w['end']:%Y-%m}。配当なし）の月を、続いた {MAIN} か月のかたまりごとに並べ替えて、{YEARS} 年の道を {PATHS:,} 本作った。"
+         "残りは円の預金（利息 0）で、12 か月ごとに決めた割合に戻す。**出る割合は、過去の月を並べ替えた道の中での割合で、これから起きる確率ではない。**", "",
+         "**見る所**: 前に決めた線は「全体が 5 割減るまで」。それに当たるのは太字の列で、年に 1 回、必ず割合を戻した場合の数字。株を売らずに持ち続ける場合は、2 つ目の表の右はし「1 度も戻さなかったら」。自分の数字は、この 2 つの間くらい。", "",
+         "左の 4 列は、いちばん深く減ったときの**深さ**。その右の 3 列は、そうなった道が、100 本のうち何本あったか。", "",
+         f"| 株の割合 | {deep}実際の道（{YEARS} 年の回）のまん中 | {deep}実際の道の最悪 | {deep}並べ替えた道のまん中 | {deep}悪いほうから 20 本に 1 本の道 "
+         f"| **全体が 5 割以上減る道**（材料の記録しだいで動く幅） | 途中で、始めの額の半分を割った道 | {YEARS} 年後に元本を割っている道 |", "|---|---|---|---|---|---|---|---|"]
+    for s, t in w["main"].items():
+        real = w["real"][s]
+        L.append(f"| 株 {R._pct(s)} | {R._pct(real.get('mid'))} | {R._pct(real.get('worst'))} | {R._pct(t['mid'])} | {R._pct(t['bad'])} "
+                 f"| **{_ways(t['over50'])}**（{_span(w['band'][s])}） | {_ways(t['half'])} | {_ways(t['below'])} |")
+    o = w["others"]
+    L += ["", "**見方を変えたときの「全体が 5 割以上減る道」の割合**", "",
+          f"| 株の割合 | かたまりの長さを {'・'.join(str(b) for b in BLOCKS)} か月に変えると | 株の値上がりが、過去よりさらに年 2 ポイント低かったら | 年 2 ポイント高かったら（配当を入れた場合の、控えめの目安） | 1 度も戻さなかったら |", "|---|---|---|---|---|"]
+    for s in SHARES:
+        blocks = [o[b][s] for b in BLOCKS]
+        L.append(f"| 株 {R._pct(s)} | {_span((min(blocks), max(blocks)))} | " + " | ".join(_ways(o[k][s]) for k in ("lower", "higher", "left")) + " |")
+    if w["nikkei"]:
+        n = max(x["n"] for x in w["nikkei"].values())
+        L += ["", f"**日経平均の、実際の道**（1965 年から。配当なし。{YEARS} 年の回を 1 年ずつずらした {n} 回。毎年 12 月末に戻す）", "",
+              "| 株の割合 | いちばん深い下げのまん中 | いちばん深い下げの最悪 | 5 割以上減った回 |", "|---|---|---|---|"]
+        L += [f"| 株 {R._pct(s)} | {R._pct(x.get('mid'))} | {R._pct(x.get('worst'))} | {_ways(x.get('over50', float('nan')))} |" for s, x in w["nikkei"].items()]
+        L += ["", "（日経平均は、並べ替えた道にはしない: 1990 年からの長く続いた下げが切れてしまい、小さめに出るため）"]
+    return [*L, "", "- 「5 割以上減る」は、それまでのいちばん高い所からの減り方。入れたお金が半分になる、という意味ではない（それは「始めの額の半分を割った道」の列）",
+            "- 幅は、数字の当てにならなさの目安（材料の記録そのものを引き直したときに、20 回に 18 回が入る範囲）。**本当の割合が、20 回に 18 回この幅に入る、という意味ではない**: 作った世界では、10 回に 6〜8 回しか入らず、"
+            "外れるときは、ほとんどが、本当のほうが大きい側だった。上の端を「悪くてもここまで」と読まない",
+            "- かたまりの長さを変えた数字が近くても、確かだという意味ではない。大きな下げは、3〜4 回しか記録に無い",
+            "- 実際の道とくらべるときは、まん中どうしで見る（最悪は、いちばん悪かった 1 回）",
+            "- 道の材料は、過去に実際にあった月だけ。それより悪い月は出てこない。月の途中の下げも入っていない。だから、0% と出ても「起きない」という意味ではない",
+            "- 配当を入れていないので、5 割以上減る道と、元本を割っている道は、だいぶ多めに出る",
+            "- この表の「株」は、米国の指数だけを持った場合。NISA の個別株は入っていない。個別株は指数より大きく動きやすいので、自分の下げは、この表より深くなることがある（売る・減らすの勧めではない）",
+            "- NISA の中の株は、売って戻さない決まり。新しく入れるお金が止まった後は、「1 度も戻さなかったら」に近づく",
+            "- 米国株は、過去 50 年にうまくいった国の株。先も同じとは限らない",
+            "- **この表だけを理由に、株の割合の目安（7 割まで）を上げない。** 目安を下げると決めたときも、持っている株は売らない。新しく入れるお金を、預金のほうに回すだけ", ""]
+
+
+def _answers(rows: dict) -> list[str]:
+    """同じ株の割合の形どうしで、いちばん深い下げが、どれだけ違ったか。"""
+    L = []
+    for share in ("株 70", "株 60"):
+        depths = [x["depth"] for n, x in rows.items() if n.startswith(share + "・")]
+        if len(depths) < 2:
+            continue
+        gap = round(max(depths) - min(depths), 3)                 # 読むのは、出す数字（0.1 ポイントまで）で
+        L.append(f"- **{share} の形どうしの、いちばん深い下げの差は、いちばん大きくて {gap * 100:.1f} ポイント**"
+                 + ("（5 ポイントより小さいので、差は無いと読む）" if gap < CLOSE else "（どの形が浅かったかは、上の表。大きな下げは 3〜4 回しか入っていないので、先も同じとは限らない）"))
+    return L
+
+
+def _chapter5(mixes: list[dict]) -> list[str]:
+    L = ["円で見た数字（為替の守りなし）。株と米国債は配当・利息込み。毎年 12 月末に、決めた割合に戻す。**金や米国債を買う・持っている株や預金を替える、の勧めではない。** "
+         "ここの「預金」は、生活費として手を付けない分を除いた、長く持つお金の中の預金。", "",
+         "**儲けの数字は出さない**: この期間は、金がとても大きく値上がりし、円も安くなったので、先の目安にならない。下げの浅さも、同じ理由で、先の目安にはならない。", ""]
+    for t in mixes:
+        spans = [k for k in EPISODES if any(np.isfinite(x["episodes"][k]) for x in t["rows"].values())]
+        L += [f"### {t['start']:%Y-%m} の終わりから {t['end']:%Y-%m} まで", "",
+              "| 形 | いちばん深い下げ（山の月 → 底の月） | " + " | ".join(spans) + " |", "|---|---|" + "---|" * len(spans)]
+        L += [f"| {n} | {_when(x)} | " + " | ".join(R._pct(x["episodes"][k]) for k in spans) + " |" for n, x in t["rows"].items()]
+        L += ["", *_answers(t["rows"])]
+        if t["weights"]:
+            L += [f"- {STEADY}: 平均の割合は、" + "・".join(f"{k} {R._pct(v)}" for k, v in t["weights"].items()) + "（預金なし）"]
+        L += [""]
+    return [*L, "- 大きな下げは 3〜4 回しか入っていない。形どうしの下げの差が 5 ポイントより小さければ、差とは読まない",
+            "- 預金を金や米国債に替えるほど、外貨の割合が増えて、円高に弱くなる。2022 年は円が大きく安くなった年なので、株と債券が一緒に下がった分が、円では小さく見える",
+            "- 1〜4 章の表は配当なし、この章は配当込みなので、数字をそのままくらべない。投資信託の費用と税は入れていない"]
+
+
+def _gold_line(g: dict) -> str:
+    early = f"。くらべられない時期の、いちばん上げた月 {g['high'][0]:%Y-%m}（{_signed(g['high'][1])}%）・いちばん下げた月 {g['low'][0]:%Y-%m}（{_signed(g['low'][1])}%）" if g["high"] else ""
+    return (f"- 金の先物の点検（指令役が見る行。ドルで見て、金の ETF とくらべた）: 月の動きの相関 {g['link']:.3f}・年率の差 {_signed(g['gap'])} ポイント・"
+            f"差がいちばん大きい月 {g['most'][0]:%Y-%m}（{_signed(g['most'][1])} ポイント）" + early)
+
+
+def _chapter6(blocks: list[dict]) -> list[str]:
+    L = ["お金の全部を、その形で持った場合（預金は混ぜない）。毎日、決めた倍率に合わせ直す（レバレッジ型の投資信託と同じ形）。倍率をかけるのはドルで見た株の動きだけで、為替は 1 倍のまま。"
+         "借りる分の費用は、米国の 3 か月の金利 ＋ 年 0.5%。投資信託の手数料と税は入れていない。", "",
+         f"| 株 | 倍率 | いちばん深い下げ（山の月 → 底の月） | 山の月から、その高さに戻るまで | {YEARS} 年持って元本を割った回 |", "|---|---|---|---|---|"]
+    for b in blocks:
+        if b["name"] == SAME_SPAN:
+            continue
+        for k, x in b["rows"].items():
+            back = "まだ戻っていない" if x["years"] is None else f"{x['years']:.1f} 年"
+            share = "数えない" if not x["short"] else f"{R._share(x['short'])}（別々の {YEARS} 年は {b['apart']:.0f} つ分ほどしか無い）"
+            L.append(f"| {b['name']} {b['start']:%Y-%m}〜{b['end']:%Y-%m} | {k:g} 倍 | {_when(x)} | {back} | {share} |")
+    L += ["", f"- **右の列の 0% は、安心の印ではない。** 作った世界では、本当は 10 回に 1〜2 回は元本を割る場合でも、記録の 3〜5 割は「0%」と出た。2 倍の行の 0% を「{YEARS} 年持てば安心」と読まない。途中で、左の列の深さまで減る",
+          f"- 右の列は、始める月を 1 か月ずつずらして、まとめて買った回。① は、別々の {YEARS} 年が 2 つに届かない（どの回も 2013 年以降に終わる）ので、数えない",
+          "- ①② は、円で見た数字。③ は、配当なしの分は厳しめ、借りる費用を 0 と置いた分は甘めの数字"]
+    by_name = {b["name"]: b["rows"] for b in blocks}
+    full = next((rows for n, rows in by_name.items() if n.startswith("①")), None)
+    if full and SAME_SPAN in by_name:
+        def row(rows: dict) -> str:
+            return "・".join(f"{k:g} 倍 {R._pct(x['depth'])}" for k, x in rows.items())
+
+        L.append(f"- 配当の大きさ（目安）: {SAME_SPAN} で数えると、いちばん深い下げは {row(by_name[SAME_SPAN])}（配当込みの ① は {row(full)}）")
+    return [*L, "- 日ごとに倍率を合わせ直す形は、上げ下げをくり返すだけで減っていく。長く持つほど、「指数の 2 倍」からずれる",
+            "- 配当なしの行では、抜けた配当が倍率のぶん大きく効くので、伸びは小さめに、元本を割った割合と戻るまでの年数は悪めに出る",
+            "- 実際の 2 倍の商品は、為替の扱いも費用も、商品ごとに違う"]
+
+
 def report_lines(res: dict) -> list[str]:
     """報告の 4〜6 章（1〜3 章は cfdbot/riskcheck.py）。読むときの注意は docs/risk_plan.md 8.5〜8.7 と同じ。"""
     skipped = dict(res["skipped"])
@@ -376,76 +477,10 @@ def report_lines(res: dict) -> list[str]:
     def why(*names) -> list[str]:
         return [f"- {n}: 数えられなかった（{skipped.pop(n)}）" for n in names if n in skipped]
 
-    L = ["## 4. 下げの深さを「ありえた別の道」で見る", ""]
-    w = res["ways"]
-    if w:
-        L += [f"円で見た S&P500（{w['start']:%Y-%m}〜{w['end']:%Y-%m}。配当なし）の月を、続いた {MAIN} か月のかたまりごとに並べ替えて、{YEARS} 年の道を {PATHS:,} 本作った。"
-              "残りは円の預金（利息 0）で、12 か月ごとに決めた割合に戻す。**出る割合は、過去の月を並べ替えた道の中での割合で、これから起きる確率ではない。**", "",
-              f"| 株の割合 | 実際の道（{YEARS} 年の回）のまん中 | 実際の道の最悪 | 並べ替えた道のまん中 | 悪いほうから 20 本に 1 本の道 | 全体が 4 割以上減る道 | **全体が 5 割以上減る道**（材料の記録しだいで動く幅） "
-              f"| 途中で、始めの額の半分を割った道 | {YEARS} 年後に元本を割っている道 |", "|---|---|---|---|---|---|---|---|---|"]
-        for s, t in w["main"].items():
-            real = w["real"][s]
-            L.append(f"| 株 {R._pct(s)} | {R._pct(real.get('mid'))} | {R._pct(real.get('worst'))} | {R._pct(t['mid'])} | {R._pct(t['bad'])} | {_ways(t['over40'])} "
-                     f"| **{_ways(t['over50'])}**（{_span(w['band'][s])}） | {_ways(t['half'])} | {_ways(t['below'])} |")
-        o = w["others"]
-        L += ["", "**見方を変えたときの「全体が 5 割以上減る道」の割合**", "",
-              "| 株の割合 | " + " | ".join(f"かたまり {b} か月" for b in BLOCKS)
-              + " | 株の値上がりが、過去よりさらに年 2 ポイント低かったら | 年 2 ポイント高かったら（配当を入れた場合の、控えめの目安） | 株が、日経平均のようだったら | 1 度も戻さなかったら |", "|---|---|---|---|---|---|---|---|"]
-        L += [f"| 株 {R._pct(s)} | " + " | ".join(_ways(o[k][s]) for k in (*BLOCKS, "lower", "higher", "nikkei", "left")) + " |" for s in SHARES]
-        if w["nikkei"]:
-            n = max(x["n"] for x in w["nikkei"].values())
-            L += ["", f"**日経平均の、実際の道**（1965 年から。配当なし。{YEARS} 年の回を 1 年ずつずらした {n} 回。毎年 12 月末に戻す）", "",
-                  "| 株の割合 | いちばん深い下げのまん中 | いちばん深い下げの最悪 | 5 割以上減った回 |", "|---|---|---|---|"]
-            L += [f"| 株 {R._pct(s)} | {R._pct(x.get('mid'))} | {R._pct(x.get('worst'))} | {_ways(x.get('over50', float('nan')))} |" for s, x in w["nikkei"].items()]
-            L += ["", "（並べ替えると、1990 年からの長く続いた下げは切れてしまうので、上の表の「日経平均のようだったら」は小さめに出る。この表のほうを見る）"]
-        L += ["", "- 「5 割以上減る」は、それまでのいちばん高い所からの減り方。入れたお金が半分になる、という意味ではない（それは「始めの額の半分を割った道」の列）",
-              "- 幅は、材料の記録そのものを引き直したときに、20 回に 18 回が入る範囲。大きな下げは 3〜4 回しか記録に無いので、とても広い。かたまりの長さを変えた 3 つの数字が近くても、確かだという意味ではない",
-              "- 実際の道とくらべるときは、まん中どうしで見る（最悪は、いちばん悪かった 1 回）",
-              "- 道の材料は、過去に実際にあった月だけ。それより悪い月は出てこない。月の途中の下げも入っていない。だから、0% と出ても「起きない」という意味ではない",
-              "- 配当を入れていないので、5 割以上減る道と、元本を割っている道は、だいぶ多めに出る",
-              "- NISA の中の株は、売って戻さない決まり。新しく入れるお金が止まった後は、「1 度も戻さなかったら」に近づく",
-              "- 米国株は、過去 50 年にうまくいった国の株。先も同じとは限らない",
-              "- **この表だけを理由に、株の割合の目安（7 割まで）を上げない。** 下げるかどうかを考える材料にする", ""]
-    L += why("ありえた別の道") + ([""] if not w else [])
-    L += ["## 5. 金・米国債を混ぜた形", ""]
-    if res["mixes"]:
-        L += ["円で見た数字（為替の守りなし）。株と米国債は配当・利息込み。毎年 12 月末に、決めた割合に戻す。**見るのは下げ。年率は参考**（どれが儲かるかを選ぶ表ではない）。"
-              "**金や米国債を買う・持っている株や預金を替える、の勧めではない。** ここの「預金」は、生活費として手を付けない分を除いた、長く持つお金の中の預金。", ""]
-    for t in res["mixes"]:
-        spans = [k for k in EPISODES if any(np.isfinite(x["episodes"][k]) for x in t["rows"].values())]
-        L += [f"### {t['start']:%Y-%m} の終わりから {t['end']:%Y-%m} まで", "",
-              "| 形 | いちばん深い下げ（山の月 → 底の月） | " + " | ".join(spans) + " | 1 年のふれ | 年率（参考） |", "|---|---|" + "---|" * (len(spans) + 2)]
-        L += [f"| {n} | {_when(x)} | " + " | ".join(R._pct(x["episodes"][k]) for k in spans) + f" | {R._pct(x['sd'])} | {R._pct(x['annual'], 1)} |"
-              for n, x in t["rows"].items()]
-        if t["weights"]:
-            L += ["", f"- {STEADY}: 平均の割合は、" + "・".join(f"{k} {R._pct(v)}" for k, v in t["weights"].items()) + "（預金なし）"]
-        L += [""]
-    L += why("金を混ぜた形", "金・米国債を混ぜた形")
-    if res["mixes"]:
-        g = res["gold"]
-        if g:
-            L += [f"- 金の先物の点検（金の ETF とくらべて。目で見るだけ）: 月の動きの相関 {g['link']:.3f}・年率の差 {_signed(g['gap'])} ポイント・差がいちばん大きい月 {g['most'][0]:%Y-%m}（{_signed(g['most'][1])} ポイント）"
-                  + (f"。くらべられない時期の、いちばん上げた月 {g['high'][0]:%Y-%m}（{_signed(g['high'][1])}%）・いちばん下げた月 {g['low'][0]:%Y-%m}（{_signed(g['low'][1])}%）" if g["high"] else "")]
-        L += ["- 大きな下げは 3〜4 回しか入っていない。形どうしの下げの差が 5 ポイントより小さければ、差とは読まない",
-              "- 金がとても大きく値上がりし、円も安くなった期間なので、年率も、下げの浅さも、先の目安にならない",
-              "- 預金を金や米国債に替えるほど、外貨の割合が増えて、円高に弱くなる。2022 年は円が大きく安くなった年なので、株と債券が一緒に下がった分が、円では小さく見える",
-              "- 1〜4 章の表は配当なし、この章は配当込みなので、数字をそのままくらべない。投資信託の費用と税は入れていない", ""]
-    L += ["## 6. 借りて大きく持った形の下げ（**持つことは勧めない**）", ""]
-    if res["lever"]:
-        L += ["お金の全部を、その形で持った場合（預金は混ぜない）。毎日、決めた倍率に合わせ直す（レバレッジ型の投資信託と同じ形）。倍率をかけるのはドルで見た株の動きだけで、為替は 1 倍のまま。"
-              "借りる分の費用は、米国の 3 か月の金利 ＋ 年 0.5%。投資信託の手数料と税は入れていない。", "",
-              f"| 株 | 倍率 | いちばん深い下げ（山の月 → 底の月） | 山の月から、その高さに戻るまで | {YEARS} 年持って元本を割った回 |", "|---|---|---|---|---|"]
-        for b in res["lever"]:
-            for k, x in b["rows"].items():
-                back = "まだ戻っていない" if x["years"] is None else f"{x['years']:.1f} 年"
-                s = x["short"]
-                share = "数えない" if not s else f"{R._share(s)}（{s['n']} 回。{b['apart']:.1f} 個分）"
-                L.append(f"| {b['name']} {b['start']:%Y-%m}〜{b['end']:%Y-%m} | {k:g} 倍 | {_when(x)} | {back} | {share} |")
-        L += ["", "- ①〜③ は、円で見た数字。② は、① とくらべて、配当の大きさを見る行。④ は、配当なしの分は厳しめ、借りる費用を 0 と置いた分は甘めの数字",
-              f"- 右の列: 始める月を 1 か月ずつずらして、まとめて買った回。「個分」は、重ならない {YEARS} 年がいくつ分か。①② は 2 つに届かない（どの回も 2013 年以降に終わる）ので、数えない",
-              f"- ③④ も、重ならない {YEARS} 年は 3 つほどしか無い。0% と出ても「起きない」という意味ではない",
-              "- 日ごとに倍率を合わせ直す形は、上げ下げをくり返すだけで減っていく。長く持つほど、「指数の 2 倍」からずれる",
-              "- 配当なしの行では、抜けた配当が倍率のぶん大きく効くので、伸びは小さめに、元本を割った割合と戻るまでの年数は悪めに出る",
-              "- 実際の 2 倍の商品は、為替の扱いも費用も、商品ごとに違う", ""]
-    L += why(*list(skipped))
-    return [*L, ""] if L[-1] else L
+    L = ["## 4. 下げの深さを「ありえた別の道」で見る", "", *(_chapter4(res["ways"]) if res["ways"] else [])]
+    L += why("ありえた別の道") + ([""] if not res["ways"] else [])
+    L += ["## 5. 金・米国債を混ぜた形", "", *(_chapter5(res["mixes"]) if res["mixes"] else [])]
+    L += why("金を混ぜた形", "金・米国債を混ぜた形", f"{START_GOLD} からの表", f"{START_BOND} からの表")
+    L += [_gold_line(res["gold"]), ""] if res["gold"] else [""]
+    L += ["## 6. 借りて大きく持った形の下げ（**持つことは勧めない**）", "", *(_chapter6(res["lever"]) if res["lever"] else [])]
+    return [*L, *why(*list(skipped)), ""]

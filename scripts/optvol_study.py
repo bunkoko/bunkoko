@@ -50,14 +50,17 @@ def main(argv: list[str] | None = None, root: Path | None = None, today=None) ->
         sys.exit(f"止めた: {e}。何も計算していない")
     for t in V.check_lines(c):
         print(t, flush=True)
+    if args.check and V.done(marker) is not None:
+        print("点検だけ。計算は、もう済んでいる（1 回だけ。動かし直さない。結果は docs/option_vol.md の 10 章）", flush=True)
+        return None
     if args.check:
-        print("点検だけ。まだ計算していない" + ("。⚠ の行を、そのまま指令役に見せる" if c["warnings"] else "。判定は ./cfd optvol（1 回だけ。先に、利用者に決まりの要点を伝えて確かめる）"), flush=True)
+        print("点検だけ。まだ計算していない" + ("。⚠ があるので、点検の行を全部、docs/option_vol.md の 9 章に書き写して、指令役に見せる" if c["warnings"] else "。判定は ./cfd optvol（1 回だけ。先に、利用者に決まりの要点を伝えて確かめる）"), flush=True)
         return None
     if args.without and not c["rows"][args.without]["warnings"]:
         sys.exit(f"止めた: {args.without} に ⚠ は無いので、外せない。何も計算していない")
     left = [t for key, r in c["rows"].items() if key != args.without for t in r["warnings"]]
     if left and not args.warnings_seen:
-        sys.exit("止めた: 点検に ⚠ がある。何も計算していない。⚠ の行を、そのまま指令役に見せる")
+        sys.exit("止めた: 点検に ⚠ がある。何も計算していない。点検の行を全部、docs/option_vol.md の 9 章に書き写して、指令役に見せる")
     if args.warnings_seen and not left:
         sys.exit("止めた: 計算する商品に ⚠ は無いので、--warnings-seen は付けない。何も計算していない")
 
