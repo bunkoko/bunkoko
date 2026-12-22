@@ -137,8 +137,8 @@ publishers:
   - name: 統計数理研究所
     hosts: [www.ism.ac.jp]
     use: hold  # 「日本人の国民性調査」（1953年から5年ごと）
-    terms_url: https://www.ism.ac.jp/ism_info_j/policy.html
-    terms: サイトの内容を印刷物・ビデオ・放送などで使うときは、事前に連絡する。連絡して返事をもらったら ok にする。
+    terms_url: https://www.ism.ac.jp/kokuminsei/page12/index.html
+    terms: 出典を必ず書く。商用目的で使うときは、あらかじめ連絡して許可を得る（調査のサイトの「お問合先・利用条件」）。オーナーが問い合わせる（docs/research/2026-12-22-ism-permission-mail.md）。許可の返事をもらったら ok にする。
     checked_at: "2026-12-22"
 
   - name: 生命保険文化センター
