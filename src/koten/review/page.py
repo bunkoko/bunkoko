@@ -116,7 +116,9 @@ h2 { font-size: 1.2em; border-bottom: 2px solid #ccc; margin-top: 2em; padding-b
 .warnings { background: #fff8e1; border: 2px solid #f9a825; }
 .warnings h2 { border: none; margin: 0; }
 video { width: 100%; max-width: 960px; background: #000; }
-.thumbs img { width: 320px; height: 180px; object-fit: cover; margin: 4px; border: 1px solid #999; }
+.thumbs { display: flex; flex-wrap: wrap; gap: 12px; }
+.thumbs figure { margin: 0; }
+.thumbs img { width: 320px; height: 180px; object-fit: cover; border: 1px solid #999; }
 pre { white-space: pre-wrap; word-break: break-word; background: #fff; border: 1px solid #ddd;
   padding: 10px 14px; border-radius: 6px; }
 table { border-collapse: collapse; width: 100%; background: #fff; }
@@ -362,11 +364,14 @@ def _thumbs(thumbs: list[str], base: Path) -> str:
     if not thumbs:
         return '<p class="none">サムネイルがありません（koten kit）。</p>'
     imgs = "\n".join(
-        f'<a href="{_e(_rel_url(t, base))}"><img src="{_e(_rel_url(t, base))}" '
-        f'alt="{_e(Path(t).name)}"></a>'
+        f'<figure><a href="{_e(_rel_url(t, base))}"><img src="{_e(_rel_url(t, base))}" '
+        f'alt="{_e(Path(t).name)}"></a><figcaption>{_e(Path(t).name)}</figcaption></figure>'
         for t in thumbs
     )
-    return f'<div class="thumbs">\n{imgs}\n</div>'
+    return (
+        '<p class="small">1 枚を目で選び、公開のときに、同じ名前のファイルを HDD の kit '
+        f'フォルダから載せます。</p>\n<div class="thumbs">\n{imgs}\n</div>'
+    )
 
 
 def _script(lines: list[str]) -> str:

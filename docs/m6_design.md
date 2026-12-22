@@ -98,8 +98,8 @@ SPEC §8.8 G7・§8.9 音声・§8.10 映像・§8.11 公開用キット・§8.1
 `line_chart_card.html`（段2：比べる2点の記号の折れ線。見出し・単位・その系列の同じ区切りの年の線と点・
 比べる2点の印と数と期・横軸の両端の期・「出典：「調査名」（作成機関）を加工して作成」。SVG はテンプレートの
 中に書き、`line_chart_values` が数から作った座標の文字と DB の文字だけを差し込む）、
-`thumb_a.html`・`thumb_b.html`・`thumb_c.html`
-（1280×720。悩みの言葉・著者名・背景の写真）。差し込みは `string.Template`（$name）で、値はすべてエスケープ。
+`thumb.html`（1280×720。黒い猫と場面の絵。主役は数字・悩みの言葉・回の問いの 3 通り、地は明るい地と
+黒地。絵は `templates/thumb/` の SVG。2026-12-22 オーナー「1.はい」）。差し込みは `string.Template`（$name）で、値はすべてエスケープ。
 外のファイルを読まない（写真は file:// の絶対パスか data: URI）。
 
 - CardSpec の type は quote_card・title_card・chart・line_chart。line_chart は台本の visual が chart の段落の
@@ -116,7 +116,9 @@ SPEC §8.8 G7・§8.9 音声・§8.10 映像・§8.11 公開用キット・§8.1
   起こして全部を撮る。長い一節は文字の大きさを段階的に下げて収める（はみ出したら小さくする。最後は切らずに
   警告を返す）。
 - `render_thumbnails(specs: list[ThumbSpec], media: Path, *, templates_dir: Path) -> list[str]`：kit/thumb_<n>.png
-  （1280×720）。
+  （1280×720）。前に作った残りの thumb_<n>.png は消す。中身は `koten.media.thumbs.thumb_specs` が選ぶ：文は
+  企画の的、数字は画面に最初に出る数（指数と、年の注の要る数は飛ばす）と短い言い方・年・出典。場面と行の
+  区切りは config/thumbs.yaml（的の文と 1 字でも違えば使わない）。
 - `class CardError(RuntimeError)`：Playwright が無い・ブラウザが無いとき、`uv sync --extra ml --extra video` と
   `uv run playwright install chromium` を案内する。
 
@@ -215,6 +217,6 @@ SPEC §8.8 G7・§8.9 音声・§8.10 映像・§8.11 公開用キット・§8.1
 - R7 つかみ（①）：最初の章の、統計・研究の記号（`S_NUMBER_PLACEHOLDERS`）の無い最初の語りの段落。無ければ節を出さない。
 - R8 台帳の問題：確かめた短い言い方が足りないのは承認の止め。先人の注（`senjin_issues`）と、企画のあとで変わった的（`target_issues`）は注。
 - R9 物語の一節の読み方：A〜D と同じ `writer.read_as(候補)`。
-- R10 やらないこと：VOICEVOX の辞書への人名の追加（読み違いは確認画面で聞いて config/readings.csv で直す）、BGM、棒グラフ、形式 S のサムネイルの作り直し。
+- R10 やらないこと：VOICEVOX の辞書への人名の追加（読み違いは確認画面で聞いて config/readings.csv で直す）、BGM、棒グラフ。形式 S のサムネイルは 2026-12-22 に作り直した（黒い猫と場面の絵）。
 - 確認画面：「承認できない理由」と注意のすぐ下に「この回の筋」の節（`ReviewBundle.thesis`。`thesis_card` の行。エスケープ）。「台本の全文」は `render_s` の行（語り・「画面：」・「説明欄：」）。画面に出ない項目は注（visuals warnings）として出る。
 

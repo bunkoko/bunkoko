@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<!--
+  サムネイル（1280×720。koten.visuals.cards.render_thumbnails が値を差し込んで撮る）。
+  body の class：主役（number・worry・question）、地（light・dark）、場面（desk・plain）。
+  左に主役の言葉か数字、右に場面の絵と黒い猫。黒地では猫に白いふちを付ける。
+  絵は templates/thumb/ の SVG（docs/research/2026-12-22-black-cat/thumb_parts.py が書き出す）を
+  そのまま入れる。外のフォント・画像・スクリプトは読まない。
+  #fit の中が枠に収まるまで --fs を下げる。数字の 1 枚で小さくなるのは数字だけ。
+-->
+<style>
+  :root { --fs: 84px; --ink: #161616; --ground: #f2f2f0; --paper: #cfcfcf; --sub: #555555; --sky: #86cff5; --rim: transparent; }
+  .dark { --ink: #ffffff; --ground: #161616; --paper: #5c5c5c; --sub: #bdbdbd; --rim: #ffffff; }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 1280px; height: 720px; overflow: hidden; }
+  body {
+    background: var(--ground);
+    color: var(--ink);
+    font-family: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Noto Sans CJK JP",
+      "Yu Gothic", "YuGothic", "IPAexGothic", "IPAGothic", sans-serif;
+    font-feature-settings: "palt";
+  }
+  svg { position: absolute; left: 700px; top: 50px; width: 560px; height: 640px; overflow: visible; }
+  .number svg { left: 772px; top: 96px; width: 482px; height: 550px; }
+  .ink { fill: var(--ink); }
+  .line { fill: none; stroke: var(--ink); stroke-linecap: round; }
+  .paper { fill: var(--paper); }
+  .ground { fill: var(--ground); }
+  .cat { fill: #161616; }
+  .rim { fill: var(--rim); }
+  .kaki { fill: #f08a24; }
+  .plain .pose { transform: translate(281px, 401px) scale(1.7) translate(-340px, -101px); }
+
+  main {
+    position: absolute;
+    left: 64px; top: 56px;
+    width: 640px; height: 608px;
+    display: flex; flex-direction: column; justify-content: center;
+  }
+  #fit { flex: none; width: 640px; height: 608px; display: flex; align-items: center; }
+  .words {
+    font-size: var(--fs);
+    font-weight: 900;
+    line-height: 1.28;
+    word-break: auto-phrase;
+    text-wrap: balance;
+  }
+  .words span { display: block; white-space: nowrap; }
+  mark { color: inherit; white-space: nowrap; background: linear-gradient(transparent 58%, var(--sky) 58%, var(--sky) 94%, transparent 94%); }
+
+  .number #fit { height: 280px; }
+  .number .words { line-height: 1.1; white-space: nowrap; letter-spacing: -0.02em; }
+  .number .words small { font-size: 0.52em; }
+  .number mark { background: linear-gradient(transparent 56%, var(--sky) 56%, var(--sky) 92%, transparent 92%); }
+  .dark mark { color: var(--sky); background: none; }
+  .label, .year, .source { display: none; font-weight: 700; word-break: auto-phrase; }
+  .number .label, .number .year, .number .source { display: block; }
+  .label { width: 690px; font-size: 34px; line-height: 1.45; text-wrap: balance; }
+  .year { font-size: 40px; line-height: 1.5; }
+  .source { font-size: 28px; line-height: 1.4; color: var(--sub); }
+</style>
+</head>
+<body class="${mode}">
+<svg viewBox="0 0 560 640">${scene}<g class="pose">${cat}</g></svg>
+<main>
+  <p class="label">${label}</p>
+  <div id="fit"><div class="words">${words}</div></div>
+  <p class="year">${year}</p>
+  <p class="source">出典：${source}</p>
+</main>
+</body>
+</html>

@@ -20,7 +20,6 @@ from koten.media.model import (
     ChapterTiming,
     SegmentTiming,
     ShotList,
-    ThumbSpec,
     VoiceManifest,
 )
 from koten.visuals import cards as cards_mod
@@ -31,9 +30,7 @@ from koten.visuals.cards import (
     is_yoko,
     line_chart_values,
     render_cards,
-    render_thumbnails,
     stat_source,
-    thumb_page,
 )
 from koten.visuals.photos import PhotoError, list_photos, pick_photos, prepare_photo
 from koten.visuals.shots import build_shots, photo_pieces
@@ -547,24 +544,10 @@ def test_card_page_rejects_unknown_type_and_empty_quote():
         card_page(CardSpec("s", "quote_card", text="  "), "")
 
 
-def test_thumb_page_embeds_photo_as_data_uri(tmp_path):
-    photo = tmp_path / "p.jpg"
-    photo.write_bytes(b"\xff\xd8\xff\xd9")
-    tpl = (TEMPLATES / "thumb_a.html").read_text("utf-8")
-    page, ok = thumb_page(ThumbSpec("同期の<昇進>", ["夏目漱石", "兼好法師"], str(photo)), tpl)
-    assert ok and 'src="data:image/jpeg;base64,/9j/2Q=="' in page
-    assert "同期の&lt;昇進&gt;" in page and "夏目漱石・兼好法師" in page
-    assert '<body class="has-photo">' in page
-    page, ok = thumb_page(ThumbSpec("言葉", [], str(tmp_path / "none.jpg")), tpl)
-    assert not ok and '<body class="no-photo">' in page and 'src=""' in page
-    page, ok = thumb_page(ThumbSpec("言葉", []), tpl)
-    assert ok and '<body class="no-photo">' in page
-
-
 def test_templates_load_nothing_from_outside():
     names = {
         *cards_mod.CARD_TEMPLATES.values(),
-        *cards_mod.THUMB_TEMPLATES.values(),
+        cards_mod.THUMB_TEMPLATE,
         cards_mod.OVERLAY_TEMPLATE,
     }
     assert {p.name for p in TEMPLATES.glob("*.html")} == names
@@ -655,7 +638,7 @@ def test_screen_notes_fit_one_per_line_in_a_smaller_font(tmp_path, chromium):
             assert size < src_size, spec.type
 
 
-def test_render_cards_other_size_and_thumbnails(tmp_path, chromium):
+def test_render_cards_other_size(tmp_path, chromium):
     got = render_cards(
         [CardSpec("t", "title_card", title="")],
         tmp_path,
@@ -665,21 +648,12 @@ def test_render_cards_other_size_and_thumbnails(tmp_path, chromium):
         log=lambda m: None,
     )
     assert _png_size(tmp_path / got["t"]) == (960, 540)
-    photo = tmp_path / "photo.png"
-    photo.write_bytes((tmp_path / got["t"]).read_bytes())
-    specs = [ThumbSpec("同期の昇進を喜べない", ["夏目漱石"], str(photo), t) for t in "abc"]
-    thumbs = render_thumbnails(specs, tmp_path, templates_dir=TEMPLATES, log=lambda m: None)
-    assert thumbs == ["kit/thumb_1.png", "kit/thumb_2.png", "kit/thumb_3.png"]
-    for rel in thumbs:
-        assert _png_size(tmp_path / rel) == (1280, 720)
 
 
 def test_render_without_playwright_explains_what_to_do(tmp_path, monkeypatch):
     monkeypatch.setitem(sys.modules, "playwright.sync_api", None)
     with pytest.raises(CardError, match="playwright install chromium"):
         render_cards([CardSpec("t", "title_card", title="x")], tmp_path, templates_dir=TEMPLATES)
-    with pytest.raises(CardError, match="テンプレート「z」"):
-        render_thumbnails([ThumbSpec("x", [], template="z")], tmp_path, templates_dir=TEMPLATES)
     assert render_cards([], tmp_path, templates_dir=TEMPLATES) == {}
 
 

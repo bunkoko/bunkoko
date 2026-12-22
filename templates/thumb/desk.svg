@@ -1,0 +1,25 @@
+<circle cx="112" cy="118" r="58" class="line" stroke-width="7"/>
+<line x1="112" y1="118" x2="97.0" y2="92.0" class="line" stroke-width="9"/>
+<line x1="112" y1="118" x2="112.0" y2="74.0" class="line" stroke-width="6"/>
+<rect x="292" y="100" width="96" height="300" class="paper"/>
+<rect x="292" y="346" width="96" height="5" class="ground"/>
+<rect x="292" y="292" width="96" height="5" class="ground"/>
+<rect x="292" y="238" width="96" height="5" class="ground"/>
+<rect x="292" y="184" width="96" height="5" class="ground"/>
+<rect x="292" y="130" width="96" height="5" class="ground"/>
+<rect x="398" y="186" width="96" height="214" class="paper"/>
+<rect x="398" y="346" width="96" height="5" class="ground"/>
+<rect x="398" y="292" width="96" height="5" class="ground"/>
+<rect x="398" y="238" width="96" height="5" class="ground"/>
+<rect x="226" y="292" width="58" height="108" class="paper"/>
+<rect x="226" y="346" width="58" height="5" class="ground"/>
+<rect x="36" y="400" width="490" height="18" class="ink"/>
+<rect x="470" y="418" width="14" height="182" class="ink"/>
+<line x1="0" y1="600" x2="560.0" y2="600.0" class="line" stroke-width="7"/>
+<rect x="36" y="486" width="96" height="13" rx="4" class="ink"/>
+<rect x="78" y="499" width="13" height="101" class="ink"/>
+<line x1="92" y1="470" x2="160.0" y2="392.0" class="line" stroke-width="62"/>
+<line x1="98" y1="474" x2="168.0" y2="474.0" class="line" stroke-width="38"/>
+<line x1="170" y1="476" x2="170.0" y2="592.0" class="line" stroke-width="32"/>
+<line x1="160" y1="388" x2="262.0" y2="388.0" class="line" stroke-width="24"/>
+<circle cx="214" cy="346" r="36" class="ink"/>

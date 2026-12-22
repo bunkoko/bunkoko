@@ -42,7 +42,9 @@ CARD_TEMPLATES = {
 OVERLAY_TEMPLATE = "listener_overlay.html"  # 聞き手の猫の重ね絵
 # 引用カードの左右の余白。猫がいる回は、隅の猫の列（幅 176px）の外に文字を置く
 QUOTE_SIDE, QUOTE_SIDE_CAT = "128px", "184px"
-THUMB_TEMPLATES = {"a": "thumb_a.html", "b": "thumb_b.html", "c": "thumb_c.html"}
+THUMB_TEMPLATE = "thumb.html"
+THUMB_PARTS = "thumb"  # 絵の部品のフォルダ（場面と猫の SVG）
+THUMB_CATS = {"number": "cat_side", "worry": "cat_sleep", "question": "cat_loaf"}  # 主役 → 猫の姿
 
 # 文字の大きさ（--fs）の段。大きい順に試し、収まった最初の大きさで撮る。
 # カードは高さ 1080 の画面のときの px（ほかの大きさでは画面ごと拡大・縮小して撮る）。
@@ -51,7 +53,8 @@ SIZES = {
     "yoko": (60, 54, 49, 44, 40, 36, 33, 30, 27, 24),  # 横書きの一節（英訳など）
     "title_card": (112, 100, 88, 78, 68, 60, 52, 46),
     "chart": (52, 48, 44, 40, 36, 32, 28, 25),
-    "thumb": (150, 136, 124, 112, 100, 90, 80, 72, 64, 56),
+    "thumb": (84, 78, 72, 66, 61, 56, 51, 46),
+    "number": (250, 225, 200, 180, 160, 140, 120, 100),  # サムネイルの数字
 }
 # 画面の文字のカード（stat の行の大きさ）
 SIZES["screen_card"] = (60, 54, 48, 43, 39, 35, 32, 29, 26, 23)
@@ -303,16 +306,34 @@ def card_page(spec: CardSpec, template: str, *, cat: bool = False) -> tuple[str,
     raise CardError(f"{spec.seg_id}：カードの種類「{spec.type}」は作れません")
 
 
-def thumb_page(spec: ThumbSpec, template: str) -> tuple[str, bool]:
-    """ThumbSpec から、差し込み済みの HTML を作る。写真が読めたかも返す。"""
-    photo = photo_data_uri(Path(spec.photo)) if spec.photo else ""
+def thumb_page(spec: ThumbSpec, template: str, parts: Mapping[str, str]) -> str:
+    """ThumbSpec から、差し込み済みの HTML を作る。parts は絵の部品（名前 → SVG の中身）。"""
+    if spec.kind not in THUMB_CATS:
+        raise CardError(f"サムネイルの種類「{spec.kind}」はありません（{'・'.join(THUMB_CATS)}）")
+    if spec.scene not in parts:
+        raise CardError(f"サムネイルの場面の絵がありません：templates/thumb/{spec.scene}.svg")
+    text = spec.text.strip()
+    if spec.kind == "number":  # 数字だけ大きく色を付け、単位は小さく（1時間54分 も同じ）
+        words = re.sub(
+            r"([−-]?\d[\d.,]*)|([^\d−-]+)",
+            lambda m: f"<mark>{m[1]}</mark>" if m[1] else f"<small>{html.escape(m[2])}</small>",
+            text,
+        )
+    else:
+        words = html.escape(text)
+        if spec.lines:
+            marked = re.sub(r"\[([^\]]*)\]", r"<mark>\1</mark>", html.escape(spec.lines))
+            words = "".join(f"<span>{x}</span>" for x in re.split(r"(?<!<)/", marked))
     values = {
-        "words": spec.words.strip(),
-        "authors": "・".join(a.strip() for a in spec.authors if a.strip()),
-        "photo": photo,
-        "bg": "has-photo" if photo else "no-photo",
+        "mode": f"{spec.kind} {'dark' if spec.dark else 'light'} {spec.scene}",
+        "words": words,
+        "label": spec.label,
+        "year": spec.year,
+        "source": spec.source,
+        "scene": parts[spec.scene],
+        "cat": parts[THUMB_CATS[spec.kind]],
     }
-    return fill(template, values), bool(photo) or not spec.photo
+    return fill(template, values, raw=("words", "scene", "cat"))
 
 
 def photo_data_uri(path: Path) -> str:
@@ -503,42 +524,31 @@ def render_thumbnails(
     warnings: list[str] | None = None,
     log: Callable[[str], None] = print,
 ) -> list[str]:
-    """サムネイル（1280×720）を kit/thumb_<n>.png（n は 1 から）に書く。
+    """サムネイル（1280×720）を kit/thumb_<n>.png（n は 1 から）に書く。前に作った残りは消す。
 
     media からの相対パスを返す。
     """
-    if not specs:
+    parts = {p.stem: p.read_text("utf-8") for p in (templates_dir / THUMB_PARTS).glob("*.svg")}
+    template = _read_template(templates_dir, THUMB_TEMPLATE, {}) if specs else ""
+    pages = [
+        (thumb_page(spec, template, parts), SIZES["number" if spec.kind == "number" else "thumb"])
+        for spec in specs
+    ]
+    for old in (media / "kit").glob("thumb_[0-9]*.png"):
+        old.unlink()
+    if not pages:
         return []
-    cache: dict[str, str] = {}
-    pages = []
-    for spec in specs:
-        name = THUMB_TEMPLATES.get(spec.template)
-        if name is None:
-            raise CardError(f"サムネイルのテンプレート「{spec.template}」はありません（a・b・c）")
-        content, photo_ok = thumb_page(spec, _read_template(templates_dir, name, cache))
-        if not photo_ok:
-            _warn(
-                f"サムネイル {spec.template}：写真 {spec.photo} を読めないので、色の背景にしました"
-                "（jpg・png・webp だけ使えます）",
-                warnings,
-                log,
-            )
-        pages.append(content)
     width, height = THUMB_SIZE
     out: list[str] = []
     with _browser() as browser:
         page = _new_page(browser, width, height, height)
-        for n, content in enumerate(pages, start=1):
-            png, fitted = _shoot(page, content, SIZES["thumb"])
+        for n, (content, sizes) in enumerate(pages, start=1):
+            png, fitted = _shoot(page, content, sizes)
             rel = f"kit/thumb_{n}.png"
             _write(media / rel, png)
             out.append(rel)
             if not fitted:
-                _warn(
-                    f"{rel}：悩みの言葉が長く、いちばん小さい文字でも枠に収まりません",
-                    warnings,
-                    log,
-                )
+                _warn(f"{rel}：言葉が長く、いちばん小さい文字でも枠に収まりません", warnings, log)
     return out
 
 

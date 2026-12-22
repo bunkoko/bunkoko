@@ -132,9 +132,9 @@ def test_produce_from_script_to_approval(env, tmp_path):
     )
     assert v["G7"]["ok"] is False
 
-    # 公開用キット：説明欄・字幕・チャプター・サムネイル3枚
+    # 公開用キット：説明欄・字幕・チャプター・サムネイル（形式 A は悩みの言葉の明るい地と黒地）
     kit = produce.step_kit(s, conn, eid, log=logs.append)
-    assert len(kit["thumbnails"]) == 3
+    assert kit["thumbnails"] == ["kit/thumb_1.png", "kit/thumb_2.png"]
     desc = (media / "kit" / "description.txt").read_text("utf-8")
     assert "▼この動画で読んだ古典" in desc and "{{" not in desc
     # 作り方の節は説明欄に入れない。助言ではない旨は注意書きに入る（2026-12-20 オーナー 質問1）

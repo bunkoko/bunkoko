@@ -258,10 +258,14 @@ class ShotList:
 
 @dataclass
 class ThumbSpec:
-    words: str  # 悩みの言葉を短く（タイトルと同じ約束）
-    authors: list[str]  # 著者名（主な名前だけ）
-    photo: str | None = None  # 背景の写真（絶対パス）。無ければ色の背景
-    template: str = "a"  # a・b・c（回ごとに順に使う）
+    kind: str  # 主役：number（数字）・worry（悩みの言葉）・question（回の問い）
+    text: str  # 主役の言葉か数（確かめ済みの文・DB の値のまま）
+    lines: str = ""  # text に行の区切り「/」と色を付ける言葉の「[ ]」を入れたもの（無ければ自動）
+    label: str = ""  # number：誰の何の数か（確かめた短い言い方）
+    year: str = ""  # number：いつの数か（「2025年」）
+    source: str = ""  # number：出典（調査名と作成機関）
+    scene: str = "plain"  # 場面の絵（templates/thumb/<名前>.svg）
+    dark: bool = False  # 黒地
 
 
 # --- 5. 公開用キット ------------------------------------------------------------

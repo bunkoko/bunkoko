@@ -23,6 +23,7 @@ from koten.db import connect
 from koten.media import produce
 from koten.media.model import media_dir
 from koten.media.prepare import s_chapter_ranges
+from koten.media.thumbs import thumb_specs
 from koten.voice.voicevox import VoicevoxClient
 from tests.test_placeholders_s import (  # noqa: F401
     SERIES_SAY,
@@ -261,6 +262,17 @@ def test_kit_has_details(s_produce):
     text = (p.media() / "kit" / "description.txt").read_text("utf-8")
     assert "▼数字と研究のくわしい説明" in text
     assert any(x.startswith("限界：") for x in text.splitlines())
+    # サムネイル：数字・悩みの言葉・回の問い × 明るい地と黒地。文は企画の的と台帳のまま
+    thumbs = json.loads((p.media() / "kit" / "thumbs.json").read_text("utf-8"))
+    assert thumbs == [f"kit/thumb_{n}.png" for n in range(1, 7)]
+    ep = p.episode()
+    specs = thumb_specs(ep.script, ep.data.plan, ep.resolver, p.s.config_dir, [])
+    thesis = ep.data.plan["thesis"]
+    assert specs[2].text == (thesis.get("work") or thesis)["target"]
+    assert specs[4].text == thesis["question_first"]
+    number = specs[0]
+    assert number.label in {x.say_ja for x in ep.resolver.short.values()}
+    assert number.text and number.year.endswith("年") and number.source
 
 
 @needs_render

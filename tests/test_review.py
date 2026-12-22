@@ -168,6 +168,7 @@ def test_video_and_thumbnails_use_relative_paths(tmp_path):
     html = out.read_text("utf-8")
     assert f'<video controls preload="metadata" src="../../media/{EP}/render/{EP}.mp4">' in html
     assert f'<img src="../../media/{EP}/kit/thumb_1.png"' in html
+    assert "<figcaption>thumb_1.png</figcaption>" in html  # どのファイルを選んだか分かるように
     assert str(tmp_path) not in html  # 絶対パスを入れない
     assert (out.parent / f"../../media/{EP}/render/{EP}.mp4").resolve().exists()
 

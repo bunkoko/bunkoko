@@ -26,7 +26,6 @@ from koten.media.model import (
     ReviewBundle,
     Sentence,
     ShotList,
-    ThumbSpec,
     VoiceManifest,
     exports_dir,
     media_dir,
@@ -636,7 +635,7 @@ def _kit(s: Settings, ep: Episode, conn: sqlite3.Connection):
 def step_kit(
     s: Settings, conn: sqlite3.Connection, episode_id: str, *, log: Callable[[str], None] = print
 ) -> dict[str, Any]:
-    from koten.authors import author_label
+    from koten.media.thumbs import thumb_specs
     from koten.publish_kit.kit import write_kit
     from koten.visuals.cards import render_thumbnails
 
@@ -650,25 +649,6 @@ def step_kit(
     paths = write_kit(
         _kit(s, ep, conn), manifest, media, allow_over_limit=ep.script.get("format") == "S"
     )
-    # サムネイル3枚（別々のテンプレート）：悩みの言葉・著者名・この回の写真
-    shots = ShotList.load(media / SHOTS) if (media / SHOTS).exists() else None
-    photos = sorted({x.image for x in shots.shots if x.kind == "photo"}) if shots else []
-    authors: list[str] = []
-    for cid in used_ids(ep.script)["quotes"]:
-        c = ep.resolver.candidates.get(cid)
-        name = author_label(c) if c else ""
-        if name and name not in authors:
-            authors.append(name)
-    words = next(iter(ep.resolver.worries.values()), "")
-    specs = [
-        ThumbSpec(
-            words=words,
-            authors=authors[:2],
-            photo=str(media / photos[i % len(photos)]) if photos else None,
-            template=t,
-        )
-        for i, t in enumerate(("a", "b", "c"))
-    ]
     warnings: list[str] = []
     if "pinned_comment" in paths:
         warnings.append(
@@ -676,6 +656,7 @@ def step_kit(
             f"（{paths['pinned_comment']}）に分けました。公開のあとで、この文をコメントに貼って、"
             "いちばん上に固定してください"
         )
+    specs = thumb_specs(ep.script, ep.data.plan, ep.resolver, s.config_dir, warnings)
     thumbs = render_thumbnails(specs, media, templates_dir=TEMPLATES, warnings=warnings, log=log)
     (media / THUMBS).write_text(json.dumps(thumbs, ensure_ascii=False), "utf-8")
     _save_warnings(media, "kit", warnings)
