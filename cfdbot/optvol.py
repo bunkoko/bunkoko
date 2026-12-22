@@ -38,6 +38,7 @@ FLIPS, SEED = 10_000, 20261222         # 符号をでたらめに入れ替える
 FEW, OLD = 150, 10                     # 点検の線: 予想できる月の数・終わりの古さ（日）
 UNUSED, ODD, NO_INDEX = 1.0, 10.0, 1.0                # 点検の線（%）: 取引の記録が無い日・高値と安値の幅がとても狭い日・指数の無い日
 LEVELS = (5.0, 500.0)                  # 指数の値が、この外にあれば止める
+WARNINGS = tuple(f"{key}:{n}" for key in PRODUCTS for n in range(1, 7))       # ⚠ の名前（商品の記号:⚠ の番号）。指令役が見た ⚠ を、名指しで通すため
 NARROW, NARROW_ODD = 1.5, 0.9          # 値幅の記録が狭い印: 値幅の平均 ÷ 終値の動きの平均が、どれかの年でこれに届かない／奇数の月が偶数の月のこれに届かない
 
 
@@ -211,9 +212,10 @@ def word(first: float, later: float, t_later: float, t_all: float, share: float)
 def judge(d: pd.DataFrame, index: pd.Series, step: pd.Timestamp | None = None) -> dict:
     """1 つの商品の判定。月が MIN_MONTHS に届かなければ、数字を出さずに SHORT。"""
     day, x, v, y = d.index, inputs(d, step), index_before(d.index, index), target(d)
+    n = len(judged_months(day, _usable(x, v, y)))
+    if n < MIN_MONTHS:                                                                                 # 先に数えて、足りなければ、当てはめもしない
+        return {"word": SHORT, "months": n}
     m = monthly(forecast(day, x, v, y), day)
-    if len(m) < MIN_MONTHS:
-        return {"word": SHORT, "months": len(m)}
     rows = np.flatnonzero(np.isfinite(v))                                                              # 指数のある日だけの並び
     moved = []
     for k in shifts(len(rows)):
@@ -282,15 +284,16 @@ def _look(data, product: dict) -> dict:
 
 
 def check(data, today: pd.Timestamp | None = None) -> dict:
-    """計算の前の点検。warnings が 1 つでもあれば、計算しない。"""
+    """計算の前の点検。warnings が 1 つでもあれば、計算しない。商品ごとの codes は、⚠ の名前（WARNINGS のどれか。warnings と同じ並び）。"""
     today = pd.Timestamp.today().normalize() if today is None else today
     rows, warnings = {}, []
     for key, p in PRODUCTS.items():
         r = rows[key] = _look(data, p)
-        r["warnings"] = []
+        r["warnings"], r["codes"] = [], []
 
         def warn(n: int, text: str) -> None:
             r["warnings"].append(f"⚠ {n}. {p['name']}: {text}")
+            r["codes"].append(f"{key}:{n}")
 
         if r["months"] < FEW:
             warn(1, f"予想できる月が {r['months']} か月で、{FEW} に届かない")
@@ -392,7 +395,7 @@ def run(data, without: str | None = None) -> dict:
     series = {k: j["d"] for k, j in out["judged"].items() if "d" in j}
     if series:
         out["flips"] = flips(series)
-    if without == "OI-1a":                                                                             # ブレントも、同じ OVX を使うので出さない
+    if out["judged"]["OI-1a"]["word"] in (SHORT, OUT):                                                 # ブレントも、同じ OVX を使うので出さない
         return out
     try:
         d, index = load(data, BRENT)
@@ -411,14 +414,14 @@ def reading(words: list[str]) -> tuple[str, str, str]:
     good = words.count(GOOD)
     if good == len(words):
         return ("2 つとも「足しになる」", PASSED,
-                "EA は変えない・お金は入れない。量の決め方に使う検証（OI-2）を登録するかは、利用者が決める。指令役の勧めは「しない」（19 年のデータでは、量を変えた効き目は見分けられない見込み）")
+                "EA は変えない・お金は入れない。荒れ具合で売り買いの量を変える検証（OI-2）を登録するかは、利用者が決める。指令役の勧めは「しない」（19 年のデータでは、量を変えた効き目は見分けられない見込み）")
     if good:
         return ("片方だけが「足しになる」", f"足しになった商品では、{PASSED}。片方だけなので、原油と金の差とは読まない（2 つとも手がかりがあっても、片方しか通らないことは、よくある。偶然で 1 つ通ることもある）",
-                "EA は変えない・お金は入れない。指令役の勧めは、OI-2 を「しない」。するなら、原油と金の両方で（通った片方だけを選ばない）")
+                "EA は変えない・お金は入れない。荒れ具合で売り買いの量を変える検証（OI-2）は、指令役の勧めは「しない」。するなら、原油と金の両方で（通った片方だけを選ばない）")
     if all(w in (SHORT, OUT) for w in words):
         return ("計算できたものが 1 つも無い（「数が足りない」か、点検の ⚠）", "何も言えない", "閉じる。お金は入れない")
     return ("「足しになる」が 1 つも無い", "この長さのデータでは、足しになるとは言えなかった。「過去の値動きで足りている」という証拠ではない（先の手がかりが半分入った指数でも、作り物では 100 回のうち 30〜50 回ほどは通らない）",
-            "OI-2 は閉じる。同じ形で計算し直さない。お金は入れない")
+            "荒れ具合で売り買いの量を変える検証（OI-2）は、しない。この検証も、同じ形で計算し直さない。お金は入れない")
 
 
 def _s(x: float, digits: int = 1) -> str:
@@ -450,10 +453,13 @@ def report_lines(res: dict, c: dict, made: str) -> list[str]:
     mains = {PRODUCTS[k]["name"]: r[MAIN] for k, r in res["refs"].items()}
     L = ["# オプションの指数は、原油・金の「次の週の値動きの大きさ」の予想に足しになるか（OI-1）", "",
          f"計算した日時: {made}。決まりは docs/option_vol.md（計算の前に書いたもの）。**儲けの検証ではない**（上がるか下がるかは当てない）。1 回だけの計算で、やり直さない。", "",
+         "「指数」は、これから 30 日でどれくらい荒れそうかを、みんながどう見ているかを、1 つの数字にしたもの（原油は OVX、金は GVZ。株の指数ではない）。", "",
          "## 1. 判定（1 回目として）", "", *_verdict_rows(res), ""]
     if mains:
         L += ["- ふつうの言い方だと: 来週の荒れ具合の見込みが、ふつう何 % 外れるか（まん中の日）は、"
-              + "、".join(f"{n}で {m['usual'][0]:.1f}% → {m['usual'][1]:.1f}%" for n, m in mains.items()) + "（指数を足す前 → 足した後）"]
+              + "、".join(f"{n}で {m['usual'][0]:.1f}% → {m['usual'][1]:.1f}%" for n, m in mains.items()) + "（指数を足す前 → 足した後）",
+              "- 上の表の % は、外れを 2 乗してくらべるので（大きく外れた日が強く効く）、このふつうの言い方とは大きさが違い、向きが食い違うこともある。判定は、上の表でする（+ は外れが小さくなった、− は大きくなった印）。"
+              "ふつうの言い方の数字がほとんど同じなら、「足しになる」と出ても、差はわずか"]
     L += [f"- 線: 前半・後半とも、外れが小さくなった（2 章の「判定した形」の行）／t 値が全期間・後半とも {T_MIN:g} 以上／日付をずらした偶然より良い割合が {SHARE_MIN:g}% 以上"]
     if res["flips"] is not None:
         f = res["flips"]
@@ -475,6 +481,7 @@ def report_lines(res: dict, c: dict, made: str) -> list[str]:
     elif res["brent"]:
         L += ["", f"- ブレント: 計算できなかった（{res['brent']}）"]
     if mains:
+        L += ["", "- 「弱い相手」の行の % が大きく出るのは、くらべる予想が下手なため（先のことを何も知らない数字を足しても、大きく出る）。「その日の値」の行は、次の日まで手に入らない数字を使った形。どちらも、指数が良い証拠ではない"]
         L += ["", "**年ごとの、外れが何 % 小さくなったか**", "", "| 年 | " + " | ".join(mains) + " |", "|---|" + "---|" * len(mains)]
         L += [f"| {y} | " + " | ".join(f"{_s(m['years'][y])}%" if y in m["years"] else "–" for m in mains.values()) + " |"
               for y in sorted({y for m in mains.values() for y in m["years"]})]

@@ -251,6 +251,20 @@ def test_tool_checks_first_and_runs_only_once(tmp_path, monkeypatch, capsys):
         m.cmd_preearn(args)                                                         # 別の機械でも、結果を書いた後は動かない
 
 
+def test_the_check_after_the_run_says_it_is_already_done(tmp_path, monkeypatch, capsys):
+    """済んだ後の点検が「何も計算していない。計算は…」と言うと、済んだ検証の確かめを、もう一度利用者に頼んでしまう。"""
+    m, args = tool_world(tmp_path, monkeypatch)
+    args.check = True
+    P.MARKER.write_text("{}", encoding="utf-8")
+    m.cmd_preearn(args)
+    by_mark = capsys.readouterr().out.splitlines()[-1]
+    P.MARKER.unlink()
+    monkeypatch.setattr(P, "RESULT", {"date": "2027-01-01"})
+    m.cmd_preearn(args)
+    for said in (by_mark, capsys.readouterr().out.splitlines()[-1]):
+        assert "計算は、もう済んでいる" in said and "9 章" in said and "何も計算していない" not in said and "計算は ./cfd" not in said
+
+
 def test_tool_does_not_calculate_while_a_warning_stands(tmp_path, monkeypatch, capsys):
     m, args = tool_world(tmp_path, monkeypatch)
     monkeypatch.setattr(P, "check", lambda *a, **k: (["点検の行"], ["⚠ 見てほしい所"]))

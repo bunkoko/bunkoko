@@ -124,21 +124,22 @@ def needed(n1: int, n2: int, share: float) -> float:
     return (lo + hi) / 2
 
 
-def second_look(n1: int, n2: int, t_full: float | None, t_later: float, same: float, drop: float, paths: int = PATHS, seed: int = SEED,
-                fresh: float | None = None) -> float:
-    """同じ期間を、会社を入れ替えてもう一度見たときに、条件 ①〜③ を通る割合の見当。
+def second_look(n1: int, n2: int, t_full: float | None, t_later: float, truth: float, same: float, drop: float, paths: int = PATHS, seed: int = SEED) -> float:
+    """同じ期間を、会社を入れ替えてもう一度見たときに、条件 ①〜③ を通る割合の見当（3.2）。
 
-    same は、前の成績と新しい成績の、月ごとの動きの相関。drop は、強さ（年）の下がり方（消えた会社を入れた分）。
-    fresh を入れると、前半はまっさらな期間で、本当の強さが fresh だとする（t_full は使わない）。
+    truth は、元の検証の本当の強さ（年。0 なら、元の良い成績は全部、運）。same は、前の成績と新しい成績の、月ごとの動きの相関（元の運の、この分だけがもう一度出る）。
+    drop は、強さ（年）の下がり方（消えた会社を入れた分）。t_full が None なら、前半はまっさらな期間（下がり方は当てはめない）。
     """
-    n = n1 + n2
-    rng, shake = np.random.default_rng(seed), np.sqrt(2 * (1 - same))
-    if fresh is None:
-        t_first = (t_full * np.sqrt(n) - t_later * np.sqrt(n2)) / np.sqrt(n1)                          # 前半だけの t 値（ふれが同じとして）
-        a = t_first - drop * np.sqrt(n1 / 12) + shake * rng.standard_normal(paths)
+    n, rng = n1 + n2, np.random.default_rng(seed)
+
+    def again(seen: float, months: int) -> np.ndarray:
+        return same * seen + ((1 - same) * truth - drop) * np.sqrt(months / 12) + np.sqrt(1 - same**2) * rng.standard_normal(paths)
+
+    if t_full is None:
+        a = truth * np.sqrt(n1 / 12) + rng.standard_normal(paths)
     else:
-        a = fresh * np.sqrt(n1 / 12) + rng.standard_normal(paths)
-    b = t_later - drop * np.sqrt(n2 / 12) + shake * rng.standard_normal(paths)
+        a = again((t_full * np.sqrt(n) - t_later * np.sqrt(n2)) / np.sqrt(n1), n1)                     # 前半だけの t 値（ふれが同じとして）
+    b = again(t_later, n2)
     whole = (a * np.sqrt(n1) + b * np.sqrt(n2)) / np.sqrt(n)
     return float(((a > 0) & (b >= T_MIN) & (whole >= T_MIN)).mean())
 
@@ -234,6 +235,9 @@ def past(path) -> pd.DataFrame:
     s = [strength(number(a), number(b), number(c), number(d)) for a, b, c, d in t[["t値（全期間）", "シャープ（全期間）", "0を超える確率（%）", "年数"]].itertuples(index=False)]
     t["強さ"] = pd.Series([np.nan if x is None else x for x in s], index=t.index, dtype=float)
     t["使う"] = t["物差しに入れない理由"].isna()
+    empty = list(t.index[t["使う"] & t["強さ"].isna()])
+    if empty:
+        raise ValueError(f"物差しに使う行なのに、強さを出せる数字が無い: {'・'.join(empty)}（{path}）")
     return t
 
 
@@ -301,16 +305,15 @@ def power(table: pd.DataFrame, prior: np.ndarray, paths: int = PATHS) -> tuple[l
     for w in WAITING:
         seen, cut = _cut(prior, table, w.near)
         none = pass_share(w.first, w.later, 0.0, paths)
-        r = {"key": w.key, "name": w.name, "months": w.first + w.later, "scatter": w.scatter, "near": w.near, "seen": seen, "cut": cut, "none": none, "zero": (none, none),
+        r = {"key": w.key, "name": w.name, "months": w.first + w.later, "scatter": w.scatter, "near": f"{table.loc[w.near, 'まとまり']}（{w.near}）", "seen": seen, "cut": cut, "none": none, "zero": (none, none),
              "again": w.again, "half": None, "most": None, "if_seen": None, "if_cut": None, "range": None}
         if w.again:
-            def nine(fresh: float | None) -> tuple[float, float]:
-                x = [second_look(w.first, w.later, *w.again, same=a, drop=b, paths=paths, fresh=fresh) for a in SAME for b in DROP]
+            def nine(truth: float) -> tuple[float, float]:
+                x = [second_look(w.first, w.later, *w.again, truth=truth, same=a, drop=b, paths=paths) for a in SAME for b in DROP]
                 return min(x), max(x)
 
-            first_seen = w.again[0] is not None                                                        # 前半も、もう見た期間（S-E1 だけは、まっさら）
-            r["range"] = r["count"] = nine(None if first_seen else cut)
-            r["zero"] = r["range"] if first_seen else nine(0.0)
+            r["range"], r["zero"] = nine(cut), nine(0.0)
+            r["count"] = r["range"]
         else:
             r["half"], r["most"] = needed(w.first, w.later, 0.5), needed(w.first, w.later, 0.8)
             r["if_seen"], r["if_cut"] = (pass_share(w.first, w.later, x, paths) for x in (seen, cut))
@@ -419,8 +422,9 @@ def _chapter1(table: pd.DataFrame, ys: dict) -> list[str]:
     def name(key: str, r) -> str:
         return f"{r['まとまり']}（{key}）" + ("＊" if r["物差しに入れない理由"] == AFTER else "※" if key == "J7" else "")
 
+    example = f"たとえば、年 4% に見えた検証がいくつも並んでいたら、本当は、平均で年 {4 * shares[0]:.1f}% くらいの見込み。" if shares[0] > 0.02 else ""
     L = ["### 1. 今までに良く見えたものを、割り引く（SM-5）", "",
-         f"**良く見えた数字は、見えた分の {shares[0] * 100:.0f}% ほど（見方を変えると {min(shares) * 100:.0f}〜{max(shares) * 100:.0f}%）に割り引いて読む。** "
+         f"**良く見えた数字は、割り引くと、見えた分の {shares[0] * 100:.0f}% ほどが残る（見方を変えると {min(shares) * 100:.0f}〜{max(shares) * 100:.0f}%）。** {example}"
          "下の表は、通った検証の一覧ではない（並びも、良い順ではない）。判定は、右はしの言葉のまま。", "",
          "| 検証 | 見えた強さ | 割り引いた強さ | 残る割合 | そのときの判定 |", "|---|---|---|---|---|"]
     L += [f"| {name(k, r)} | {_s(r['強さ'])} | {_s(r['割引'])} | {r['割引'] / r['強さ'] * 100:.0f}% | {r['判定の言葉']} |" for k, r in good.iterrows()]
@@ -429,6 +433,9 @@ def _chapter1(table: pd.DataFrame, ys: dict) -> list[str]:
     if len(picked):
         L += ["", "**何通りも試して、良かったものを選んだ後の数字**（割り引けない。見えた強さだけを並べる）", ""]
         L += [f"- {r['まとまり']}（{k}）: 見えた強さ {_s(r['強さ'])}。そのときの判定は「{r['判定の言葉']}」" for k, r in picked.iterrows()]
+    rest = [k for k in table.index[table["物差しに入れない理由"] == PICKED] if k not in picked.index]
+    if rest:
+        L += ["", f"- 選んだ後の数字は、ほかに {len(rest)} 行ある（良く見えなかったか、年数や数字が文書に残っていなくて、くらべられないもの）: {'・'.join(rest)}"]
     L += ["", "**物差しの作り方を変えたとき**", "", "| 物差しの作り方 | 使った行 | 良く見えた行 | 見えた強さの平均 | 割り引いた後の平均 | 残る割合 |", "|---|---|---|---|---|---|"]
     L += [f"| {n} | {y['rows']} | {y['good']} | {_s(y['seen'])} | {_s(y['left'])} | {y['share'] * 100:.0f}% |" for n, y in ys.items()]
     return [*L, "", *share_notes(shares), "- 1 つの表から出る残る割合には、上下 20〜40 ポイントの幅がある（作り物の世界で確かめた）",
@@ -439,22 +446,31 @@ def _chapter2(rows: list[dict], total: dict) -> list[str]:
     L = ["### 2. 順番待ちの 10 個の「見分ける力」（SM-1）", "",
          "「通る」は、前半・後半ともプラスで、後半だけと全期間の t 値が 1.65 以上になること（「偶然より良い割合 95%」は入れていないので、少し甘め）。", "",
          "**まっさらな成績として数えた 6 つ**", "",
+         "「要る儲け」は、儲かる見込みではない。「本当にそれだけ儲かる方法でないと通らない」という意味。**大きいほど、見分けにくい検証。**", "",
          "| 検証 | 月の数 | 効き目 0 でも通る | 半々で通るのに要る儲け | 10 回に 8 回通るのに要る儲け | いちばん近い過去の結果（見えた強さ → 割り引いた強さ） | 見えた強さが本当なら通る | 割り引いた強さが本当なら通る |",
          "|---|---|---|---|---|---|---|---|"]
     doubt = (*UNSURE, AS_NOTHING)
     L += [f"| {r['key']} {r['name']} | {r['months']} | {_p(r['none'])} | {_need(r['half'], r['scatter'])} | {_need(r['most'], r['scatter'])} "
           f"| {r['near']}{'※' if r['key'] in doubt else ''}: {_s(r['seen'])} → {_s(r['cut'])} | {_p(r['if_seen'])} | {_p(r['if_cut'])} |" for r in rows if not r["range"]]
     L += ["", "- ※ P1〜P3 と S-J7 は、いちばん近い結果の J7 が、前に見た決算ではコストの後でマイナスだった。だから、下の合計の低いほうは、効き目 0 として数えた（S-J7 は、高いほうも）",
-          "- 悪かった結果は、割り引くと 0 のほうへ上がる（良い結果だったという意味ではない）", "",
-          "**もう見た期間を、消えた会社も入れて、もう一度見る 4 つ**（元の成績のそばに出る。だから、効き目が無くても、同じくらい通る）", "",
+          "- 悪かった結果は、割り引くと 0 のほうへ上がる（良い結果だったという意味ではない）",
+          "- E1 の見えた強さは、訂正の開示を除いた、同じ形の t 値 2.04 から出した（1 の表の E1 は、判定のときの 2.27 から）。3 の台帳の E1 の帳も、2.04 のほう", "",
+          "**もう見た期間を、消えた会社も入れて、もう一度見る 4 つ**（元の成績のそばに出る。だから、効き目が無くても、まっさらな検証より、ずっと通りやすい）", "",
           "| 検証 | 月の数 | 元の t 値（全期間・後半だけ。線は 1.65） | 効き目 0 でも通る | 割り引いた強さが本当なら通る |", "|---|---|---|---|---|"]
     L += [f"| {r['key']} {r['name']} | {r['months']} | {'まっさら' if r['again'][0] is None else format(r['again'][0], '.2f')}・{r['again'][1]:.2f} | {_to(r['zero'])} | {_to(r['range'])} |" for r in rows if r["range"]]
-    L += ["", "- 幅は、9 通りの置き方（元の成績との似かた 3 通り × 消えた会社を入れた分の下がり方 3 通り）の、いちばん低い数〜高い数。元の数字の割り引きは入っていないので、高いほうは甘め", ""]
+    L += ["", "- 幅は、9 通りの置き方（元の成績との似かた 3 通り × 消えた会社を入れた分の下がり方 3 通り）の、いちばん低い数〜高い数",
+          "- S-M2b の元（M2b）は、良かった結果を見た後に作った形なので（1 の ＊）、右はしの数は甘め", ""]
     for name, words in ((PAID, "J-Quants のデータで確かめる 6 個"), (HAND, "手元のデータで確かめる 4 個")):
         L += [f"- **{words}のうち、通る見込みは {_many(total[name]['hope'])} 個**（効き目が 1 つも無くても {_many(total[name]['zero'])} 個）"]
-    return [*L, "- この 2 つの数は、大きく重なる。合計だけでは、効き目のあるなしは分からない",
+    short = "・".join(r["key"] for r in rows if not r["range"] and r["most"] > r["seen"])      # 3.4: 長さが足りないと言えるのは、これだけ
+    if total[PAID]["hope"][0] < total[PAID]["zero"][1]:
+        L += ["- J-Quants の 6 個では、見込みの数と、効き目が 1 つも無いときの数が、大きく重なる。合計だけでは、効き目のあるなしは分からない"]
+    return [*L, "- 手元の 4 個の高いほうは、J7 の割り引いた強さが本当だった場合の数で、見込みとしては当てにしない（上の ※）",
             "- 通っても: もう見た期間の 4 つは、新しい証拠とは読まない（見るのは、使っていない会社・期間での確認。docs/survivorship.md 4 章）。ほかの 6 つも、効き目が無くても 50 回に 1 回は通る",
-            "- 通らなくても、効き目がまったく無いとは言えない。でも、通らなかったことに変わりはない。お金は入れない・決まりをゆるめて計算し直さない", ""]
+            "- 通らなかったら: もう見た期間の 4 つは、前に決めた表（docs/survivorship.md 4.5）のとおりに、閉じるか、先の記録だけを続ける。"
+            + (f"ほかの 6 つのうち {short} は、データの長さが足りないだけかもしれず、効き目がまったく無いとは言えない。" if short else "")
+            + "でも、どれも、通らなかったことに変わりはない。お金は入れない・決まりをゆるめて計算し直さない",
+            "- この表を見て、登録済みの決まりも、計算の順番も変えない。J-Quants を契約するかは、利用者が決める（この表は、材料の 1 つ。「消えた会社を入れると、どれだけ悪くなるか」が分かる値打ちは、ここに出ていない）", ""]
 
 
 def _chapter3(records: list[dict], chance: dict, books: list[dict], final: list[float]) -> list[str]:
@@ -467,16 +483,17 @@ def _chapter3(records: list[dict], chance: dict, books: list[dict], final: list[
     L += ["", f"- **効き目が 1 つも無くても**、良い言葉は、初めの読みだけで平均 {a['mean']:.1f} つ（1 つ以上出るのが {_p(a['one'])}）、3 年のどこかの読みまで入れると平均 {b['mean']:.1f} つ（{_p(b['one'])}）出る",
           "- J7・J2・暗号資産は、割り引いた強さを出さない: J7 は、見込みには使わない（1 章の ※）。J2 のマイナスは、運ではなく、必ず払うコスト（いちばん出やすい言葉は「続いていない」）。暗号資産は、選んだ後の数字",
           f"- 束ねた記録 B2 は、選んだ後の束なので、見えた強さを使わず、仮に 0.5 と 1.0 と置いた。60 か月の判定を通るのは、効き目 0 で {_p(final[0])}・0.5 で {_p(final[1])}・1.0 で {_p(final[2])}", "",
-          "**良い言葉が出た後の見込み**（初めの読みで。出る前に、五分五分だと思っていた場合／2 割だと思っていた場合）", ""]
+          "**良い言葉が出た後に、本物だと言える見込み**（初めの読みで。出る前に、本物の見込みを五分五分と思っていた場合／2 割と思っていた場合）", ""]
     for r in records:
         if r["cut"]:
             ratio = r["cut"][0] / r["none"][0]
             L.append(f"- {r['name']}: {_p(after(0.5, ratio))}／{_p(after(0.2, ratio))}" + ("（強さ 0.5 と、仮に置いた場合）" if r["name"].startswith("束ねた") else ""))
     L += ["", "**伝え方**（先に決めておいたもの）", "",
-          "- 「続いている」が 1 つ出ただけでは、お金は入れない。上の「効き目 0 でも出る」の数を、必ず並べて伝える",
-          "- 暗号資産の「始めてよい」だけは別: 小さな金額で始めることは、判定を待たずにしてよいと、前に決めてある（docs/crypto.md 8 章）。この言葉が出たら、2028-01 の後に金額を増やすかを、利用者が決める。"
+          "- 「続いている」がいくつ出ても、それだけでは、お金は入れない。上の「効き目 0 でも出る」の数を、必ず並べて伝える",
+          "- 暗号資産の「始めてよい」だけは別: この言葉は、始める合図ではない（小さな金額で始めるかどうかは、2026-10-12 に、利用者が別に決めた話。まだ始めていない。docs/crypto.md 8 章）。この言葉が出たら、2028-01 の後に金額を増やすかを、利用者が決める。"
           "そのときは「効き目が無くても、半分ほどは出る言葉」だと、必ず並べて伝える", "",
           "**株の台帳が、3 年のうちに閉じる割合**（ここの強さは、売り買いのコストを引く前の数字なので、1 章より大きい）", "",
+          "閉じる ＝ 効いていないと見て、お金を入れる検討から外すこと。左の 2 列（効き目なし）は、大きいほど良い。右の 2 列（効き目が本当にある）は、間違って閉じる割合なので、小さいほど良い。", "",
           "| 帳 | コストを引く前も 0 | コストを引くと、ちょうど 0 | 割り引いた強さが本当なら | 過去に見えた強さが本当なら |", "|---|---|---|---|---|"]
     L += [f"| {r['name']}{'（毎週の見張りも入れて）' if r['watch'] else ''} | {_p(r['before'])} | " + " | ".join(f"{_p(r[k])}（強さ {_s(r[k + '_strength'])}）" for k in ("none", "cut", "seen")) + " |" for r in books]
     return [*L, "", "- 3 年のあいだ閉じなかったことは、「使える」の証拠にならない", ""]

@@ -2194,6 +2194,9 @@ def cmd_preearn(args):
     lines, warns = P.check(disc, feat, close, sector)
     for line in lines + warns:
         print(line, flush=True)
+    if only_check and (P.RESULT or P.MARKER.exists()):
+        print("点検だけ。成績は出していない。計算は、もう済んでいる（1 回だけ。動かし直さない。結果は docs/pre_earnings.md の 9 章）", flush=True)
+        return None
     if only_check:
         print("点検だけ。成績は出していない・何も計算していない。" + ("⚠ の行を、そのまま指令役に見せる（計算しない）" if warns else "⚠ は無い。計算は ./cfd agents preearn（1 回だけ）"), flush=True)
         return None

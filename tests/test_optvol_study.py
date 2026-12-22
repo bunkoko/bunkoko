@@ -72,10 +72,29 @@ def test_a_warning_stops_the_run_until_the_commander_has_seen_it(root, capsys):
     todo = "点検の行を全部、docs/option_vol.md の 9 章に書き写して、指令役に見せる"                                       # ⚠ の行だけでは、指令役が決められない
     go(root, "--check")
     assert todo in capsys.readouterr().out.splitlines()[-1]
-    with pytest.raises(SystemExit, match=f"⚠.*{todo}"):
+    with pytest.raises(SystemExit, match=f"(?s)⚠.*{todo}"):
         go(root)
     assert not (root / V.MARKER).exists()
-    assert go(root, "--warnings-seen").exists()
+    assert go(root, "--warnings-seen", "OI-1a:5").exists()                          # 指令役が見た ⚠（商品の記号:⚠ の番号）を、名指しで
+
+
+def test_a_warning_the_commander_has_not_seen_still_stops_it(root):
+    """指令役が見た後に、取り直した時の失敗などで、新しい ⚠ が出ることがある。名指しした ⚠ のほかは通さない。"""
+    spoil_oil(root)
+    edit(root / "data", "fred/ovx.csv", lambda t: t[t["date"] < "2026-12-01"])                    # 原油の ⚠ 5 のほかに、⚠ 2（古い）も
+    for seen in ("OI-1a:5", "OI-1b:2,OI-1a:5"):
+        with pytest.raises(SystemExit, match="(?s)まだ見ていない ⚠.*OVXの終わりが.*何も計算していない"):
+            go(root, "--warnings-seen", seen)
+    assert not (root / V.MARKER).exists()
+    assert go(root, "--warnings-seen", "OI-1a:2,OI-1a:5").exists()
+
+
+@pytest.mark.parametrize("wrong", ["", "OI-1a", "5", "OI-1a:7", "OI-1c:5", "OI-1a:5,"])
+def test_a_misspelled_warning_is_refused(root, wrong):
+    spoil_oil(root)
+    with pytest.raises(SystemExit):
+        go(root, "--warnings-seen", wrong)
+    assert not (root / V.MARKER).exists()
 
 
 def test_the_check_after_the_run_says_it_is_already_done(root, capsys):
@@ -92,8 +111,8 @@ def spoil_oil(root):
 
 def test_no_argument_gets_past_the_mark(root):
     spoil_oil(root)
-    go(root, "--warnings-seen")
-    for argv in ((), ("--warnings-seen",), ("--without", "OI-1a")):
+    go(root, "--warnings-seen", "OI-1a:5")
+    for argv in ((), ("--warnings-seen", "OI-1a:5"), ("--without", "OI-1a")):
         with pytest.raises(SystemExit, match="1 回計算してある"):
             go(root, *argv)
 
@@ -125,13 +144,13 @@ def test_a_warning_left_on_the_other_product_still_stops_it(root):
 def test_seen_is_not_needed_once_the_product_is_left_out(root):
     spoil_oil(root)
     with pytest.raises(SystemExit, match="⚠ は無い"):
-        go(root, "--without", "OI-1a", "--warnings-seen")
+        go(root, "--without", "OI-1a", "--warnings-seen", "OI-1a:5")
     assert not (root / V.MARKER).exists()
 
 
 def test_seen_without_a_warning_is_refused(root):
     with pytest.raises(SystemExit, match="⚠ は無い"):
-        go(root, "--warnings-seen")
+        go(root, "--warnings-seen", "OI-1a:5")
     assert not (root / V.MARKER).exists()
 
 

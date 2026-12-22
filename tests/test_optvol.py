@@ -1,5 +1,8 @@
 """オプションの指数は、次の週の値動きの大きさの予想に足しになるか（cfdbot/optvol.py。docs/option_vol.md）。作った数字だけ。期待する数字は手で出したもの。"""
 
+import re
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -388,6 +391,8 @@ def test_each_warning_stops_the_run(tmp_path, n, spoil, word):
     data = write_files(tmp_path)
     spoil(data)
     c = V.check(data, TODAY)
+    codes = [code for r in c["rows"].values() for code in r["codes"]]
+    assert codes and set(codes) <= set(V.WARNINGS) and {code.split(":")[1] for code in codes} >= {str(n)}      # 指令役が名指しで通せる名前（どの ⚠ にもある）
     assert any(w.startswith(f"⚠ {n}.") and word in w for w in c["warnings"]), c["warnings"]
 
 
@@ -490,6 +495,7 @@ def test_each_reference_form_is_its_own_calculation():
 def test_every_pair_of_words_has_a_reading_written_beforehand(words, start):
     head, read, after = V.reading(list(words))
     assert start in head and read and "お金は入れない" in after
+    assert "OI-2" not in after or "荒れ具合で売り買いの量を変える検証（OI-2）" in after                             # 記号だけで話さない
 
 
 def test_the_readings_are_the_sentences_written_in_the_document():
@@ -517,6 +523,9 @@ def test_the_report_puts_the_words_the_chance_and_the_reading_together(tmp_path,
         assert must in text, must
     assert text.count("**足しになる**") == 2 and "使えそう" not in text and "nan" not in text and "2.58" in text
     assert "| 年 | 原油 | 金 |" in text and "| 2020 |" in text
+    assert "株の指数ではない" in text[: text.index("## 1. 判定")]                                                  # 報告だけを読んでも「指数」が分かるように
+    two = text[text.index("## 2. 参考"): text.index("**年ごとの")]
+    assert "「弱い相手」" in two and "下手なため" in two and "指数が良い証拠ではない" in two                      # いちばん大きく出る行を、本当の強さと読まない
 
 
 @pytest.mark.parametrize("t, reads", [(2.0, V.BAD), (2.6, V.UNSURE)])
@@ -534,6 +543,8 @@ def test_the_row_of_the_judgement_table(tmp_path, monkeypatch, t, reads):
     assert head[:7] == ["商品", "足した指数", "外れが何 % 小さくなったか（2 乗でくらべて）", "t 値（全期間）", "t 値（後半）", "日付をずらした偶然より良い割合", "**判定**"]
     assert head[7].startswith("参考: 今までの数え方で読んだ場合") and "2.58" in head[7] and len(head) == 8
     said = next(x for x in lines if x.startswith("- ふつうの言い方だと"))
+    note = lines[lines.index(said) + 1]
+    assert "2 乗" in note and "向きが食い違うこともある" in note and "判定は、上の表" in note and "−" in note and "差はわずか" in note      # 表の % と、ふつうの言い方の差が、違って見える
     assert "原油で 19.9% → 18.9%" in said and "金で 19.6% → 19.2%" in said and lines.index(said) < next(n for n, x in enumerate(lines) if "偶然でもいくつ通るか" in x)
     luck = next(x for x in lines if "偶然でもいくつ通るか" in x)
     assert "今回「足しになる」と出たのは 1 つ" in luck and "先を読んでいるという意味ではない" in luck                      # 「まだ判断できない」は、通った数に入れない（金だけが通った）
@@ -545,7 +556,7 @@ def test_the_report_of_an_index_that_knows_nothing(tmp_path, monkeypatch):
     monkeypatch.setattr(V, "FLIPS", 500)
     res, c = result_of(tmp_path, 0.0)
     text = "\n".join(V.report_lines(res, c, "2026-12-23 10:00"))
-    assert "**足しになる**" not in text and "証拠ではない" in text and "OI-2 は閉じる" in text
+    assert "**足しになる**" not in text and "証拠ではない" in text and "- 次: 荒れ具合で売り買いの量を変える検証（OI-2）は、しない" in text
     assert "今回「足しになる」と出たのは 0 つ" in text and "先を読んでいるという意味ではない" not in text
 
 
@@ -557,6 +568,28 @@ def test_a_product_with_too_few_months_shows_no_number_in_the_report(tmp_path, m
     assert res["judged"]["OI-1b"]["word"] == V.SHORT and list(res["refs"]) == ["OI-1a"]
     text = "\n".join(V.report_lines(res, V.check(data, TODAY), "x"))
     assert "\n| 金 | " not in text and "金は、過去の値動きだけで" not in text              # 参考の表にも出さない
+
+
+def test_the_names_of_the_warnings_are_the_ones_in_the_rules():
+    """⚠ の名前は、文書 5 章に番号つきで書いてある 6 つ × 2 つの商品だけ（書き間違いを、道具が断れるように）。"""
+    rules = (Path(__file__).resolve().parents[1] / "docs" / "option_vol.md").read_text(encoding="utf-8")
+    part = rules[rules.index("- **⚠（あれば計算しない"): rules.index("- **片方の商品だけに ⚠ が残り")]
+    numbers = re.findall(r"^  (\d)\. ", part, re.M)
+    assert numbers == list("123456") and set(V.WARNINGS) == {f"{key}:{n}" for key in ("OI-1a", "OI-1b") for n in numbers}
+
+
+@pytest.mark.parametrize("start", ("2020-01-02", "2021-01-04", "2025-06-02"))
+@pytest.mark.filterwarnings("error")
+def test_too_few_oil_months_drop_brent_and_never_crash(tmp_path, monkeypatch, start):
+    """原油が「数が足りない」のときは、当てはめもしない（2020-05 より後から始まる指数だと、段差の列が定数と同じになって、解けない）。ブレントも出さない。金は、いつもどおり。"""
+    monkeypatch.setattr(V, "FLIPS", 100)
+    data = write_files(tmp_path, seed=5, info=0.7)
+    edit(data, "fred/ovx.csv", lambda t: t[t["date"] >= start])
+    res, seen = V.run(data), V.check(data, TODAY)
+    text = "\n".join(V.report_lines(res, seen, "x"))
+    assert res["judged"]["OI-1a"]["word"] == V.SHORT and res["judged"]["OI-1b"]["word"] == V.GOOD
+    assert res["judged"]["OI-1a"]["months"] == seen["rows"]["OI-1a"]["months"] < 60                         # 点検と、同じ数え方
+    assert res["brent"] is None and "ブレント" not in text and "nan" not in text
 
 
 def test_a_missing_brent_file_only_drops_its_own_row(tmp_path, monkeypatch):

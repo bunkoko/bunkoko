@@ -381,6 +381,11 @@ def test_chapter_four_says_where_to_look_and_never_tells_to_sell(tmp_path, few_p
                  "「起きない」という意味ではない"):
         assert must in four, must
     assert "考える材料" not in four and "4 割以上" not in four
+    look = next(x for x in lines if x.startswith("**見る所**"))
+    assert "米国の指数だけなら" in look and "個別株" in look and "悪くなることがある" in look           # 自分の数字を、指数だけの表より安心に読まない
+    assert "「いちばん深い下げ」の 4 列" in four and "太字から右の 3 列" in four and "左の 4 列" not in four
+    ways = next(x for x in lines if x.startswith("- 「20 年後に元本を割っている道」"))
+    assert "1 章・6 章" in ways and "数え方が違う" in ways and "安心" in ways                             # 1 章の 0% と、4 章の 0% でない数字が、食い違って見える
 
 
 def test_chapter_five_answers_in_one_line_and_shows_no_gains(tmp_path, few_paths):
@@ -395,7 +400,13 @@ def test_chapter_five_answers_in_one_line_and_shows_no_gains(tmp_path, few_paths
     answer = next(x for x in five if x.startswith("- **株 70 の形どうし"))
     assert "いちばん大きくて 4.2 ポイント" in answer and "差は無いと読む" in answer
     answer = next(x for x in five if x.startswith("- **株 60 の形どうし"))
-    assert "いちばん大きくて 6.0 ポイント" in answer and "差は無い" not in answer
+    assert "いちばん大きくて 6.0 ポイント" in answer and "差は無い" not in answer and "替える、の勧めではない" in answer
+    heads = [cells(x) for x in five if x.startswith("| 形 |")]
+    assert len(heads) == 2 and all("下げ" in c for h in heads for c in h[1:])                          # % だけの列が「その年に増えた割合」に見えないように、どの列の名前にも「下げ」
+    assert "増えた割合ではない" in text and text.index("増えた割合ではない") < text.index("| 形 |")
+    steady = next(x for x in five if x.startswith(f"- {M.STEADY}"))
+    assert "値動きの小さいものほど多く持つ" in steady and "株が少ない" in steady and "良いとは読まない" in steady
+    assert "月末の値" in text and "月の途中の下げは入っていない" in text
     gold = next(k for k, x in enumerate(five) if x.startswith("- 金の先物の点検"))
     assert not any(x.startswith("- ") for x in five[gold + 1:]) and "ドルで見て" in five[gold]            # 指令役が見る行は、章の終わりに
 
@@ -415,6 +426,7 @@ def test_chapter_six_says_that_zero_is_not_a_comfort(tmp_path, few_paths):
     assert all("（別々の 20 年は 3 つ分ほどしか無い）" in r[4] and "回。" not in r[4] for r in rows[3:])
     six = "\n".join(lines[next(k for k, x in enumerate(lines) if x.startswith("## 6.")):])
     assert "安心の印ではない" in six and "20 年持てば安心" in six and "どの回も 2013 年以降に終わる" in six
+    assert "月末の値で測った深さ" in six and "月の途中は、もっと深い" in six
     size = next(x for x in lines if x.startswith("- 配当の大きさ"))
     assert size.count("%") == 6 and "S&P500 で数えると" in size                                                                       # 1・1.5・2 倍の、配当なしと配当込み
 

@@ -117,11 +117,29 @@ def test_needed_strength_gives_the_asked_share():
 
 def test_second_look_at_the_same_months_depends_on_what_was_already_seen():
     # 後半がもともと 1.41 なら、線 1.65 には、良いほうへ動かないと届かない
-    near = G.second_look(96, 107, t_full=2.47, t_later=1.41, same=0.9, drop=0.0)
-    lower = G.second_look(96, 107, t_full=2.47, t_later=1.41, same=0.9, drop=0.2)
-    fixed = G.second_look(96, 107, t_full=2.47, t_later=1.41, same=1.0, drop=0.0)
-    assert fixed == 0.0 and 0.2 < near < 0.4 and lower < near
-    assert G.second_look(96, 107, t_full=2.47, t_later=2.0, same=1.0, drop=0.0) == 1.0
+    def m2(later=1.41, truth=0.0, same=0.9, drop=0.0):
+        return G.second_look(96, 107, t_full=2.47, t_later=later, truth=truth, same=same, drop=drop)
+
+    assert m2(same=1.0) == 0.0 and m2(later=2.0, same=1.0) == 1.0                                          # 相関 1 なら、元の成績のまま
+    assert m2() == pytest.approx(1 - G.phi((1.65 - 0.9 * 1.41) / np.sqrt(1 - 0.9 ** 2)), abs=0.004)        # 効き目 0 なら、元の t 値の 0.9 倍のまわりに出る
+    assert m2(drop=0.2) < m2() < m2(truth=0.6)
+
+
+@pytest.mark.parametrize("truth", [0.0, 0.5])
+def test_a_second_look_is_what_happens_in_worlds_that_looked_the_same(truth):
+    """式を使わずに確かめる: 本当の強さが truth の世界をたくさん作り、元の t 値が M2（2.47・1.41）に似た世界だけを残して、計算し直しが通る割合を数える。"""
+    rng, same, drop, months = np.random.default_rng(3), 0.8, 0.15, np.array([96, 107])
+    root, seen = np.sqrt(months / 12), np.array([(2.47 * np.sqrt(203) - 1.41 * np.sqrt(107)) / np.sqrt(96), 1.41])
+    again = []
+    for _ in range(8):
+        luck = rng.standard_normal((1_000_000, 2))
+        luck = luck[(np.abs(truth * root + luck - seen) < 0.15).all(axis=1)]
+        again.append((truth - drop) * root + same * luck + np.sqrt(1 - same ** 2) * rng.standard_normal(luck.shape))
+    first, later = np.concatenate(again).T
+    whole = (first * np.sqrt(96) + later * np.sqrt(107)) / np.sqrt(203)
+    assert len(first) > 3_000
+    share = ((first > 0) & (later >= 1.65) & (whole >= 1.65)).mean()
+    assert G.second_look(96, 107, 2.47, 1.41, truth=truth, same=same, drop=drop) == pytest.approx(share, abs=0.015)
 
 
 # --------------------------------------------------------------------------- 先の記録を何度も読む（SM-3 の①）
@@ -219,6 +237,17 @@ def test_the_table_of_past_results(table):
     assert table["使う"].sum() == 9 and not table.loc["M2b", "使う"] and np.isnan(table.loc["LL-A2", "強さ"])
 
 
+def test_a_row_without_a_number_is_named_and_stops_the_reading(tmp_path):
+    """物差しに使う行の数字が抜けていると、全部の数字が「nan」になる。黙って続けずに、行の名前を言って止まる。"""
+    line = next(x for x in ROWS.splitlines() if x.startswith("E1,"))
+    cells = line.split(",")
+    cells[6:11] = ["", "", "", "100", cells[10]]                                    # 丸めた 100% は使えない
+    p = tmp_path / "past.csv"
+    p.write_text(ROWS.replace(line, ",".join(cells)), encoding="utf-8")
+    with pytest.raises(ValueError, match="E1"):
+        G.past(p)
+
+
 def test_the_counts_written_in_the_document_are_the_counts_of_the_real_table():
     """2.2 に書いた行の数（成績の計算はしない）。"""
     from pathlib import Path
@@ -270,10 +299,10 @@ def test_the_waiting_tests_are_written_as_in_the_documents():
 
 def test_a_second_look_with_a_fresh_first_half():
     # S-E1: 後半は元の期間（元の t 値のそば）、前半はまっさら（強さが本当なら、t 値は 強さ × √年数 のまわり、散らばり 1）
-    same = G.second_look(99, 122, t_full=None, t_later=2.04, same=1.0, drop=0.0, fresh=0.0)
+    same = G.second_look(99, 122, t_full=None, t_later=2.04, truth=0.0, same=1.0, drop=0.0)
     need = (1.65 * np.sqrt(221) - 2.04 * np.sqrt(122)) / np.sqrt(99)                                        # 前半に要る t 値（プラスでもあること）
     assert same == pytest.approx(1 - G.phi(max(need, 0.0)), abs=0.004)
-    assert G.second_look(99, 122, t_full=None, t_later=2.04, same=1.0, drop=0.0, fresh=0.6) > same
+    assert G.second_look(99, 122, t_full=None, t_later=2.04, truth=0.6, same=1.0, drop=0.0) > same
 
 
 def test_the_power_table(table):
@@ -295,12 +324,12 @@ def test_the_power_table(table):
             assert total[name]["zero"][i] == pytest.approx(sum(r[k]["zero"][i] for k in keys))
 
 
-def test_a_second_look_passes_as_often_without_any_effect(table):
-    """もう見た期間の計算し直しは、元の成績のそばに出る。効き目が無くても、同じ割合で通る（まっさらな前半がある S-E1 だけは、少し違う）。"""
+def test_a_second_look_passes_far_more_often_than_a_fresh_one_even_without_any_effect(table):
+    """もう見た期間の計算し直しは、元の成績のそばに出る。効き目が無くても、まっさらな検証（50 回に 1 回）より、ずっと通りやすい。"""
     r = {x["key"]: x for x in G.power(table, G.yardsticks(table)["もとの形"]["prior"], paths=20_000)[0]}
-    for k in ("S-M2", "S-F1", "S-M2b"):
-        assert r[k]["zero"] == r[k]["range"] and r[k]["zero"][1] > r[k]["none"]
-    assert r["S-E1"]["zero"][0] < r["S-E1"]["range"][0] and r["S-E1"]["zero"][1] < r["S-E1"]["range"][1]
+    for k in ("S-M2", "S-F1", "S-E1", "S-M2b"):
+        assert r[k]["zero"][1] > 2 * r[k]["none"]
+        assert r[k]["cut"] > 0 and r[k]["zero"][0] <= r[k]["range"][0] and r[k]["zero"][1] < r[k]["range"][1]          # 割り引いた強さが本当なら、もう少し通る
     assert r["P1"]["zero"] == (r["P1"]["none"],) * 2
 
 
@@ -342,7 +371,59 @@ def test_the_reading_report(table):
     picked = next(x for x in lines if "束ねたもの（bundle:B1）" in x)
     assert "+1.62" in picked and "%" not in picked and "割り引けない" in text[: text.index(picked)]            # 選んだ後の数字は、見えた強さだけ
     good = text[text.index("### 1."): text.index("### 2.")]
+    kept = next(x for x in lines if x.startswith("**良く見えた数字は"))
+    share = float(kept.split("見えた分の ")[1].split("%")[0])
+    assert "ほどが残る" in kept and "割り引いて読む" not in kept and f"年 {4 * share / 100:.1f}%" in kept      # 「75% に割り引く」は「75% 引き」と読める
     assert good.index("（short:M2）") < good.index("（E1）") < good.index("（J7）") < good.index("（CY-carry）")      # 表に出てくる順
+
+
+def test_the_report_says_which_way_is_good_and_what_to_do_next(table):
+    lines = G.report_lines(table, "x", paths=20_000)
+    text = "\n".join(lines)
+    two, three = text[text.index("### 2."): text.index("### 3.")], text[text.index("### 3."):]
+    assert two.index("儲かる見込みではない") < two.index("| 検証 | 月の数 | 効き目 0") and "大きいほど、見分けにくい" in two
+    again = next(x for x in lines if x.startswith("| 検証 | 月の数 | 元の t 値"))
+    assert again.endswith("| 効き目 0 でも通る | 割り引いた強さが本当なら通る |") and "割り引いていない" not in two and "割り引きは入っていない" not in two
+    assert "まっさらな検証より、ずっと通りやすい" in two and "同じくらい通る" not in two
+    assert "J-Quants の 6 個では" in two and "手元の 4 個の高いほうは、J7 の割り引いた強さが本当だった場合の数" in two and "この 2 つの数は" not in two      # どの数の話か、分かるように
+    assert "訂正の開示を除いた" in two                                               # 1 の表の E1 と、2 の表の E1 で、見えた強さが違って見える
+    failed = next(x for x in lines if x.startswith("- 通らなかったら"))
+    assert "もう見た期間の 4 つ" in failed and "docs/survivorship.md 4.5" in failed and "お金は入れない" in failed
+    assert "J-Quants を契約するかは、利用者が決める" in two and "消えた会社" in two
+    assert "続いている」がいくつ出ても" in three and "1 つ出ただけ" not in three
+    crypto = next(x for x in lines if x.startswith("- 暗号資産の「始めてよい」だけは別"))
+    assert "始める合図ではない" in crypto and "まだ始めていない" in crypto
+    assert "**良い言葉が出た後に、本物だと言える見込み**" in three
+    books = three[three.index("閉じる割合"):]
+    assert books.index("お金を入れる検討から外す") < books.index("| 帳 |") and "左の 2 列" in books and "小さいほど良い" in books
+
+
+def test_the_nearest_past_result_is_named_in_words(table):
+    """「wide:W3」とだけ書いても、何のことか分からない。1 章と同じに、まとまりの名前（記号）で書く。"""
+    lines = G.report_lines(table, "x", paths=20_000)
+    rows = [x for x in lines if x.startswith(("| P1 ", "| J14 ", "| S-E1s "))]
+    for row, key in zip(rows, ("J7", "wide:W3", "E1"), strict=True):
+        assert f"{table.loc[key, 'まとまり']}（{key}）" in row
+
+
+def test_only_the_tests_that_are_too_short_get_the_soft_words(table, monkeypatch):
+    """3.4: 「10 回に 8 回通るのに要る強さ」が、いちばん近い過去の見えた強さより大きい検証だけに、「長さが足りないだけかもしれない」と添える。"""
+    rows, total = G.power(table, G.yardsticks(table)["もとの形"]["prior"], paths=2_000)
+    fresh = [r for r in rows if not r["range"]]
+    for n, r in enumerate(fresh):
+        r["seen"] = r["most"] + (0.1 if n % 2 else -0.1)
+    failed = next(x for x in G._chapter2(rows, total) if x.startswith("- 通らなかったら"))
+    named = failed.split("ほかの 6 つのうち ")[1].split(" は、")[0].split("・")
+    assert named == [r["key"] for r in fresh[::2]] and "長さが足りないだけかもしれず" in failed
+    for r in fresh:
+        r["seen"] = r["most"] + 0.1
+    assert "長さが足りない" not in next(x for x in G._chapter2(rows, total) if x.startswith("- 通らなかったら"))
+
+
+def test_no_example_when_nothing_is_left(table):
+    ys = {n: {**y, "share": s} for (n, y), s in zip(G.yardsticks(table).items(), (0.01, 0.02, 0.0, 0.03))}
+    kept = next(x for x in G._chapter1(table, ys) if x.startswith("**良く見えた数字は"))
+    assert "たとえば" not in kept
 
 
 def test_how_the_kept_share_is_read():
@@ -395,8 +476,8 @@ def test_the_group_votes_reach_the_fourth_yardstick(made, prior):
 
 def test_the_nine_ways_use_the_discounted_strength_for_a_fresh_half(made, prior):
     r = G.power(made, prior, paths=2_000)[0]
-    def nine(fresh):
-        x = [G.second_look(100, 120, None, 1.8, same=a, drop=b, paths=2_000, fresh=fresh) for a in (0.95, 0.9, 0.8) for b in (0.0, 0.15, 0.30)]
+    def nine(truth):
+        x = [G.second_look(100, 120, None, 1.8, truth=truth, same=a, drop=b, paths=2_000) for a in (0.95, 0.9, 0.8) for b in (0.0, 0.15, 0.30)]
         return min(x), max(x)
     assert r[2]["cut"] < r[2]["seen"] and r[2]["range"] == nine(r[2]["cut"]) and r[2]["zero"] == nine(0.0)
     assert G.pass_share(60, 60, r[0]["half"]) == pytest.approx(0.5, abs=0.002) and G.pass_share(60, 60, r[0]["most"]) == pytest.approx(0.8, abs=0.002)
@@ -416,7 +497,9 @@ def test_the_ledgers_add_the_cost_back(made, prior):
 
 def test_the_report_leaves_out_what_is_not_about_gains_and_shows_the_first_read_first(made):
     lines = G.report_lines(made, "x", paths=2_000)
-    assert any("（CR-C2-GMO）" in t for t in lines) and not any("大きさの話" in t or "弱い束" in t for t in lines)      # 並べるのは、良く見えた、儲けの検証だけ
+    assert any("（CR-C2-GMO）: 見えた強さ" in t for t in lines) and not any("大きさの話" in t for t in lines)           # 並べるのは、良く見えた、儲けの検証だけ
+    rest = [t for t in lines if "弱い束" in t]                                       # 出さなかった「選んだ後の数字」は、数と記号だけを書く（黙って落とさない）
+    assert len(rest) == 1 and "ほかに 1 行" in rest[0] and "+" not in rest[0] and "CR-C2-GMO" not in rest[0]
     ratio = (lambda r: r["cut"][0] / r["none"][0])(G.forward(made, G.yardsticks(made)["もとの形"]["prior"], paths=2_000)[0][0])
     assert f"- 手で買う形（m2_manual）: {G._p(G.after(0.5, ratio))}／{G._p(G.after(0.2, ratio))}" in lines      # 出た後の見込みは、割り引いた強さで
     first, anywhere = (float(x) for x in next(t for t in lines if t.startswith("| 決算をまたぐ J7 |")).split("|")[3].replace("%", "").split("／"))
@@ -426,16 +509,28 @@ def test_the_report_leaves_out_what_is_not_about_gains_and_shows_the_first_read_
 # --------------------------------------------------------------------------- 式と、決めた数
 def test_a_second_look_turns_yearly_strengths_into_t_values():
     """強さ（年）の下がり方は、t 値では √年数 倍（1 章）。前半・後半とも 10 年。"""
-    def look(later, full=5.0, same=1.0, drop=0.2, fresh=None):
-        return G.second_look(120, 120, full, later, same=same, drop=drop, fresh=fresh)
+    def look(later, full=5.0, same=1.0, drop=0.2, truth=0.0):
+        return G.second_look(120, 120, full, later, truth=truth, same=same, drop=drop)
 
     edge = 1.65 + 0.2 * np.sqrt(10)                                                 # 強さが年 0.2 下がって、ちょうど線に届く、元の後半の t 値（2.28）
     assert look(edge + 0.01) == 1.0 and look(edge - 0.01) == 0.0
     # まっさらな前半の t 値は、本当の強さ 0.5 × √10 のまわりに、散らばり 1。後半が 2.0 なら、前半に要るのは 1.65√2 − 2.0
-    assert look(2.0, full=None, drop=0.0, fresh=0.5) == pytest.approx(G.phi(0.5 * np.sqrt(10) - (1.65 * np.sqrt(2) - 2.0)), abs=0.004)
-    assert look(1.45, same=0.9, drop=0.0) == pytest.approx(1 - G.phi(0.2 / np.sqrt(0.2)), abs=0.004)      # 相関 0.9 の動きは √(2 × 0.1)
+    assert look(2.0, full=None, drop=0.0, truth=0.5) == pytest.approx(G.phi(0.5 * np.sqrt(10) - (1.65 * np.sqrt(2) - 2.0)), abs=0.004)
+    # 相関 0.9 なら、元の 0.9 倍 ＋ 本当の強さ（年 0.5 → 10 年で 0.5√10）の 0.1 倍 のまわりに、散らばり √(1 − 0.81)
+    assert look(1.45, same=0.9, drop=0.0, truth=0.5) == pytest.approx(1 - G.phi((1.65 - 0.9 * 1.45 - 0.1 * 0.5 * np.sqrt(10)) / np.sqrt(0.19)), abs=0.004)
     assert look(2.6, full=1.7, drop=0.0) == 0.0                                     # 全期間 1.7・後半 2.6 なら、前半は 1.7√2 − 2.6 でマイナス
     assert look(5.0, full=4.0, drop=0.0) == 1.0 and look(5.0, full=4.0, drop=0.3) == 0.0                  # 前半（4√2 − 5 ＝ 0.66）も、同じだけ下がる（−0.95）
+
+
+def test_a_second_look_uses_the_length_of_each_half():
+    """前半 5 年・後半 20 年。強さが年 0.2 下がるとき、t 値の下がり方は、前半で 0.2√5、後半で 0.2√20。"""
+    def look(first, later):
+        full = (first * np.sqrt(60) + later * np.sqrt(240)) / np.sqrt(300)
+        return G.second_look(60, 240, full, later, truth=0.0, same=1.0, drop=0.2)
+
+    line, zero = 1.65 + 0.2 * np.sqrt(20), 0.2 * np.sqrt(5)
+    assert look(5.0, line + 0.01) == 1.0 and look(5.0, line - 0.01) == 0.0                                 # 後半だけの線
+    assert look(zero + 0.01, 5.0) == 1.0 and look(zero - 0.01, 5.0) == 0.0                                 # 前半もプラス
 
 
 def test_a_losing_first_half_never_passes():
