@@ -1,4 +1,4 @@
-"""決算を、選んでまたぐ検証 P1〜P3（J18。docs/pre_earnings.md。事前登録の案 2026-12-01。通し番号 104〜106）。
+"""決算を、選んでまたぐ検証 P1〜P3（J18。docs/pre_earnings.md。事前登録の案 2026-12-01。通し番号は計算した順で、106〜108 の見当）。
 
 決算短信の発表が値段に入る最初の日 t0 の、前の営業日の引けで買い、次の営業日の引けで売る（2 日。J7 と同じ持ち方）。
 またぐ決算を、発表の前に分かっていることで選ぶ:
@@ -39,12 +39,12 @@ PEER_FAR, PEER_NEAR, PEER_MIN = 12, 3, 3   # P3: t0 の 12〜3 営業日前に�
 QUARTERS, REPORTS, REVISION = (1, 2, 3), (1, 2, 3, 4), 5          # 決算の種類（earnings.py の kind）
 COST, COST_LOW = E.COST, 0.0002      # 判定は往復 0.10%。参考に 0.02%（予行演習で測るコストの下限）
 PLACEBO, FLIPS, SEED = 300, 10_000, 20261201
-TRIALS = 106                         # 参考の列だけが使う通し番号（P1 が 104、P3 が 106）
-THRESHOLD = expected_max_z(TRIALS)   # 参考の列の全期間の線 2.551
+TRIALS = 108                         # 参考の列だけが使う通し番号（オプションの情報の 2 つ〈docs/option_vol.md〉が先に済むと見て、P1 が 106、P3 が 108。先でなければ、厳しい側になるだけ）
+THRESHOLD = expected_max_z(TRIALS)   # 参考の列の全期間の線 2.558
 T_MIN, PLACEBO_MIN, SHORT = W.T_MIN, 95.0, W.SHORT
 MIN_CHOSEN = 500                     # 点検: 選ばれる決算がこれより少なければ ⚠
 MARKER = Path("data") / "agents" / "P_DONE.json"   # 1 回だけの印（リポジトリの根から）
-RESULT: dict = {}                    # 1 回計算して docs/pre_earnings.md に書いたら、ここにも書く（{"date":…, "verdicts": {...}, "trials": 106}）。
+RESULT: dict = {}                    # 1 回計算して docs/pre_earnings.md に書いたら、ここにも書く（{"date":…, "verdicts": {...}, "trials": 108}）。
 #                                      書いてあれば、印のファイルが無い別の機械でも動かさない
 
 

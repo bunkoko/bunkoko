@@ -2280,7 +2280,7 @@ def cmd_buyback(args):
         sys.exit("自社株買いの検証: もう計算した（1 回だけ。結果は docs/buyback.md の記録）。動かし直さない")
     if not only_check and B.waiting():                          # ⚠ が無くても、指令役が点検の数を見るまでは計算しない（--warnings-seen でも越えられない）
         sys.exit("自社株買いの検証: " + B.waiting())
-    if not only_check and not (P.RESULT or P.MARKER.exists()):  # 通し番号の順: 決算を選んでまたぐ検証（104〜106）が先。合図が早く入っても、ここで止まる
+    if not only_check and not (P.RESULT or P.MARKER.exists()):  # 通し番号の順: 決算を選んでまたぐ検証（106〜108）が先。合図が早く入っても、ここで止まる
         sys.exit(f"自社株買いの検証: 決算を選んでまたぐ検証（通し番号 {P.TRIALS - 2}〜{P.TRIALS}。docs/pre_earnings.md）が、まだ済んでいない"
                  f"（済んだ印 {P.MARKER} も、道具に書いた結果も無い）。通し番号の順のため、計算しない。"
                  "利用者に伝える（決算の検証を、勝手に始めない）。今できるのは点検だけ: ./cfd agents buyback --check")

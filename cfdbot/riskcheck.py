@@ -88,7 +88,7 @@ def month_ends(daily: pd.Series) -> pd.Series:
     s = pd.Series(daily).dropna().sort_index()
     if s.empty:
         return s
-    m = base.finished_months(s.groupby(pd.DatetimeIndex(s.index).map(base.month_end)).last(), s.index[-1])
+    m = base.finished_months(s.groupby(pd.DatetimeIndex(s.index).to_period("M").to_timestamp(how="end").normalize()).last(), s.index[-1])
     if len(m) and len(m) != len(pd.period_range(m.index[0], m.index[-1], freq="M")):
         raise base.NotReady("月末の終値に、抜けている月がある")
     return m
