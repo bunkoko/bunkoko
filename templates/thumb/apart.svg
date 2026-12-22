@@ -1,0 +1,25 @@
+<line x1="404" y1="398" x2="440.0" y2="372.0" class="pale" stroke-width="18"/>
+<line x1="520" y1="398" x2="484.0" y2="372.0" class="pale" stroke-width="18"/>
+<line x1="396" y1="402.1" x2="396.0" y2="466.8" class="pale" stroke-width="62.8"/>
+<line x1="381.72727272727275" y1="471.5" x2="381.7" y2="586.7" class="pale" stroke-width="26.6"/>
+<line x1="410.27272727272725" y1="471.5" x2="410.3" y2="586.7" class="pale" stroke-width="26.6"/>
+<circle cx="396" cy="320.3" r="34.3" class="paper"/>
+<line x1="528" y1="402.1" x2="528.0" y2="466.8" class="pale" stroke-width="62.8"/>
+<line x1="513.7272727272727" y1="471.5" x2="513.7" y2="586.7" class="pale" stroke-width="26.6"/>
+<line x1="542.2727272727273" y1="471.5" x2="542.3" y2="586.7" class="pale" stroke-width="26.6"/>
+<circle cx="528" cy="320.3" r="34.3" class="paper"/>
+<rect x="392" y="150" width="140" height="84" rx="26" class="paper"/>
+<path d="M446 228L462 262L480 228Z" class="paper"/>
+<circle cx="430" cy="192" r="8" class="ground"/>
+<circle cx="462" cy="192" r="8" class="ground"/>
+<circle cx="494" cy="192" r="8" class="ground"/>
+<rect x="96" y="436" width="244" height="16" class="ink"/>
+<rect x="318" y="452" width="13" height="148" class="ink"/>
+<rect x="6" y="502" width="84" height="12" rx="4" class="ink"/>
+<rect x="41" y="514" width="12" height="86" class="ink"/>
+<line x1="52" y1="482" x2="62.0" y2="392.0" class="line" stroke-width="56"/>
+<line x1="54" y1="488" x2="122.0" y2="488.0" class="line" stroke-width="34"/>
+<line x1="124" y1="490" x2="124.0" y2="586.0" class="line" stroke-width="28"/>
+<line x1="70" y1="392" x2="128.0" y2="424.0" class="line" stroke-width="22"/>
+<circle cx="88" cy="326" r="33" class="ink"/>
+<line x1="0" y1="600" x2="560.0" y2="600.0" class="line" stroke-width="7"/>

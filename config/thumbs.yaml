@@ -7,6 +7,10 @@
 scenes:
   仕事の量: desk
   時間・忙しさ: desk
+  職場の人間関係: apart
+  将来への不安: road
+  失敗・責任: spill
+  転職の迷い: doors
 lines:
   after_work_mind:
     worry: "仕事が終わっても、/仕事のことから/[気持ちが離れない]"

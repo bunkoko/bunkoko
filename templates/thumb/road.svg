@@ -1,0 +1,21 @@
+<polygon points="30.0,600 530.0,600 368.5,290 191.5,290" class="paper"/>
+<polygon points="271.2,590 288.8,590 287.5,520 272.5,520" class="ground"/>
+<polygon points="273.1,490 286.9,490 285.9,436 274.1,436" class="ground"/>
+<polygon points="274.5,412 285.5,412 284.7,372 275.3,372" class="ground"/>
+<polygon points="275.6,352 284.4,352 283.8,322 276.2,322" class="ground"/>
+<rect x="60" y="226" width="440" height="46" rx="23.0" class="ground"/>
+<rect x="110" y="276" width="360" height="26" rx="13.0" class="ground"/>
+<rect x="20" y="316" width="420" height="16" rx="8.0" class="ground"/>
+<rect x="190" y="350" width="330" height="9" rx="4.5" class="ground"/>
+<line x1="150" y1="206" x2="400.0" y2="206.0" class="pale" stroke-width="9"/>
+<line x1="250" y1="240" x2="490.0" y2="240.0" class="pale" stroke-width="9"/>
+<line x1="76" y1="262" x2="336.0" y2="262.0" class="pale" stroke-width="9"/>
+<line x1="318" y1="300" x2="508.0" y2="300.0" class="pale" stroke-width="9"/>
+<line x1="36" y1="306" x2="186.0" y2="306.0" class="pale" stroke-width="9"/>
+<line x1="0" y1="600" x2="560.0" y2="600.0" class="line" stroke-width="7"/>
+<line x1="178" y1="395.8" x2="178.0" y2="462.5" class="line" stroke-width="64.8"/>
+<line x1="163.27272727272728" y1="467.5" x2="163.3" y2="586.3" class="line" stroke-width="27.5"/>
+<line x1="192.72727272727272" y1="467.5" x2="192.7" y2="586.3" class="line" stroke-width="27.5"/>
+<circle cx="178" cy="311.3" r="35.3" class="ink"/>
+<line x1="136.76363636363635" y1="384.0" x2="128.9" y2="477.3" class="line" stroke-width="19.6"/>
+<line x1="219.23636363636365" y1="384.0" x2="227.1" y2="477.3" class="line" stroke-width="19.6"/>

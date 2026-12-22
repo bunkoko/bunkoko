@@ -45,6 +45,7 @@ QUOTE_SIDE, QUOTE_SIDE_CAT = "128px", "184px"
 THUMB_TEMPLATE = "thumb.html"
 THUMB_PARTS = "thumb"  # 絵の部品のフォルダ（場面と猫の SVG）
 THUMB_CATS = {"number": "cat_side", "worry": "cat_sleep", "question": "cat_loaf"}  # 主役 → 猫の姿
+THUMB_FLOOR = {"road", "spill"}  # 猫が床にいる場面（しっぽを垂らして寝そべる姿は使わず、座る）
 
 # 文字の大きさ（--fs）の段。大きい順に試し、収まった最初の大きさで撮る。
 # カードは高さ 1080 の画面のときの px（ほかの大きさでは画面ごと拡大・縮小して撮る）。
@@ -312,6 +313,7 @@ def thumb_page(spec: ThumbSpec, template: str, parts: Mapping[str, str]) -> str:
         raise CardError(f"サムネイルの種類「{spec.kind}」はありません（{'・'.join(THUMB_CATS)}）")
     if spec.scene not in parts:
         raise CardError(f"サムネイルの場面の絵がありません：templates/thumb/{spec.scene}.svg")
+    cat = THUMB_CATS[spec.kind]
     text = spec.text.strip()
     if spec.kind == "number":  # 数字だけ大きく色を付け、単位は小さく（1時間54分 も同じ）
         words = re.sub(
@@ -331,7 +333,7 @@ def thumb_page(spec: ThumbSpec, template: str, parts: Mapping[str, str]) -> str:
         "year": spec.year,
         "source": spec.source,
         "scene": parts[spec.scene],
-        "cat": parts[THUMB_CATS[spec.kind]],
+        "cat": parts["cat_sit" if spec.scene in THUMB_FLOOR and cat == "cat_loaf" else cat],
     }
     return fill(template, values, raw=("words", "scene", "cat"))
 

@@ -4,7 +4,8 @@
 <meta charset="utf-8">
 <!--
   サムネイル（1280×720。koten.visuals.cards.render_thumbnails が値を差し込んで撮る）。
-  body の class：主役（number・worry・question）、地（light・dark）、場面（desk・plain）。
+  body の class：主役（number・worry・question）、地（light・dark）、場面（templates/thumb/ の
+  場面の絵の名前）。
   左に主役の言葉か数字、右に場面の絵と黒い猫。黒地では猫に白いふちを付ける。
   絵は templates/thumb/ の SVG（docs/research/2026-12-22-black-cat/thumb_parts.py が書き出す）を
   そのまま入れる。外のフォント・画像・スクリプトは読まない。
@@ -26,11 +27,17 @@
   .number svg { left: 772px; top: 96px; width: 482px; height: 550px; }
   .ink { fill: var(--ink); }
   .line { fill: none; stroke: var(--ink); stroke-linecap: round; }
+  .pale { fill: none; stroke: var(--paper); stroke-linecap: round; }
   .paper { fill: var(--paper); }
   .ground { fill: var(--ground); }
   .cat { fill: #161616; }
   .rim { fill: var(--rim); }
   .kaki { fill: #f08a24; }
+  /* 猫の足もとの場所と大きさ。desk は書類の柱の上（絵のまま） */
+  .apart .pose { transform: translate(252px, 437px) scale(0.76) translate(-340px, -101px); }
+  .road .pose { transform: translate(386px, 598px) scale(1.15) translate(-340px, -101px); }
+  .spill .pose { transform: translate(398px, 598px) scale(1.05) translate(-340px, -101px); }
+  .doors .pose { transform: translate(444px, 177px) translate(-340px, -101px); }
   .plain .pose { transform: translate(281px, 401px) scale(1.7) translate(-340px, -101px); }
 
   main {

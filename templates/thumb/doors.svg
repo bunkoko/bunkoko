@@ -1,0 +1,13 @@
+<rect x="26" y="176" width="180" height="424" rx="4" class="ink"/>
+<rect x="38" y="188" width="156" height="412" class="paper"/>
+<circle cx="170" cy="410" r="10" class="ink"/>
+<rect x="354" y="176" width="180" height="424" rx="4" class="ink"/>
+<rect x="366" y="188" width="156" height="412" class="paper"/>
+<circle cx="380" cy="410" r="10" class="ink"/>
+<line x1="0" y1="600" x2="560.0" y2="600.0" class="line" stroke-width="7"/>
+<line x1="280" y1="387.0" x2="280.0" y2="456.6" class="line" stroke-width="67.6"/>
+<line x1="264.6363636363636" y1="461.7" x2="264.6" y2="585.7" class="line" stroke-width="28.7"/>
+<line x1="295.3636363636364" y1="461.7" x2="295.4" y2="585.7" class="line" stroke-width="28.7"/>
+<circle cx="280" cy="298.9" r="36.9" class="ink"/>
+<line x1="236.9818181818182" y1="374.7" x2="228.8" y2="472.0" class="line" stroke-width="20.5"/>
+<line x1="323.0181818181818" y1="374.7" x2="331.2" y2="472.0" class="line" stroke-width="20.5"/>

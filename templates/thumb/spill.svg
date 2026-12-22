@@ -1,0 +1,16 @@
+<g transform="translate(70,246) rotate(-24)"><rect x="-31.0" y="-41.0" width="62" height="82" rx="3" class="paper"/><rect x="-20.0" y="-23.0" width="40" height="5" class="ground"/><rect x="-20.0" y="-6.0" width="40" height="5" class="ground"/><rect x="-20.0" y="11.0" width="40" height="5" class="ground"/></g>
+<g transform="translate(196,128) rotate(16)"><rect x="-31.0" y="-41.0" width="62" height="82" rx="3" class="paper"/><rect x="-20.0" y="-23.0" width="40" height="5" class="ground"/><rect x="-20.0" y="-6.0" width="40" height="5" class="ground"/><rect x="-20.0" y="11.0" width="40" height="5" class="ground"/></g>
+<g transform="translate(330,236) rotate(-12)"><rect x="-31.0" y="-41.0" width="62" height="82" rx="3" class="paper"/><rect x="-20.0" y="-23.0" width="40" height="5" class="ground"/><rect x="-20.0" y="-6.0" width="40" height="5" class="ground"/><rect x="-20.0" y="11.0" width="40" height="5" class="ground"/></g>
+<g transform="translate(470,150) rotate(28)"><rect x="-31.0" y="-41.0" width="62" height="82" rx="3" class="paper"/><rect x="-20.0" y="-23.0" width="40" height="5" class="ground"/><rect x="-20.0" y="-6.0" width="40" height="5" class="ground"/><rect x="-20.0" y="11.0" width="40" height="5" class="ground"/></g>
+<g transform="translate(420,340) rotate(-38)"><rect x="-31.0" y="-41.0" width="62" height="82" rx="3" class="paper"/><rect x="-20.0" y="-23.0" width="40" height="5" class="ground"/><rect x="-20.0" y="-6.0" width="40" height="5" class="ground"/><rect x="-20.0" y="11.0" width="40" height="5" class="ground"/></g>
+<g transform="translate(498,408) rotate(14)"><rect x="-31.0" y="-41.0" width="62" height="82" rx="3" class="paper"/><rect x="-20.0" y="-23.0" width="40" height="5" class="ground"/><rect x="-20.0" y="-6.0" width="40" height="5" class="ground"/><rect x="-20.0" y="11.0" width="40" height="5" class="ground"/></g>
+<path d="M6 594l22 -15h74l-22 15Z" class="paper"/>
+<path d="M296 594l22 -15h74l-22 15Z" class="paper"/>
+<path d="M464 594l22 -15h74l-22 15Z" class="paper"/>
+<line x1="130" y1="548" x2="158.0" y2="446.0" class="line" stroke-width="62"/>
+<line x1="132" y1="560" x2="232.0" y2="486.0" class="line" stroke-width="36"/>
+<line x1="234" y1="490" x2="234.0" y2="584.0" class="line" stroke-width="30"/>
+<line x1="166" y1="440" x2="238.0" y2="456.0" class="line" stroke-width="24"/>
+<line x1="238" y1="456" x2="226.0" y2="398.0" class="line" stroke-width="22"/>
+<circle cx="206" cy="396" r="36" class="ink"/>
+<line x1="0" y1="600" x2="560.0" y2="600.0" class="line" stroke-width="7"/>

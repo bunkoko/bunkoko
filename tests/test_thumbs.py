@@ -130,7 +130,9 @@ def test_real_lines_match_the_checked_texts():
             assert len(re.findall(r"\[[^/\[\]]+\]", lines)) == 1, lines
             parts = lines.replace("[", "").replace("]", "").split("/")
             assert len(parts) <= 5 and max(map(len, parts)) <= 10, lines
-    assert set(conf["scenes"].values()) <= set(PARTS)
+    # 的のあるテーマは、どれも場面の絵がある（猫だけの絵にならない）
+    themes = {x for t in targets.values() for x in t.themes}
+    assert themes <= set(conf["scenes"]) and set(conf["scenes"].values()) <= set(PARTS)
 
 
 def test_thumb_page_marks_and_escapes():
@@ -148,8 +150,17 @@ def test_thumb_page_marks_and_escapes():
         thumb_page(ThumbSpec("worry", "x", scene="moon"), TPL, PARTS)
 
 
+def test_cat_on_the_floor_sits_instead_of_hanging_its_tail():
+    for scene, pose in (("road", "cat_sit"), ("spill", "cat_sit"), ("doors", "cat_loaf")):
+        page = thumb_page(ThumbSpec("question", "x", scene=scene), TPL, PARTS)
+        assert PARTS[pose] in page, scene
+
+
 def test_drawing_parts_load_nothing_from_outside():
-    assert set(PARTS) == {"desk", "plain", "cat_side", "cat_sleep", "cat_loaf"}
+    scenes = {"desk", "apart", "road", "spill", "doors", "plain"}
+    assert set(PARTS) == scenes | {"cat_side", "cat_sleep", "cat_loaf", "cat_sit"}
+    for name in scenes - {"desk"}:  # 猫の足もとの場所（desk は絵のまま）
+        assert f".{name} .pose {{" in TPL, name
     for name, svg in PARTS.items():
         assert not re.search(r"https?:|href|<script|<style|<image|url\(|\son\w+=", svg), name
 
