@@ -347,6 +347,103 @@
   わざと壊す確かめは 35 通り（決めの値・合図の止めと日付の形・止めを言う順・止めの文・印に書く合図・報告の試した数）で、35 通りとも試験が落ちた。
   道具の試験（8 つのファイルで 251 件）も、リポジトリ全部の試験も通った（1,306 件が合格・1 件は対象外）。
   無料の試しの結果は、まだ届いていない（Mac で「J-Quants の取得を試して」が、まだ）。**まだ契約しない**（残りは、無料の試しの結果を見ることだけ）
+- **2026-12-24 00:34〜00:57（Mac）無料のキーのままの取得の試し（`docs/todo.md` の 52 の ①。0 円。`--plan` は付けていない・契約はしていない・計算はしていない・値動きは見ていない）**
+  - 12-08〜09 に一度始めて、12-09 02:11 に回線が切れて（`[Errno 8] nodename nor servname provided, or not known`）止まっていた。その続きを取った。期間は 2024-12-31〜2026-09-24（前の分は 2024-12-16 から取ってある）
+  - 今回: 始めに 20 回（日足 9 日 40,023 行・行なし 3 日、財務 7 日 2,013 行・行なし 1 日）、続けて 51 回（財務 28 日 1,129 行・行なし 3 日、月末の一覧 20 日 88,511 行）。取れなかった日は 0・断られた回は 0
+  - 残った ⚠ は 1 行: 2024-12 の月末の一覧（2024-12-30）が無い。今回の期間の始まり（2 年前の 1 週間後 ＝ 2024-12-31）より前の日のため。直そうとはしていない
+  - `./cfd jquants status --trading-days data/overnight/1306.csv` の行:
+
+  ```
+  J-Quants から取ったもの（data/jquants。コミットしない）
+  - 日足（全銘柄）: 430 日分・1,903,016 行（2024-12-16〜2026-09-24）、行なしの日 34、52.7 MB、プラン free
+  - 財務（開示）: 429 日分・32,893 行（2024-12-16〜2026-09-24）、行なしの日 35、3.4 MB、プラン free
+  - 上場銘柄一覧（月末）: 20 日分・88,511 行（2025-01-31〜2026-08-31）、行なしの日 0、2.3 MB、プラン free
+  - 行なしの平日 34 日は、別の出所の営業日に 1 日も入っていない（休みの日）
+  - ⚠ 月末の一覧が無い月 1（その月の最後の取引日）: 2024-12-30（同じ命令でもう一度）
+  - 合わせて 58.3 MB
+  - ⚠ は 1 行。1 行でも残っていれば、判定の計算はしない（docs/survivorship.md 8.2 の 8）
+  ```
+
+  - 項目の名前（種類ごとに、いちばん新しいファイルの 1 行目）と大きさ:
+
+  ```
+  bars Date,Code,O,H,L,C,UL,LL,Vo,Va,AdjFactor,AdjO,AdjH,AdjL,AdjC,AdjVo,MktCap,ExRT
+  fins DiscDate,DiscTime,Code,DiscNo,DocType,CurPerType,CurPerSt,CurPerEn,CurFYSt,CurFYEn,NxtFYSt,NxtFYEn,Sales,OP,OdP,NP,EPS,DEPS,TA,Eq,EqAR,BPS,CFO,CFI,CFF,CashEq,Div1Q,Div2Q,Div3Q,DivFY,DivAnn,DivUnit,DivTotalAnn,PayoutRatioAnn,FDiv1Q,FDiv2Q,FDiv3Q,FDivFY,FDivAnn,FDivUnit,FDivTotalAnn,FPayoutRatioAnn,NxFDiv1Q,NxFDiv2Q,NxFDiv3Q,NxFDivFY,NxFDivAnn,NxFDivUnit,NxFPayoutRatioAnn,FSales2Q,FOP2Q,FOdP2Q,FNP2Q,FEPS2Q,NxFSales2Q,NxFOP2Q,NxFOdP2Q,NxFNp2Q,NxFEPS2Q,FSales,FOP,FOdP,FNP,FEPS,NxFSales,NxFOP,NxFOdP,NxFNp,NxFEPS,MatChgSub,SigChgInC,ChgByASRev,ChgNoASRev,ChgAcEst,RetroRst,ShOutFY,TrShFY,AvgSh,NCSales,NCOP,NCOdP,NCNP,NCEPS,NCTA,NCEq,NCEqAR,NCBPS,FNCSales2Q,FNCOP2Q,FNCOdP2Q,FNCNP2Q,FNCEPS2Q,NxFNCSales2Q,NxFNCOP2Q,NxFNCOdP2Q,NxFNCNP2Q,NxFNCEPS2Q,FNCSales,FNCOP,FNCOdP,FNCNP,FNCEPS,NxFNCSales,NxFNCOP,NxFNCOdP,NxFNCNP,NxFNCEPS,ShEq,NCShEq,ROE,NCROE
+  master Date,Code,CoName,CoNameEn,S17,S17Nm,S33,S33Nm,ScaleCat,Mkt,MktNm,Mrgn,MrgnNm,ProdCat
+   51M	data/jquants/bars
+  4.2M	data/jquants/fins
+  2.2M	data/jquants/master
+  108K	data/jquants/state.json
+  836K	data/jquants_more
+  ```
+
+  - 計算の前の点検 `./cfd jquants recheck --check --trading-days data/overnight/1306.csv`（12 秒。出た行の全部）:
+
+  ```
+  確かめ直しの点検（docs/survivorship.md 8.7 の 1〜4。数と名前だけで、値動きの成績は出さない）
+  - 取ったもの: プラン free、日足 430 日（2024-12-16〜2026-09-24）、会社 4,724
+  - 取引のほとんど無かった日（休みの日と同じに扱って外す）: 0 日
+  - 調整後の値（8.2 の 5）: 分割・併合の日 442、1) 成り立つ割合 99.3%（係数の向き f）、2) 最後の日に調整後＝調整前の会社 98.4%（4,238 社のうち）、3) 調整のずれ 2 日 → 係数から作り直す（分割の日より前の値に係数を掛ける。作り直した後の 1) は 99.3%）
+  - 月末の一覧: 20 個（2025-01-31〜2026-08-31）
+  - 規模の区分の名前と数（全部の一覧の合計）: - 55,158、TOPIX Small 2 13,608、TOPIX Small 1 9,812、TOPIX Mid400 7,935、TOPIX Large70 1,386、TOPIX Core30 612
+  - 市場区分のコードと数（全部の一覧の合計）: 0111 32,095、0112 31,461、0113 12,138、0109 9,640、0105 3,177
+  - TOPIX500 の数（一覧ごと）: 最小 492（2026-07）〜最大 501（2025-10）
+  - 60 営業日より長く値段の無い期間をはさんで戻ってきたコード: 16（戻った後は、別の会社として扱う）
+  - その時点の TOPIX500: 最初の日 2025-02-03。その日に値段のある会社の数は 最小 492〜最大 501
+  - 今の 490 社（data/stocks/universe_jp.csv）: 501 社のうち、J-Quants に見つかった 498 社・見つからない 3 社
+  - その時点の TOPIX500 のうち、今の 490 社に入っていない会社の割合（年ごとの平均）: 2025: 6%、2026: 3%
+  - 財務: 429 日分・32,893 行。項目名: DiscDate、DiscTime、Code、DiscNo、DocType、CurPerType、CurPerSt、CurPerEn、CurFYSt、CurFYEn、NxtFYSt、NxtFYEn、Sales、OP、OdP、NP、EPS、DEPS、TA、Eq、EqAR、BPS、CFO、CFI、CFF、CashEq、Div1Q、Div2Q、Div3Q、DivFY、DivAnn、DivUnit、DivTotalAnn、PayoutRatioAnn、FDiv1Q、FDiv2Q、FDiv3Q、FDivFY、FDivAnn、FDivUnit、FDivTotalAnn、FPayoutRatioAnn、NxFDiv1Q、NxFDiv2Q、NxFDiv3Q、NxFDivFY、NxFDivAnn、NxFDivUnit、NxFPayoutRatioAnn、FSales2Q、FOP2Q、FOdP2Q、FNP2Q、FEPS2Q、NxFSales2Q、NxFOP2Q、NxFOdP2Q、NxFNp2Q、NxFEPS2Q、FSales、FOP、FOdP、FNP、FEPS、NxFSales、NxFOP、NxFOdP、NxFNp、NxFEPS、MatChgSub、SigChgInC、ChgByASRev、ChgNoASRev、ChgAcEst、RetroRst、ShOutFY、TrShFY、AvgSh、NCSales、NCOP、NCOdP、NCNP、NCEPS、NCTA、NCEq、NCEqAR、NCBPS、FNCSales2Q、FNCOP2Q、FNCOdP2Q、FNCNP2Q、FNCEPS2Q、NxFNCSales2Q、NxFNCOP2Q、NxFNCOdP2Q、NxFNCNP2Q、NxFNCEPS2Q、FNCSales、FNCOP、FNCOdP、FNCNP、FNCEPS、NxFNCSales、NxFNCOP、NxFNCOdP、NxFNCNP、NxFNCEPS、ShEq、NCShEq、ROE、NCROE
+  - 確かめ直しで使う項目（8.2 の 6）: Code ある、DocType ある、DiscDate ある、FNP ある、DiscTime ある、CurFYEn ある、NP ある、NxFNP ある、FSales ある、FOP ある、FEPS ある
+  - 書類の種類と数: FYFinancialStatements_Consolidated_JP 6,355、1QFinancialStatements_Consolidated_JP 6,006、3QFinancialStatements_Consolidated_JP 5,844、2QFinancialStatements_Consolidated_JP 4,135、EarnForecastRevision 3,399、FYFinancialStatements_NonConsolidated_JP 1,019、1QFinancialStatements_NonConsolidated_JP 988、3QFinancialStatements_NonConsolidated_JP 960、DividendForecastRevision 813、2QFinancialStatements_NonConsolidated_JP 766、FYFinancialStatements_Consolidated_IFRS 613、1QFinancialStatements_Consolidated_IFRS 611、3QFinancialStatements_Consolidated_IFRS 539、2QFinancialStatements_Consolidated_IFRS 397、FYFinancialStatements_Consolidated_REIT 213、REITEarnForecastRevision 119、REITDividendForecastRevision 16、1QFinancialStatements_Consolidated_US 16、3QFinancialStatements_Consolidated_US 15、FYFinancialStatements_Consolidated_US 13、3QFinancialStatements_NonConsolidated_IFRS 8、2QFinancialStatements_Consolidated_US 8、FYFinancialStatements_Consolidated_Foreign 7、OtherPeriodFinancialStatements_Consolidated_JP 6、FYFinancialStatements_NonConsolidated_IFRS 4、1QFinancialStatements_Consolidated_Foreign 4、1QFinancialStatements_NonConsolidated_IFRS 4、3QFinancialStatements_Consolidated_Foreign 3、2QFinancialStatements_Consolidated_Foreign 3、2QFinancialStatements_Consolidated_REIT 3、2QFinancialStatements_NonConsolidated_IFRS 3、OtherPeriodFinancialStatements_NonConsolidated_JP 3
+  ⚠ 取得の記録に ⚠ が 1 行ある（./cfd jquants status で見る。1 行でも残っていれば、判定の計算はしない。8.2 の 8）
+  道具の 2 つ目の予行（docs/survivorship.md 8.7 の 5〜7。数だけで、値動きの成績は出さない）
+  - 計算に使う表: 430 日 × 会社 532（その時点の TOPIX500 に 1 日でも入った 516・今の 490 社 498）
+  - その日に売買できる対象の会社（1 日あたり。対象のある 400 日）: 時点ごと 最小 492〜最大 501、対照 最小 494〜最大 498
+  - 入力 24 個が全部そろっている割合（その時点の対象 × 日のうち。年ごと）: 2025: 1%、2026: 99%
+  - 出来高の入力 5 個が全部そろっている割合（同じ）: 2025: 24%、2026: 99%
+  - 1 つも値の無い入力: 無い
+  - 出来高のある割合 100.0%・売買代金のある割合 100.0%（その時点の対象 × 日のうち）
+  - 売買代金 ÷（調整前の終値 × 出来高）: まん中 1.000（1 の近くなら、出来高は株数・売買代金は円）。分割・併合の前の出来高を、今の株数にそろえ直した 16,960（会社 × 日）
+  - 答え（これから 5 日の値動きの順位）のある割合: 98.8%。学習に使える行（その時点の対象で、答えのある会社 × 日。年ごと）: 2024: 0、2025: 111,575、2026: 84,601
+  - 最初の年（2010 年）の学習: 2010 年より前の日が無いので、このデータでは数えられない（無料の試しでは当たり前）
+  - 使っていない会社での確認の母集団（その時点の対象で、今の 490 社に入っていない会社。2010-01〜）: 延べ 8,642・会社 34
+  - 主は、代わりの主（権利落ちの多い日を、帳と比べる相手の両方から除く形。除く日 22 日）
+  道具の 3 つ目の予行（配当金のデータ）: 読み方と「取れた」の線（docs/survivorship.md 8.2 の 4・8.8 の 68・69。数だけで、値動きの成績は出さない）
+  - 配当金のデータ: 取っていない。主は「代わりの主」（3 月・9 月の最後の 5 営業日と翌月の最初の 2 営業日を、帳と比べる相手の両方から除く版。4.1）
+  道具の 3 つ目の予行: 予想の引き上げの事象（docs/survivorship.md 8.2 の 6・8.4。数だけで、値動きの成績は出さない）
+  - 財務の行: 32,893（429 日分）。使う項目: 会社 Code・開示日 DiscDate・開示の時刻 DiscTime・書類の種類 DocType・決算期の終わり CurFYEn・今期の予想 FNP・来期の予想 NxFNp・今期の実績 NP・今期の予想（単体） FNCNP・来期の予想（単体） NxFNCNP・今期の実績（単体） NCNP・開示の番号 DiscNo
+  - 書類の種類: 本決算 8,224・第 1 四半期 7,629・第 2 四半期 5,315・第 3 四半期 7,369・業績予想の修正 3,399・使わない種類 957
+  - 使わない種類のうち、決算短信なのに FY・1Q・2Q・3Q で始まらないもの: 9（OtherPeriodFinancialStatements_Consolidated_JP 6、OtherPeriodFinancialStatements_NonConsolidated_JP 3）
+  - 開示の時刻（使う種類の行 31,936 のうち）: 13:00:00 まで 3,596（11%）・それより後 28,340（89%）・時刻なし 0（0%）
+  - 読めない行（使う種類の行のうち）: 開示日か会社 0・決算期の終わり 0。行の開示日がファイルの日と違う日: 0
+  - 訂正とみなした決算短信（同じ会社・同じ決算期・同じ四半期の 2 つ目から）: 1,058（決算短信 28,537 のうち 3.7%）
+  - 変化率を出せた開示: 25,020。出せなかった理由: 直前の予想が無い 3,551、今回の予想が無い 1,600、来期の予想が無い 652、直前の予想が 0 54、今期の実績が 0 1
+  - 5% 以上の引き上げ（全部の会社。開示の数）: 6,221（本決算 3,311・期中の決算短信 1,478・業績予想の修正 1,432）。年ごと: 2024 7、2025 3,185、2026 3,029
+  - S-E1 の事象（判断の日に、その時点の対象で売買できる会社。株 × 日。2008-07〜）: 846。年ごと: 2024 0、2025 413、2026 433
+  - そのうち、判断の日が開示の次の月になった事象: 71（対象を、開示の日で見るか判断の日で見るかで変わりうるのは、多くてもこの数。8.8 の 49）
+  - 使っていない期間（2008-07〜2016-09）: このデータに、その期間の日は無い（無料の試しでは当たり前）
+  - でたらめな選び直しの母集団（同じ判断の日に、決算短信か業績予想の修正のあった対象の会社。株 × 日）: 3,590。対照（今の 490 社）の事象: 874
+  - 参考の列の事象（8.4）: R1 判断の日が開示の日より後 697・R2 訂正も使う 872・R3a 本決算 408・R3b 期中 440・R3c 修正の開示 128・R4 2024-11-05 の前 0／以後 846
+  道具の 3 つ目の予行（小さい会社の版）: S-E1s の対象と事象（docs/survivorship.md 9.2・8.8 の 59〜62。数だけで、値動きの成績は出さない）
+  - 月末の一覧 20 枚の、見込みに無い名前: 規模の区分 無い・市場区分のコード 無い。市場区分の項目の無い一覧: 0
+  - 対象の会社ができた最初の日: 2025-03-19（売買代金の線は、前の日までの 60 営業日で見るので、データの始まりから 60 営業日は、対象が無い）
+  - 対象の会社の数（最初の日からの、1 日あたりの平均。年ごと。左 ＝ 一覧の決まり〈規模・市場〉に合う会社、右 ＝ そのうち、売買代金の線も通って、その日に売買できる会社）: 2025: 3,312 → 1,673、2026: 3,255 → 1,725
+  - S-E1s の事象（判断の日に、対象で売買できる会社。株 × 日。2025-03〜）: 2,658。年ごと: 2025 1,205、2026 1,453
+  - でたらめな選び直しの母集団（同じ判断の日に、決算短信か業績予想の修正のあった対象の会社。株 × 日）: 11,205。R1（判断の日が開示の日より後）の事象: 2,303
+  - 判定の月の数: 19（60 か月以上が要る。届かなければ「数が足りない（判定しない）」。無料の試しでは、届かないのが当たり前）
+  道具の 3 つ目の予行（決算をまたぐ形）: S-J7 の決算（docs/survivorship.md 8.5 の案 A・8.8 の 63〜67。数だけで、値動きの成績は出さない）
+  - 決算短信（本決算・第 1〜第 3 四半期）: 28,537。使わないもの: 訂正とみなした 1,058・決算期が読めない 0・時刻が無い 0・表に無い会社 23,794・前後の取引の日が表に無い 1・同じ会社・同じ日の 2 つ目 19。使えるもの: 3,665
+  - 使える決算短信の開示の時刻: 引けより前 1,301（その日が、値段に入る最初の日）・引けちょうどから後 2,364（次の取引の日）。引けは、2024-11-05 の前は 15:00、その日から 15:30
+  - S-J7 の決算（買う日に、その時点の対象で売買できる会社。買う日が 2008-07〜）: 3,332（1,000 以上が要る）。年ごと: 2025 1,855、2026 1,477。ほかに、買う日が除く日に当たって入れない決算 9（配当金のデータを使えるときは、入る）
+  - そのうち、買う日に、今の 490 社に入っていない会社の決算: 142（300 以上が要る）
+  - 使っていない期間（2008-07〜2009-09）: このデータに、その期間の日は無い（無料の試しでは当たり前）
+  - 対照（今の 490 社）の決算: 3,334。期間（最初の買う日〜最後の売る日）: 2025-02-03〜2026-09-16・月の数 20（36 以上が要る。無料の試しでは、届かないのが当たり前）
+  ⚠ が 1 行ある。この行をそのまま利用者に伝えて、指令役に見せてもらう（判定の計算は、⚠ が無くなってから）
+  ```
+
+  - 割安さの指標の入口の試し（1 回だけ。`./cfd jquants fetch --dir data/jquants_more --from 2026-09-10 --to 2026-09-24 --what "" --also valuation=/equities/valuation`）: **無料のプランでも取れた**。8 日分・35,579 行・行なし 3 日・取れなかった 0 日・0.8 MB・⚠ は無い。呼び出し 12 回。途中で 1 回「回数の上限（429）。120 秒待って 1 回だけやり直す」が出て、道具が決まりどおり待って、やり直しで取れた
+  - その項目の名前と、空でない数（2026-09-24 の 1 日・4,450 行）: Date 4,450・Code 4,450・EPS 3,614・FwdEPS 3,462・BPS 3,694・ROE 3,605・FwdROE 3,449・PER 3,189・FwdPER 3,340・PBR 3,680・MktCap 3,755
+  - 指令役の読みは、まだ
 
 ## 8. 契約の前に決めておくこと（2026-11-11 に足した。有料のデータを取る前・結果を見る前）
 
