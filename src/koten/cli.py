@@ -2046,6 +2046,7 @@ def script(
     from koten.script.data import EpisodeData
     from koten.script.run import ScriptStateError, render, run_script
     from koten.script.s_judge import SJudge
+    from koten.script.s_polish import SPolisher
     from koten.script.s_run import render_s, run_s_script, short_problems
     from koten.script.s_writer import SWriter
     from koten.script.writer import ScriptConfig, ScriptWriter
@@ -2140,6 +2141,14 @@ def script(
                 load_blocked_keywords(s.config_dir),
                 cfg,
                 listener=listener,
+                # 推敲役の設定が無い settings は、書き手と同じ AI で推敲する
+                polisher=SPolisher(
+                    make_llm(s.section("llm.polish") or s.section("llm.script")),
+                    prompts,
+                    cfg.s_polish_prompt,
+                )
+                if cfg.s_polish_prompt
+                else None,
                 **common,
             )
         else:

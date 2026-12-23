@@ -33,6 +33,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from koten.llm import LLMError
 from koten.plan.layout import (
     LayoutError,
     choose_opening,
@@ -61,6 +62,7 @@ from koten.script.s_checks import headline_issues, s_chapter_issues, s_script_is
 from koten.script.s_judge import SJudge
 from koten.script.s_layers import description_lines, screen_items
 from koten.script.s_listener import CAT_PREFIX, is_listener
+from koten.script.s_polish import YOMIYASU_VERSION, SPolisher
 from koten.script.s_writer import (
     S_FALLBACK_QUESTION,
     SChapterDraft,
@@ -77,6 +79,7 @@ from koten.shortlines import ShortLinesError
 MIN_PLAN_VERSION = "1.6"  # 対処法 3 つと答えをまとめる章のある企画（版 1.6）から台本を作る
 SHORT_TODO = "uv run koten short todo --episode latest"
 SENJIN_HINT = "uv run koten senjin list で確かめるか、企画を作り直す"
+POLISH_TRIES = 2  # 推敲した章が検査か判定役で止まったら、問題を渡して 1 回だけ直し直させる
 MSG_ISSUES = 3  # 止めたときの状態の文に入れる問題の数
 # 短い言い方の確かめの状態（shortlines.line_state）を、止める文と --show で言う言葉
 SHORT_STATE_JA = {
@@ -180,6 +183,7 @@ def run_s_script(
     author_episodes: int = 5,
     force: bool = False,
     listener: bool | None = None,
+    polisher: SPolisher | None = None,
     log: Callable[[str], None] = lambda _: None,
     now: datetime | None = None,
 ) -> ScriptResult:
@@ -314,6 +318,57 @@ def run_s_script(
                 )
         return passed or (draft, checks, judged, length)
 
+    polished_log: list[dict[str, Any]] = []  # 章ごとの推敲の記録（verification の polish）
+
+    def polish(draft: SChapterDraft, length: str | None) -> None:
+        """検査と判定役を通った章を推敲し、もう一度通った版だけを draft に入れる。"""
+        assert polisher is not None
+        cid = draft.chapter["chapter_id"]
+        previous_text = _previous(done, resolver)
+        feedback: list[str] = []
+        problem = ""
+        try:
+            for _ in range(POLISH_TRIES):
+                got = polisher.polish(
+                    draft.chapter, data, previous_text=previous_text, feedback=feedback
+                )
+                if got.unreadable:
+                    problem = "推敲役の答えを読めなかった"
+                    break
+                if not got.changes:
+                    # 直しがどれも使えなかった（記号を変えた など）のは、直す所が無いのとは違う
+                    problem = "、".join(got.dropped)
+                    if not problem:
+                        polished_log.append({"chapter_id": cid, "state": "unchanged"})
+                        log(f"  {cid}：yomiyasu の推敲で直す所は無かった")
+                        return
+                    feedback = got.dropped
+                    continue
+                issues = s_chapter_issues(got.chapter, data, previous=list(done))
+                after = chapter_length_issue(got.chapter, resolver, cfg)
+                if after and not length:  # 推敲で目安の長さから外れた
+                    issues = [*issues, after]
+                issues = issues or judge.judge(got.chapter, data, previous_text=previous_text)
+                if not issues:
+                    draft.chapter = got.chapter
+                    polished_log.append(
+                        {
+                            "chapter_id": cid,
+                            "state": "polished",
+                            "changes": got.changes,
+                            "dropped": got.dropped,
+                        }
+                    )
+                    log(f"  {cid}：yomiyasu で推敲した（{len(got.changes)}段落）")
+                    return
+                problem = "、".join(issues)
+                feedback = issues
+        except LLMError as e:  # 推敲だけのために、ここまでの章を捨てない
+            problem = str(e)
+        polished_log.append({"chapter_id": cid, "state": "kept", "problem": problem})
+        viewing.append(f"{cid} は推敲の前の語りのまま（{problem[:120]}）")
+        log(f"  {cid}：推敲した語りを使えないので、推敲の前の語りのまま（{problem[:120]}）")
+
     for chapter in data.plan["chapters"]:
         cid, role = chapter["chapter_id"], chapter["role"]
         draft, checks, judged, length = attempt(chapter)
@@ -327,9 +382,19 @@ def run_s_script(
         if length:
             length_notes.append(f"{cid}：{length}")
             log(f"  {cid}：長さは書き直しても目安に収まらなかった（注にして進む）")
+        if polisher is not None:
+            polish(draft, length)
         drafts.append(draft)
         done.append(draft.chapter)
         log(f"  {cid} {draft.chapter['title']}（{len(draft.chapter['segments'])}段落）")
+
+    if polisher is not None:
+        verification["polish"] = {
+            "tool": f"yomiyasu {YOMIYASU_VERSION}",
+            "prompt": polisher.prompt,
+            "model": polisher.llm.name,
+            "chapters": polished_log,
+        }
 
     # 5. 台本にまとめる
     script = writer.assemble(data, drafts)
