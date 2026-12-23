@@ -330,6 +330,43 @@ def test_a_drift_on_a_day_without_a_split_fails_the_check_and_a_hopeless_factor_
         S.adjusted(bad)
 
 
+def _splits(n: int, big: int = 0, wrong: int = 0) -> S.Panel:
+    """n 社が、どれも 3 日目に 1 株を 2 株に分ける（調整後の値は、調整前のまま入っている）。big 社は、その日に本当に 4 割下がり、
+    wrong 社は、係数だけがあって、値段は飛んでいない。"""
+    days, cols = pd.bdate_range("2024-01-04", periods=5), [f"{10000 + 10 * i}" for i in range(n)]
+    raw, factor = np.full((5, n), 1000.0), np.ones((5, n))
+    raw[2:], factor[2] = 500.0, 0.5
+    raw[2:, :big] = 300.0
+    raw[2:, big:big + wrong] = 1000.0
+    f = lambda x: pd.DataFrame(x, index=days, columns=cols)
+    return S.Panel(plan="premium", open=f(raw), close=f(raw), raw_open=f(raw), raw=f(raw), volume=f(raw), value=f(raw), factor=f(factor))
+
+
+def test_big_moves_on_split_days_are_told_apart_from_wrong_factors():
+    _, close, info = S.adjusted(_splits(200, big=3, wrong=1))
+    a = info["again"]
+    assert info["rebuilt"] and a["splits"] == 200 and a["rate1"] == pytest.approx(0.98)
+    assert a["beyond"] == 4 and a["shrunk"] == 3                                    # 調整で値動きが縮んだ（本当の大きな値動き）3・縮まない（係数か日付の誤り）1
+    assert S._splits_note(a) == "分割・併合の日に ±30% を超えて動いた 4 日のうち、調整で値動きが縮んだ 3 日・縮まない 1 日（縮まない日は、係数か日付の誤りのおそれ）"
+    assert S._splits_note(S.adjusted(_splits(10))[2]["again"]) == ""
+
+
+def test_between_the_two_lines_the_calculation_waits_for_a_look_and_below_the_lower_one_it_stops():
+    assert S.ADJ_STOP == 0.95 and S.ADJ_OK == 0.99
+    assert S.caution(S.adjusted(_splits(200, big=2))[2]) == []                      # 99% ちょうどは、今までどおり通る
+    got = S.caution(S.adjusted(_splits(200, big=2, wrong=1))[2])                    # 98.5%: 止めずに、指令役が見る（予行の ⚠）
+    assert len(got) == 1 and got[0].startswith("⚠ 調整後の値: 係数から作り直した後の「成り立つ割合」が 98.5% で、99.0% に届かない（95.0% には届いているので、止めない。8.8 の 72）")
+    assert got[0].endswith("調整で値動きが縮んだ 2 日・縮まない 1 日（縮まない日は、係数か日付の誤りのおそれ）")
+    assert len(S.caution(S.adjusted(_splits(200, wrong=10))[2])) == 1               # 95% ちょうどまでは、止めない
+    with pytest.raises(J.Stop, match="94.5%.*95.0% に届かない.*判定しない"):
+        S.adjusted(_splits(200, wrong=11))
+
+
+def test_prices_used_as_they_are_need_no_second_look(tmp_path):
+    p = S.load_panel(world(tmp_path).root, log=None)
+    assert S.caution(S.adjusted(p)[2]) == []
+
+
 # --------------------------------------------------------------------------- 点検（数と期間だけ。成績は出さない）
 def test_the_check_prints_counts_and_names_only(tmp_path):
     w = world(tmp_path)

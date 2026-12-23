@@ -890,7 +890,7 @@ class Prep:
     w: World
     div: pd.DataFrame | None                    # 足す配当の表（code・ex_date・amount）。使えなければ None
     lines: list[str]                            # 配当金のデータの予行の行（数だけ）
-    warns: list[str]
+    warns: list[str]                            # ⚠ の行（調整後の値〈S.caution〉と、配当金のデータ）
     fins: tuple[pd.DataFrame, dict] | str | None = None   # 財務の表（F.load）。文字なら、作れなかった理由。None ＝ まだ読んでいない
 
 
@@ -936,13 +936,14 @@ def prepare(root: Path = J.DATA_DIR, universe: Path = S.UNIVERSE, plan: str | No
     if not lists:
         raise J.Stop("月末の一覧が無い（その時点の TOPIX500 を作れない）")
     tickers = pd.read_csv(universe, dtype=str)["ticker"].dropna().tolist() if Path(universe).exists() else []
-    prices = S.adjusted(panel)[:2]
-    pit = S.topix500(lists, prices[1].index, prices[1].columns)
+    open_, close, info = S.adjusted(panel)
+    prices = (open_, close)
+    pit = S.topix500(lists, close.index, close.columns)
     div, use, L, W = dividend_choice(Path(root), panel.plan, pit, S.current_members(pit.columns, tickers), log)
     w = build(panel, lists, tickers, dividends=div, use_dividends=use, prices=prices)
     if div is not None:
         L.append(f"- 置けなかった配当（計算に使う表の会社の組のうち、権利落ちの日が営業日でない・前の終値が無い）: {int(w.ret['unplaced']):,}")
-    return Prep(root=Path(root), panel=panel, lists=lists, prices=prices, w=w, div=div, lines=L, warns=W)
+    return Prep(root=Path(root), panel=panel, lists=lists, prices=prices, w=w, div=div, lines=L, warns=S.caution(info) + W)
 
 
 def fins_of(p: Prep, log: Callable[[str], None] | None = None) -> tuple[pd.DataFrame, dict] | str:

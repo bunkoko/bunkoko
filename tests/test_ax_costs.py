@@ -22,13 +22,11 @@ def number(x: str) -> float:
 
 
 def near(row) -> str:
-    """出どころの行と、その前後 3 行の文。"""
+    """出どころの行と、その前後 3 行の文。行は、番号か、「その行にしか無い文」（まだ途中に記録が足される文書は、番号がずれるので、文で書く）。"""
     text = (ROOT / row["文書"]).read_text(encoding="utf-8").splitlines()
-    out = []
-    for n in map(int, row["行"].split("・")):
-        assert 1 <= n <= len(text)
-        out += text[max(n - 4, 0):n + 3]
-    return "\n".join(out)
+    spots = [i + 1 for i, x in enumerate(text) if row["行"][1:-1] in x] if row["行"].startswith("「") else [int(n) for n in row["行"].split("・")]
+    assert spots and all(1 <= n <= len(text) for n in spots) and (len(spots) == 1 or not row["行"].startswith("「")), (row["検証"], spots)
+    return "\n".join(x for n in spots for x in text[max(n - 4, 0):n + 3])
 
 
 def written(text: str) -> set[float]:

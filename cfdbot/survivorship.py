@@ -33,6 +33,7 @@ SMALL_PREFIX, NO_SCALE = "TOPIX Small", "-"            # 小さい会社（S-E1s
 STOCK_MARKETS = ("0101", "0102", "0104", "0106", "0107", "0111", "0112", "0113")   # 株の市場（一部・二部・マザーズ・JASDAQ・プライム・スタンダード・グロース）
 OTHER_MARKETS = ("0105", "0109")                       # 入れない市場（TOKYO PRO Market・その他〈ETF・REIT など〉）
 ADJ_OK, ADJ_NEAR, ADJ_DRIFT, ADJ_SAME = 0.99, 0.02, 0.005, 1e-6     # 調整後の値の点検の線（8.2 の 5）
+ADJ_STOP = 0.95                                        # 係数から作り直した後の、止める線（8.8 の 72）。ADJ_OK までの間は、止めずに予行の ⚠ にする
 EX_MONTHS, EX_LAST, EX_FIRST = (3, 9), 5, 2            # 配当を使えないときに除く日（4.1）: 3・9 月の最後の 5 営業日と翌月の最初の 2 営業日
 UNIVERSE = Path("data/stocks/universe_jp.csv")         # 今の 490 社（対照の版と、使っていない会社での確認に使う）
 FINS_MUST = ("Code", "DocType", "DiscDate", "FNP")     # これが無ければ S-E1 は作れない（8.2 の 6）
@@ -343,8 +344,27 @@ def adjust_check(raw: pd.DataFrame, adj: pd.DataFrame, factor: pd.DataFrame) -> 
     last = np.isfinite(r[-1]) & np.isfinite(a[-1]) & (r[-1] > 0)
     rate2 = float((np.abs(a[-1][last] / r[-1][last] - 1) <= ADJ_SAME).mean()) if last.any() else float("nan")
     drift = int((both & ~split & (np.abs(ar - rr) > ADJ_DRIFT)).sum())
+    beyond = ~inside                                                   # 分割・併合の日に、調整後の値が ±30% を超えて動いた
+    shrunk = beyond & (np.abs(np.log(ar[split])) < np.abs(np.log(rr[split])))   # そのうち、調整で値動きが縮んだ（本当の大きな値動きらしい。8.8 の 72）
     return {"splits": int(split.sum()), "rate1": rate1, "way": way, "rate2": rate2, "last_n": int(last.sum()), "drift": drift,
-            "ok": bool(rate1 >= ADJ_OK and rate2 >= ADJ_OK and drift == 0)}
+            "beyond": int(beyond.sum()), "shrunk": int(shrunk.sum()), "ok": bool(rate1 >= ADJ_OK and rate2 >= ADJ_OK and drift == 0)}
+
+
+def _splits_note(a: dict) -> str:
+    """分割・併合の日に ±30% を超えて動いた日の内わけ（数だけ。無ければ空）。a ＝ adjust_check の返り値。"""
+    if not a["beyond"]:
+        return ""
+    return (f"分割・併合の日に ±{CLIP:.0%} を超えて動いた {a['beyond']:,} 日のうち、調整で値動きが縮んだ {a['shrunk']:,} 日・"
+            f"縮まない {a['beyond'] - a['shrunk']:,} 日（縮まない日は、係数か日付の誤りのおそれ）")
+
+
+def caution(info: dict) -> list[str]:
+    """予行の ⚠（8.8 の 72）: 係数から作り直した後の「成り立つ割合」が、止める線（ADJ_STOP）には届いて、ADJ_OK に届かないとき。info ＝ adjusted の 3 つ目。"""
+    if not info["rebuilt"] or info["again"]["rate1"] >= ADJ_OK:
+        return []
+    a = info["again"]
+    return [f"⚠ 調整後の値: 係数から作り直した後の「成り立つ割合」が {a['rate1']:.1%} で、{ADJ_OK:.1%} に届かない"
+            f"（{ADJ_STOP:.1%} には届いているので、止めない。8.8 の 72）。{_splits_note(a)}"]
 
 
 def rebuild(raw_open: pd.DataFrame, raw: pd.DataFrame, factor: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame, str]:
@@ -370,15 +390,20 @@ def rebuild(raw_open: pd.DataFrame, raw: pd.DataFrame, factor: pd.DataFrame) -> 
 
 
 def adjusted(panel: Panel) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
-    """計算に使う調整後の始値・終値。点検（8.2 の 5）を通ればそのまま、通らなければ係数から作り直す。作り直しても通らなければ止める。"""
+    """計算に使う調整後の始値・終値。点検（8.2 の 5）を通ればそのまま、通らなければ係数から作り直す。
+
+    作り直した後も、分割・併合の日に ±30% を超えて動いた日が多ければ（成り立つ割合が ADJ_STOP に届かなければ）、向きか読み方の誤りとみて止める。
+    ADJ_STOP から ADJ_OK までの間は、止めずに、caution が予行の ⚠ にする（8.8 の 72）。
+    """
     first = adjust_check(panel.raw, panel.close, panel.factor)
     if first["ok"]:
         return panel.open, panel.close, {"first": first, "rebuilt": False}
     open_, close, way = rebuild(panel.raw_open, panel.raw, panel.factor)
     again = adjust_check(panel.raw, close, panel.factor)
-    if again["rate1"] < ADJ_OK:
+    if again["rate1"] < ADJ_STOP:
         raise J.Stop(f"調整後の値を係数から作り直しても、分割・併合の日の値動きが ±{CLIP:.0%} に収まる割合が {again['rate1']:.1%} で、"
-                     f"{ADJ_OK:.0%} に届かない（分割・併合の日 {again['splits']:,}）。計算を止めて、判定しない（docs/survivorship.md 8.2 の 5）")
+                     f"{ADJ_STOP:.1%} に届かない（分割・併合の日 {again['splits']:,}。{_splits_note(again)}）。"
+                     f"計算を止めて、判定しない（docs/survivorship.md 8.2 の 5・8.8 の 72）")
     return open_, close, {"first": first, "rebuilt": True, "way": way, "again": again}
 
 
@@ -433,10 +458,12 @@ def check(root: Path = J.DATA_DIR, universe: Path = UNIVERSE, trading_days: set[
     try:
         _, _, info = adjusted(p)
         a = info["first"]
+        note = _splits_note(info["again"] if info["rebuilt"] else a)
         L.append(f"- 調整後の値（8.2 の 5）: 分割・併合の日 {a['splits']:,}、1) 成り立つ割合 {pct(a['rate1'])}（係数の向き {a['way']}）、"
                  f"2) 最後の日に調整後＝調整前の会社 {pct(a['rate2'])}（{a['last_n']:,} 社のうち）、3) 調整のずれ {a['drift']:,} 日 → "
                  + ("そのまま使う" if not info["rebuilt"] else
-                    f"係数から作り直す（分割の日より前の値に係数を{info['way']}。作り直した後の 1) は {pct(info['again']['rate1'])}）"))
+                    f"係数から作り直す（分割の日より前の値に係数を{info['way']}。作り直した後の 1) は {pct(info['again']['rate1'])}）")
+                 + (f"。{note}" if note else ""))
     except J.Stop as e:
         W.append(f"⚠ {e}")
     lists, skipped = month_lists(root, p.plan)

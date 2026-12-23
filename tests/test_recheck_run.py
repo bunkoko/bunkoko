@@ -118,6 +118,27 @@ def test_the_warnings_of_the_dividend_reading_reach_the_rehearsal(tmp_path):
     assert len(_block(lines)) == 7
 
 
+def test_a_doubtful_split_check_is_a_warning_of_the_rehearsal_and_not_of_the_check(tmp_path, monkeypatch):
+    root, uni = TR._files(tmp_path)
+    real = S.adjusted
+
+    def shaky(panel):
+        open_, close, info = real(panel)
+        a = {**info["first"], "splits": 200, "rate1": 0.98, "beyond": 4, "shrunk": 3}
+        return open_, close, {"first": a, "rebuilt": True, "way": "掛ける", "again": a}
+
+    monkeypatch.setattr(S, "adjusted", shaky)
+    lines, warns = S.check(root, uni, log=None)
+    row = next(x for x in lines if x.startswith("- 調整後の値"))
+    assert row.endswith("作り直した後の 1) は 98.0%）。分割・併合の日に ±30% を超えて動いた 4 日のうち、調整で値動きが縮んだ 3 日・縮まない 1 日（縮まない日は、係数か日付の誤りのおそれ）")
+    assert not any("調整後の値" in x for x in warns)                                # 点検の ⚠ は何を付けても越えられないので、予行のほうに出す
+    hit = [x for x in R.rehearsal(root, universe=uni)[1] if "調整後の値" in x]
+    assert len(hit) == 1 and hit[0].startswith("⚠ 調整後の値: 係数から作り直した後の「成り立つ割合」が 98.0% で、99.0% に届かない")
+    monkeypatch.setattr(S, "adjusted", real)
+    assert not any("調整後の値" in x for x in R.rehearsal(root, universe=uni)[1])
+    assert "±30%" not in next(x for x in S.check(root, uni, log=None)[0] if x.startswith("- 調整後の値"))
+
+
 def test_dividends_that_cannot_be_placed_are_counted(tmp_path):
     root, uni = TR._files(tmp_path)
     w = T.Files(root, "premium")
