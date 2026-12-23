@@ -1,7 +1,7 @@
 """arXiv の論文の手法のうち、手元で計算できるもの（docs/arxiv_calc.md）。判定はしない・試した数に入れない。
 
     python scripts/arxiv_study.py calc    # クラウドの分（文書の数字・式・乱数で作った世界だけ。相場のデータは使わない）
-    python scripts/arxiv_study.py look    # Mac の分（手元のデータを読むだけ。値段は取りに行かない。何度動かしてもよい）
+    python scripts/arxiv_study.py look    # Mac の分（手元のデータを読むだけ。値段は取りに行かない。2026-12-23 に全部済んだ。出し直すのは指令役が頼んだときだけ）
 
 --only AX-11,AX-12 や --only 8.3.1,8.3.3（報告の節の番号）で、その表だけを動かせる。
 """
