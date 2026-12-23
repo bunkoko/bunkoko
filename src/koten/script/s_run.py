@@ -369,6 +369,29 @@ def run_s_script(
         viewing.append(f"{cid} は推敲の前の語りのまま（{problem[:120]}）")
         log(f"  {cid}：推敲した語りを使えないので、推敲の前の語りのまま（{problem[:120]}）")
 
+    def polish_question(question: str) -> tuple[str, dict[str, str]]:
+        """検査を通った問いかけを推敲する。同じ検査で止まる直しは使わず、元の問いかけのまま。"""
+        assert polisher is not None
+        try:
+            got = polisher.polish_question(question, data, previous_text=_previous(done, resolver))
+        except LLMError as e:
+            return question, {"state": "kept", "problem": str(e)}
+        if got.unreadable or got.dropped:
+            why = "、".join(got.dropped) or "推敲役の答えを読めなかった"
+            return question, {"state": "kept", "problem": why}
+        if not got.changes:
+            return question, {"state": "unchanged"}
+        after = got.changes[0]["after"]
+        if bad := question_problems(after):
+            return question, {"state": "kept", "problem": "、".join(bad)}
+        log("  コメントへの問いかけ：yomiyasu で推敲した")
+        return after, {"state": "polished", "before": question, "after": after}
+
+    def question_problems(question: str) -> list[str]:
+        return gates.question_issues(question, data, categories) + headline_issues(
+            question, "問いかけ"
+        )
+
     for chapter in data.plan["chapters"]:
         cid, role = chapter["chapter_id"], chapter["role"]
         draft, checks, judged, length = attempt(chapter)
@@ -415,11 +438,12 @@ def run_s_script(
     question = drafted_comment(drafts)
     if not question:
         viewing.append("問いかけが無かったので決まった問いにした")
-    elif bad := gates.question_issues(question, data, categories) + headline_issues(
-        question, "問いかけ"
-    ):
+    elif bad := question_problems(question):
         script["comment_prompt"] = S_FALLBACK_QUESTION
         viewing.append(f"問いかけを決まった問いにした（{'、'.join(bad)}）")
+    elif polisher is not None:
+        script["comment_prompt"], rec = polish_question(question)
+        verification["polish"]["question"] = rec
     verification["G1"] = gates._gate([])
     verification["G3"] = gates._gate([])
     review, errors = _finish(

@@ -38,31 +38,30 @@ LICENSE_NOTE = {
 
 # 決まった注意書き（AI に書かせない。docs/research/2026-11-05-description-and-evidence.md §4）。
 # 指すものは説明欄の見出しの名前で書く。「上の資料」「ある時期・ある人たち」のような、何を指すか
-# 分からない言い方は使わない（2026-12-20 オーナー。koten.vague の検査がテストで通る）
+# 分からない言い方は使わない（2026-12-20 オーナー。koten.vague の検査がテストで通る）。
+# 2026-12-23 オーナー「概要欄もyomiyasuで推敲してください」：約束の行と注意書きを yomiyasu 3.6.0 で
+# 推敲した
 DATA_HEADING = "「▼この動画で使った調査・データ」"
 CLASSICS_HEADING = "「▼この動画で読んだ古典」"
 BACKGROUND_HEADING = "「▼背景と昔の資料の出典」"
-NOTICE_ALWAYS = (
-    "古典の読み方はひとつではありません。この動画の古典の読み方は、いくつもある読み方のうちの"
-    "ひとつです。"
-)
+NOTICE_ALWAYS = "古典にはいくつもの読み方があります。この動画で話しているのはひとつの読み方です。"
 # 2026-12-20 オーナー 質問1：説明欄の作り方の節をやめ、その 5 行目だった 1 行を注意書きに移した
 NOTICE_ADVICE = "この動画は、医療・お金・法律について助言するものではありません。"
 NOTICE_DATA = (
-    f"調査の数字と研究の結果は、{DATA_HEADING}に書いた調査と論文が調べた人と年のものです。"
+    f"調査の数字と研究の結果は、{DATA_HEADING}に挙げた調査と論文で対象になった人と年のものです。"
     "ほかの人や年には当てはまらないことがあります。"
 )
 NOTICE_DATA_STATS = (
-    f"調査の数字は、{DATA_HEADING}に書いた調査が調べた人と年のものです。"
+    f"調査の数字は、{DATA_HEADING}に挙げた調査で対象になった人と年のものです。"
     "ほかの人や年には当てはまらないことがあります。"
 )
 NOTICE_DATA_FINDINGS = (
-    f"研究の結果は、{DATA_HEADING}に書いた論文が調べた人と年のものです。"
+    f"研究の結果は、{DATA_HEADING}に挙げた論文で対象になった人と年のものです。"
     "ほかの人や年には当てはまらないことがあります。"
 )
-NOTICE_CHART = f"グラフは、{DATA_HEADING}に書いた調査の数値から、このチャンネルが作りました。"
+NOTICE_CHART = f"グラフは{DATA_HEADING}に挙げた調査の数値をもとに、このチャンネルで作りました。"
 NOTICE_REFS = (
-    f"昔の辞書や注釈は、{BACKGROUND_HEADING}に書いた本が書かれた時代の説明として紹介しています。"
+    f"昔の辞書や注釈は、{BACKGROUND_HEADING}に挙げた本が書かれた時代の説明として紹介しています。"
 )
 
 
@@ -84,14 +83,14 @@ def promise_line(worry: str, *, stats: bool, classics: bool) -> str:
     where = [
         x
         for x, used in (
-            (f"使った調査は{DATA_HEADING}", stats),
-            (f"古典は{CLASSICS_HEADING}", classics),
+            (f"使った調査は{DATA_HEADING}に", stats),
+            (f"古典は{CLASSICS_HEADING}に", classics),
         )
         if used
     ]
     return (
-        f"この動画では、「{worry}」という悩みを、{'と'.join(parts)}から考えます。"
-        f"{'、'.join(where)}に書いています。"
+        f"この動画では、「{worry}」という悩みを、{'と'.join(parts)}をもとに考えます。"
+        f"{'、'.join(where)}書いています。"
     )
 
 

@@ -248,3 +248,44 @@ def test_run_without_polisher_has_no_record(s_env, eid):
     r, _ = run(s_env, eid)
     assert r.state == "script_done"
     assert "polish" not in json.loads(row_of(s_env, eid)["verification_json"])
+
+
+# --- コメントへの問いかけ（説明欄の終わりに出る） ---
+
+
+def _question_edit(after):
+    return Polish(lambda role, n, t: after if role == "comment_prompt" else None)
+
+
+def test_run_polishes_the_comment_question(s_env, eid):
+    before = run(s_env, eid)[0].script["comment_prompt"]
+    after = "動画の提案で、明日やってみたいものはどれだろうか"
+    r, logs = run(s_env, eid, polisher=polisher(_question_edit(after)), force=True)
+    assert r.state == "script_done", r.state_msg
+    assert r.script["comment_prompt"] == after != before
+    assert record(s_env, eid)["question"] == {"state": "polished", "before": before, "after": after}
+    assert any("問いかけ：yomiyasu" in x for x in logs)
+
+
+@pytest.mark.parametrize(
+    "after", ["調査では 50% の人が試していた。あなたはどうだろうか", "あ" * 200]
+)
+def test_run_keeps_the_question_when_the_polish_breaks_a_rule(s_env, eid, after):
+    before = run(s_env, eid)[0].script["comment_prompt"]
+    r, _ = run(s_env, eid, polisher=polisher(_question_edit(after)), force=True)
+    assert r.state == "script_done", r.state_msg
+    assert r.script["comment_prompt"] == before
+    rec = record(s_env, eid)["question"]
+    assert rec["state"] == "kept" and rec["problem"]
+
+
+def test_run_keeps_the_question_when_the_polisher_stops_at_the_end(s_env, eid):
+    class Late(Polish):
+        def complete(self, system, user, schema=None):
+            if ROLE.search(user).group(1) == "comment_prompt":
+                raise LLMError("上限に達した")
+            return super().complete(system, user, schema)
+
+    r, _ = run(s_env, eid, polisher=polisher(Late()))
+    assert r.state == "script_done", r.state_msg
+    assert "上限に達した" in record(s_env, eid)["question"]["problem"]

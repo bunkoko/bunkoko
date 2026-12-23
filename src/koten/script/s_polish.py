@@ -7,6 +7,9 @@
 
 直した章を使うかは流れ（s_run）が決める：プログラムの検査・長さ・判定役にもう一度通し、通らなければ
 推敲の前の章のままにする。
+
+コメントへの問いかけ（説明欄に出る、AI が書いた文）も同じ推敲役で直す（2026-12-23 オーナー「概要欄も
+yomiyasuで推敲してください」）。説明欄の決まった文は人が推敲した文で、確かめた文は直さない。
 """
 
 from __future__ import annotations
@@ -28,6 +31,7 @@ from koten.script.s_writer import NO_PREVIOUS, _resolved, persona_of
 YOMIYASU_VERSION = "3.6.0"
 RULES_FROM, RULES_TO = "## 1. 基本原則", "## 2. 実行手順"
 CATALOG_CHAPTERS = (1, 6, 8)  # slop-catalog.md の章：比喩の動詞・前置きと結び・成り立たない比喩
+QUESTION_TITLE = "コメントへの問いかけ（声では読まず、説明欄の終わりに一文で出す）"
 TRIES = 2  # 答えの JSON を読めなかったときに聞き直す回数（初めの 1 回を含む）
 
 POLISH_SCHEMA = {
@@ -157,6 +161,13 @@ class SPolisher:
                 {"seg_id": seg["seg_id"], "before": before, "after": after, "why": why}
             )
         return out
+
+    def polish_question(self, text: str, data: EpisodeData, *, previous_text: str) -> Polished:
+        """コメントへの問いかけ（説明欄の終わりに出る、書き手が書いた文）を、段落が一つの章として
+        推敲させる。返す章の、ただ一つの段落が推敲したあとの問いかけ。"""
+        seg = {"seg_id": "question", "kind": "narration", "text": text}
+        chapter = {"title": QUESTION_TITLE, "role": "comment_prompt", "segments": [seg]}
+        return self.polish(chapter, data, previous_text=previous_text, feedback=[])
 
     def _ask(self, user: str) -> list[dict[str, Any]] | None:
         for _ in range(TRIES):

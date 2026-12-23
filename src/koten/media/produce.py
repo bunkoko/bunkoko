@@ -711,7 +711,7 @@ def blockers_for(
         and not (media / PINNED_FILE).exists()
     ):
         blockers.append(
-            "説明欄に「固定したコメントに書きました」とあるのに、固定コメント用の文が無い"
+            "説明欄に「固定したコメントに書いています」とあるのに、固定コメント用の文が無い"
             f"（koten produce --episode {eid} --from kit）"
         )
     for gate in BLOCKING_GATES:

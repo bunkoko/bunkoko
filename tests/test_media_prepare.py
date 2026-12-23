@@ -692,8 +692,8 @@ def test_promise_puts_the_numbers_first_and_names_the_sections():
     （2026-12-20 オーナー「古典や小説は援用する程度」）。"""
     both = promise_line("仕事が終わらない", stats=True, classics=True)
     assert both == (
-        "この動画では、「仕事が終わらない」という悩みを、調査の数字と古典の一節から考えます。"
-        "使った調査は「▼この動画で使った調査・データ」、古典は「▼この動画で読んだ古典」に"
+        "この動画では、「仕事が終わらない」という悩みを、調査の数字と古典の一節をもとに考えます。"
+        "使った調査は「▼この動画で使った調査・データ」に、古典は「▼この動画で読んだ古典」に"
         "書いています。"
     )
     only = promise_line("仕事が終わらない", stats=False, classics=True)
