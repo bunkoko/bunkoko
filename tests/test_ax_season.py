@@ -281,16 +281,31 @@ def test_big_gaps_look_like_a_habit_and_no_gap_does_not():
 
 # --------------------------------------------------------------------------- 報告の行
 def made(*pairs):
-    return {"worlds": 40, "edge": 4, "learn": 10, "used": 15, "strengths": np.zeros((40, len(pairs))),
-            "rows": [{"gap": g, "typical": 1.1 * g, "middle": m, "low": m - 0.3, "high": m + 0.3,
+    return {"worlds": 40, "edge": 4, "learn": 10, "used": 15, "goods": 14, "strengths": np.zeros((40, len(pairs))),
+            "rows": [{"gap": g, "typical": 1.1 * g, "times": 1.1 * g / 0.012, "middle": m, "low": m - 0.3, "high": m + 0.3,
                       "calendars": {"月": m / 2, "四半期": m, "半年": m / 3, "年": m / 4}} for g, m in pairs]}
 
 
 def test_the_reading_names_the_smallest_gap_that_reaches_the_line():
     text = "\n".join(S.lines(made((0.0, -0.02), (0.005, 0.29), (0.01, 0.3), (0.02, 1.2))))
     assert "1 回 1% の段差を入れると" in text and "強さが 0.30 に見えた" in text and "だから計算しない" in text
-    assert "| 無し | — | −0.02 | −0.32 | 0.28 |" in text and "| 0.5% | 0.6% | 0.29 | −0.01 | 0.59 |" in text
+    assert "| 無し | — | — | −0.02 | −0.32 | 0.28 |" in text and "| 0.5% | 0.6% | 0.5 倍 | 0.29 | −0.01 | 0.59 |" in text
     assert "いちばん強く見えた暦は「四半期」" in text and "2.2 万円（目安 2%）" in text
+
+
+def test_the_reading_says_what_it_rests_on_and_how_to_place_real_oil():
+    """強さを決めるのは、段差の % ではなく、ふだんの 1 日の動きの何倍か。"""
+    text = "\n".join(S.lines(made((0.0, 0.0), (0.005, 0.29), (0.01, 0.5), (0.02, 1.2))))
+    assert "商品は 14 個、ふだんの 1 日の動きは、大きさの平均で 1.2% ほど" in text
+    assert "ただし、これは、1 回 1% 以上の段差が、どの商品にも毎月あると置いた話" in text and "まだ測っていない" in text
+    assert "ふだんの 1 日の動きの何倍かは、Mac で出す表（`docs/arxiv_calc.md` 3.3 の表 1）で分かる" in text
+    assert "弱い順に並べたときの 4 番目と、強い順の 4 番目" in text
+
+
+def test_the_gap_is_also_measured_in_ordinary_days():
+    got = S.compute(worlds=2, years=(2001, 2006), learn=3, goods=3, sizes=(0.0, 0.01), edge=1)
+    assert got["goods"] == 3 and got["rows"][0]["times"] == 0
+    assert got["rows"][1]["times"] == pytest.approx(got["rows"][1]["typical"] / 0.01196827)       # くじの大きさの平均 ＝ 1.5% × √(2 ÷ π)
 
 
 def test_the_reading_when_gaps_stay_small_or_the_rule_is_crooked():

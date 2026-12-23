@@ -22,11 +22,14 @@ T_MIN = 1.65                                   # くらべる相手の、合格�
 WAIT = 26                                      # 毎週見る人が、始めて見る週
 KINDS = {"bell": "釣り鐘の形", "jumpy": "ときどき大きな跳ねのある形（自由度 4 の t 分布）"}
 WIDER = (1.2, 1.5)                             # 参考: 本当のふれが、先に決めたふれの何倍か（約束がくずれる例）
+LARGER = 1.2                                   # 参考: 先に決めたふれが、本当のふれの何倍か（約束は守られるが、本物も見つけにくくなる例）
+ALIKE = (0.1, 0.2)                             # 参考: ある週の成績が、前の週の成績に似ている度合い（約束がくずれる例）
 CHUNK = 2_000                                  # 1 度に作る道の数（メモリを使いすぎないため。結果は変わらない）
 # 2.12
 BETS = np.array([0.03, 0.06, 0.12, 0.2])       # 4 つの賭け方
 CUT = 4.5                                      # 値を切る所（ふだんのばらつきの何倍か）
 YEARS_APART = 2                                # うその警報は、平均してこの年数に 1 回より多く鳴らない約束
+OFF = 0.1                                      # 参考: ふだんの平均を、これだけ（ふだんのばらつきの何倍か）低く決めていたとき
 
 _cdf = np.vectorize(NormalDist().cdf, otypes=[float])
 
@@ -85,13 +88,25 @@ def draws(rng: np.random.Generator, kind: str, shape: tuple[int, int]) -> np.nda
     return rng.standard_normal(shape) if kind == "bell" else rng.standard_t(4, shape) / np.sqrt(2)
 
 
+def resembling(z: np.ndarray, rho: float) -> np.ndarray:
+    """ばらつきは 1 のまま、前の週に rho だけ似た値の並びにする。z は 道 × 週 の、ばらばらのくじ。"""
+    out = z.copy()
+    for t in range(1, z.shape[1]):
+        out[:, t] = rho * out[:, t - 1] + np.sqrt(1 - rho**2) * z[:, t]
+    return out
+
+
 def compute(paths: int = 20_000, years=(3, 5, 10), strengths=(0.0, 0.5, 1.0)) -> dict:
     """見方ごとに、合格が出る割合。強さがちがっても、同じくじを使う（強さの差だけを見るため）。
 
-    wider は参考: 効き目 0（釣り鐘）で、ふれを小さく決めすぎていたとき、いちばん長い年数のうちに 20 を超える割合。
+    wider・larger・alike は参考（釣り鐘のくじだけ）:
+    wider は、効き目 0 で、ふれを小さく決めすぎていたとき、いちばん長い年数のうちに 20 を超える割合。
+    larger は、強さ 1.0 の本物で、ふれを大きく決めすぎていたとき、年数ごとに 20 を超える割合。
+    alike は、効き目 0 で、週の成績が前の週に似ているとき、いちばん長い年数のうちに 20 を超える割合。
     """
     rng, out = A.rng("AX-15"), {"paths": paths}
-    limits, wider = _lines_until(WEEKS * max(years)), dict.fromkeys(WIDER, 0)
+    limits, wider, alike = _lines_until(WEEKS * max(years)), dict.fromkeys(WIDER, 0), dict.fromkeys(ALIKE, 0)
+    larger = np.zeros(len(years), dtype=int)
     for kind in KINDS:
         count: dict = {s: {} for s in strengths}
         for done in range(0, paths, CHUNK):
@@ -100,11 +115,17 @@ def compute(paths: int = 20_000, years=(3, 5, 10), strengths=(0.0, 0.5, 1.0)) ->
                 total = z.cumsum(axis=1)
                 for w in WIDER:
                     wider[w] += int((w * total > limits).any(axis=1).sum())
+                for a in ALIKE:
+                    alike[a] += int((resembling(z, a).cumsum(axis=1) > limits).any(axis=1).sum())
+                over = (total + np.arange(1, z.shape[1] + 1) / np.sqrt(WEEKS)) / LARGER > limits
+                larger += np.array([over[:, : WEEKS * y].any(axis=1).sum() for y in years])
             for s in strengths:
                 for reader, hit in passes(z + s / np.sqrt(WEEKS), years).items():
                     count[s][reader] = count[s].get(reader, 0) + hit.sum(axis=0)
         out[kind] = {f"{s:g}": {reader: {str(y): n / paths for y, n in zip(years, c)} for reader, c in count[s].items()} for s in strengths}
     out["wider"] = {f"{w:g}": n / paths for w, n in wider.items()}
+    out["larger"] = {f"{LARGER:g}": {str(y): float(n / paths) for y, n in zip(years, larger)}}
+    out["alike"] = {f"{a:g}": n / paths for a, n in alike.items()}
     return out
 
 
@@ -113,7 +134,8 @@ READERS = {"meter": "**メーターが 20 を超えたら**（毎週見る）", 
 
 
 def lines(got: dict) -> list[str]:
-    text = []
+    text = [f"証拠のメーターは、1 週ごとの成績を足していき、「効き目があると考えたほうが、何倍、自然な記録か」を 1 つの数字にしたもの。始めは 1 で、{LINE:.0f} を超えたら「強い証拠」と読む"
+            f"（お金を入れてよいという意味ではない）。「強さ」は、1 年の平均の儲け ÷ 1 年のふれ。乱数で作った世界（{got['paths']:,} 本の道）で数えたもので、本物の相場の数字ではない。", ""]
     for n, (kind, name) in enumerate(KINDS.items(), 1):
         rows = [[label, *("・".join(A.pct(v) for v in (list(by[reader].values())[:1] if reader == "three" else by[reader].values())) for by in got[kind].values())]
                 for reader, label in READERS.items()]
@@ -129,8 +151,11 @@ def lines(got: dict) -> list[str]:
     slow, once = got["bell"]["1"]["meter"]["3"], got["bell"]["1"]["once"]["3"]
     text += [f"- 強さ 1.0 の本物でも、3 年のうちに 20 を超えるのは {A.pct(slow)}（3 年目に 1 回だけ見るなら {A.pct(once)}）。"
              + ("何度見てもよいかわりに、答えが出るのは遅くなる" if slow < once else "何度見てもよいのに、答えが遅くならなかった")]
-    broken = "、".join(f"{w} 倍なら {A.pct(v)}" for w, v in got["wider"].items())
-    text += [f"- 約束が守られるのは、始める前に決めたふれが合っているときだけ。本当のふれが、決めたふれの {broken} が、効き目 0 でも 10 年のうちに 20 を超える。だから、ふれは大きめに決めておく（そのぶん、答えは遅くなる）"]
+    broken, alike = ("、".join(f"{w}{unit}なら {A.pct(v)}" for w, v in got[k].items()) for k, unit in (("wider", " 倍"), ("alike", " ")))
+    (size, seen), full = next(iter(got["larger"].items())), got["bell"]["1"]["meter"]["10"]
+    text += ["- 約束が守られるのは、2 つがそろったとき: 本当のふれが、始める前に決めたふれより大きくない・ある週の成績が、前の週の成績に似ていない。"
+             f"効き目 0 でも、10 年のうちに 20 を超えるのは、本当のふれが、決めたふれの {broken}。前の週との似ぐあいが {alike}",
+             f"- 反対に、ふれを大きく決めすぎると、本物も見つけにくくなる: 本当の {size} 倍に決めると、強さ 1.0 の本物が、10 年のうちに 20 を超えるのは、{A.pct(full)} から {A.pct(seen['10'])} に下がる"]
     return text
 
 
@@ -162,7 +187,7 @@ def quiet(rng, paths: int, records: int, line: float) -> np.ndarray:
 
 
 def compute_watch(paths: int = 20_000, rates=(250, 50, 20), shifts=(0.5, 1.0, 2.0)) -> dict:
-    """1 年の記録の数ごとに、うその警報の間隔（年）と、気づくまでの月の数（まん中）。
+    """1 年の記録の数ごとに、うその警報の間隔（年）と、気づくまでの月の数（まん中）。low は参考: ふだんの平均を OFF だけ低く決めていたときの、鳴る間隔（年）。
 
     鳴ったら 0 から数え直すので、うその警報の間隔の平均は、始めてから 1 回目に鳴るまでの平均と同じ。
     """
@@ -176,6 +201,8 @@ def compute_watch(paths: int = 20_000, rates=(250, 50, 20), shifts=(0.5, 1.0, 2.
             return {f"{s:g}": float(np.median(until_alarm(rng, start, s, limit))) * 12 / rate for s in shifts}
 
         out[str(rate)] = {"gap": float(false.mean()), "in_three_years": float(np.mean(false <= 3)), "first": months(new), "later": months(warm)}
+    for rate in rates:                                           # 参考（後から足したので、上の数字のくじが変わらないように、最後に回す）
+        out[str(rate)]["low"] = float(until_alarm(rng, np.zeros((paths, len(BETS))), OFF, YEARS_APART * rate).mean() / rate)
     return out
 
 
@@ -193,10 +220,15 @@ def lines_watch(got: dict) -> list[str]:
         kept = f"うその警報は、平均して {_span(f'{min(gaps):.1f}', f'{max(gaps):.1f}')} 年に 1 回。「{YEARS_APART} 年に 1 回より多く鳴らない」の約束どおり。"
     else:
         kept = f"⚠ うその警報が、平均して {min(gaps):.1f} 年に 1 回鳴った。約束より多く鳴っている。"
-    return ["**表 1: ずれが起きてから、気づくまでの月の数（まん中）**", "",
+    low = "・".join(f"{v['low']:.1f} 年に 1 回（{'1 年に ' if i == 0 else ''}{r} 回{'の記録' if i == 0 else ''}）" for i, (r, v) in enumerate(rates.items()))
+    return ["記録の値（たとえば「実際のコスト − 置いたコスト」）が、ふだんより上にずれ始めたら知らせる見張り。下へのずれでは鳴らない（下も見るなら、もう 1 つ要る。そのぶん、うその警報も増える）。"
+            f"乱数で作った世界（{got['paths']:,} 本の道）で数えたもので、本物の記録の数字ではない。", "",
+            "**表 1: ずれが起きてから、気づくまでの月の数（まん中）**", "",
             *A.table(["記録の数", *(f"ずれ {float(s):g} 倍" for s in shifts), "うその警報（ずれが無いとき。平均）"], rows), "",
-            "- ずれの大きさは、ふだんのばらつきの何倍か。かっこの外は、記録の始めからずれていた場合、かっこの中は、ずれの無い 1 年の後で、ずれが起きた場合",
-            f"- **読み方**: {kept}使い道は「実際のコストと、置いたコストの差」のような見張り（SM-9）。M2 などの警報は変えない",
+            "- ずれの大きさは、ふだんのばらつきの何倍か。かっこの外は、記録の始めからずれていた場合、かっこの中は、ずれの無い 1 年の後で、ずれが起きた場合"
+            "（その 1 年の分が少し積み上がっているので、早く気づく。その間に、うその警報が鳴ったら、0 から数え直す）",
+            f"- **読み方**: {kept}使い道は「実際のコストと、置いたコストの差」のような見張り（docs/all_means.md の SM-9）。M2 などの警報は変えない",
+            f"- 約束が守られるのは、「ふだんの平均」を正しく決めてあるとき。ふだんの平均を、ばらつきの {OFF:g} 倍だけ低く決めていると、鳴るのは {low}に増える",
             f"- 「平均」なので、ずれが無くても、始めの 3 年のうちに 1 回は鳴ることが {_span(A.pct(min(early)), A.pct(max(early)))} ある。1 回鳴っただけで、ずれたと決めない"]
 
 

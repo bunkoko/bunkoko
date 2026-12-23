@@ -133,6 +133,26 @@ def test_the_promise_breaks_when_the_scatter_was_set_too_small(small):
     assert 0.05 < exact and small["wider"]["1.2"] < small["wider"]["1.5"]
 
 
+def test_a_scatter_set_too_large_keeps_the_promise_but_hides_the_real_thing(small):
+    """先に決めたふれが、本当の 1.2 倍だったとき: 見える値は、ふれが 1 ÷ 1.2、強さも 1 ÷ 1.2 になる。"""
+    for years in (3, 10):
+        exact = crossing(1.0 / 1.2, years, scatter=1 / 1.2)
+        assert small["larger"]["1.2"][str(years)] == pytest.approx(exact, abs=4 * sqrt(exact * (1 - exact) / 8000))
+    assert crossing(0.0, 10, scatter=1 / 1.2) < 0.03 and small["larger"]["1.2"]["10"] < small["bell"]["1"]["meter"]["10"]
+
+
+def test_weeks_that_resemble_the_week_before_have_the_same_scatter():
+    z = M.resembling(np.random.default_rng(9).standard_normal((400, 1000)), 0.2)
+    assert z.std() == pytest.approx(1, abs=0.01) and z[:, 0].std() == pytest.approx(1, abs=0.1)
+    assert np.mean(z[:, 1:] * z[:, :-1]) == pytest.approx(0.2, abs=0.01) and np.mean(z[:, 2:] * z[:, :-2]) == pytest.approx(0.04, abs=0.01)
+    by_hand = M.resembling(np.array([[1.0, 2.0, -1.0]]), 0.6)
+    assert by_hand[0] == pytest.approx([1.0, 0.6 + 0.8 * 2, 0.6 * 2.2 - 0.8])
+
+
+def test_the_promise_breaks_when_weeks_resemble_each_other(small):
+    assert small["bell"]["0"]["meter"]["10"] < small["alike"]["0.1"] < small["alike"]["0.2"] and small["alike"]["0.2"] > 0.05
+
+
 @pytest.mark.parametrize("strength", ["0", "0.5", "1"])
 def test_one_look_matches_the_closed_formula(small, strength):
     """決めた日に 1 回だけ見るなら、合格の割合 ＝ Φ(強さ × √年数 − 1.65)。"""
@@ -162,7 +182,7 @@ def shares(meter0, meter3, once3):
     def reader(x):
         return {"3": x, "5": x, "10": x}
     row = {s: {"meter": reader(m), "weekly": reader(0.2), "three": reader(0.1), "once": reader(o)} for s, m, o in (("0", meter0, 0.05), ("0.5", 0.1, 0.2), ("1", meter3, once3))}
-    return {"paths": 100, "bell": row, "jumpy": row, "wider": {"1.2": 0.09, "1.5": 0.22}}
+    return {"paths": 100, "bell": row, "jumpy": row, "wider": {"1.2": 0.09, "1.5": 0.22}, "larger": {"1.2": {"3": 0.11, "10": 0.5}}, "alike": {"0.1": 0.054, "0.2": 0.096}}
 
 
 def test_the_reading_was_decided_before_the_numbers():
@@ -171,7 +191,9 @@ def test_the_reading_was_decided_before_the_numbers():
     assert "約束どおりではない" in broken
     assert "動いている記録には足さない" in kept and "動いている記録には足さない" in broken
     assert "27%" in kept and "53%" in kept
-    assert "1.2 倍なら 9%、1.5 倍なら 22%" in kept
+    assert "1.2 倍なら 9%、1.5 倍なら 22%" in kept and "0.1 なら 5%、0.2 なら 10%" in kept
+    assert "お金を入れてよいという意味ではない" in kept and "本物の相場の数字ではない" in kept                  # はじめに、何の表かを言う
+    assert "強さ 1.0 の本物が、10 年のうちに 20 を超えるのは、27% から 50% に下がる" in kept and "大きめに決めておく" not in kept
 
 
 # --------------------------------------------------------------------------- 2.12 見張り
@@ -257,9 +279,16 @@ def test_months_come_from_the_number_of_records_in_a_year():
     assert 0.5 < got["in_three_years"] <= 1.0                    # 平均が 2 年あまりなら、3 年のうちに鳴るほうが多い
 
 
+def test_the_alarm_rings_too_often_when_the_usual_average_was_set_too_low():
+    """ふだんの平均を 0.1 倍ぶん低く決めていると、いつも +0.1 ずれて見える。"""
+    got = M.compute_watch(paths=4000, rates=(250,), shifts=(1.0,))["250"]
+    rings = by_loop((np.random.default_rng(10).standard_normal(120_000) + 0.1).tolist(), 500, restart=True)[0]
+    assert got["low"] == pytest.approx(np.diff([0, *rings]).mean() / 250, rel=0.12) and got["low"] < 1.2 < 2 < got["gap"]
+
+
 def watch(gap, other=None):
     row = {"gap": gap, "in_three_years": 0.8, "first": {"0.5": 6.0, "1": 3.0, "2": 1.8}, "later": {"0.5": 5.0, "1": 2.4, "2": 1.2}}
-    return {"paths": 100, "250": row, "50": row, "20": {**row, "gap": other or gap}}
+    return {"paths": 100, "250": {**row, "low": 0.9}, "50": {**row, "low": 1.5}, "20": {**row, "gap": other or gap, "low": 1.8}}
 
 
 def test_the_watchers_reading_was_decided_before_the_numbers():
@@ -268,6 +297,8 @@ def test_the_watchers_reading_was_decided_before_the_numbers():
     assert "約束より多く" in broken
     assert "M2 などの警報は変えない" in kept and "M2 などの警報は変えない" in broken
     assert "平均して 2.4 年に 1 回" in kept and "平均して 2.1〜2.4 年に 1 回" in "\n".join(M.lines_watch(watch(2.4, other=2.1)))
+    assert "下へのずれでは鳴らない" in kept and "本物の記録の数字ではない" in kept and "docs/all_means.md の SM-9" in kept
+    assert "0.1 倍だけ低く決めていると" in kept and "0.9 年に 1 回（1 年に 250 回の記録）・1.5 年に 1 回（50 回）・1.8 年に 1 回（20 回）" in kept
 
 
 def test_the_parts_have_their_numbers():

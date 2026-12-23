@@ -86,10 +86,12 @@ def test_the_quiet_table_never_shows_a_profit(tmp_path):
     assert got["quiet"]["swing"] < got["all"]["swing"] and got["quiet_names"] == 8 and got["names"] == 40
     text = "\n".join(X.quiet_lines(got))
     assert "儲けの差は出さない" in text and "今残っている会社" in text and "買い" not in text and "売り" not in text
+    assert "静かな株を選ぶ・持っている株を入れ替える、という話ではない" in text
     json.dumps(got)
 
 
-@pytest.mark.parametrize("ratio, fall, want", [(0.7, 0.3, "0.70 倍（小さい）。いちばん深い下げは、浅かった"), (0.97, 0.5, "0.97 倍（ほとんど同じ）。いちばん深い下げは、浅くならなかった"), (1.2, 0.3, "1.20 倍（大きい）")])
+@pytest.mark.parametrize("ratio, fall, want", [(0.7, 0.3, "0.70 倍（小さい）。いちばん深い下げは、静かな株の束が 30%、全銘柄が 40%（1 回の出来事の数字なので、小さな差は、差と読まない）"),
+                                               (0.97, 0.5, "0.97 倍（ほとんど同じ）。いちばん深い下げは、静かな株の束が 50%、全銘柄が 40%"), (1.2, 0.3, "1.20 倍（大きい）")])
 def test_the_sentence_of_the_quiet_table_follows_the_numbers(ratio, fall, want):
     got = {"start": "2010-01-29", "end": "2026-12-18", "months": 200, "names": 490, "quiet_names": 98,
            "all": {"swing": 0.2, "fall": 0.4, "replaced": 0.03}, "quiet": {"swing": 0.2 * ratio, "fall": fall, "replaced": 0.07}}
@@ -145,6 +147,7 @@ def test_the_lean_of_a_list_made_of_the_roughest_names(tmp_path):
     assert whole["rough"] == pytest.approx(top) and whole["rise"] == pytest.approx(100 - top) and whole["stay"] == 1.0
     text = "\n".join(X.lean_lines(got))
     assert "荒い" in text and "判定は変えない" in text and "買い" not in text and "売り" not in text
+    assert "`docs/arxiv_calc.md` 7.9 の表 2" in text and "荒さの順位が 75・次の日も残る割合が 69%" in text      # くらべる相手の場所と数字
     json.dumps(got)
 
 
@@ -237,10 +240,11 @@ def test_a_planted_habit_of_the_ruler_is_named_and_a_clean_one_is_almost_zero(tm
             v = sum(ex[i + 21 + k, j] for k in range(1, 6))
             each.append(v)
             month.setdefault(f"{close.index[i + 21]:%Y-%m}", []).append(v)
-    m = np.array([np.mean(v) for v in month.values()])
+    off = np.array([np.sum(np.array(v) - np.mean(each)) for v in month.values()])             # 月ごとの、平均からのずれの合計
+    m = len(off)
     assert five["events"] == len(each) == n == got["events"] and got["firms"] == 30
     assert five["mean"] == pytest.approx(np.mean(each), abs=1e-6) and five["year"] == pytest.approx(np.mean(each) * 252 / 5, abs=1e-4)
-    assert five["t"] == pytest.approx(m.mean() / (m.std(ddof=1) / math.sqrt(len(m))), abs=1e-3) and five["months"] == len(m)
+    assert five["t"] == pytest.approx(np.mean(each) / (math.sqrt(m / (m - 1) * np.sum(off ** 2)) / len(each)), abs=1e-3) and five["months"] == m
     text = "\n".join(X.nothing_lines(got))
     assert "これだけの癖がある" in text and "儲けの種として読まない" in text
     json.dumps(got)
@@ -249,6 +253,49 @@ def test_a_planted_habit_of_the_ruler_is_named_and_a_clean_one_is_almost_zero(tm
     assert "買い" not in text + clean and "売り" not in text + clean
 
 
-@pytest.mark.parametrize("mean, t, small", [(0.0009, 5.0, True), (0.0011, 1.9, True), (0.0011, 2.1, False), (-0.0011, -2.1, False), (-0.0009, -5, True), (0.001, 2.0, False), (0.0011, None, None)])
+@pytest.mark.parametrize("mean, t, small", [(0.0009, 5.0, True), (0.0011, 1.9, True), (0.0011, 2.1, False), (-0.0011, -2.1, False), (-0.0009, -5, True), (0.001, 2.0, False), (0.0011, None, None),
+                                            (0.00099, 4.0, False), (0.00094, 4.0, True)])      # 表に出る数字（小数 2 桁の %）で見る: 0.099% は、0.10% と出る
 def test_the_reading_rule(mean, t, small):
     assert X.almost_zero({"mean": mean, "t": t}) is small
+
+
+def test_the_t_value_belongs_to_the_printed_mean():
+    """出来事が、決算の月（年 4 回）に集まる世界。表の平均は出来事ごと、だから t 値も、その平均のもの（月ごとの平均の平均ではなく）。"""
+    v = np.r_[np.full(300, 0.004), np.full(5, -0.05), np.full(5, -0.04), np.full(280, 0.003), np.full(5, -0.03)]
+    month = np.r_[np.full(300, 1), np.full(5, 2), np.full(5, 3), np.full(280, 4), np.full(5, 5)]
+    v = v + np.random.default_rng(0).normal(0, 1e-4, len(v))
+    t = X.month_t(v, month)
+    assert v.mean() > 0 and t > 0 and pd.Series(v).groupby(month).mean().mean() < 0
+    even = np.random.default_rng(1).normal(0.1, 1, (12, 40))                                   # 月の数がそろっていれば、ふつうの t 値と同じ
+    m = even.mean(axis=1)
+    assert X.month_t(even.ravel(), np.repeat(np.arange(12), 40)) == pytest.approx(m.mean() / (m.std(ddof=1) / math.sqrt(12)))
+    assert X.month_t(np.arange(4.0), np.array([1, 1, 2, 2])) is None                           # 3 か月に届かない
+
+
+def test_a_true_habit_is_found_more_often_and_a_clean_ruler_is_rarely_blamed():
+    """月にまとめて動く世界（忙しい月に 370 回、ほかは 12〜40 回）。癖が無いとき、t 値が ±2 の外に出るのは 20 回に 1 回ほど。"""
+    g, wrong, right = np.random.default_rng(2), 0, 0
+    for _ in range(300):
+        n = np.where(np.arange(108) % 3 == 1, 370, g.integers(12, 40, 108))
+        month = np.repeat(np.arange(108), n)
+        v = np.repeat(g.normal(0, 0.004, 108), n) + g.normal(0, 0.05, n.sum())
+        wrong += abs(X.month_t(v, month)) >= 2
+        right += X.month_t(v + 0.002, month) >= 2
+    assert 5 <= wrong <= 33 and right > 200
+
+
+def rows(five, twenty=(0.0001, 0.1)):
+    return {"start": "2017-01-04", "end": "2026-10-30", "firms": 400, "events": 9000,
+            "rows": [{"days": d, "events": 9000, "months": 110, "mean": m, "t": t, "year": m * 252 / d, "hold": m} for d, (m, t) in zip((5, 20, 60), (five, twenty, (0.004, 3.0)))]}
+
+
+@pytest.mark.parametrize("five, want", [
+    ((0.0005, 4.0), "- 5 日: 物差しは、ほぼ 0（差 +0.05% は、往復のコスト 0.10% より小さい）。"),
+    ((0.0021, 1.2), "- 5 日: 物差しは、ほぼ 0 と読む（差は +0.21% だが、t 値が ±2 の内側で、偶然のぶれと見分けられない）。"),
+    ((-0.0021, -3.0), "- 5 日: 物差しに、これだけの癖がある（−0.21%。t 値も ±2 の外）。"),
+    ((0.0021, None), "- 5 日: 月の数が足りず、読めない。")])
+def test_the_reading_says_which_condition_applied(five, want):
+    text = "\n".join(X.nothing_lines(rows(five)))
+    assert want in text
+    assert "物差しに癖が無ければ、差は 0 に近いはず" in text and "全部、物差しの癖とは言い切れない" in text and "何も起きていないはずの日なので" not in text
+    assert "t 値 ＝ 差が、偶然のぶれの何倍あるか" in text and "となりの月と日が重なる" in text          # 60 日の行の注意

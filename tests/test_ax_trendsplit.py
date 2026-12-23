@@ -178,6 +178,61 @@ def test_the_report(files):
     for never in ("シャープ", "ボラティリティ", "中央値", "分位", "シミュレーション", "勧め", "nan", "None", "安全"):
         assert never not in whole, never
     assert set(re.findall(r"[A-Za-z]{2,}", re.sub(r"`[^`]*`", "", whole))) <= {"EA", "Yahoo", "WTI"}
+    assert whole.count("実際の続きやすさ（儲けから逆算）") >= 2 and "実際に、きょうとあしたの動きをくらべた数字ではない" in whole
+    assert whole.count("逆算した続きやすさも、250 日では、くせが無くても、20 回に 1 回は") == 2
+    assert "長い上がり下がりの分は、作りの上で、マイナスにならない" in whole and "プラスだから効いた、とは読まない" in whole
+
+
+def test_the_plain_day_to_day_likeness_is_shown_beside_it(files):
+    """逆算した数字とは別に、きょうとあしたの動きの似ぐあいを、そのまま測った数字も出す。"""
+    got = json.loads(json.dumps(files[1]))
+    for s in got["sides"]:
+        for r in s["rows"]:
+            assert -0.3 < r["next"] < 0.3 and r["next_luck"] == pytest.approx(1.96 / np.sqrt(r["days"]))
+        assert len({(r["key"], r["next"]) for r in s["rows"]}) == 4                             # 平均線の長さには、よらない
+    text = "\n".join(T.lines(got))
+    assert text.count("- 実際に測った、きょうとあしたの動きの似ぐあい（1 なら同じ向き、0 なら関係なし）: 金 ") == 2
+
+
+def test_the_width_of_the_worked_back_number_in_a_world_with_nothing():
+    got = [T.split(pd.Series(noise(6500, 500 + i)), 250, 0, 0) for i in range(200)]
+    low, high = got[0]["free"]
+    assert low == pytest.approx(-0.24, abs=0.03) and high == pytest.approx(0.16, abs=0.02)
+    out = np.mean([not low < g["real"] < high for g in got])
+    assert 0.005 < out < 0.13
+
+
+def test_the_plain_likeness_finds_an_echo():
+    e, r = noise(200_000, 11), np.zeros(200_000)
+    for i in range(1, len(r)):
+        r[i] = -0.05 * r[i - 1] + e[i]
+    got = T.split(pd.Series(r), 60, 0, 0)
+    assert got["next"] == pytest.approx(-0.05, abs=0.008)
+    z = T.path(pd.Series(r), 60)["z"].dropna()
+    assert got["next"] == pytest.approx(z.autocorr(1), abs=1e-4)
+
+
+def test_a_large_miss_of_the_check_is_named(files):
+    got = json.loads(json.dumps(files[1]))
+    for s in got["sides"]:
+        for r in s["rows"]:
+            r["direct"] = r["persist"] + r["drift"] + 0.002
+    calm = "\n".join(T.lines(got))
+    assert "目安としてだけ見る" not in calm
+    got["sides"][1]["rows"][7]["direct"] += 0.03                                               # フィリップの銀・250 日
+    text = "\n".join(T.lines(got))
+    assert "いちばん大きい所（銀・250 日）で 3.2%" in text and text.count("目安としてだけ見る") == 1
+
+
+def test_what_cannot_be_solved_is_explained_only_when_it_appears(files):
+    got = json.loads(json.dumps(files[1]))
+    for s in got["sides"]:
+        for r in s["rows"]:
+            r["real"] = 0.01
+    assert "求められない" not in "\n".join(T.lines(got))
+    got["sides"][0]["rows"][0]["real"] = None
+    text = "\n".join(T.lines(got))
+    assert text.count("求められない: ") == 1 and "戻る向きに強すぎて" in text
 
 
 def test_the_part_is_ready_for_the_script():

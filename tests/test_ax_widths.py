@@ -124,7 +124,8 @@ def made_up(close, span):
 def test_the_reading_follows_the_numbers():
     better, same = "\n".join(W.lines(made_up(0.38, 0.52))), "\n".join(W.lines(made_up(0.52, 0.52)))
     assert "38% から 52% に上がる" in better and "上がらなかった" in same
-    assert "効き目が無くても、「続いた」になることが 11%" in better and "平均も 1.05 倍" in better
+    assert "効き目が無くても、「続いた」になることが 11%" in better and "10 回に 1 回ほどは、まぐれで通る" in better and "運の幅" in better
+    assert "1 より少し上（1.05 倍）" in better and "この作った世界では" in better and "本物の相場で" in better
     assert "1.10 倍" in better and "25%" in better and "33%" in better
     for text in (better, same):
         assert "docs/news.md" in text and "何も足さない" in text

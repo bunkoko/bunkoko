@@ -95,10 +95,10 @@ def quiet_lines(got: dict) -> list[str]:
             "**表 1: ふれと下げと入れ替え**（儲けの差は出さない: 今残っている会社だけのデータなので、正しく測れない）", ""]
     text += A.table(["持ち方", "1 年のふれ", "いちばん深い下げ", "1 か月に入れ替える割合"],
                     [[n, A.pct(v["swing"], 1), A.pct(v["fall"]), A.pct(v["replaced"])] for n, v in (("静かな株の束", q), ("全銘柄", a))])
-    ratio, shallow = q["swing"] / a["swing"], q["fall"] < a["fall"]
+    ratio = q["swing"] / a["swing"]
     size = "小さい" if ratio < 1 - SAME else "大きい" if ratio > 1 + SAME else "ほとんど同じ"
-    text += ["", f"静かな株の束のふれは、全銘柄の {ratio:.2f} 倍（{size}）。いちばん深い下げは、{'浅かった' if shallow else '浅くならなかった'}。",
-             "ふれが小さいことは、儲けが増えることではない。消えた会社が入っていないので、下げは、本当より浅く見えているかもしれない。この表で決めることは無い。"]
+    text += ["", f"静かな株の束のふれは、全銘柄の {ratio:.2f} 倍（{size}）。いちばん深い下げは、静かな株の束が {A.pct(q['fall'])}、全銘柄が {A.pct(a['fall'])}（1 回の出来事の数字なので、小さな差は、差と読まない）。",
+             "ふれが小さいことは、儲けが増えることではない。静かな株を選ぶ・持っている株を入れ替える、という話ではない。消えた会社が入っていないので、下げは、本当より浅く見えているかもしれない。この表で決めることは無い。"]
     return text
 
 
@@ -168,7 +168,7 @@ def lean_lines(got: dict) -> list[str]:
                     [[r["name"], f"{r['days']:,}", place(r["rough"]), place(r["rise"]), "–" if r["stay"] is None else A.pct(r["stay"])] for r in got["rows"]])
     w = got["rows"][0]
     text += ["", f"荒さは、{_toward(w['rough'], '静かな', '荒い')}。最近の上げ下げは、{_toward(w['rise'], '下げた', '上げた')}。毎日でたらめに選び直していれば、どちらも 50 ほどで、次の日も残るのは 1 割ほど。",
-             "「でたらめより良い」の物差しの癖の表（AX-14）と見くらべる材料。M2 の判定は変えない。"]
+             "「でたらめより良い」の物差しの癖の表（`docs/arxiv_calc.md` 7.9 の表 2）と見くらべる材料（作った世界で、荒い株に寄せた選び方は、荒さの順位が 75・次の日も残る割合が 69% だった）。M2 の判定は変えない。"]
     return text
 
 
@@ -203,6 +203,17 @@ def after(cc: pd.DataFrame, t: np.ndarray, j: np.ndarray, days: int) -> tuple[np
     return plain, grown[t, j] - everyone[t]
 
 
+def month_t(v: np.ndarray, month: np.ndarray) -> float | None:
+    """v の平均（1 回を 1 つと数える。表に出す平均と同じもの）の t 値。3 か月に届かなければ None。
+
+    同じ月の出来事は、いっしょに動くので、平均からのずれを月ごとに足してから、ばらつきを測る。月ごとの回数がそろっていれば、ふつうの t 値と同じ。
+    """
+    off = pd.Series(v - v.mean()).groupby(month).sum()
+    g = len(off)
+    wide = sqrt(g / (g - 1) * float((off ** 2).sum())) / len(v) if g >= 3 else 0.0
+    return float(v.mean() / wide) if wide > 0 else None
+
+
 def nothing(data) -> dict:
     data = Path(data)
     _, close = prices(data)
@@ -222,9 +233,7 @@ def nothing(data) -> dict:
         if not ok.any():
             continue
         used |= ok
-        by = pd.Series(plain[ok]).groupby(month[ok]).mean()
-        tv = E.t_value(by)
-        rows.append({"days": h, "events": int(ok.sum()), "months": len(by), "mean": float(plain[ok].mean()), "t": float(tv) if np.isfinite(tv) else None,
+        rows.append({"days": h, "events": int(ok.sum()), "months": len(np.unique(month[ok])), "mean": float(plain[ok].mean()), "t": month_t(plain[ok], month[ok]),
                      "year": float(plain[ok].mean() * A.DAYS / h), "hold": float(np.nanmean(grown[ok]))})
     if not rows:
         raise A.NotReady(f"「何も無い日」が 1 つも無い（{path} の決算短信と、値段の日が重ならない）。`./cfd agents collect` と `./cfd stocks --fetch` の後に、もう一度")
@@ -233,8 +242,8 @@ def nothing(data) -> dict:
 
 
 def almost_zero(r: dict) -> bool | None:
-    """計算の前に決めた読み方: 往復のコストより小さいか、t 値が ±2 の内側。t 値を出せないときは None。"""
-    if abs(r["mean"]) < COST:
+    """計算の前に決めた読み方: 往復のコストより小さいか、t 値が ±2 の内側。t 値を出せないときは None。差は、表に出る数字（小数 2 桁の %）で見る。"""
+    if round(abs(r["mean"]), 4) < COST:
         return True
     return None if r["t"] is None else abs(r["t"]) < T_IN
 
@@ -244,18 +253,28 @@ def _sign(x: float, digits: int = 2) -> str:
     return v[1:] if float(f"{100 * x:.{digits}f}") == 0 else v
 
 
+def _ruler(r: dict) -> str:
+    """5・20 日の行の読み。どちらの条件にあてはまったかも書く。"""
+    z = almost_zero(r)
+    if z is None:
+        return "月の数が足りず、読めない。"
+    if not z:
+        return f"物差しに、これだけの癖がある（{_sign(r['mean'])}。t 値も ±{T_IN:.0f} の外）。これから登録する出来事の検証では、その分を並べて書く。"
+    if round(abs(r["mean"]), 4) < COST:
+        return f"物差しは、ほぼ 0（差 {_sign(r['mean'])} は、往復のコスト {A.pct(COST, 2)} より小さい）。"
+    return f"物差しは、ほぼ 0 と読む（差は {_sign(r['mean'])} だが、t 値が ±{T_IN:.0f} の内側で、偶然のぶれと見分けられない）。"
+
+
 def nothing_lines(got: dict) -> list[str]:
     text = [f"決算短信から {AFTER} 営業日後で、その会社の開示が、その日にも前の営業日にも無い日（{got['firms']:,} 社の {got['events']:,} 回。{got['start']}〜{got['end']}）。"
-            "何も起きていないはずの日なので、物差しが正しければ、差は 0 に近い。数え方は E1 の検証と同じ（次の営業日の引けから数え、同じ日の全銘柄の平均との差を足す）。", "",
+            "開示の無い日を選んでいるので、物差しに癖が無ければ、差は 0 に近いはず。ただし、その後の日に出た開示や、決算の後にゆっくり続く動きも混ざるので、0 でない分が、全部、物差しの癖とは言い切れない。"
+            "数え方は E1 の検証と同じ（次の営業日の引けから数え、同じ日の全銘柄の平均との差を足す）。", "",
             "**表 1: 何も無い日の後の差**（コストの前）", ""]
     text += A.table(["足す日の数", "回数", "差の平均", "月ごとにまとめた t 値", "1 年に直すと", "参考: 掛け算で持ち続けた差"],
                     [[f"{r['days']} 日" + ("" if r["days"] in JUDGED else "（参考）"), f"{r['events']:,}", _sign(r["mean"]), "–" if r["t"] is None else f"{r['t']:.2f}".replace("-", "−"), _sign(r["year"], 1), _sign(r["hold"])]
                      for r in got["rows"]])
-    text += [""]
-    for r in (r for r in got["rows"] if r["days"] in JUDGED):
-        z = almost_zero(r)
-        text += [f"- {r['days']} 日: " + ("月の数が足りず、読めない。" if z is None else f"物差しは、ほぼ 0（差が往復のコスト {A.pct(COST, 2)} より小さいか、t 値が ±{T_IN:.0f} の内側）。" if z else
-                                         f"物差しに、これだけの癖がある（{_sign(r['mean'])}）。これから登録する出来事の検証では、その分を並べて書く。")]
+    text += ["", f"t 値 ＝ 差が、偶然のぶれの何倍あるか。±{T_IN:.0f} の内側なら、偶然と見分けられない。長い日数の行ほど、となりの月と日が重なるので、t 値は、本当より大きく見えることがある。", ""]
+    text += [f"- {r['days']} 日: {_ruler(r)}" for r in got["rows"] if r["days"] in JUDGED]
     text += ["", f"{HOLDS[-1]} 日は、次の決算を含むので、参考。**何も無い日の差を、儲けの種として読まない。**今残っている会社だけのデータから来る偏りは、この点検では見つからない。"]
     return text
 

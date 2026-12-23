@@ -110,6 +110,15 @@ def test_a_planted_u_is_seen_and_pure_noise_is_not(tmp_path):
     json.dumps(got)
 
 
+def test_the_pillars_first_year_is_used_as_it_was_written_out(tmp_path):
+    """束ねる道具を通すと、重さを決めるために、はじめの 12 か月が消える（EA なら 2001 年の下げの分）。書き出した系列を、そのまま使う。"""
+    got = U.compute(write(tmp_path, crypto=100))
+    a, b = row(got, "A", "日経平均"), row(got, "B", "日経平均")
+    last = pd.Timestamp("2008-01-31") + pd.offsets.MonthEnd(157)
+    assert (a["start"], a["end"], a["months"]) == ("2008-07", f"{last:%Y-%m}", 158 - 6)          # 株の 6 か月の変化が出せる、最初の月から
+    assert (b["start"], b["months"]) == (f"{last - pd.offsets.MonthEnd(97):%Y-%m}", 98)            # 柱の 3 か月めから
+
+
 def test_nothing_in_the_result_tells_the_pillars_own_profit(tmp_path):
     """柱の成績を毎月 5% 増やしても、3 倍にしても、出る数字は 1 つも変わらない（docs/bundle.md 4.1）。"""
     a = U.compute(write(tmp_path / "a"))
@@ -149,3 +158,18 @@ def test_the_reading_rule(u, luck, want):
     assert text[[i for i, t in enumerate(text) if t.startswith("| 商品")][0]].rstrip(" |").endswith(want)
     whole = "\n".join(text)
     assert "株が下げても安心」とは読まない" in whole and "買い" not in whole and "売り" not in whole
+    assert "当てはめた線が、下にふくらんだ形" in whole and "儲かったかどうかではない" in whole and "柱が良かった形" not in whole
+    assert "逆さ" not in whole and ("U の字ではない" in whole) == (not u)
+    if want == "分からない":
+        assert "「守りにならないと分かった」という意味でもない" in whole
+    else:
+        assert "1 組につき 30 回に 1 回ほど" in whole and "10 回に 1 回ほど" in whole
+
+
+@pytest.mark.parametrize("groups, both", [([0.3, -0.1, 0.2], True), ([0.3, -0.1, 0.0], False), ([0.47, 0.0, -0.46], False), ([0.2, 0.3, 0.4], False), ([-0.1, -0.4, 0.5], False)])
+def test_a_one_sided_link_is_not_passed_off_as_a_u(groups, both):
+    """まっすぐな関係でも、x² の係数が少しでもプラスなら「U の字」になる。表 2 で両はしが上でなければ、そう書く。"""
+    got = {"rows": [{"pillar": "A", "index": "日経平均", "start": "2001-01", "end": "2026-11", "months": 300, "shifts": 277, "r2": 0.11, "u": True, "luck": 0.99, "groups": groups}]}
+    whole = "\n".join(U.lines(got))
+    assert ("両はしとも上、にはなっていない" in whole) == (not both)
+    assert ("自分の平均より上ではない" in whole) == (groups[0] <= 0)

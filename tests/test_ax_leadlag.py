@@ -104,7 +104,8 @@ def made_up(pair, mix):
 def test_the_reading_quotes_the_widest_search():
     text = "\n".join(L.lines(made_up(1.4, 3.1)))
     assert "0.76（0.91）" in text and "1.40（1.50）" in text and "3.10（3.30）" in text
-    assert "0.91 より弱い関係は、総当たりでは見分けられない" in text
+    assert "0.91 より弱い関係は、総当たりでは見分けられない（1 つの合図と 1 つの束に混ぜるところまで探すなら 3.30、どの組にも好きな重みを付けるなら 12.0）" in text
+    assert "必ず見つかる、という意味ではない" in text and "半分ほど" in text
     assert "この表の数字を先に書く" in text
 
 

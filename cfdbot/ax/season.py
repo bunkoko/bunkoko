@@ -14,6 +14,7 @@ from cfdbot import ax as A
 # 作った世界
 YEARS = (2001, 2025)                           # 始めの年と終わりの年（平日だけ）
 GOODS, MOVE = 14, 0.015                        # 商品の数と、1 日のふれ
+ORDINARY = MOVE * np.sqrt(2 / np.pi)           # ふだんの 1 日の動き（大きさの平均。釣り鐘のくじなので、ふれの 0.8 倍）
 GAPS = (0.0, 0.005, 0.01, 0.02)                # 1 回の段差の大きさ（g）
 ROLL = (3, 18)                                 # 乗り換えは、その月の 3〜18 日めの平日のどれか（商品ごとに決まっている）
 WORLDS, EDGE = 40, 4                           # 世界の数と、「弱いほう・強いほうから何番目」を出すか
@@ -134,10 +135,10 @@ def compute(worlds: int = WORLDS, years: tuple[int, int] = YEARS, learn: int = L
         for name, h in hold.items():
             found[name][w] = strength(earned(h.reshape(after.shape), after))
     order = np.sort(found[ALL], axis=0)
-    rows = [{"gap": float(x), "typical": float(x * np.mean(typical)), "middle": float(np.median(order[:, i])),
+    rows = [{"gap": float(x), "typical": float(x * np.mean(typical)), "times": float(x * np.mean(typical) / ORDINARY), "middle": float(np.median(order[:, i])),
              "low": float(order[edge - 1, i]), "high": float(order[-edge, i]),
              "calendars": {name: float(np.median(found[name][:, i])) for name in CALENDARS}} for i, x in enumerate(g)]
-    return {"worlds": worlds, "edge": edge, "learn": learn, "used": years[1] - years[0] + 1 - learn, "rows": rows, "strengths": found[ALL]}
+    return {"worlds": worlds, "edge": edge, "learn": learn, "goods": goods, "used": years[1] - years[0] + 1 - learn, "rows": rows, "strengths": found[ALL]}
 
 
 # --------------------------------------------------------------------------- 報告の行
@@ -161,7 +162,9 @@ def reading(rows: list[dict]) -> str:
                 "この表だけでは、「段差を季節の癖と読み違えるから計算しない」とは言えない。")
     first = min(seen, key=lambda r: r["gap"])
     return (f"段差が無い世界では {_num(calm)} で 0 の近く。1 回 {_gap(first['gap'])} の段差を入れると、本当の癖は 1 つも無いのに、強さが {_num(first['middle'])} に見えた"
-            f"（決めておいた線は {SEEN:g}）。**手元の値段で計算しても、段差を季節の癖と読み違える。だから計算しない。**")
+            f"（決めておいた線は {SEEN:g}）。**手元の値段で計算しても、段差を季節の癖と読み違える。だから計算しない。** "
+            f"ただし、これは、1 回 {_gap(first['gap'])} 以上の段差が、どの商品にも毎月あると置いた話。段差がもっと小さければ（または、ふだんの動きがもっと大きければ）、読み違えも小さくなる。"
+            "本物の段差の大きさは、まだ測っていない（原油だけ、Mac で出す表で分かる）。")
 
 
 def lines(got: dict) -> list[str]:
@@ -171,17 +174,21 @@ def lines(got: dict) -> list[str]:
     return [
         f"本当の季節の癖が 1 つも無い、くじだけの世界を {got['worlds']} 個作り、月に 1 回の「乗り換えの段差」だけを足した。"
         "段差とは、先物の期限が来る前に次の契約へ乗り換える日に、2 つの契約の値段のちがいが、値動きのように見えてしまうもの（本当は手に入らない）。"
-        f"そこに、季節の癖を探す決まり（{got['learn']} 年学んでから、{got['used']} 年使う）を当てた。相場のデータは使っていない。", "",
+        f"そこに、季節の癖を探す決まり（{got['learn']} 年学んでから、{got['used']} 年使う）を当てた。"
+        f"商品は {got['goods']} 個、ふだんの 1 日の動きは、大きさの平均で {A.pct(ORDINARY, 1)} ほど（ふれ {A.pct(MOVE, 1)}）と置いた。相場のデータは使っていない。", "",
         "**表 1: 段差だけで、どれくらいの強さに見えるか（往復のコストを引く前）**", "",
-        *A.table(["1 回の段差（目安）", "段差の大きさの平均", "強さのまん中", f"弱いほうから {edge} 番目", f"強いほうから {edge} 番目"],
-                 [[_gap(r["gap"]), "—" if r["gap"] == 0 else A.pct(r["typical"], 1), _num(r["middle"]), _num(r["low"]), _num(r["high"])] for r in rows]), "",
+        *A.table(["1 回の段差（目安）", "段差の大きさの平均", "ふだんの 1 日の動きの", "強さのまん中", f"弱いほうから {edge} 番目", f"強いほうから {edge} 番目"],
+                 [[_gap(r["gap"]), *(("—", "—") if r["gap"] == 0 else (A.pct(r["typical"], 1), f"{r['times']:.1f} 倍")), _num(r["middle"]), _num(r["low"]), _num(r["high"])]
+                  for r in rows]), "",
+        f"いちばん右の 2 つは、{got['worlds']} 個の世界を弱い順に並べたときの {edge} 番目と、強い順の {edge} 番目（どちらも、これより外に出るのは {got['worlds'] // edge} 回に 1 回ほど）。", "",
         reading(rows), "",
         "段差の大きさの感じ: 100 万円分なら、乗り換えのたびに、上か下に平均で "
         + "・".join(f"{100 * r['typical']:.1f} 万円（目安 {_gap(r['gap'])}）" for r in rows if r["gap"] > 0) + "ほど飛んで見える。", "",
         "**表 2: 暦ごとの強さのまん中**", "",
         *A.table(["1 回の段差（目安）", *CALENDARS], [[_gap(r["gap"]), *(_num(r["calendars"][c]) for c in CALENDARS)] for r in rows]), "",
         f"段差がいちばん大きい世界（{_gap(big['gap'])}）で、いちばん強く見えた暦は「{top}」。"
-        "本物の原油の段差がどれくらいかは、3.3 の表 1（Mac で出す）の「大きさの平均」で分かる。出たら、表 1 の「段差の大きさの平均」と見くらべて、1 行足す。",
+        "本物の原油の段差が、ふだんの 1 日の動きの何倍かは、Mac で出す表（`docs/arxiv_calc.md` 3.3 の表 1）で分かる。出たら、上の表の「何倍」の列と見くらべて、ここに 1 行足す"
+        "（% ではなく、何倍かで見くらべる: 強さを決めるのは、ふだんの動きとくらべた大きさ）。ほかの商品の段差は、手元のデータでは分からない。",
     ]
 
 

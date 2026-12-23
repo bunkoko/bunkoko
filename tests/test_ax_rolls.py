@@ -2,6 +2,7 @@
 
 import json
 import re
+from dataclasses import replace
 
 import numpy as np
 import pandas as pd
@@ -177,6 +178,15 @@ def test_the_rule_run_has_the_stated_costs(monkeypatch):
     assert seen["sleeve"].strategy.params["entry_period"] == 55 and seen["sleeve"].strategy.params["max_extension"] == 1.5
 
 
+def test_the_costs_really_bite(monkeypatch):
+    cv, *_ = curve(start="2016-01-01", daily=0.015)
+    start, price = pd.Timestamp("2017-06-01", tz="UTC"), R.join(cv)["spliced"]
+    paid = R.oil_line(price, start)[0]
+    monkeypatch.setitem(R.GROUPS, "core", replace(R.GROUPS["core"], cost=0.0, financing=0.0))
+    free = R.oil_line(price, start)[0]
+    assert free["trades"] == paid["trades"] > 5 and free["strength"] > paid["strength"] + 0.02
+
+
 @pytest.mark.parametrize("same, spliced, want", [(0.50, 0.30, "段差が Yahoo の成績を悪く見せている"), (0.50, 0.31, "食い違いの主な理由ではない"),
                                                 (0.30, 0.50, "段差の入ったほうが、良く見える"), (None, 0.5, "数えられない")])
 def test_the_reading_of_the_second_table(same, spliced, want):
@@ -186,7 +196,26 @@ def test_the_reading_of_the_second_table(same, spliced, want):
 def test_the_first_report(oil):
     text = R.gap_lines(json.loads(json.dumps(oil[1])))
     assert [t for t in text if t.startswith("**表")] == ["**表 1: 乗り換えの回数と、段差の大きさ**", "**表 2: EA の決まり（原油の行）を、2 つのつなぎ値段に当てる**"]
-    plain("\n".join(text))
+    whole = "\n".join(text)
+    plain(whole)
+    assert "段差が、1 日の値動きとくらべて小さい月は、数日ずれて見つかることが多い" in whole and "少し大きめに出る" in whole
+    assert "Yahoo の値段そのものではなく" in whole and "2024-04 まで" in whole and "3 年足らず" in whole           # 表 2 の限り
+
+
+def test_the_days_missed_are_those_with_small_gaps():
+    """値動きの大きさは同じで、段差だけが月ごとにちがう世界。取りちがえるのは、段差の小さい月で、見つけた日の段差は、本当より大きめ。"""
+    rng, days = np.random.default_rng(3), pd.bdate_range("1995-01-02", "2015-12-31")
+    base = 50 * np.exp(np.cumsum(rng.normal(0, 0.016, len(days))))
+    late = days.day >= 20
+    new = np.r_[False, late[1:] & ~late[:-1]]
+    size = np.abs(rng.normal(0.011, 0.008, new.sum() + 1)) + 0.0005
+    step = np.r_[1.0, np.cumprod(1 + size)]
+    n = np.cumsum(new)
+    cv = pd.DataFrame({"c1": base * step[n], "c2": base * step[n + 1]}, index=pd.DatetimeIndex(days, name="date"))
+    j = R.join(cv)
+    hit = j["switch"].to_numpy()[new]
+    assert size[:-1][~hit].mean() < 0.85 * size[:-1][hit].mean() and 0.2 < hit.mean() < 0.95
+    assert j["gap"].abs().mean() > 1.03 * np.log1p(size[:-1]).mean()
 
 
 def plain(text):
@@ -307,12 +336,47 @@ def test_the_reading_of_the_third_table(a, b, want):
     assert want in R.side_word(a, b)
 
 
+# --------------------------------------------------------------------------- 足の終わる時刻だけがちがうとき
+def two_clocks(seed, start="2021-01-04", end="2026-10-09"):
+    """同じ 1 時間足の値段を、フィリップの日足（日本時間の 0 時に終わり、土曜の朝の短い足がある）と、Yahoo の日足（ニューヨークの 18 時に終わる）に切る。"""
+    g = np.random.default_rng([7, seed])
+    h = pd.date_range(start, end, freq="1h", tz="America/New_York")
+    w, hour = h.dayofweek, h.hour
+    h = h[((w == 6) & (hour >= 18)) | ((w < 4) & (hour != 17)) | ((w == 4) & (hour < 17))]
+    common, broker, yahoo = g.standard_normal(len(h)), {}, {}
+    how = {"open": "first", "high": "max", "low": "min", "close": "last"}
+    for s, p, v in (("GOLD", 1900.0, 0.010), ("SILVER", 25.0, 0.018), ("WTI", 70.0, 0.022), ("BRENT", 75.0, 0.021)):
+        pull = np.repeat(g.normal(0, 0.1 * v, len(h) // 1150 + 1), 1150)[:len(h)] / 23              # 50 日ずつ続く向き
+        x = p * np.exp(np.cumsum(pull + v / np.sqrt(23) * (0.6 * common + 0.8 * g.standard_normal(len(h)))))
+        o = np.r_[x[0], x[:-1]]
+        b = pd.DataFrame({"open": o, "high": np.maximum(o, x), "low": np.minimum(o, x), "close": x}, index=h)
+        y = b.groupby((h + pd.Timedelta(hours=6)).normalize().tz_localize(None)).agg(how)
+        y.index = (y.index - pd.Timedelta(hours=6)).tz_localize("America/New_York").tz_convert("UTC")
+        t = b.groupby(h.tz_convert("Asia/Tokyo").normalize()).agg(how)
+        t.index = t.index.tz_convert("UTC")
+        broker[s], yahoo[s] = t, y
+    return broker, yahoo
+
+
+def test_the_clock_alone_moves_the_strength_as_much_as_the_report_says():
+    """報告に書いた数字は、two_clocks(0)〜(79) の 80 回で出した（1 分ほどかかるので、ここでは 3 回だけ、同じ数が出るかを見張る）。"""
+    for seed, want in ((0, 0.24), (8, 0.43), (9, 0.75)):
+        a = sides(*two_clocks(seed))["all"]
+        assert abs(a["broker"]["strength"] - a["yahoo"]["strength"]) == pytest.approx(want, abs=0.01)
+    assert R.CLOCKS == {"worlds": 80, "usual": 0.28, "most": 0.51, "over": 32}
+
+
 def test_the_second_report(same_goods):
     text = R.side_lines(json.loads(json.dumps(same_goods[0])))
     assert [t for t in text if t.startswith("**表")] == ["**表 3: 同じ期間・同じコストで並べた、EA の決まりの成績**", "**表 3 の続き: 2 つの値段の似ぐあい**"]
     whole = "\n".join(text)
     assert "EA の設定は変えない" in whole and "本番に進む条件も変えない" in whole
     plain(whole)
+    assert "フィリップ 0.82" in whole and "Yahoo の先物 0.05" in whole and "1 割ほど大きく出ていた" in whole      # くらべる元の数字
+    assert "最後の 90 日のスプレッドのまん中" in whole and "今の設定に入っている" not in whole
+    assert whole.index("- 4 商品まとめた強さ") < whole.index("80 回のうち 32 回") and "平均 0.28" in whole and "10 回に 9 回は 0.51 より小さい" in whole
+    assert "値段の中身がちがうとは言えない" in whole
+    assert "ちがいの多くは消える（全部ではない。下の例を見る）" in whole and "ちがいは消える。" not in whole
 
 
 # --------------------------------------------------------------------------- 手元のファイルから（フィリップと同じ形の、作ったデータ）
@@ -356,6 +420,19 @@ def test_the_third_table_from_files(files):
         assert 0.3 < r["alike"] < 0.95 < r["alike5"] + 0.15                                   # 足の終わりが 7〜8 時間ちがう分、1 日では似にくく、5 日では似る
         assert 0.0002 < r["cost"] < 0.01
     plain("\n".join(R.side_lines(got)))
+
+
+def test_the_cost_is_the_last_90_days_and_the_same_in_both_tables(files):
+    from cfdbot.ax import trendsplit as T
+
+    here = {r["key"]: r["cost"] for r in R.compute_sides(files)["rows"]}
+    there = {r["key"]: r["round"] for r in T.compute(files)["sides"][1]["rows"]}
+    assert here == pytest.approx(there)
+    s = R.broker_setup(str(files))
+    for k, got in here.items():
+        fine, inst = s.ds.frames[k][s.ds.file_timeframes(k)[0]], s.period_b.instruments[k]
+        last = fine[fine.index >= fine.index[-1] - pd.Timedelta(days=90)]
+        assert got == pytest.approx((last["spread"].median() * inst.point_size + 2 * inst.slippage) / last["close"].median())
 
 
 def test_missing_files_say_what_to_do(tmp_path, files):

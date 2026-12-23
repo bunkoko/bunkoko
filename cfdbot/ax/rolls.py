@@ -21,6 +21,7 @@ from cfdbot import ax as A
 from cfdbot.backtest import BacktestConfig, Sleeve, run_backtest
 from cfdbot.carry import curve_path, load_curve, switch_days
 from cfdbot.context import ET, FUTURES_FOR, SPECS, ContextStore, yahoo_frame
+from cfdbot.costnow import RECENT_DAYS, recent_levels
 from cfdbot.events import trading_day_keys
 from cfdbot.strategies import make_strategy
 from cfdbot.study import Period, Setup, build_setup, load_picks, run_frames
@@ -40,6 +41,9 @@ STARTS = ("2001-01", "2021-06")
 SPLIT = "2021-06-01"
 GAP_LINE, SIDE_LINE = 0.2, 0.3                 # 読み方の線（計算の前に決めた）
 FAR = 0.02
+# 中身がまったく同じ値段を、足の終わる時刻だけ変えて切ったとき（作った 80 回）の、4 商品まとめた強さのちがい: 平均・10 回に 9 回が収まる所・SIDE_LINE 以上の回数。
+# 作り方と見張りは tests/test_ax_rolls.py の two_clocks（種 0〜79。2026-12-23）
+CLOCKS = {"worlds": 80, "usual": 0.28, "most": 0.51, "over": 32}
 NAMES = {"GOLD": "金", "SILVER": "銀", "WTI": "WTI", "BRENT": "ブレント"}
 
 
@@ -204,13 +208,14 @@ def gap_lines(got: dict) -> list[str]:
     text = [f"原油（WTI）だけ。EIA の、契約ごとの 1 日の終わりの値段（{got['first']}〜{got['last']}。0 以下の値段の {got['dropped']} 日は外した）。", "",
             "**表 1: 乗り換えの回数と、段差の大きさ**", "", *A.table(head, rows), "",
             "- 段差は、値段が動いたのではなく、別の月の契約に替わっただけの差。プラスは「次の契約のほうが高い」。ふだんの 1 日の動きは、同じ契約どうしの動きの大きさの平均",
-            f"- 替わった日は、値段の並びから見つけた。取引所の決まりの日と同じだったのは {A.pct(got['agree'])}（値動きの大きい月は、数日ずれて見つかる）。段差の大きさの平均は、見つけた日で {A.pct(got['size']['found'], 2)}・決まりの日で {A.pct(got['size']['book'], 2)}", "",
+            f"- 替わった日は、値段の並びから見つけた。取引所の決まりの日と同じだったのは {A.pct(got['agree'])}（段差が、1 日の値動きとくらべて小さい月は、数日ずれて見つかることが多い）。段差の大きさの平均は、見つけた日で {A.pct(got['size']['found'], 2)}・決まりの日で {A.pct(got['size']['book'], 2)}（段差の大きい日を選びやすいので、見つけた日のほうが、少し大きめに出る）", "",
             "**表 2: EA の決まり（原油の行）を、2 つのつなぎ値段に当てる**", "",
             *A.table(["始まり", "段差の入った値段: 強さ", "取引の数", "同じ契約でつないだ値段: 強さ", "取引の数"],
                      [[f"{r['start']} から", *(t for k in ("spliced", "same") for t in (num(r["runs"][k]["strength"]), str(r["runs"][k]["trades"])))] for r in got["rule"]]), ""]
     text += [f"- {r['start']} から: {gap_word(r['runs']['same']['strength'], r['runs']['spliced']['strength'])}{chance(r['luck'])}" for r in got["rule"]]
     text += ["- 点検（読み方には使わない）: 替わった日を取引所の決まりの日にして、同じ契約でつなぐと、強さは " + "・".join(f"{r['start']} から {num(r['runs']['book']['strength'])}" for r in got["rule"])]
-    return text + [f"- 終値だけの足で、往復のコスト {A.pct(got['cost'], 2)}・持ち越し年 {A.pct(got['holding'])}。日中の値段で出入りする分は入らないので、EA の成績そのものではない",
+    return text + ["- 使ったのは、Yahoo の値段そのものではなく、Yahoo と同じつなぎ方をした EIA の値段（2024-04 まで）。2021-06 からの行は 3 年足らずなので、運のふれが大きい",
+                   f"- 終値だけの足で、往復のコスト {A.pct(got['cost'], 2)}・持ち越し年 {A.pct(got['holding'])}。日中の値段で出入りする分は入らないので、EA の成績そのものではない",
                    "- 金・銀・ブレントの段差は、契約ごとの値段が無いので分からない。この表で、EA の設定は変えない"]
 
 
@@ -306,8 +311,16 @@ def broker_setup(data: str) -> Setup:
 
 
 def costs(setup: Setup) -> dict[str, float]:
-    """商品ごとの、往復のコスト（値段に対する割合）。build_setup の rel_costs。"""
-    return dict(zip([p.symbol for p in setup.picks if p.symbol in FUTURES_FOR], setup.rel_costs, strict=True))
+    """商品ごとの、今の往復のコスト（値段に対する割合）: 最後の 90 日のスプレッドのまん中と、約定のずれの見込み 2 回分。
+
+    設定に書いてあるスプレッド（全部の期間のまん中）は使わない。銀のように、最近になって広がった商品で、少なく見すぎるため。
+    """
+    out = {}
+    for k in FUTURES_FOR:
+        inst = setup.period_b.instruments[k]
+        now = recent_levels(setup.ds.frames[k][setup.ds.file_timeframes(k)[0]], setup.period_b.frames[k], inst.point_size, inst.slippage)
+        out[k] = now["rel"] + 2 * inst.slippage / now["price"]
+    return out
 
 
 def compute_sides(data) -> dict:
@@ -332,17 +345,21 @@ def side_lines(got: dict) -> list[str]:
     def out(name, x, cost):
         return [name, cost, num(x["broker"]["strength"]), num(x["yahoo"]["strength"]), str(x["broker"]["trades"]), str(x["yahoo"]["trades"])]
 
-    return [f"期間は、どちらも {got['first']}〜{got['last']}。往復のコストも、どちらも同じ割合（今の設定に入っているフィリップのスプレッドと、約定のずれの見込み ÷ 今の値段）。", "",
+    return [f"期間は、どちらも {got['first']}〜{got['last']}。往復のコストも、どちらも同じ割合（フィリップの、最後の {RECENT_DAYS} 日のスプレッドのまん中と、約定のずれの見込み ÷ 値段）。昔はもっとせまい商品もあるので、この期間のコストとしては多め。", "",
+            "今までの数字は、フィリップ 0.82（2021-06 から・そのときどきのスプレッド）と、Yahoo の先物 0.05（2020-07 から・目安のコスト）。この表は、期間とコストをそろえて、数え直したもの。"
+            "日の数え方も直した（前の道具は、Yahoo の木曜と金曜を 1 日に数えていて、強さが 1 割ほど大きく出ていた）ので、前の数字と、同じにはならない。", "",
             "**表 3: 同じ期間・同じコストで並べた、EA の決まりの成績**", "",
             *A.table(["商品", "往復のコスト", "強さ: フィリップ", "強さ: Yahoo", "取引の数: フィリップ", "取引の数: Yahoo"],
                      [out("4 商品まとめて", a, "下のとおり"), *(out(NAMES[r["key"]], r, A.pct(r["cost"], 2)) for r in rows)]), "",
-            f"- {side_word(a['broker']['strength'], a['yahoo']['strength'])}{chance(got['luck'])}", *late, "",
+            f"- {side_word(a['broker']['strength'], a['yahoo']['strength'])}{chance(got['luck'])}",
+            f"- 点検（決まりの外。2026-12-23 に足した）: 中身がまったく同じ値段でも、足の終わる時刻がちがうだけで、4 商品まとめた強さは平均 {CLOCKS['usual']:.2f} ちがい、{CLOCKS['worlds']} 回のうち {CLOCKS['over']} 回は {SIDE_LINE} 以上ちがった"
+            f"（作ったデータ。10 回に 9 回は {CLOCKS['most']:.2f} より小さい）。だから、{SIDE_LINE} を少し超えただけでは、値段の中身がちがうとは言えない", *late, "",
             "**表 3 の続き: 2 つの値段の似ぐあい**", "",
             *A.table(["商品", "同じ向きを持っていた日", "1 日の動きの似ぐあい", "5 日の動きの似ぐあい", "Yahoo だけが 2% 以上ちがう動きをした日", "うち、となりの日と足しても残る日"],
                      [[NAMES[r["key"]], "持った日が無い" if r["held"] is None else A.pct(r["held"]), num(r["alike"]), num(r["alike5"]), f"{r['only']} 日（{r['days']} 日のうち）", f"{r['stay']} 日"]
                       for r in rows]), "",
             "- 同じ向きを持っていた日は、どちらかが持っていた日のうちの割合。似ぐあいは、1 なら同じ動き、0 なら関係なし",
-            "- フィリップの日足は日本時間の夜中に終わり、Yahoo より 7〜8 時間早い。その間の動きは、フィリップでは次の日に入るので、1 日の似ぐあいは低めに出る。時刻のずれだけなら、5 日の似ぐあいは高く、となりの日と足せばちがいは消える。金曜や原油の発表の前後に新しく入らない決まりも、足の終わる時刻がちがうので、止まる日がちがう",
+            "- フィリップの日足は日本時間の夜中に終わり、Yahoo より 7〜8 時間早い。その間の動きは、フィリップでは次の日に入るので、1 日の似ぐあいは低めに出る。時刻のずれだけなら、5 日の似ぐあいは高く、となりの日と足せば、ちがいの多くは消える（全部ではない。下の例を見る）。金曜や原油の発表の前後に新しく入らない決まりも、足の終わる時刻がちがうので、止まる日がちがう",
             "- 「2% 以上ちがう日」は、時刻のずれだけでも出る（中身がまったく同じ作ったデータで、1 日に 2% ほど動く商品だと、473 日のうち 80 日。となりの日と足しても 17 日残った）",
             f"- フィリップには土曜の朝の短い足があり、日足は 1 年に {got['bars']['broker']:.0f} 本（Yahoo は {got['bars']['yahoo']:.0f} 本）。同じ「55 本」でも、見ている長さが少しちがう。これも「データの違い」に入る",
             "- どの結果でも、EA の設定は変えない・本番に進む条件も変えない"]

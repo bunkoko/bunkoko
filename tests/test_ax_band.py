@@ -82,6 +82,24 @@ def test_the_fast_way_agrees_with_plain_sets():
         assert np.allclose(gain[:, j], want[:, 0]) and np.allclose(replaced[1:, j], want[1:, 1])
 
 
+def test_the_other_two_ways_to_buy_by_hand():
+    """2 銘柄・売る線 4 番。全部買う形は、2 番までに入った株を全部買う: AB → ABC（3 銘柄。C は 1 番で入る）→ ACD（B は 5 番で落ち、D が 2 番で入る）→ CDEF（A は 6 番で落ち、F・E が入る）。"""
+    gain, replaced, held = B.every(np.array(DAYS, float), 2, 4)
+    assert held.tolist() == [2, 3, 3, 4]
+    assert gain.tolist() == [5.5, pytest.approx(14 / 3), pytest.approx(14 / 3), 4.5]             # (5+3+6)/3、(3+6+5)/3、(3+4+5+6)/4
+    assert replaced[1:].tolist() == [pytest.approx(1 / 3), pytest.approx(1 / 3), pytest.approx(0.5)]  # 重みの変化の、合計の半分
+
+
+def test_filling_at_random_uses_only_the_names_inside_the_buy_line():
+    s = B.scores(400, 60, np.random.default_rng(4))
+    gain, replaced = B.drawn(s, 6, 24, np.random.default_rng(1))
+    best, quick = (x[:, 0] for x in B.apart(s, 6, [24]))
+    assert gain[50:].mean() < best[50:].mean() - 0.03 and replaced[50:].mean() > quick[50:].mean()     # 上から入れるより、点数が低く、早く落ちる
+    same, turned = B.drawn(s, 6, 6, np.random.default_rng(1))                                      # 売る線も 6 番なら、空きの数と、入れてよい株の数が同じ: くじの出番が無い
+    want = [x[:, 0] for x in B.apart(s, 6, [6])]
+    assert np.allclose(same, want[0]) and np.allclose(turned[1:], want[1][1:])
+
+
 # --------------------------------------------------------------------------- 式とくらべる
 @pytest.fixture(scope="module")
 def world():
@@ -168,26 +186,47 @@ def got(**change):
              (0.148, 0.0005): 20, (0.148, 0.001): 25, (0.148, 0.002): 40}
     lines.update(change.get("lines", {}))
     return {"lines": list(B.LINES), "now_replaced": 0.1401, "names": 490, "slots": 49, "years": 16,
+            "other": {"line": 40, "drawn": 0.008, "every": 0.0007, "held": 96.2},
             "cases": [case(p, c, x, [max(x - 10, 10), min(x + 10, 80)]) for (p, c), x in lines.items()]}
 
 
 def test_the_report_has_both_tables_and_the_reading():
     text = B.PARTS[0].lines(got())
-    assert "| M2 くらい（年 7.4%） | 0.10% | **上位 40%** | 10.0% | +1.2% | 30〜50% |" in text
+    assert "| M2 くらい（年 7.4%） | 0.10% | **上位 40%** | 10.0% | +1.2% | 5.2% | 30〜50% |" in text   # 今の形 3.97% ＋ 差 1.2% ＝ 5.17%
     assert any(t.startswith("**表 1: ") for t in text) and any(t.startswith("**表 2: ") for t in text)
     assert "| M2 くらい（年 7.4%） | 7.4% | 4.0% | 4.0% | 4.0% |" in text
     read = next(t for t in text if t.startswith("**読み方**"))
     assert "上位 40%" in read and "30〜50%" in read and "14.0% から 10.0% に" in read and "済んだ検証（M2・E1・T1 など）には当てはめない" in read
-    assert "印の力が弱いほど、コストが高いほど" in read
+    assert "印の力が弱いほど、コストが高いほど、売る線はゆるく（" in read
 
 
-def test_the_report_splits_the_gain_into_saved_cost_and_fresher_names():
+def test_the_report_names_the_buying_rule_that_was_counted():
+    """文章どおりに作り直すと、同じ数字になるように: いつも 49 銘柄・空きが無ければ買わない・空いた所には順位の高い順。"""
+    text = "\n".join(B.PARTS[0].lines(got()))
+    assert "いつも 49 銘柄を持つ" in text and "空きが無ければ買わない" in text and "順位の高い順に入れる" in text
+    assert "上位 49 番に入った株を全部買う形（持つ数は、平均 96 銘柄に増える。毎日、等分に直す）なら、年 +0.1%" in text and "くじで入れる形なら、年 +0.8%" in text
+    assert "参考（決まりの外" in text and "docs/stocks_short.md の Q1" in text
+
+
+def test_the_report_splits_the_gain_into_saved_cost_and_better_names():
     read = next(t for t in B.PARTS[0].lines(got()) if t.startswith("**読み方**"))
-    assert "1.0 ポイントは、コストが減った分" in read and "0.2 ポイントは" in read                 # (14.01 − 10)% × 0.10% × 245 ＝ 0.98。1.2 − 0.98 ＝ 0.22
+    assert "1.0 ポイントは、コストが減った分" in read and "0.2 ポイントは、空いた所に、順位のいちばん高い株から入れる分" in read   # (14.01 − 10)% × 0.10% × 245 ＝ 0.98
+    assert "早く外せる" not in read and "5 日たつ前" not in read
+
+
+def test_what_the_other_ways_earn_comes_from_the_same_world():
+    got = B.compute(names=100, slots=10, years=1, warm=30)
+    s = B.scores(30 + 245, 100, A.rng("買う線と売る線を離す"))
+    now = B.present(s, 10)
+    base = B.after(1.0, now[1][30:].mean(), 0.074, 0.001)
+    gain, replaced, held = B.every(s, 10, 100 * got["other"]["line"] // 100)
+    assert got["other"]["every"] == pytest.approx(B.after(gain[30:].mean() / now[0][30:].mean(), replaced[30:].mean(), 0.074, 0.001) - base)
+    assert got["other"]["held"] == pytest.approx(held[30:].mean())
+    assert got["other"]["line"] == next(c["line"] for c in got["cases"] if (c["power"], c["cost"]) == (0.074, 0.001))
 
 
 def test_the_report_says_when_the_best_line_is_the_last_one_looked_at():
-    assert "| 半分（年 3.7%） | 0.20% | **上位 80%**（調べた端） | 10.0% | +1.2% | 70〜80% |" in B.PARTS[0].lines(got())
+    assert "| 半分（年 3.7%） | 0.20% | **上位 80%**（調べた端） | 10.0% | +1.2% | 5.2% | 70〜80% |" in B.PARTS[0].lines(got())
 
 
 def test_the_report_does_not_claim_a_pattern_the_numbers_do_not_show():

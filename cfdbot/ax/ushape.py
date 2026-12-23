@@ -76,7 +76,7 @@ def compute(data) -> dict:
         series, _ = B.load_series(data / "bundle" / "series")
     except base.NotReady as e:
         raise A.NotReady(str(e)) from e
-    fam = B.family_series(series, {f: B.FAMILIES[f] for f in PILLARS})
+    fam = {f: series[B.FAMILIES[f][0]] for f in PILLARS if B.FAMILIES[f][0] in series}      # どちらの家族も 1 本だけ。束ねる重さ（はじめの 12 か月が消える）は通さない
     if not fam:
         raise A.NotReady("束ねる検証で書き出した、柱の月の系列が無い（data/bundle/series の EA.csv・C2.csv。11-20 に Mac で書き出したもの。作り直さずに、指令役に見せる）")
     index = _indexes(data)
@@ -102,17 +102,24 @@ def seen(r: dict) -> bool:
     return r["u"] and r["luck"] > SEEN
 
 
+def both_ends(r: dict) -> bool:
+    """表 2 で、両はしとも、まん中より上で、自分の平均よりも上か。"""
+    bad, middle, good = r["groups"]
+    return min(bad, good) > max(middle, 0.0)
+
+
 def _signed(v: float) -> str:
     return f"{v:+.2f}".replace("-", "−") if abs(v) >= 0.005 else "0.00"
 
 
 def lines(got: dict) -> list[str]:
     ready = [r for r in got["rows"] if "why" not in r]
-    text = [f"柱の直近 {PILLAR_MONTHS} か月の成績の合計を、株の指数の直近 {INDEX_MONTHS} か月の変化とくらべた。「U の字」＝ 株が大きく上げた時も、大きく下げた時も、柱が良かった形。**柱の成績そのものは出さない。**", ""]
+    text = [f"柱の直近 {PILLAR_MONTHS} か月の成績の合計を、株の指数の直近 {INDEX_MONTHS} か月の変化とくらべた。「U の字」＝ 当てはめた線が、下にふくらんだ形（まん中が低く、両はしが上がる向き）。"
+            "本当に両はしで上だったかは、表 2 で見る。上・下は、柱の自分の平均とくらべた話で、儲かったかどうかではない。**柱の成績そのものは出さない。**", ""]
     if ready:
         text += ["**表 1: U の字の形は見えるか**", ""]
         text += A.table(["柱", "株の指数", "月の数", "この形で説明できる割合", "U の字か", "時期をずらした偶然より大きい割合", "読み"],
-                        [[PILLARS[r["pillar"]], r["index"], f"{r['months']}（{r['start']}〜{r['end']}）", A.pct(r["r2"], 1), "U の字" if r["u"] else "ちがう（逆さの U）", A.pct(r["luck"]),
+                        [[PILLARS[r["pillar"]], r["index"], f"{r['months']}（{r['start']}〜{r['end']}）", A.pct(r["r2"], 1), "U の字" if r["u"] else "U の字ではない", A.pct(r["luck"]),
                           "それらしい形が見える" if seen(r) else "分からない"] for r in ready])
         text += ["", "**表 2: 株の 6 か月が悪い時・良い時の、柱の様子**（柱の自分の平均とくらべて、上か下か。1.00 ＝ 自分のふれ 1 つ分）", ""]
         text += A.table(["柱", "株の指数", "株がいちばん悪い 2 割", "まん中 6 割", "株がいちばん良い 2 割"],
@@ -123,12 +130,16 @@ def lines(got: dict) -> list[str]:
         text += [""]
     hit = [r for r in ready if seen(r)]
     if hit:
-        text += ["読み方: " + "・".join(f"{PILLARS[r['pillar']]}と{r['index']}" for r in hit) + f"は、それらしい形が見える。ただし {len(ready)} 組を見ているので、何も無くても、どれか 1 つがそう見えることはある。"]
+        text += ["読み方: " + "・".join(f"{PILLARS[r['pillar']]}と{r['index']}" for r in hit) + f"は、それらしい形が見える。"
+                 f"ただし、何の関係も無くても、1 組につき 30 回に 1 回ほどは、そう見える（作ったデータで数えた。4 組を見れば、どれか 1 つがそう見えることは、10 回に 1 回ほどある。ここで見たのは {len(ready)} 組）。"]
+        one = [r for r in hit if not both_ends(r)]
+        if one:
+            text += ["そのうち " + "・".join(f"{PILLARS[r['pillar']]}と{r['index']}" for r in one) + "は、表 2 では、両はしとも上、にはなっていない。U の字というより、片側だけの関係かもしれない。"]
         low = [r for r in hit if r["groups"][0] <= 0]
         if low:
             text += ["そのうち " + "・".join(f"{PILLARS[r['pillar']]}と{r['index']}" for r in low) + "は、株がいちばん悪い 2 割の時に、柱は自分の平均より上ではない（守りの形ではない）。"]
     elif ready:
-        text += ["読み方: 分からない（U の字で、しかも偶然の 95% より大きい、にあてはまる組は無い）。"]
+        text += ["読み方: 分からない（U の字で、しかも偶然の 95% より大きい、にあてはまる組は無い）。「守りにならないと分かった」という意味でもない。月の数が少ないので、本当に形があっても、見えないことが多い。"]
     text += ["どちらでも、「EA があるから株が下げても安心」とは読まない。数日で終わる急な下げの話でもない。"]
     return text
 

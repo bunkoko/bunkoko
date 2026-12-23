@@ -149,3 +149,31 @@ def test_the_real_file_goes_through():
     share = {d["name"]: d["share"] for d in got["done"]}
     assert share["M2 5 日持つ（機械学習）"] == pytest.approx(0.5) and share["本文の T1 調子の点数 5 日"] == pytest.approx(4.7 / 8.2)
     assert len(got["done"]) + len(got["missing"]) + len(got["todo"]) == len(ROWS) and p.lines(got)
+
+
+def test_the_report_says_which_formula_and_which_tests():
+    text = "\n".join(C.PARTS[0].lines(C.compute()))
+    assert "この式を使うのは、表 2 だけ" in text and "× 12）" in text                                # J14 は月ごと
+    assert "季節の癖" in text and "見ていない" in text and "見た中の、ほかの 22 個は" in text            # 抜けているものがあると言う
+    assert "コストの割合が小さいことは、良い方法という意味ではない" in text and "33.0%" in text          # J7 は、大当たり頼み
+    assert "18 個（J7 の参考は数えない）のうち 13 個" in text and "（E2 は、丸め方で変わるほど、境目に近い）" in text
+    assert "お金を全部、休みなく使い" in text                                                       # 「満額」の意味
+
+
+def test_only_a_share_that_rounding_can_carry_over_the_line_is_called_close():
+    """数字は 0.1 ポイントに丸めてある。4.3 → 2.8 は 32.9〜36.8% で線をまたぐ。7.0 → 4.8 は 30.2〜32.6% で、またがない。"""
+    def row(before, after, derived=False):
+        return {"before": before, "after": after, "derived": derived}
+    assert C.close(row(0.043, 0.028)) and not C.close(row(0.070, 0.048)) and not C.close(row(0.112, 0.068))
+    assert not C.close(row(0.043, 0.028, derived=True))                                           # 足し算で出した数は、コストのほうに丸めが無い
+
+
+def test_the_judged_figures_quoted_for_j7_and_a1_stand_in_their_documents():
+    assert "| 33.0% |" in (ROOT / "docs/earnings_premium.md").read_text(encoding="utf-8")
+    assert "−5.8% |" in next(x for x in (ROOT / "docs/agents.md").read_text(encoding="utf-8").splitlines() if x.startswith("| A1 | IR 評価 AI は当たる（"))
+
+
+def test_m2_and_the_risk_text_test_cite_the_very_lines_with_their_numbers():
+    def cited(name):
+        return "\n".join((ROOT / BY[name]["文書"]).read_text(encoding="utf-8").splitlines()[int(n) - 1] for n in BY[name]["行"].split("・"))
+    assert "+3.7%" in cited("M2 5 日持つ（機械学習）") and "+7.4%" in cited("M2 5 日持つ（機械学習）") and "6〜8%" in cited("文章 案 2 変えていない会社")
