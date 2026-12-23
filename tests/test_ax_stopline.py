@@ -377,6 +377,16 @@ def test_the_likely_strength_is_not_taken_for_the_robots_own_and_both_swings_com
     assert "13% は、フィリップの 5 年分の、年率 ÷ 強さの、ただの割り算" in text and "13.6% ほどで、要る強さは 0.47" in text
 
 
+def test_the_bet_size_report_says_the_stop_lines_are_left_out_and_would_come_first():
+    """止める線を入れずに数えた確率を、「そうなる見込み」と読み違えないように書いてあるか。"""
+    text = words(S.size_lines(S.sizes()))
+    assert S.OWNERS["EA"][0] == 0.40 and S.OWNERS["暗号資産"][0] == 0.20
+    assert "止める線（いちばん多かった時から、EA は 40%・暗号資産は 20%）は、入れずに数えた" in text
+    assert "始めの 6 割より下に減る前に、その線で一度止まる" in text and "量が大きすぎないかを見る目安" in text
+    # いちばん多かった時の額は、始めの額より少なくならない。だから、始めの 6 割より下に減るまでに、どちらの線にも必ず届く
+    assert all(1 - line >= S.PROMISES[0][0] for line, _ in S.OWNERS.values())
+
+
 def test_the_stop_line_report_does_not_say_more_than_its_own_tables(small):
     text = words(S.chance_lines(small))
     assert "「1 年のふれ」は、1 年の成績が、平均から上下にどれくらい散らばるか" in text

@@ -10,6 +10,7 @@ import pytest
 
 from cfdbot import optvol as V
 from cfdbot import trendvol as T
+from cfdbot.universe import BY_KEY
 from tests.test_trendvol import KEYS, bars, write
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -100,6 +101,27 @@ def test_a_warning_stops_the_run_until_the_commander_has_seen_it(root, capsys):
     assert go(root, "--warnings-seen", "1").exists()
 
 
+def test_old_prices_alone_are_fetched_again_before_bothering_the_commander(root, capsys):
+    """点検から日がたつと、全部の市場が「古い」になる。取り直すだけで消えるので、先にそれをする。"""
+    late = TODAY + pd.Timedelta(days=20)
+    first = "先に ./cfd trendvol --fetch で取り直して、もう一度 --check"
+    go(root, "--check", today=late)
+    out = capsys.readouterr().out.strip().splitlines()
+    assert sum(t.startswith("⚠") for t in out) == 1 and "⚠ 4" in "".join(out)
+    assert first in out[-1] and "それでも ⚠ が残るときだけ" in out[-1] and "指令役に見せる" in out[-1]
+    with pytest.raises(SystemExit, match=f"(?s)⚠ 4.*何も計算していない.*{first}"):
+        go(root, today=late)
+    assert not (root / T.MARKER).exists()
+    (root / "data/trendvol/SILVER.csv").unlink()                                    # ほかの ⚠ があっても、先に取り直す（一緒に消えることがある）
+    capsys.readouterr()
+    go(root, "--check", today=late)
+    out = capsys.readouterr().out.strip().splitlines()
+    assert sum(t.startswith("⚠") for t in out) == 2 and first in out[-1]
+    with pytest.raises(SystemExit) as e:                                             # 指令役が ⚠ 4 を見た後は、残りの ⚠ のことだけを言う
+        go(root, "--warnings-seen", "4", today=late)
+    assert "⚠ 1" in str(e.value) and first not in str(e.value) and "指令役に見せる" in str(e.value)
+
+
 @pytest.mark.parametrize("wrong", ["", "5", "1,", "AX-8:1"])
 def test_a_misspelled_warning_is_refused(root, wrong):
     with pytest.raises(SystemExit):
@@ -135,6 +157,7 @@ def test_a_failed_save_shows_nothing_and_can_be_repeated(root, monkeypatch, caps
 
 AGAIN = "今日はもう動かさない。別の日に、もう一度 ./cfd trendvol --fetch（取れなかった分だけ取る）"
 LEAVE = "どれも、別の日にも取れなかった市場なので、もう取りに行かない。次は ./cfd trendvol --check（外すかどうかは、道具が決める）"
+ASK = "3 日やっても、そろわない。もう動かさずに、出た行を docs/trend_vol.md の 9 章に書き写して、指令役に見せる"
 
 
 def yahoo(fail=()):
@@ -251,12 +274,46 @@ def test_markets_not_asked_for_yet_come_before_the_ones_that_failed(tmp_path, ca
     assert len(asked) == 40 and tuple(asked[-3:]) == gone and last.endswith(LEAVE)
 
 
-def test_a_refused_line_on_two_days_does_not_drop_markets_never_asked_for(tmp_path, capsys):
-    for day in (0, 1, 2):
+@pytest.mark.parametrize("gone, days", [
+    (("PL=F", "RB=F", "EURJPY=X", "8604.T"), 3),                                      # 1 日め: 4 つとも 1 回め。2 日め: 3 つで止まる。3 日め: 残りの 1 つ
+    (("PL=F", "RB=F", "EURJPY=X", "8604.T", "9984.T", "ZB=F"), 3),
+    (("PL=F", "RB=F", "EURJPY=X", "8604.T", "9984.T", "ZB=F", "SI=F"), 4),
+])
+def test_many_markets_that_never_come_do_not_stop_the_test_for_ever(tmp_path, capsys, gone, days):
+    """続けて 3 回で止まるので、いつも同じ 3 つから頼み直すと、残りが「2 日め」にならない。取れなかった日の少ない市場から頼む。"""
+    assert all(t in {BY_KEY[k].ticker for k in T.KEYS} for t in gone)
+    last = ""
+    for day in range(days):
+        assert not last.endswith(LEAVE)
+        last = fetch_on(tmp_path, day, gone, capsys)[1]
+    assert last.endswith(LEAVE)
+
+
+def test_a_market_that_failed_once_is_asked_again_even_next_to_three_that_never_come(tmp_path, capsys):
+    """1 日だけの不調だった市場を、いつも取れない 3 つのとなりにあるせいで、聞き直さないまま外さない。"""
+    gone = ("PL=F", "EURJPY=X", "8604.T")
+    fetch_on(tmp_path, 0, (*gone, "GE"), capsys)
+    fetch_on(tmp_path, 1, gone, capsys)
+    asked, last = fetch_on(tmp_path, 2, gone, capsys)
+    assert asked[0] == "GE" and last.endswith(LEAVE) and T.path(tmp_path / "data", "GE").exists()
+
+
+def test_a_line_refused_on_three_days_goes_to_the_commander_and_drops_nothing(tmp_path, capsys):
+    """待っても直らない理由で断られ続けるとき、「別の日に、もう一度」を何度も言わせない。聞いていない市場は、外さない。"""
+    for day, said in ((0, AGAIN), (1, AGAIN), (2, ASK), (3, ASK)):
         asked, last = fetch_on(tmp_path, day, "all", capsys)
-        assert len(asked) == 3 and last.endswith(AGAIN)
-    asked, last = fetch_on(tmp_path, 3, (), capsys)
+        assert len(asked) == 3 and last.endswith(said)
+    asked, last = fetch_on(tmp_path, 4, (), capsys)                                  # 直れば、そのまま続きから
     assert len(asked) == 42 and last.endswith("取れなかった 0。次は ./cfd trendvol --check")
+
+
+def test_the_three_days_are_counted_anew_after_the_fetch_was_finished(tmp_path, capsys):
+    """外して点検へ進んだ後、ずっと後の取り直しで 1 日だけ断られても、「3 日やっても」とは言わない。"""
+    gone = ("PL=F", "RB=F", "EURJPY=X", "8604.T")
+    assert [fetch_on(tmp_path, d, gone, capsys)[1].endswith(t) for d, t in ((0, AGAIN), (1, AGAIN), (2, LEAVE))] == [True] * 3
+    assert fetch_on(tmp_path, 30, "all", capsys)[1].endswith(AGAIN)
+    assert fetch_on(tmp_path, 31, "all", capsys)[1].endswith(AGAIN)
+    assert fetch_on(tmp_path, 32, "all", capsys)[1].endswith(ASK)
 
 
 def test_a_market_that_came_back_starts_from_zero(tmp_path, capsys):

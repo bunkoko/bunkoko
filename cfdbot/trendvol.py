@@ -298,7 +298,7 @@ def check(data, today: pd.Timestamp | None = None) -> dict:
         warn(3, f"予想できる月が {len(months)} か月で、{FEW} に届かない")
     old = [k for k in days if (today - rows[k]["end"]).days > OLD]
     if len(old) >= STALE:
-        warn(4, f"日足の終わりが {OLD} 日を超えて古い市場が {len(old)}（{'・'.join(old[:5])}{' など' if len(old) > 5 else ''}）。./cfd trendvol --fetch で取り直す")
+        warn(4, f"日足の終わりが {OLD} 日を超えて古い市場が {len(old)}（{'・'.join(old[:5])}{' など' if len(old) > 5 else ''}）")
     return {"rows": rows, "left": left, "months": len(months), "from": months[0] if len(months) else None, "to": months[-1] if len(months) else None,
             "warnings": warnings, "codes": codes}
 

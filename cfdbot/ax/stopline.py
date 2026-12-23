@@ -310,11 +310,15 @@ def size_lines(got: dict) -> list[str]:
                     [[who, _swing(v), f"{need:.2f}", "**守れない見込みのほうが高い**" if o else "範囲の中" if need >= low else "範囲より下", "／".join(A.pct(x) for x in p[:2]), "／".join(A.pct(x) for x in p[2:])]
                      for (who, v, need, *p), o in zip(got["rows"], over)])
     names = _names([r[:2] for r in got["rows"]], over)
+    lines = "・".join(f"{who}{' ' if who.isascii() else ''}は {A.pct(line)}" for who, (line, _) in OWNERS.items())
     text += ["", f"読み方: {low:g}〜{high:g} は、今までに良く見えた、ほかの 17 の方法（株・為替や原油のキャリーなど）の成績を、偶然の分だけ割り引いた強さ。EA や暗号資産そのものを、割り引いた数字ではない（同じくらいの強さだとしたら、という読み方）。"
              f"約束を守れない見込みのほうが高いのは、{'・'.join(names)}。"
              if names else f"読み方: 要る強さが、割り引いた強さの範囲（{low:g}〜{high:g}）より上のものは、無い。",
              "", _inside(got),
-             "", "約束は「いつまでも続けたとき」のもので、3 年・10 年の確率は、それより小さい。下げは「始めのお金から」で数えていて、高値から数える止める線より甘い。量は、この表では変えない（決めるのは利用者）。",
+             "", "約束は「いつまでも続けたとき」のもので、3 年・10 年の確率は、それより小さい。下げは「始めのお金から」で数えている。"
+             f"止める線（いちばん多かった時から、{lines}）は、入れずに数えた: "
+             f"本当は、始めの {got['promises'][0][0] * 10:.0f} 割より下に減る前に、その線で一度止まる。だから、この確率は「そうなる見込み」ではなく、量が大きすぎないかを見る目安。"
+             "量は、この表では変えない（決めるのは利用者）。",
              "", _ea_note(got)]
     return text
 

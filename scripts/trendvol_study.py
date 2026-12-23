@@ -30,8 +30,11 @@ SINCE, WAIT, GIVE_UP = "2000-01-01", 1.0, 3                                # 取
 SHORTER, LATER = 0.9, 40                                                   # 手元の行数のこの割合より短い・始まりが手元よりこの日数を超えて遅い表では、書き換えない
 CODES = ("1", "2", "3", "4")
 FAILED = "fetch_failed.json"                                               # 取れなかった日の控え（市場 → 日付）。何回めかを、別の日の会話でも分かるように
+SHORT = "days"                                                             # 同じ控えの中の、そろわずに終わった日（そろうか、外して点検へ進んだら、消す）
 AGAIN = "今日はもう動かさない。別の日に、もう一度 ./cfd trendvol --fetch（取れなかった分だけ取る）"
 LEAVE = "どれも、別の日にも取れなかった市場なので、もう取りに行かない。次は ./cfd trendvol --check（外すかどうかは、道具が決める）"
+COPY = "docs/trend_vol.md の 9 章に書き写して、指令役に見せる"
+ASK = f"3 日やっても、そろわない。もう動かさずに、出た行を {COPY}"
 
 
 def stop_if_done(marker: Path) -> None:
@@ -77,17 +80,26 @@ def fetch(data: Path, today: pd.Timestamp, get=fetch_yahoo, wait=time.sleep) -> 
     """無い市場と、古い市場だけを取る。きのうと今日の行は、まだ途中かもしれないので捨てる。
 
     取れなかった日は控えておき、残った市場がどれも 2 日とも取れなかったら「外して点検へ」と言う（同じ日に何度動かしても 1 日）。
-    前に取れなかった市場は後に回す（いつも取れない市場が並んでいると、その後ろに届かないため）。
+    そうならない日が 3 日になったら、待っても直らないことがあるので「指令役に見せる」と言う。
+    取れなかった日の少ない市場から頼む（続けて 3 回で止まるので、いつも同じ 3 つから頼むと、残りに届かず、いつまでも点検へ進めないため）。
     """
     folder = data / T.DIR
     folder.mkdir(parents=True, exist_ok=True)
     memo, bad = folder / FAILED, failures(folder / FAILED)
     files = {k: held(T.path(data, k)) for k in T.KEYS}
-    todo = sorted((k for k, old in files.items() if old is None or (today - old[-1]).days > T.OLD), key=lambda k: k in bad)
+    todo = sorted((k for k, old in files.items() if old is None or (today - old[-1]).days > T.OLD), key=lambda k: len(bad.get(k, ())))
     kept, took, failed, row = len(files) - len(todo), 0, [], 0
 
+    def note() -> None:
+        memo.write_text(json.dumps(bad, ensure_ascii=False) + "\n", encoding="utf-8")
+
     def after(left: list[str]) -> str:
-        return LEAVE if all(len(bad.get(k, ())) >= 2 for k in left) else AGAIN
+        short = sorted({*bad.pop(SHORT, ()), f"{today:%Y-%m-%d}"})
+        over = all(len(bad.get(k, ())) >= 2 for k in left)                 # 残りが無いときも、ここに入る
+        if not over:
+            bad[SHORT] = short
+        note()
+        return LEAVE if over else ASK if len(short) >= 3 else AGAIN
 
     for i, k in enumerate(todo):
         p, m, old = T.path(data, k), BY_KEY[k], files[k]
@@ -108,11 +120,18 @@ def fetch(data: Path, today: pd.Timestamp, get=fetch_yahoo, wait=time.sleep) -> 
             row += 1
             bad[k] = sorted({*bad.get(k, ()), f"{today:%Y-%m-%d}"})
             print(f"  ✗ {m.label}: {str(e)[:120]}", flush=True)
-        memo.write_text(json.dumps(bad, ensure_ascii=False) + "\n", encoding="utf-8")
+        note()
         if row >= GIVE_UP:
             sys.exit(f"止めた: 続けて {GIVE_UP} 回、取れなかった（Yahoo に断られているか、回線の不調）。取った分は残してある。{after([*failed, *todo[i + 1:]])}")
     names = f"（{'・'.join(BY_KEY[k].label for k in failed)}）" if failed else ""
-    print(f"取った {took}・もう新しいのがあった {kept}・取れなかった {len(failed)}{names}。{after(failed) if failed else '次は ./cfd trendvol --check'}", flush=True)
+    said = after(failed)
+    print(f"取った {took}・もう新しいのがあった {kept}・取れなかった {len(failed)}{names}。{said if failed else '次は ./cfd trendvol --check'}", flush=True)
+
+
+def next_step(codes: list[str]) -> str:
+    """⚠ があるときに、次にすること。日足が古い（⚠ 4）なら、先に取り直す（点検から日がたっただけなら、これで消える）。"""
+    first = "日足が古い（⚠ 4）ので、先に ./cfd trendvol --fetch で取り直して、もう一度 --check。それでも ⚠ が残るときだけ、" if "4" in codes else ""
+    return f"{first}点検の行を全部、{COPY}"
 
 
 def save(path: Path, lines: list[str]) -> None:
@@ -137,18 +156,17 @@ def main(argv: list[str] | None = None, root: Path | None = None, today=None, **
     c = T.check(data, today)
     for t in T.check_lines(c):
         print(t, flush=True)
-    copy = "点検の行を全部、docs/trend_vol.md の 9 章に書き写して、指令役に見せる"
     if args.check:
         if T.done(marker) is not None:
             print("点検だけ。計算は、もう済んでいる（1 回だけ。動かし直さない。結果は docs/trend_vol.md の 10 章）", flush=True)
         elif c["warnings"]:
-            print(f"点検だけ。まだ計算していない。⚠ があるので、{copy}（9 章に、この ⚠ への指令役の返事がもうあれば、そのとおりに）", flush=True)
+            print(f"点検だけ。まだ計算していない。⚠ がある。{next_step(c['codes'])}（9 章に、この ⚠ への指令役の返事がもうあれば、そのとおりに）", flush=True)
         else:
             print("点検だけ。まだ計算していない。判定は ./cfd trendvol（1 回だけ。先に、利用者に決まりの要点を伝えて確かめる）", flush=True)
         return None
-    new = [text for code, text in zip(c["codes"], c["warnings"]) if code not in (args.warnings_seen or ())]
+    new = {code: text for code, text in zip(c["codes"], c["warnings"]) if code not in (args.warnings_seen or ())}
     if new:
-        sys.exit("止めた: 指令役がまだ見ていない ⚠ がある。\n" + "\n".join(new) + f"\n何も計算していない。{copy}")
+        sys.exit("止めた: 指令役がまだ見ていない ⚠ がある。\n" + "\n".join(new.values()) + f"\n何も計算していない。{next_step(list(new))}")
     if args.warnings_seen and not c["warnings"]:
         sys.exit("止めた: ⚠ は無いので、--warnings-seen は付けない。何も計算していない")
 
