@@ -24,6 +24,11 @@ def test_shares_can_show_one_more_digit():
     assert A.pct(0.0004, 1) == "0.1% 未満"
 
 
+def test_minus_signs_are_the_same_everywhere():
+    """文書と同じ「−」で書く。丸めて 0 になる数には、マイナスを付けない。"""
+    assert A.pct(-0.011, 1) == "−1.1%" and A.pct(-1.5) == "−150%" and A.pct(-0.0001, 1) == "0.0%" and A.pct(-0.0) == "0%"
+
+
 def test_a_table_is_markdown_with_a_rule_line():
     assert A.table(["線", "割合"], [["40%", "3%"], ["20%", "13%"]]) == ["| 線 | 割合 |", "|---|---|", "| 40% | 3% |", "| 20% | 13% |"]
 

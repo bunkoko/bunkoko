@@ -116,6 +116,17 @@ def test_the_mark_is_written_before_the_report(root, monkeypatch):
 
 
 # --------------------------------------------------------------------------- 取得
+def test_a_failed_save_shows_nothing_and_can_be_repeated(root, monkeypatch, capsys):
+    real = T.mark
+    monkeypatch.setattr(T, "mark", lambda *a: (_ for _ in ()).throw(OSError(28, "No space left on device")))
+    with pytest.raises(SystemExit, match="印を書けなかった.*結果は、まだ見せていない.*同じコマンドで"):
+        go(root)
+    out = capsys.readouterr().out
+    assert "判定（1 回目として）" not in out and not (root / T.MARKER).exists() and not (root / "output").exists()
+    monkeypatch.setattr(T, "mark", real)
+    assert go(root).exists() and (root / T.MARKER).exists()
+
+
 def yahoo(fail=()):
     asked = []
 
@@ -142,6 +153,48 @@ def test_fetch_takes_only_what_is_missing_or_old_and_leaves_unfinished_days_out(
     out = capsys.readouterr().out
     assert "プラチナ" in out and "取れなかった 1" in out and "--check" in out and not (folder / "PLATINUM.csv").exists()
     assert not list(folder.glob("*.tmp"))
+
+
+def test_a_bad_answer_never_replaces_a_good_file(tmp_path, capsys):
+    """空の表や、前よりずっと短い表が返ってきても、手元の良いファイルを残して「取れなかった」に数える。"""
+    folder = tmp_path / "data" / "trendvol"
+    for k in ("SILVER", "BRENT"):
+        write(folder, k, bars(N - 30, 1))                                           # 2 つとも古いので、取り直しに行く
+    good, _ = yahoo()
+    get = lambda ticker, since: good(ticker, since).iloc[{"SI=F": slice(0, 0), "BZ=F": slice(3000, None)}.get(ticker, slice(None))]      # noqa: E731
+    go(tmp_path, "--fetch", get=get, wait=lambda s: None)
+    assert len(pd.read_csv(folder / "SILVER.csv")) == len(pd.read_csv(folder / "BRENT.csv")) == N - 30
+    out = capsys.readouterr().out
+    assert "空の表が返った" in out and "前より短い表が返った" in out and "取った 40・もう新しいのがあった 0・取れなかった 2（銀・ブレント原油）" in out
+    assert not list(folder.glob("*.tmp"))
+
+
+def test_empty_answers_in_a_row_also_stop_the_fetch(tmp_path):
+    good, asked = yahoo()
+    with pytest.raises(SystemExit, match="続けて 3 回"):
+        go(tmp_path, "--fetch", get=lambda *a: good(*a).iloc[:0], wait=lambda s: None)
+    assert len(asked) == 3 and not list((tmp_path / "data" / "trendvol").glob("*"))
+
+
+def test_an_unreadable_old_file_is_fetched_again(tmp_path):
+    folder = tmp_path / "data" / "trendvol"
+    folder.mkdir(parents=True)
+    (folder / "SILVER.csv").write_text("date,open,high,low,close\n", encoding="utf-8")          # 見出しだけ
+    (folder / "BRENT.csv").write_text("", encoding="utf-8")
+    get, asked = yahoo()
+    go(tmp_path, "--fetch", get=get, wait=lambda s: None)
+    assert len(asked) == 42 and len(pd.read_csv(folder / "SILVER.csv")) > 4000 and len(pd.read_csv(folder / "BRENT.csv")) > 4000
+
+
+def test_missing_markets_are_asked_for_again_on_another_day_before_the_one_and_only_run(tmp_path, capsys):
+    """回線の不調で取れなかった市場を、1 回だけの計算から、うっかり外さない。"""
+    get, _ = yahoo(fail=("PL=F",))
+    go(tmp_path, "--fetch", get=get, wait=lambda s: None)
+    assert "次は、別の日にもう一度 ./cfd trendvol --fetch（取れなかった分だけ取る）。2 回やっても取れない市場は、そのまま外して ./cfd trendvol --check" in capsys.readouterr().out
+    get, asked = yahoo()
+    go(tmp_path, "--fetch", get=get, wait=lambda s: None)
+    out = capsys.readouterr().out
+    assert len(asked) == 1 and out.strip().endswith("取った 1・もう新しいのがあった 41・取れなかった 0。次は ./cfd trendvol --check")
 
 
 def test_fetch_stops_after_three_refusals_in_a_row(tmp_path):

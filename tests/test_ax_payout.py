@@ -144,29 +144,57 @@ def test_the_two_tables():
     text = P.lines(fake())
     head, rows = table_under(text, "**表 1: ")
     assert head == HEAD and [r[0] for r in rows] == [f"{w}・{s}%" for w in "①②③" for s in (40, 60, 70)]
-    assert rows[0] == ["①・40%", "31%", "4.0", "0.0", "42"] and rows[8] == ["③・70%", "0%", "4.9", "1.2", "0"]
+    assert rows[0] == ["①・40%", "31.0%", "4.0", "0.0", "42"] and rows[8] == ["③・70%", "0.0%", "4.9", "1.2", "0"]
     head, rows = table_under(text, "**表 2: ")
-    assert head == HEAD and rows[1][1] == "4%" and "物価が上がらない" in next(x for x in text if x.startswith("**表 2: "))
+    assert head == HEAD and rows[1][1] == "3.5%" and "物価が上がらない" in next(x for x in text if x.startswith("**表 2: "))
 
 
 def test_the_reading_comes_from_the_numbers():
     text = P.lines(fake())
-    assert "- ① 途中で尽きる道は 24〜31%。尽きるまでは、いつも 4" in text
-    assert "- ② 途中で尽きる道は 3〜5% で、どの株の割合でも、① より 2 ポイント以上少ない。そのかわり、受け取る額は年によって変わり、悪い道のいちばん少ない年は 2.1" in text
-    assert "- ③ 決まりの作りで、途中では尽きない（最後の年に、残りを全部使う）。そのかわり、下の限りが無いので、悪い道のいちばん少ない年は 1.2" in text
+    assert "- ① 途中で尽きる道は 24.0%〜31.0%。尽きるまではいつも 4 で、尽きた後は 0（悪い道のいちばん少ない年は 0.0。表の「1 年に受け取る額」はまん中の道なので、尽きた道の分は見えない）" in text
+    assert "- ② 途中で尽きる道は 3.0%〜5.0% で、どの株の割合でも、① より 2 ポイント以上少ない。受け取る額は年によって変わり、悪い道のいちばん少ない年は 2.1（下の限りの 3 を払い続けて、途中でお金が尽きた道があるため）" in text
     got = fake()
     got["prices"]["2"][3]["short"] = 0.30                                             # 株 40% だけ、差が 2 ポイントに届かない
-    assert any(x.startswith("- ② 途中で尽きる道は 3〜30% で、① より 2 ポイント以上少ないのは、3 つの割合のうち 2 つ。") for x in P.lines(got))
+    assert any(x.startswith("- ② 途中で尽きる道は 3.0%〜30.0% で、① より 2 ポイント以上少ないのは、3 つの割合のうち 2 つ。") for x in P.lines(got))
+
+
+def test_two_points_are_read_from_the_shown_decimal_and_small_shares_are_not_zero():
+    """6.5% と 5.5% は 1 ポイントの差（整数に丸めると 7 と 5 で、2 に見えてしまう）。0.02% は「0%」と書かない。"""
+    got = fake()
+    for x in got["prices"]["2"]:
+        x["short"] = {"fixed": 0.0651, "limits": 0.0549, "free": 0.0}[x["way"]]
+    assert "で、① との差は、2 ポイントより小さいか、逆向き。" in "\n".join(P.lines(got))
+    got["prices"]["2"][3]["short"] = 0.0002
+    assert "- ② 途中で尽きる道は 0.1% 未満〜5.5% で" in "\n".join(P.lines(got))
+
+
+def third(worsts: dict) -> str:
+    got = fake()
+    for x in got["prices"]["2"]:
+        x["worst"] = worsts[x["way"]]
+    return next(x for x in P.lines(got) if x.startswith("- ③ 決まり"))
+
+
+def test_the_third_way_is_judged_by_its_own_numbers_not_by_a_story():
+    """③ のいちばん少ない年は、尽きる道のある ①・② より多いことも、少ないこともある。表の数字と逆のことを言わない。"""
+    assert third({"fixed": 0.0, "limits": 0.0, "free": 2.0}).endswith("悪い道のいちばん少ない年は 2.0 で、② の下の限り（3）より少ないが、尽きる道のある ①・② より多い")
+    assert third({"fixed": 4.0, "limits": 3.0, "free": 1.2}).endswith("悪い道のいちばん少ない年は 1.2 で、下の限りが無い分、①・② より少ない")
+    assert third({"fixed": 0.0, "limits": 2.1, "free": 1.2}).endswith("悪い道のいちばん少ない年は 1.2（①・② とくらべて、多い所も少ない所もある。上の表）")
+
+
+def test_the_limits_are_not_a_promise():
+    text = "\n".join(P.lines(fake()))
+    assert "3 より少なければ 3、8 より多ければ 8 にする（お金が残っているあいだだけ。尽きたら 0）" in text
 
 
 def test_the_words_the_rule_asks_for_are_there(made_up):
     text = "\n".join(P.lines(made_up[2]))
     for must in ("先の話", "今は何もしない", "引き出す時期が近づいたら", "割合や額を選ぶための表ではない", "今のお金の値打ち", "これから起きる確率ではない", "「起きない」という意味ではない",
-                 "配当・税・費用は入っていない", "1971-02〜2026-10", "手元に物価の記録が無い"):
+                 "配当・税・費用は入っていない", "1971-02〜2026-10", "手元に物価の記録が無い", "尽きる道は多めに、受け取る額は少なめに出る", "大きな下げは、記録に 3〜4 回しか無い", "先も同じとは限らない"):
         assert must in text, must
     for never in ("シャープ", "ボラティリティ", "中央値", "分位", "シミュレーション", "買い", "売り", "勧め", "nan", "None", "安全", "安心"):
         assert never not in text, never
-    assert not re.findall(r"[A-Za-z]{2,}", text)
+    assert set(re.findall(r"[A-Za-z]{2,}", text)) <= {"docs", "risk", "plan", "md"}
 
 
 def test_the_lines_also_come_out_of_the_saved_numbers(made_up):

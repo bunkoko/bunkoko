@@ -58,6 +58,16 @@ def test_the_fall_is_measured_from_the_highest_so_far_and_the_start_is_a_high():
     assert S.touch([(0.20, 0.10, 0.0)], years=(1,), paths=4, luck=given(z)).tolist() == [[0.5]]
 
 
+def test_the_lowest_point_is_what_the_line_is_compared_with():
+    """「高値から何 % 減ったか」を、道ごとに返す。線に届いた割合は、それを数えただけ。"""
+    day = 0.10 / sqrt(252)
+    z = np.zeros((252, 3))
+    z[:2, 0] = np.array([0.50, -0.21]) / day                                                    # 1.5 倍に増えてから、21% 減る
+    z[:3, 1] = np.array([-0.15, 0.10, -0.12]) / day                                             # 1 → 0.85 → 0.935 → 0.8228
+    got = S.lowest([(0.10, 0.0)], years=(1,), paths=3, luck=given(z))
+    assert got.shape == (1, 1, 3) and got[0, 0] == pytest.approx([0.79, 0.8228, 1.0])           # 上がりも下がりもしなければ 1
+
+
 def mirror(depth, years) -> float:
     """平均の儲けが 0 の、なめらかな動きが、高値から depth（1 年のふれの何倍か）まで下がる確率（鏡に映す式）。
     下げ ＝ 動きの絶対値と同じ散らばり方をするので、「上下どちらかの depth に届く確率」と同じ。"""
@@ -196,6 +206,16 @@ def test_the_three_year_column_is_what_the_other_tables_use(small):
     assert small["again"][3, :, 2].tolist() == S.touch([(0.20, 0.05, 0.0), (0.20, 0.05, 0.5)], years=(3,), paths=300)[:, 0].tolist()
 
 
+def test_the_depth_in_percent_is_counted_by_multiplying_not_by_scaling_the_table(small):
+    """表 3 は足し算の世界の倍率。% に直すときは、掛け算の世界で数え直す（ふれ 20% なら、倍率 × 20% より、ずっと浅い）。"""
+    low = S.lowest([(v, 0.5) for v in (0.10, 0.20)], years=(3,), paths=300)[:, 0]
+    assert small["drop"] == pytest.approx([1 - np.quantile(x, 0.1) for x in low])
+    times = small["deep"][2, 1, 1]                                                              # 強さ 0.5・3 年・10 回に 1 回
+    assert small["drop"][0] < times * 0.10 and small["drop"][1] < times * 0.20 - 0.05
+    text = "\n".join(S.chance_lines(small))
+    assert f"ふれ 10% なら、高値から {100 * small['drop'][0]:.0f}% ほど、ふれ 20% なら {100 * small['drop'][1]:.0f}% ほど" in text and "この表だけ、足し算で数えた" in text
+
+
 def test_the_depth_table_holds_the_middle_the_tenth_and_the_twentieth(small):
     deep, long = S.falls([0.5], years=(3,), paths=300)
     assert small["deep"][2, 1] == pytest.approx(np.sort(deep[0, 0])[[149, 269, 284]], abs=0.05)     # 300 本の、小さいほうから 150・270・285 番め
@@ -235,6 +255,13 @@ def test_below_matches_a_walk_with_fine_steps(swing, strength):
     assert S.below(0.7, swing, strength, years) == pytest.approx((low <= line).mean(), abs=0.015)
 
 
+def test_the_chance_of_ever_falling_below_by_hand():
+    # 0.6 の（2 × 0.25 ÷ 0.10 − 1）乗 ＝ 0.6 の 4 乗 ＝ 0.1296
+    assert S.ever(0.6, swing=0.10, strength=0.25) == pytest.approx(0.1296)
+    assert S.ever(0.6, S.largest(0.25, 0.6, 0.05), 0.25) == pytest.approx(0.05)                  # 上限の量なら、約束の確率ちょうど
+    assert S.ever(0.6, swing=0.20, strength=0.10) == S.ever(0.6, swing=0.20, strength=0.05) == 1.0      # 増えていかないなら、いつかは必ず
+
+
 def test_sizes_hold_the_tables_of_the_rules():
     got = S.sizes()
     assert S.PROMISES == ((0.6, 0.05), (0.7, 0.10), (0.5, 0.05)) and S.PROMISE_STRENGTHS == (0.15, 0.25, 0.37, 0.5, 1.0)
@@ -248,7 +275,7 @@ def test_sizes_hold_the_tables_of_the_rules():
 # --------------------------------------------------------------------------- 報告の行
 def made(small, none, works, other=None) -> dict:
     """3 年の列（強さ 0 と 0.5）だけを、決めた数字に差し替える。other は、くじの形を替えたときの数字（無ければ同じ）。"""
-    got = copy.deepcopy(small)
+    got = copy.deepcopy(small) | {"paths": S.PATHS}                                            # 少ない道で作った土台に、本番の本数だと思わせる
     got["reach"][:, 0, 1], got["reach"][:, 4, 1] = none, works
     got["jumps"] = got["storms"] = np.column_stack(other or (none, works)).astype(float)
     got["after"], got["quiet"] = zip(*(S.belief(*x) for x in zip(none, works)))
@@ -269,9 +296,18 @@ def test_a_line_that_is_rarely_reached_without_any_edge_does_not_tell_us_it_stop
 
 def test_reaching_the_line_is_a_sign_only_when_it_is_three_times_as_common_without_an_edge(small):
     got = made(small, [0.03, 0.05, 0.30, 0.299, 0.75, 0.93], [0.001, 0.01, 0.10, 0.10, 0.51, 0.79])
-    rows = [r for r in S.chance_lines(got) if "倍 |" in r and ("おかしい" in r or "弱い" in r)]
+    rows = [r for r in S.chance_lines(got) if r.startswith("| ") and ("おかしい" in r or "弱い" in r)]
     assert [("おかしいの印になる" in r) for r in rows] == [True, True, True, False, False, False]       # ちょうど 3 倍は「なる」、2.99 倍は「弱い」
     assert rows[2].startswith("| 暗号資産 20% | 7% | 3.0 倍 | 75% | 44% |")                              # 0.3 ÷ 0.4・0.7 ÷ 1.6
+    assert "3 倍以上なら「届いたら、おかしいの印になる」、3 倍に届かなければ「印としては弱い」" in words(S.chance_lines(got))      # 線引きを、表の下に書く
+
+
+def test_a_ratio_made_from_a_handful_of_paths_is_not_shown_to_a_decimal(small):
+    """4 万本のうち 25 本しか届かなければ、倍率は 2 割くらい、くじでふれる。"""
+    got = made(small, [0.007, 0.05, 0.13, 0.40, 0.75, 0.93], [25 / 40_000, 0.01, 0.03, 0.16, 0.51, 0.79])
+    row = next(r for r in S.chance_lines(got) if r.startswith("| EA 40% | 10% |") and "おかしい" in r)
+    assert row.startswith("| EA 40% | 10% | およそ 11 倍（強さ 0.5 で届いたのは 25 本だけ。粗い数字） |")
+    assert "| EA 40% | 13% | 5.0 倍 |" in words(S.chance_lines(got))
 
 
 def test_a_line_nobody_reached_is_not_called_a_sign(small):
@@ -289,18 +325,33 @@ def test_the_report_says_when_another_shape_of_luck_changes_the_reading(small):
     assert "①・② の読みが変わるもの: EA のふれ 13%・暗号資産のふれ 7%" in text and "どれも同じ" not in text
 
 
+def test_a_sign_that_is_barely_a_sign_under_another_shape_is_told(small):
+    none, works = [0.01, 0.05, 0.13, 0.40, 0.75, 0.93], [0.001, 0.01, 0.03, 0.16, 0.51, 0.79]
+    near = ([0.01, 0.05, 0.13, 0.40, 0.75, 0.93], [0.001, 0.01, 0.042, 0.16, 0.51, 0.79])                # 暗号資産 7% が 3.1 倍
+    assert "暗号資産のふれ 7% は、くじの形によっては 3.1 倍で、境目の 3 倍すれすれ" in words(S.chance_lines(made(small, none, works, near)))
+    assert "すれすれ" not in words(S.chance_lines(made(small, none, works)))
+
+
 def test_the_bet_size_report_names_only_the_sizes_that_need_more_than_the_likely_strength():
     text = words(S.size_lines(S.sizes()))
     # 要る強さ: 10% → 0.34・13% → 0.45・7% → 0.24・15% → 0.51・20% → 0.69。範囲は 0.15〜0.37
     assert "| EA | 10% | 0.34 | 範囲の中 |" in text and "| EA | 13% | 0.45 | **守れない見込みのほうが高い** |" in text
     assert "守れない見込みのほうが高いのは、EA のふれ 13%・暗号資産のふれ 15%・20%" in text
     assert "| 6 割を下回る確率を 5% 以下 | 4.4% | 7.3% | 10.8% | 14.6% | 29.1% |" in text                 # 0.29136 × 強さ
+    assert "「範囲の中」は、「約束を守れる」という意味ではない" in text and "強さが 0.25 のとき、いつか 6 割を下回る確率は 13%" in text
+
+
+def test_the_stop_line_report_does_not_say_more_than_its_own_tables(small):
+    text = words(S.chance_lines(small))
+    assert "「1 年のふれ」は、1 年の成績が、平均から上下にどれくらい散らばるか" in text
+    assert "「効いている」の印ではない" in text and "どの量で再開するかを勧める表ではない" in text          # 表 5
+    assert "この表で計算したものではない" in text                                                  # 深く・長くなりやすい、の根拠は論文
 
 
 @pytest.mark.parametrize("make", [lambda small: S.chance_lines(small), lambda small: S.size_lines(S.sizes())])
 def test_the_report_is_plain_japanese_without_advice(small, make):
     text = words(make(small))
-    assert set(re.findall(r"[A-Za-z]+", text)) <= {"EA"}
+    assert set(re.findall(r"[A-Za-z]+", text)) <= {"EA", "docs", "arxiv", "methods", "md", "AX"}
     for word in ("買い", "売り", "シャープ", "ボラティリティ", "中央値", "分位", "シミュレーション", "おすすめ", "nan", "None"):
         assert word not in text
     assert text.count("**表 ") == (6 if "表 5" in text else 2)

@@ -23,6 +23,8 @@ LOOK = 3                                       # 読み方と、表 2・4・5 �
 AMOUNTS = (1.0, 0.5, 0.25)                     # 表 5: 再開する量（元の量の何倍か）
 CARRY, SPREAD = 0.98, 0.4                      # 荒れる時期が続く形: ふれの対数が前の日から引き継ぐ割合と、ばらつき
 FEW, TIMES = 0.10, 3.0                         # 読み方 ①（強さ 0 で届く割合が、これより小さい）・②（強さ 0.5 のときの、何倍届くか）
+NEAR, COARSE = 3.5, 100                        # 「境目すれすれ」と書く倍率・この本数より少なく届いた割合からは、細かい倍率を書かない
+SHOWN = (0.10, 0.20)                           # 表 3 の深さを、高値からの % に直して見せる、1 年のふれ
 # AX-12
 PROMISES = ((0.6, 0.05), (0.7, 0.10), (0.5, 0.05))             # 「始めのお金の a 倍を下回る確率を b 以下に」の a と b。はじめの 1 つを、表 2 で使う
 PROMISE_STRENGTHS = (0.15, 0.25, 0.37, 0.5, 1.0)
@@ -57,12 +59,12 @@ def storms(paths: int):
 
 
 # --------------------------------------------------------------------------- AX-11
-def touch(cells, years=YEARS, paths: int = PATHS, luck=bell) -> np.ndarray:
-    """線に届いた道の割合（cells の並び × years の並び）。cells は（線, 1 年のふれ, 強さ）。
+def lowest(cells, years=YEARS, paths: int = PATHS, luck=bell) -> np.ndarray:
+    """その年数までの、いちばん低い「資産 ÷ それまでの最高値」（cells の並び × years の並び × 道）。cells は（1 年のふれ, 強さ）。
 
     u ＝ 資産 ÷ それまでの最高値（始めの 1 も数える）。1 日ごとに、u × (1 ＋ 1 日の変化)。1 を超えたら、そこが新しい最高値なので 1 に戻す。
     """
-    line, swing, strength = np.asarray(cells, dtype=float).T
+    swing, strength = np.asarray(cells, dtype=float).T
     mean, step = 1 + strength * swing / A.DAYS, swing / sqrt(A.DAYS)
     u, low, out = np.ones((len(cells), paths)), np.ones((len(cells), paths)), []
     for day, z in enumerate(islice(luck(paths), A.DAYS * max(years)), 1):
@@ -71,8 +73,14 @@ def touch(cells, years=YEARS, paths: int = PATHS, luck=bell) -> np.ndarray:
             np.minimum(u[i], 1.0, out=u[i])
             np.minimum(low[i], u[i], out=low[i])
         if day in [A.DAYS * y for y in years]:
-            out.append((low <= 1 - line[:, None]).mean(axis=1))
-    return np.array(out).T
+            out.append(low.copy())
+    return np.stack(out, axis=1)
+
+
+def touch(cells, years=YEARS, paths: int = PATHS, luck=bell) -> np.ndarray:
+    """線に届いた道の割合（cells の並び × years の並び）。cells は（線, 1 年のふれ, 強さ）。"""
+    line = np.array([c[0] for c in cells])
+    return (lowest([c[1:] for c in cells], years, paths, luck) <= 1 - line[:, None, None]).mean(axis=2)
 
 
 def falls(strengths, years=YEARS, paths: int = PATHS, luck=bell) -> tuple[np.ndarray, np.ndarray]:
@@ -115,7 +123,8 @@ def chances(paths: int = PATHS) -> dict:
     line, swings = OWNERS["暗号資産"]
     again = touch([(line, v * a, s) for v in swings for s in PAIR for a in AMOUNTS], (LOOK,), paths)
     deep, long = (np.quantile(x, [0.5, 0.9, 0.95], axis=2).transpose(1, 2, 0) for x in falls(FALL_STRENGTHS, paths=paths))
-    return {"paths": paths, "years": list(YEARS), "strengths": list(STRENGTHS), "rows": rows, "reach": reach, "jumps": ends(jumps), "storms": ends(storms),
+    drop = 1 - np.quantile(lowest([(v, PAIR[1]) for v in SHOWN], (LOOK,), paths), 0.1, axis=2)[:, 0]
+    return {"paths": paths, "years": list(YEARS), "strengths": list(STRENGTHS), "rows": rows, "reach": reach, "jumps": ends(jumps), "storms": ends(storms), "drop": drop,
             "fall_strengths": list(FALL_STRENGTHS), "deep": deep, "long": long, "after": list(after), "quiet": list(quiet),
             "again": again.reshape(len(swings), len(PAIR), len(AMOUNTS))}
 
@@ -129,6 +138,11 @@ def largest(strength: float, keep: float, chance: float) -> float:
 def needed(swing: float, keep: float, chance: float) -> float:
     """同じ約束を、このふれで守るのに要る強さ（largest の逆向き）。"""
     return swing * (1 + log(chance) / log(keep)) / 2
+
+
+def ever(keep: float, swing: float, strength: float) -> float:
+    """いつまでも続けたとき、始めのお金の keep 倍を、いつか下回る確率。長い目で増えていかない量（ふれが強さの 2 倍以上）なら、必ず下回る。"""
+    return float(keep ** max(2 * strength / swing - 1, 0.0))
 
 
 def below(keep: float, swing: float, strength: float, years: float) -> float:
@@ -184,7 +198,8 @@ def chance_lines(got: dict) -> list[str]:
     rows, reach, years, strengths = got["rows"], np.asarray(got["reach"]), got["years"], got["strengths"]
     three = reach[:, [strengths.index(s) for s in PAIR], years.index(LOOK)]
     heads = [f"{who} {A.pct(line)}" for who, line, _ in rows]
-    text = [f"「強さ」は、1 年の平均の儲け ÷ 1 年のふれ。0 は「もう効いていない」、0.5 は「ちゃんと効いている」とする。乱数で作った世界（{got['paths']:,} 本の道）で数えたもので、本物の相場の数字ではない。", ""]
+    text = ["「1 年のふれ」は、1 年の成績が、平均から上下にどれくらい散らばるか（ふれ 10% なら、3 年に 2 年ほどは、平均から上下 10% の中に入る）。"
+            f"「強さ」は、1 年の平均の儲け ÷ 1 年のふれ。0 は「もう効いていない」、0.5 は「ちゃんと効いている」とする。乱数で作った世界（{got['paths']:,} 本の道）で数えたもので、本物の相場の数字ではない。", ""]
 
     # 表 1 と、読み方 ①
     text += ["**表 1: 止める線に、1 度でも届く確率**", ""]
@@ -192,14 +207,14 @@ def chance_lines(got: dict) -> list[str]:
                     [[heads[i], _swing(r[2]), f"{y} 年", *(A.pct(x) for x in reach[i, :, k])] for i, r in enumerate(rows) for k, y in enumerate(years)])
     text.append("")
     if any((np.asarray(got[k]) == 0).any() for k in ("reach", "jumps", "storms", "again")):
-        text += [f"「0%」は、{got['paths']:,} 本のうち、届いた道が 1 本も無かった、という意味（絶対に起きない、ではない）。", ""]
+        text += [nobody(got["paths"]) + "「1%」は、四捨五入した数字（0.5〜1.4%）。", ""]
     few = [silent(x) for x, _ in three]
     for who, (line, _) in OWNERS.items():
         mine = [r[0] == who for r in rows]
         quiet = "・".join(_swing(r[2]) for r, m, f in zip(rows, mine, few) if m and f)
         loud = "・".join(_swing(r[2]) for r, m, f in zip(rows, mine, few) if m and not f)
         if quiet:
-            text.append(f"- 読み方 ①: **{_of(who)} {A.pct(line)} の線（ふれ {quiet}）は、「もう効いていないこと」を教えてくれる線ではない**（効き目が無くても、{LOOK} 年で届くのは 10 回に 1 回より少ない）")
+            text.append(f"- 読み方 ①: **{_of(who)} {A.pct(line)} の線（ふれ {quiet}）は、「もう効いていないこと」を教えてくれる線ではない**（効き目が無くても、{LOOK} 年で届くのは 10 回に 1 回より少ない。10 回に 1 回は、計算の前に決めた線引き）")
         if loud:
             text.append(f"- 読み方 ①: {_of(who)} {A.pct(line)} の線は、ふれ {loud} では、効き目が無ければ 10 回に 1 回以上は届く（{LOOK} 年）")
 
@@ -210,7 +225,7 @@ def chance_lines(got: dict) -> list[str]:
                     [[heads[i], _swing(r[2]), *("／".join(A.pct(x) for x in s[i]) for s in shapes)] for i, r in enumerate(rows)])
     changed = [any((silent(s[i][0]), telling(*s[i])) != (silent(three[i][0]), telling(*three[i])) for s in shapes[1:]) for i in range(len(rows))]
     text += ["", f"①・② の読みが変わるもの: {'・'.join(_names(rows, changed))}。この組の読みは、くじの形しだい。" if any(changed)
-             else "くじの形を替えても、①・② の読みは、どれも同じ。", ""]
+             else "くじの形を替えても、①・② の読みは、どれも同じ。" + _barely(rows, shapes), ""]
 
     # 表 3
     deep, long = np.asarray(got["deep"]), np.asarray(got["long"])
@@ -220,16 +235,18 @@ def chance_lines(got: dict) -> list[str]:
                         [[f"{s:g}", *("／".join(f"{v:.{digits}f}" for v in x[i, k]) for k in range(len(years)))] for i, s in enumerate(got["fall_strengths"])])
         text.append("")
     i, k = got["fall_strengths"].index(PAIR[1]), years.index(LOOK)
-    text += [f"ちゃんと効いていても（強さ {PAIR[1]:g}）、{LOOK} 年のうちに、10 回に 1 回は「ふれの {deep[i, k, 1]:.2f} 倍」より深く減る（ふれ 10% なら {deep[i, k, 1] * 10:.0f}% ほど）。"
-             f"長さも、別に数えて 10 回に 1 回は、{long[i, k, 1]:.1f} 年より長く、前の高値に戻らない。期間の終わりに、まだ戻っていない分も、そこまでの長さで数えた。", ""]
+    text += [f"ちゃんと効いていても（強さ {PAIR[1]:g}）、{LOOK} 年のうちに、10 回に 1 回は「ふれの {deep[i, k, 1]:.2f} 倍」より深く減る（ふれ {_swing(SHOWN[0])} なら、高値から {100 * got['drop'][0]:.0f}% ほど、ふれ {_swing(SHOWN[1])} なら {100 * got['drop'][1]:.0f}% ほど）。"
+             f"長さも、別に数えて 10 回に 1 回は、{long[i, k, 1]:.1f} 年より長く、前の高値に戻らない。期間の終わりに、まだ戻っていない分も、そこまでの長さで数えた。", "",
+             "深さは、この表だけ、足し算で数えた（増えても減っても、毎日、同じ額で続ける形）。だから、倍率に、ふれをそのまま掛けると、高値からの % としては大きすぎる（かっこの中の % は、ほかの表と同じ掛け算で数え直したもの）。", ""]
 
     # 表 4 と、読み方 ②
     sign = [telling(*x) for x in three]
     text += [f"**表 4: {LOOK} 年見た後の、「もう効いていない」見込み（始めは半々とする）**", ""]
     text += A.table(["線", "1 年のふれ", "強さ 0 は、強さ 0.5 の何倍届くか", "届いた後", "届かなかった後", "読み方 ②"],
-                    [[heads[i], _swing(r[2]), _ratio(*three[i]), _belief(got["after"][i]), _belief(got["quiet"][i]),
+                    [[heads[i], _swing(r[2]), _ratio(*three[i], got["paths"]), _belief(got["after"][i]), _belief(got["quiet"][i]),
                       ("届いたら、おかしいの印になる" if sign[i] else "印としては弱い") + ("（1 本も届かない）" if three[i][0] == 0 else "")] for i, r in enumerate(rows)])
-    text += ["", "届かなかった後の見込みが 50% に近いほど、「届いていない」ことからは、何も分からない（効いている印にはならない）。", ""]
+    text += ["", f"読み方 ②（計算の前に決めた）: 効き目が無いときに届く確率が、効いているときの {TIMES:g} 倍以上なら「届いたら、おかしいの印になる」、{TIMES:g} 倍に届かなければ「印としては弱い」。",
+             "", "届かなかった後の見込みが 50% に近いほど、「届いていない」ことからは、何も分からない（効いている印にはならない）。", ""]
 
     # 表 5
     again = np.asarray(got["again"])
@@ -238,15 +255,36 @@ def chance_lines(got: dict) -> list[str]:
     text += [f"**表 5: 暗号資産が線で止まった後、再開してから {LOOK} 年のうちに、もう一度 20% に届く確率（強さ 0／強さ 0.5）**", ""]
     text += A.table(["元の 1 年のふれ", *(f"{share[a]}で再開" for a in AMOUNTS)],
                     [[_swing(r[2]), *("／".join(A.pct(x) for x in again[i, :, k]) for k in range(len(AMOUNTS)))] for i, r in enumerate(mine)])
-    text += ["", "再開した時の資産を、新しい高値として数え直した場合。始めの高値から数えると、2 回合わせて 36% ほどの下げになる（0.8 × 0.8 ＝ 0.64）。",
-             "", "読み方 ③: 止める線は、この表では変えない（変えるかどうかは、利用者が決める）。ふれと強さが、ずっと同じだと置いた数字なので、本当の下げは、これより深く、長くなりやすい。"]
+    text += ["", "再開した時の資産を、新しい高値として数え直した場合。始めの高値から数えると、2 回合わせて 36% ほどの下げになる（0.8 × 0.8 ＝ 0.64）。"
+             "量を減らすほど届かないのは、動く大きさが小さいからで、「効いている」の印ではない（10 回に 1 回より届かない所では、読み方 ① と同じで、線は何も教えてくれない）。どの量で再開するかを勧める表ではない。",
+             "", "読み方 ③: 止める線は、この表では変えない（変えるかどうかは、利用者が決める）。強さは、はっきり分からず、途中で弱くなることもあるので、本当の下げは、これより深く、長くなりやすい"
+             "（論文の例では、深さ 1.2 倍・長さ 1.3 倍。`docs/arxiv_methods.md` の AX-11。この表で計算したものではない）。"]
     return text
 
 
-def _ratio(none: float, works: float) -> str:
+def nobody(paths: int) -> str:
+    return f"「0%」は、{paths:,} 本のうち、届いた道が 1 本も無かった、という意味（絶対に起きない、ではない）。"
+
+
+def _barely(rows, shapes) -> str:
+    """表 1 の形では「印になる」が、ほかの形では境目すれすれ、の組。"""
+    out = []
+    for i, r in enumerate(rows):
+        if not telling(*shapes[0][i]):
+            continue
+        low = min(s[i][0] / s[i][1] for s in shapes[1:] if s[i][1] > 0) if any(s[i][1] > 0 for s in shapes[1:]) else NEAR
+        if low < NEAR:
+            out.append(f"ただし、{_of(r[0])}ふれ {_swing(r[2])} は、くじの形によっては {low:.1f} 倍で、境目の {TIMES:g} 倍すれすれ（表 1 の形では {shapes[0][i][0] / shapes[0][i][1]:.1f} 倍。表 4）。「印になる」は、弱めに読む。")
+    return "".join(out)
+
+
+def _ratio(none: float, works: float, paths: int) -> str:
     if none == 0:
         return "くらべられない"
-    return f"{none / works:.1f} 倍" if works > 0 else "強さ 0.5 では 1 本も届かない"
+    if works == 0:
+        return "強さ 0.5 では 1 本も届かない"
+    hits = round(works * paths)
+    return f"{none / works:.1f} 倍" if hits >= COARSE else f"およそ {none / works:.0f} 倍（強さ 0.5 で届いたのは {hits} 本だけ。粗い数字）"
 
 
 def size_lines(got: dict) -> list[str]:
@@ -264,8 +302,20 @@ def size_lines(got: dict) -> list[str]:
     names = _names([r[:2] for r in got["rows"]], over)
     text += ["", f"読み方: {low:g}〜{high:g} は、今までに良く見えた成績を、偶然の分だけ割り引いた強さ。約束を守れない見込みのほうが高いのは、{'・'.join(names)}。"
              if names else f"読み方: 要る強さが、割り引いた強さの範囲（{low:g}〜{high:g}）より上のものは、無い。",
+             "", _inside(got),
              "", "約束は「いつまでも続けたとき」のもので、3 年・10 年の確率は、それより小さい。下げは「始めのお金から」で数えていて、高値から数える止める線より甘い。量は、この表では変えない（決めるのは利用者）。"]
     return text
+
+
+def _inside(got: dict) -> str:
+    """「範囲の中」を「守れる」と読まれないための 1 文（範囲の中のうち、要る強さがいちばん高い組で）。"""
+    (keep, chance), low, high = got["promises"][0], *LIKELY
+    rows = [r for r in got["rows"] if low <= r[2] <= high]
+    if not rows:
+        return "「範囲より下」も、「約束を守れる」という意味ではない（本当の強さは、だれにも分からない）。"
+    who, v = max(rows, key=lambda r: r[2])[:2]
+    return (f"「範囲の中」は、「約束を守れる」という意味ではない。要る強さが、範囲の上の端に近いほど、守れないことが多い（{_of(who)}ふれ {_swing(v)} で、本当の強さが 0.25 のとき、"
+            f"いつか {keep * 10:.0f} 割を下回る確率は {A.pct(ever(keep, v, 0.25))}。約束は {A.pct(chance)}）。")
 
 
 PARTS = (

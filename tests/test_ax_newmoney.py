@@ -297,8 +297,8 @@ def test_the_reading_groups_the_amounts_that_say_the_same():
     same = (0.16, 0.13, 0.13, 0.13)
     text = N.lines(fake(L70_all=same, L70_part=same, L70_steer=same, L60_all=(0.16, 0.16, 0.13, 0.10), L60_part=(0.10, 0.13, 0.13, 0.10), L60_steer=(0.16, 0.13, 0.13, 0.10)))
     assert reading(text, "- **7 割の線**") == "- **7 割の線**: 「きっちり戻す」は 13.0%。年 2% だと、どの形も、2 ポイント以上多い。年 5%・10%・20% だと、どの形も、差とは読まない"
-    assert reading(text, "- **6 割の線**") == ("- **6 割の線**: 「きっちり戻す」は 13.0%。年 2% だと、今の決まり（全部）・毎月合わせる は 2 ポイント以上多く、今の決まり（67%） は 2 ポイント以上少ない。"
-                                            "年 5% だと、今の決まり（全部） は 2 ポイント以上多い（ほかは、差とは読まない）。年 10% だと、どの形も、差とは読まない。年 20% だと、どの形も、2 ポイント以上少ない")
+    assert reading(text, "- **6 割の線**") == ("- **6 割の線**: 「きっちり戻す」は 13.0%。年 2% だと、今の決まり（全部）・毎月合わせるは、2 ポイント以上多く、今の決まり（67%）は、2 ポイント以上少ない。"
+                                            "年 5% だと、今の決まり（全部）は、2 ポイント以上多い（ほかは、差とは読まない）。年 10% だと、どの形も、差とは読まない。年 20% だと、どの形も、2 ポイント以上少ない")
 
 
 def test_the_second_table_shows_the_share_of_stocks_after_twenty_years():
@@ -343,7 +343,8 @@ def test_the_third_reading_when_every_place_moves_down():
 def test_the_words_the_rule_asks_for_are_there(made_up):
     text = "\n".join(N.lines(made_up[2]))
     for must in ("見るのは、横の差だけ", "2 ポイントより小さい差は、差と読まない", "この表だけを理由に、線（7 割）を上げない", "線を下げると決めたときも、持っている株は売らない", "預金のほうに回すだけ",
-                 "NISA の個別株・配当・税・費用は入っていない", "悪いほうに多めに出る", "これから起きる確率ではない", "「起きない」という意味ではない", "いちばん高い所から", "負けが小さくなったのではない", "1971-02〜2026-10"):
+                 "NISA の個別株・配当・税・費用は入っていない", "悪いほうに多めに出る", "これから起きる確率ではない", "「起きない」という意味ではない", "いちばん高い所から", "負けが小さくなったのではない", "1971-02〜2026-10",
+                 "やり方が上手だからではなく", "ふつうに起きる測りまちがいの大きさ", "3 本に 1 本ほどは、これより大きく", "大きな下げは、記録に 3〜4 回しか無い", "1% 未満〜38% の幅", "先も同じとは限らない"):
         assert must in text, must
 
 
@@ -352,7 +353,7 @@ def test_the_words_are_plain_and_push_nothing(made_up):
     text = "\n".join(N.lines(made_up[2]))
     for never in ("シャープ", "ボラティリティ", "中央値", "分位", "シミュレーション", "買い", "売り", "勧め", "nan", "None", "安全", "安心"):
         assert never not in text, never
-    assert set(re.findall(r"[A-Za-z]{2,}", text)) <= {"NISA"}
+    assert set(re.findall(r"[A-Za-z]{2,}", text)) <= {"NISA", "docs", "risk", "plan", "md"}
 
 
 def test_the_lines_also_come_out_of_the_saved_numbers(made_up):

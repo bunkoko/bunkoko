@@ -110,6 +110,22 @@ def test_hold_returns_match_close_to_close_on_strategy_dates():
     assert list(day_returns(eq).index) == list(hold_returns(week).index)
 
 
+def test_yahoo_weekday_bars_count_four_days_a_week_and_crypto_five(tmp_path):
+    """知っている、数え方のくせ（docs/universe.md 7 章の終わり）。今までの文書の数字とくらべられるように、変えない。"""
+    g = np.random.default_rng(3)
+    for days, week in ((pd.bdate_range("2015-01-05", "2020-12-31"), 4), (pd.date_range("2015-01-05", "2020-12-31"), 5)):
+        close = 100 * np.cumprod(1 + 0.0002 + 0.01 * g.standard_normal(len(days)))
+        p = tmp_path / f"{week}.csv"
+        pd.DataFrame({"date": days.strftime("%Y-%m-%d"), **{c: close for c in ("open", "high", "low", "close")}}).to_csv(p, index=False)
+        f = yahoo_csv_frame(p)
+        r = day_returns(pd.Series(close, index=f.index + pd.Timedelta(days=1)))
+        assert len(r) / ((days[-1] - days[0]).days / 7) == pytest.approx(week, abs=0.02)
+        assert (1 + r).prod() == pytest.approx(close[-1] / close[0]) and r.tolist() == pytest.approx(hold_returns(f).tolist())
+        if week == 4:                                          # 1 日ずつ数えたときの 1.12 倍
+            each = pd.Series(close).pct_change().dropna()
+            assert sharpe(r) / sharpe(each) == pytest.approx(1.12, abs=0.03)
+
+
 def test_weekend_bars_can_enter_when_the_friday_rule_is_off():
     from .conftest import FixedSignals
 

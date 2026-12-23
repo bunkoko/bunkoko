@@ -50,6 +50,7 @@ def test_money_by_hand():
     b = book([[1, 0, 3, 30, 0, 0, 0, 0, 0, 0]])
     assert b["day"]["use"][0].tolist() == pytest.approx([0, .2, .2, .4, .6, .6, .4, .4, .2, 0, 0, 0, 0, 0, 0])               # 一覧 1 つに 5 分の 1
     assert b["event"]["use"][0].tolist() == pytest.approx([0, .05, .05, .20, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0])               # 34 件・33 件・30 件は、合わせて 100% まで
+    assert b["held"]["use"][0].tolist() == pytest.approx([0, .20, .20, .80, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0])                # 参考: 持っている株を等分、1 社 20% まで（1 件・4 件のときは、残りを持たない）
 
 
 def test_trades_by_hand():
@@ -68,7 +69,7 @@ def test_every_day_matches_a_plain_loop_over_the_events():
     own, push = g.standard_normal((n.sum(), 5)), g.standard_normal((2, 17))
     got, row = V.books(n, own), 0
     a, b, net = 0.02, 0.01, 0.003
-    slow = {way: np.zeros((2, 17)) for way in ("day", "event")}
+    slow = {way: np.zeros((2, 17)) for way in ("day", "event", "held")}
     held = {way: [[dict() for _ in range(17)] for _ in range(2)] for way in slow}
     for w in range(2):
         alive = [sum(n[w, t] for t in range(12) if t + 1 <= d <= t + 5) for d in range(17)]
@@ -77,7 +78,7 @@ def test_every_day_matches_a_plain_loop_over_the_events():
                 for j in range(5):
                     d = t + 1 + j
                     move = a * own[row, j] + b * push[w, d] + net / 5
-                    held["day"][w][d][row], held["event"][w][d][row] = 1 / 5 / n[w, t], min(0.05, 1 / alive[d])
+                    held["day"][w][d][row], held["event"][w][d][row], held["held"][w][d][row] = 1 / 5 / n[w, t], min(0.05, 1 / alive[d]), min(0.20, 1 / alive[d])
                     for way in slow:
                         slow[way][w, d] += held[way][w][d][row] * move
                 row += 1
@@ -158,7 +159,8 @@ def test_the_shares_make_sense(got):
     for r in got["links"]:
         for way in V.WAYS:
             assert r["effect"][way] > r["even"][way] >= r["none"][way] and r["even"][way] < 0.06       # コストの後が 0 なら 2% ほど。コストの前が 0 なら、もっと少ない
-        assert r["effect"]["gap"] == pytest.approx(r["effect"]["event"] - r["effect"]["day"])
+        assert r["effect"]["gap"] == pytest.approx(r["effect"]["event"] - r["effect"]["day"]) and r["effect"]["gap_held"] == pytest.approx(r["effect"]["event"] - r["effect"]["held"])
+        assert 0 < r["effect"]["held"] < 0.5 and r["even"]["held"] < 0.06
         assert 0 < r["effect"]["error"] < 0.03
     first, last = got["links"][0]["effect"], got["links"][-1]["effect"]
     assert first["day"] > last["day"] and first["event"] > last["event"]              # そろって動くほど、見分けにくい
@@ -174,7 +176,7 @@ def made_up(gaps, every=None):
     every = gaps if every is None else every
 
     def cell(day, gap):
-        return {"day": day, "event": day + gap, "gap": gap, "error": 0.007}
+        return {"day": day, "event": day + gap, "gap": gap, "error": 0.007, "held": 0.08, "gap_held": day + gap - 0.08}
     return {"worlds": 3000, "events": 4797.0, "trades": {"day": 1.0, "event": 1.21},
             "links": [{"link": k, "effect": cell(0.10, a), "every": cell(0.10, b), "even": cell(0.02, 0.001), "none": cell(0.001, 0.0)} for k, a, b in zip(V.LINKS, gaps, every)]}
 
@@ -198,3 +200,21 @@ def test_the_tables_are_in_plain_words():
     said = "\n".join(text)
     assert any(row.startswith("| 0.02 | 10.0% | 13.0% | +3.0 |") for row in text) and "登録済みの決まりは変えない" in said
     assert not [w for w in ("買い", "売り", "シャープ", "ボラティリティ", "中央値", "シミュレーション", "分位", "nan", "None") if w in said]
+
+
+def test_the_answer_names_the_two_forms_it_compares():
+    """「1 日に同じ額」は、E1 の形（その日の分に 5 分の 1）。持っている株を等分する P1〜P3・J7 の形とは、答えがちがうので、同じ答えだと読ませない。"""
+    text = V.lines(made_up([0.04, 0.03, 0.029, -0.01]))
+    said = "\n".join(text)
+    assert "1 日に同じ額（その日に知った分に、お金の 5 分の 1）" in said and "E1 のように" in said and "P1〜P3 や J7 のように、持っている株を等分する形とのくらべは、参考の表" in said
+    k = next(i for i, x in enumerate(text) if x.startswith("**参考（決まりの外"))
+    assert "点検の後に足した" in text[k] and "読み方は、先に決めていない" in "\n".join(text[k:]) and text[k + 4].startswith("| 0 | 8.0% | 14.0% | +6.0 |")
+    assert "0 ＝ ばらばら、1 ＝ まったく同じ" in said and "たまたまでは出にくい度合い" in said and "「でたらめより良いか」は、ここでは見ていない" in said
+
+
+def test_the_headline_does_not_stop_before_the_cost_of_trading():
+    """太字だけを読んでも、「1 件に同じ額が良い」と受け取られない。"""
+    text = V.lines(made_up([0.04, 0.01, 0.0, 0.0], every=[0.01, 0.0, -0.02, -0.02]))
+    bold = next(x for x in text if x.startswith("**そろい方が"))
+    head = bold[: bold.index("**", 2)]
+    assert "通りやすい" in head and "この分まで数えると、どのそろい方でも、差とは読まない" in head

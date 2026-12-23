@@ -14,7 +14,10 @@ def max_drawdown(equity: pd.Series) -> float:
 
 
 def daily_equity(equity: pd.Series) -> pd.Series:
-    """17:00 ET 区切りの取引日ごとの終値ベース資産（土日の時刻は金曜に寄せる）。"""
+    """17:00 ET 区切りの取引日ごとの終値ベース資産（土日の時刻は金曜に寄せる）。
+
+    注意: Yahoo の日足（足の終わりが 18:00 ET）では、木曜と金曜が 1 日にまとまる（docs/universe.md 7 章の終わり）。
+    """
     from .events import trading_day_keys
 
     return equity.groupby(trading_day_keys(equity.index)).last()

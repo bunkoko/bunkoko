@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -320,11 +321,18 @@ MAIN = "判定した形（次の 5 日。全部の市場）"
 
 
 def cuts(p: Pool, a: np.ndarray, b: np.ndarray, fewest: int = FEWEST, names=None, without: tuple[int, ...] = ()) -> dict | None:
-    """足すと、外れが何 % 小さくなったか（月ごとの平均どうしで。プラスなら小さくなった）と、t 値・ふつうの外れ。月が足りなければ None。"""
-    names = p.names if names is None else [k for k in p.names if k in names]
+    """足すと、外れが何 % 小さくなったか（月ごとの平均どうしで。プラスなら小さくなった）と、t 値・ふつうの外れ。月が足りなければ None。
+
+    names を渡した「組ごと」の行だけは、組の市場の半分以上に値のある月を使う（4 章）。全部の市場の行は、判定と同じ月（値のある市場が fewest 以上）。
+    """
+    if names is None:
+        names = p.names
+    else:
+        names = [k for k in p.names if k in names]
+        fewest = min(fewest, max(1, -(-len(names) // 2)))
     if not names:
         return None
-    ma, mb = (join(p.months(e)[names], min(fewest, max(1, -(-len(names) // 2)))) for e in (a, b))
+    ma, mb = (join(p.months(e)[names], fewest) for e in (a, b))
     keep = ~ma.index.year.isin(without)
     ma, mb = ma[keep], mb[keep]
     if len(ma) < V.MIN_MONTHS:
@@ -385,7 +393,8 @@ def reading(word: str) -> tuple[str, str]:
     if word == UNSURE:
         return "後半だけでは、はっきりしない", "閉じる。同じ形で計算し直さない。お金は入れない"
     if word == BAD:
-        return "手元の式で、もう足りている", "閉じる。同じ形で計算し直さない。お金は入れない"
+        return ("流れの強さを足しても、はっきり良くなったとは言えなかった。力がまったく無いとは言い切れない（論文の 8 分の 1 ほどの小さな力は、この検証では見のがしやすい）",
+                "閉じる。同じ形で計算し直さない。お金は入れない")
     return "月の数が足りず、何も言えない", "閉じる。お金は入れない"
 
 
@@ -413,7 +422,8 @@ def report_lines(res: dict, c: dict, made: str) -> list[str]:
               f"- ふつうの言い方だと: 来週の荒れ具合の見込みが、ふつう何 % 外れるか（まん中の日）は、{m['usual'][0]:.1f}% → {m['usual'][1]:.1f}%（流れの強さを足す前 → 足した後）",
               "- 上の表の % は、外れを 2 乗して平均した数字（大きく外れた日ほど、重く数える）。判定は、上の表でする（+ は外れが小さくなった、− は大きくなった印）。ふつうの言い方の数字がほとんど同じなら、「足しになる」と出ても、差はわずか",
               f"- 月の数: {j['months']}（{j['start']}〜{j['end']}。後半は {j['split']} から）",
-              f"- 線: 前半・後半とも、外れが小さくなった（2 章の「判定した形」の行）／t 値が全期間・後半とも {V.T_MIN:g} 以上／日付をずらした偶然より良い割合が {V.SHARE_MIN:g}% 以上"]
+              f"- 線: 前半・後半とも、外れが小さくなった（2 章の「判定した形」の行）／t 値が全期間・後半とも {V.T_MIN:g} 以上／日付をずらした偶然より良い割合が {V.SHARE_MIN:g}% 以上",
+              "- 日付をずらした偶然より良い割合は、流れの強さとは無関係な数字を足した場合とのくらべ。高く出やすい数字なので、100% でも、それだけで確かな証拠とは読まない"]
         f = res["flips"]
         L += [f"- **偶然でもいくつ通るか**: 月ごとに符号をでたらめに入れ替えた {len(f):,} 回のうち、同じ線を通ったのは {f.mean() * 100:.1f}%"]
     L += [f"- `docs/review.md` の試した数は{' 1 つ増える' if j['word'] != SHORT else '増えない'}"]
@@ -443,7 +453,18 @@ def done(marker: Path) -> dict | None:
 
 
 def mark(marker: Path, res: dict, lines: list[str], made: str) -> None:
-    """判定を出したら、まず印を書く（報告の中身も入れておく。保存の途中で止まっても、結果が残るように）。"""
+    """判定を出したら、まず印を書く（報告の中身も入れておく。保存の途中で止まっても、結果が残るように）。
+
+    書ききってから、印の名前に替える（空き容量が足りずに途中で止まったとき、欠けた印だけが残って、結果が無いまま二度と計算できなくなるのを防ぐ）。
+    """
     marker = Path(marker)
     marker.parent.mkdir(parents=True, exist_ok=True)
-    marker.write_text(json.dumps({"date": made, "word": res["judged"]["word"], "report": lines}, ensure_ascii=False, indent=1), encoding="utf-8")
+    part = marker.with_suffix(".tmp")
+    try:
+        with open(part, "w", encoding="utf-8") as f:
+            f.write(json.dumps({"date": made, "word": res["judged"]["word"], "report": lines}, ensure_ascii=False, indent=1))
+            f.flush()
+            os.fsync(f.fileno())
+        part.replace(marker)
+    finally:
+        part.unlink(missing_ok=True)

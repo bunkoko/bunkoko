@@ -137,11 +137,13 @@ def test_the_report_applies_the_two_readings_of_the_first_table():
     assert "| いちばん大きい年（2020 年）のふれ | 12.0% | 60% | 30% | 10 回に 1 回以上は届く | 印としては弱い |" in text
     assert "ふれの大きさで、読みが変わる" in text
     assert "ふれの大きさで、読みが変わる" not in "\n".join(W.lines(made([0.60, 0.30], [0.90, 0.80])))
+    assert "いちばん荒れた 1 年と同じふれが、3 年続くとしたとき" in text and "0.75〜2.3 倍" in text       # docs/crypto.md 8 章の例
+    assert "1 本も無かった" not in text and "1 本も無かった" in "\n".join(W.lines(made([0.05, 0.0], [0.60, 0.30])))      # 0% の意味は、0% があるときだけ
 
 
 def test_the_report_is_plain_japanese_without_profit_or_advice(got):
     text = "\n".join(W.lines(got))
-    assert set(re.findall(r"[A-Za-z]+", text)) <= {"BTC", "ETH", "GMO"}
+    assert set(re.findall(r"[A-Za-z]+", text)) <= {"BTC", "ETH", "GMO", "docs", "crypto", "md"}
     for word in ("買い", "売り", "シャープ", "ボラティリティ", "中央値", "シミュレーション", "nan", "None", "儲かった", "損益"):
         assert word not in text
     assert text.count("**表 ") == 2 and "線（20%）も、金額も、この表では変えない" in text

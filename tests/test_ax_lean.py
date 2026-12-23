@@ -211,7 +211,7 @@ def test_how_long_names_stay_and_how_rough_they_are(got):
 
 # --------------------------------------------------------------------------- 報告の行
 def made_up(swapped):
-    rows = [{"name": s.name, "today": 0.05 + 0.1 * i, "alike": 0.05 + 0.03 * i, "swapped": w, "stay": 0.1 + 0.1 * i, "rough": 50.0 + i, "width": 1.0 + 0.2 * i}
+    rows = [{"name": s.name, "lean": s.lean, "today": 0.05 + 0.1 * i, "alike": 0.05 + 0.03 * i, "swapped": w, "stay": 0.1 + 0.1 * i, "rough": 50.0 + i, "width": 1.0 + 0.2 * i}
             for i, (s, w) in enumerate(zip(L.SCENES, swapped))]
     return {"worlds": 200, "swaps": 300, "scenes": rows}
 
@@ -230,3 +230,21 @@ def test_the_tables_show_every_scene_in_plain_words():
     said = "\n".join(text)
     assert "済んだ判定は変えない" in said and "誤差" in said
     assert not [w for w in ("買い", "売り", "シャープ", "ボラティリティ", "中央値", "シミュレーション", "分位", "nan", "None") if w in said]
+
+
+def test_the_text_does_not_let_the_table_be_read_as_how_often_a_bad_method_passes():
+    text = L.lines(made_up([0.05, 0.05, 0.065, 0.07, 0.10]))
+    said = "\n".join(text)
+    assert "「力の無い方法が、この割合で合格する」という意味ではない" in said and "コストを引く前" in said
+    assert "同じ世界を使い回す" in said and "ほかも高めに出やすい" in said and "場面ごとに" not in said
+    assert "3 つ目の形では、最近の上げ下げは、そろえていない" in said
+    assert "荒さ 1 つ分につき年 2%" in L.SCENES[4].name and "続きやすさ 0.87" in L.SCENES[4].name and "続きやすさ 0.87" in L.SCENES[3].name
+
+
+def test_the_text_says_why_leaning_to_rough_names_widens_the_luck_most():
+    got = made_up([0.05, 0.05, 0.065, 0.07, 0.08])
+    for s, w in zip(got["scenes"], (1.0, 1.8, 2.1, 3.5, 3.4)):
+        s["width"] = w
+    said = "\n".join(L.lines(got))
+    assert "続けて持つ形では 2.1 倍まで" in said and "荒い株どうしが一緒に動く分も、まとめて受けるので、3.5 倍まで" in said
+    assert "力が無くても、運だけで成績が広がる幅（今の形のでたらめを 1 として）" in said

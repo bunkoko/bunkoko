@@ -35,9 +35,12 @@ def rng(name: str) -> np.random.Generator:
 
 
 def pct(x: float, digits: int = 0) -> str:
-    """割合。0 でないものを 0%、全部でないものを 100% と書かない。"""
+    """割合。0 でないものを 0%、全部でないものを 100% と書かない。マイナスは「−」で書く（丸めて 0 になるなら、付けない）。"""
     step = 10.0 ** -digits
     v = 100.0 * float(x)
+    if v <= 0:
+        size = f"{abs(v):.{digits}f}%"
+        return f"−{size}" if float(size[:-1]) else size
     if 0 < v < step / 2:
         return f"{step:.{digits}f}% 未満"
     if 100 - step / 2 <= v < 100:

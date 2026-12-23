@@ -145,7 +145,16 @@ def test_the_third_table_shows_what_was_seen_next_to_what_came_later():
 def test_the_limits_of_the_formula_are_told():
     text = "\n".join(PART.lines(PART.compute(worlds=300)))
     assert "1 回ごとの結果は、大きくふれる" in text and "日数や、しきい値では、目安" in text        # きちんと成り立つのは重みだけ（docs/arxiv_methods.md の AX-13）
-    assert "これから手に入る強さではない" in text                                     # 1.62 は、選んだ後の数字
+    assert "これから手に入る強さではない" in text and "M2 の 0.60 も、過去に見えた強さ" in text      # 1.62 は、選んだ後の数字
+    assert "「通行料」と呼ぶ" in text                                                 # 見出しの言葉を、どこかで説明する
+    assert "選んだ後も変わらない世界" in text and "ふれが小さくなるから" in text         # 選んだ 1 つに有利な置き方・一緒に持つ得は、儲けが増えるからではない
+
+
+def test_the_discounted_strength_of_m2_is_the_one_in_the_other_table():
+    from cfdbot.ax import shrink
+    m2 = next(r for r in shrink.looked_good() if r["key"] == "short:M2")
+    assert round(m2["seen"], 2) == 0.60 and round(m2["cut"], 2) == 0.30
+    assert "割り引くと 0.30 ほど" in "\n".join(PART.lines(PART.compute(worlds=10)))
 
 
 HARD = ("シャープ", "ボラティリティ", "中央値", "分位", "シミュレーション", "パラメータ", "相関", "標準偏差", "買い", "売り")

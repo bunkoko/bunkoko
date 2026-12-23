@@ -2,6 +2,7 @@
 
 決算の出方に似せた暦の上で、1 件ごとに少しだけ効き目のある出来事を作り、お金の分け方だけを替えて、判定の線を通る割合をくらべる。
 分け方は 2 つ: 「1 日に同じ額」（その日の一覧に 5 分の 1 ずつ）と「1 件に同じ額」（1 件 5%、全部で 100% まで。超える日は、みんなを同じだけ薄める）。
+参考に、「持っている株を等分」（1 社 20% まで。P1〜P3 の形）ともくらべる（2026-12-23 に、点検の後で足した。決まりの外）。
 相場のデータは使わない: 乱数で作った世界だけ。値動きは、同じ日の全銘柄の平均との差として作る。
 """
 
@@ -20,10 +21,12 @@ EFFECT, COST = 0.0021, 0.0010                  # 1 件の効き目（コスト�
 SWING, TAIL = 0.06, 4                          # 1 件の、5 日のふれ・飛び値の多さ（自由度 4 の t 分布）
 LINKS = (0.0, 0.02, 0.05, 0.10)                # 同じ日に持つ株どうしの、動きのそろい方
 EACH = 0.05                                    # 1 件に入れる額（お金の 5%）
+CAP = 0.20                                     # 参考: 持っている株を等分するときの、1 社の上限（docs/pre_earnings.md 2 章の「重み」）
 WORLDS, BATCH = 3000, 250                      # 世界の数・1 度に作る数
 T_MIN = 1.65                                   # 判定の線（1 回目として）
 APART = 0.03                                   # 計算の前に決めた読み方: これより小さい差は、差とは読まない
 WAYS = {"day": "1 日に同じ額", "event": "1 件に同じ額"}
+SPLITS = (*WAYS, "held")                       # held ＝ 参考の「持っている株を等分」
 
 
 # --------------------------------------------------------------------------- 暦と、お金の分け方
@@ -40,7 +43,7 @@ def calendar() -> np.ndarray:
 
 
 def books(n: np.ndarray, own: np.ndarray) -> dict:
-    """世界 × 日の件数 n と、1 件ごとの 5 日ぶんの動き own（世界・日の順に並ぶ）から、2 つの分け方の、日ごとの数字。
+    """世界 × 日の件数 n と、1 件ごとの 5 日ぶんの動き own（世界・日の順に並ぶ）から、分け方ごとの、日ごとの数字。
 
     d 日目に知った出来事は、d＋1〜d＋5 日目の動きを受ける。own ＝ 持ち高 × 動きの合計、use ＝ 使っているお金の割合、
     trade ＝ 持ち高の変わった分の半分（入って出れば、持ち高 1 つ分。薄める・戻す分も入る）。
@@ -62,10 +65,12 @@ def books(n: np.ndarray, own: np.ndarray) -> dict:
     new[:, 1:1 + days], gone[:, 1 + HOLD:] = n, n[:, :days - 1]
     listed[:, 1:1 + days], left[:, 1 + HOLD:] = some, some[:, :days - 1]
     day["trade"] = (listed + left) / HOLD / 2
-    weight = np.minimum(EACH, 1 / np.maximum(alive, 1))
-    before = np.hstack([np.zeros((worlds, 1)), weight[:, :-1]])
-    trade = (new * weight + gone * before + (alive - new) * np.abs(weight - before)) / 2
-    return {"day": day, "event": {"own": weight * summed, "use": weight * alive, "trade": trade}}
+
+    def each(most):                                                                              # 持っている全部に同じ額（1 件 most まで・全部で 100% まで）
+        weight = np.minimum(most, 1 / np.maximum(alive, 1))
+        before = np.hstack([np.zeros((worlds, 1)), weight[:, :-1]])
+        return {"own": weight * summed, "use": weight * alive, "trade": (new * weight + gone * before + (alive - new) * np.abs(weight - before)) / 2}
+    return {"day": day, "event": each(EACH), "held": each(CAP)}
 
 
 # --------------------------------------------------------------------------- 値動きと、月ごとの成績
@@ -120,13 +125,13 @@ CASES = {"effect": (EFFECT, False), "every": (EFFECT, True), "even": (COST, Fals
 
 
 def compute(worlds: int = WORLDS, batch: int = BATCH) -> dict:
-    """そろい方ごとの、2 つの分け方で線を通る割合と、その差。どの場面も、同じ世界を使い回す。"""
-    g, events, spent = A.rng("出来事 1 件に同じ額"), 0, {way: np.zeros(2) for way in WAYS}
-    hits = {(link, case, way): [] for link in LINKS for case in CASES for way in WAYS}
+    """そろい方ごとの、分け方ごとに線を通る割合と、その差。どの場面も、同じ世界を使い回す。"""
+    g, events, spent = A.rng("出来事 1 件に同じ額"), 0, {way: np.zeros(2) for way in SPLITS}
+    hits = {(link, case, way): [] for link in LINKS for case in CASES for way in SPLITS}
     for start in range(0, worlds, batch):
         p = pieces(g, min(batch, worlds - start))
         events += p["events"]
-        for way in WAYS:
+        for way in SPLITS:
             spent[way] += p[way]["trade"].sum(), p[way]["use"].sum() / HOLD
         for link, case, way in hits:
             hits[link, case, way].append(passes(result(p[way], link, *CASES[case])))
@@ -134,8 +139,8 @@ def compute(worlds: int = WORLDS, batch: int = BATCH) -> dict:
     for link in LINKS:
         row = {"link": link}
         for case in CASES:
-            day, event = (np.concatenate(hits[link, case, way]).astype(float) for way in WAYS)
-            row[case] = {"day": float(day.mean()), "event": float(event.mean()), "gap": float((event - day).mean()),
+            day, event, held = (np.concatenate(hits[link, case, way]).astype(float) for way in SPLITS)
+            row[case] = {"day": float(day.mean()), "event": float(event.mean()), "held": float(held.mean()), "gap": float((event - day).mean()), "gap_held": float((event - held).mean()),
                          "error": float((event - day).std() / sqrt(worlds))}                     # 同じ世界どうしの差の、くじの誤差
         rows.append(row)
     return {"worlds": worlds, "events": events / worlds, "trades": {way: float(a / b) for way, (a, b) in spent.items()}, "links": rows}
@@ -163,16 +168,25 @@ def lines(got: dict) -> list[str]:
     rows = got["links"]
     day, event = WAYS.values()
     extra = got["trades"]["event"] / got["trades"]["day"] - 1
+    form = f"{event}（1 件 {A.pct(EACH)}・全部で 100% まで）"
     return [f"**表 1: 本当に効き目のある出来事が、判定の線を通る割合**（1 件の効き目 {A.pct(EFFECT, 2)}・往復のコスト {A.pct(COST, 2)}）", "",
-            f"決算の出方に似せた暦で、{YEARS} 年に {got['events']:,.0f} 件くらい。作った世界を {got['worlds']:,}。線は、前半・後半ともプラスで、後半と全期間の t 値が {T_MIN} 以上。", "",
-            *A.table(["動きのそろい方", day, f"{event}（1 件 {A.pct(EACH)}・全部で 100% まで）", "差（ポイント）", "差（薄めたり戻したりのコストも数えたとき）"],
+            f"決算の出方に似せた暦で、{YEARS} 年に {got['events']:,.0f} 件くらい。作った世界を {got['worlds']:,}。知った日の次の日から {HOLD} 日持つ。"
+            f"線は、いつもの 4 つの条件のうち、値だけで決まる 3 つ: 前半・後半ともプラスで、後半と全期間の t 値（たまたまでは出にくい度合い）が {T_MIN} 以上。「でたらめより良いか」は、ここでは見ていない。"
+            "動きのそろい方 ＝ 同じ日に持つ株どうしが、どれくらい一緒に動くか（0 ＝ ばらばら、1 ＝ まったく同じ。全銘柄の平均との差で見る）。", "",
+            *A.table(["動きのそろい方", f"{day}（その日に知った分に、お金の 5 分の 1）", form, "差（ポイント）", "差（薄めたり戻したりのコストも数えたとき）"],
                      [[f"{r['link']:g}", A.pct(r["effect"]["day"], 1), A.pct(r["effect"]["event"], 1), _points(r["effect"]["gap"]), _points(r["every"]["gap"])] for r in rows]), "",
             f"差には、くじの誤差が前後 {100 * max(r['effect']['error'] for r in rows):.1f} ポイントくらいある。差が 3 ポイントより小さければ、差とは読まない、と先に決めてある。", "",
-            f"**{_reading(rows, 'effect')}。** 混んだ日は、100% に収めるために、持っている分を薄めたり戻したりする。その入れ替えは {A.pct(extra)} 多い。この分まで数えると、{_reading(rows, 'every')}。", "",
+            f"**{_reading(rows, 'effect')}。けれど、薄めたり戻したりのコストがかかる。この分まで数えると、{_reading(rows, 'every')}。** "
+            f"混んだ日は、100% に収めるために、持っている分を薄めたり戻したりするので、入れ替えの合計が、「{day}」より {A.pct(extra)} 多くなる（使ったお金の額をそろえてくらべて）。", "",
+            f"くらべたのは、E1 のように、その日に知った分に 5 分の 1 ずつ入れる形と。P1〜P3 や J7 のように、持っている株を等分する形とのくらべは、参考の表（下）。", "",
             "**表 2: 効き目が無いのに、線を通ってしまう割合**", "",
             *A.table(["動きのそろい方", f"コストを引くとちょうど 0: {day}", event, f"コストの前が 0: {day}", event],
                      [[f"{r['link']:g}", *(A.pct(r[case][way], 1) for case in ("even", "none") for way in WAYS)] for r in rows]), "",
-            "どちらの分け方でも、運だけで通る割合が大きく増えていないかを見る表。P1〜P3・J14 などの、登録済みの決まりは変えない。"]
+            f"どちらの分け方でも、運だけで通る割合は、大きくて {A.pct(max(r[case][way] for r in rows for case in ('even', 'none') for way in WAYS), 1)}（コストの後がちょうど 0 のとき）。分け方を替えると通りやすくなる分が、運だけの合格を増やしたせいではないか、を見る表。", "",
+            f"**参考（決まりの外。2026-12-23 に、点検の後に足した）: 持っている株を、毎日、等分する形（1 社 {A.pct(CAP)} まで。P1〜P3 の分け方。持つ日数は {HOLD} 日のまま）とくらべると**", "",
+            *A.table(["動きのそろい方", "持っている株を等分", form, "差（ポイント）", "差（薄めたり戻したりのコストも数えたとき）"],
+                     [[f"{r['link']:g}", A.pct(r["effect"]["held"], 1), A.pct(r["effect"]["event"], 1), _points(r["effect"]["gap_held"]), _points(r["every"]["gap_held"])] for r in rows]), "",
+            "参考なので、読み方は、先に決めていない。P1〜P3・J14 などの、登録済みの決まりは変えない。"]
 
 
 PARTS = (A.Part("10", "出来事 1 件に、同じ額", "AX-19", compute, lines),)

@@ -38,6 +38,18 @@ def test_no_way_of_reading_a_fading_record_does_better_than_the_ceiling(strength
     assert (plain > 1.65).mean() < K.ceiling(strength, half, years) + 0.005
 
 
+def test_the_plain_t_value_peaks_and_then_falls_again():
+    """ふつうの t 値（どの月も同じ重み）は、いちばん良い時でも天井に届かず、長く待ちすぎると、また下がる。"""
+    strength, half = 0.25 * np.sqrt(3), 20
+    years, best = K.plain_best(strength, half)
+    month = (np.arange(12 * 200) + 0.5) / 12
+    mean = np.cumsum(strength * 0.5 ** (month / half)) / 12 / np.sqrt((np.arange(12 * 200) + 1) / 12)            # t 値の平均を、月ごとに足して数える
+    chance = np.array([1 - N.cdf(1.65 - m) for m in mean])
+    assert years == pytest.approx((chance.argmax() + 1) / 12, abs=0.3) and best == pytest.approx(chance.max(), abs=0.001)
+    assert round(years) == 36 and round(100 * best) == 43 and round(100 * K.ceiling(strength, half)) == 50
+    assert chance[-1] < best - 0.15                                                  # 200 年待つと、ずっと低い
+
+
 # --------------------------------------------------------------------------- 良く見えた 18 個（docs/reading_aids.md 7.1 の表と同じか）
 def printed() -> list[list[str]]:
     """docs/reading_aids.md 7.1 の、良く見えたものの表の行。"""
@@ -172,6 +184,14 @@ def test_the_counts_over_each_line_agree_with_a_plain_count():
         assert r["share"] == pytest.approx(min(1.0, r["luck"] / r["count"]))
 
 
+def test_the_bad_looking_ones_are_counted_too():
+    """良く見えたものだけを数えると「残りは本物」と読まれやすい。同じ線の、悪いほうの数も並べる。"""
+    rows, got = used_rows(), K.compute_kin()["bad"]
+    assert got == {"line": 1.65, "count": sum(t <= -1.65 for _, _, t, _ in rows), "luck": pytest.approx(73 * 0.0495, abs=0.01)}
+    text = "\n".join(K.lines_kin(K.compute_kin()))
+    assert f"−1.65 以下の、悪く見えたものも {got['count']} 個ある" in text and "コストの分も入っている" in text
+
+
 def test_a_share_of_luck_is_never_more_than_all():
     few = K.over_lines(np.array([0.5] * 98 + [1.2, 3.0]))
     assert few[0]["count"] == 2 and few[0]["share"] == 1.0                           # 運なら 16 個のはずが 2 個 → 800% ではなく 100%
@@ -207,7 +227,8 @@ def test_the_first_table_shows_the_cut_forms_of_what_was_seen(seven):
     rows = rows_under(K.lines(seven), "表 1")
     assert len(rows) == 18
     t3 = rows[0]                                                                     # 0.3395 × 0.57 ＝ 0.194・× 0.3 ＝ 0.102
-    assert t3[:6] == ["ハロウィーン（stocks:T3）", "0.34", "76.0 年", "0.27", "0.19", "0.10"]
+    assert t3[:6] == ["ハロウィーン（stocks:T3）", "0.34", "76 年", "0.27", "0.19", "0.10"]
+    assert [r[2] for r in rows if "TS-1C" in r[0]] == ["9.25 年"]                       # 元の表のとおり（丸めない）
 
 
 def test_the_reading_of_the_first_table_comes_from_the_numbers_without_j7(seven):
@@ -223,8 +244,12 @@ def test_the_second_table_has_every_bundle(seven):
     assert len(rows) == 12
     r = next(r for r in rows if r[0].startswith("11 本") and r[1] == "10 年")
     # 強さ 0.25 × √11 ＝ 0.8292、× √（10 ÷ 1.3863）＝ 2.2270。3・5・10 年なら、さらに × 0.5833・0.7071・0.8660 → 1.2990・1.5747・1.9286。1.65 からの差で、釣り鐘の表を引く
-    assert r[2:] == ["36%", "47%", "61%", "72%"]
-    assert "最後まで待って 5 割ほどに届くのは、3 本（20 年）・5 本（20 年）・11 本（10・20 年）" in "\n".join(K.lines(seven))
+    # ふつうの t 値の、いちばん良い時: 平均は 0.8292 × √10 × 0.7666 ＝ 2.0101（18 年ほど）→ 64%
+    assert r[2:] == ["36%", "47%", "61%", "72%", "64%（18 年後）"]
+    text = "\n".join(K.lines(seven))
+    assert "上限が 5 割ほどに届くのは、3 本（20 年）・5 本（20 年）・11 本（10・20 年）" in text
+    assert "ふつうの t 値で 5 割ほどに届くのは、5 本（20 年）・11 本（10・20 年）" in text
+    assert "長く待ちすぎると、また下がる" in text and "今の強さは、もっと弱い" in text
 
 
 def test_the_third_table_puts_the_real_numbers_next_to_the_even_world(seven):
@@ -241,10 +266,20 @@ def test_where_j7_stands_comes_from_the_main_swing(seven, low, high, said):
     assert f"4 通りの形のどれでも、{said}" in text
 
 
+def test_the_place_of_j7_depends_on_the_guessed_swing(seven):
+    """ばらつき 5.75% は見当。もっと小さければ、同じ 53% が範囲より上になる → 「片寄りは無い」とは言わない。"""
+    assert [r["tail"] for r in seven["wins_small"]] == [None, 5, 4, 3] and K.SMALL_SWING == 4.5
+    big = K.big_wins(K.SMALL_SWING, repeats=1500)
+    assert big[1]["high"] < 0.53 and big[2]["high"] < 0.53                           # 自由度 5・4 でも、範囲より上になる
+    text = "\n".join(K.lines(seven))
+    assert "ばらつきは見当" in text and "J7 に片寄りが無い、とは言えない" in text
+    assert len(rows_under(K.lines(seven), "表 3")[0]) == 6
+
+
 def test_where_j7_stands_can_differ_by_the_shape(seven):
     ends = [(0.2, 0.4), (0.3, 0.6), (0.3, 0.6), (0.6, 0.8)]
     moved = {**seven, "wins": [{**r, "low": a, "high": b} for r, (a, b) in zip(seven["wins"], ends)]}
-    assert "- J7 の 53% は、釣り鐘の形では、範囲より上／自由度 5 の形・自由度 4 の形では、範囲の中／自由度 3 の形では、範囲より下" in K.lines(moved)
+    assert "- J7 の 53% は、釣り鐘の形では、範囲より上／自由度 5 の形・自由度 4 の形では、範囲の中／自由度 3 の形では、範囲より下" in "\n".join(K.lines(moved))
 
 
 def test_the_kin_report_tells_what_the_table_is_for():

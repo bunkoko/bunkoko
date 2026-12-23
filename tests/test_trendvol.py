@@ -1,6 +1,8 @@
 """流れの強さと、その先の荒れ具合（cfdbot/trendvol.py）。docs/trend_vol.md（AX-8）。作った値動きだけ。期待する数字は、手か、別の素朴な計算で出したもの。"""
 
 import json
+import resource
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -218,6 +220,19 @@ def test_the_judgement_is_the_mean_over_markets_not_over_days(few):
     assert (j["n1"], j["n2"]) == (len(d) // 2, len(d) - len(d) // 2)
 
 
+def test_the_headline_row_counts_the_same_months_as_the_judgement():
+    """30〜38 の市場が残ったとき、「組ごと」の行の決まり（半分以上に値のある月）が、判定した形の行に入り込まない。後から始まる市場があると、月の数がずれて分かる。"""
+    late = {f"L{i}": t for i, t in enumerate(made(15, 2800, seed=50, start="2004-02-02").values())}
+    tables = {**made(17, 3600), **late}
+    j = T.judge(tables, count=2)
+    p = T.Pool(tables)
+    c = T.cuts(p, p.errors(range(T.STRENGTH)), p.errors(range(T.STRENGTH + 1)))
+    assert c["months"] == j["months"] and c["t"] == pytest.approx(j["t"])
+    assert (c["first"] > 0, c["later"] > 0) == (j["d"].iloc[:j["n1"]].mean() > 0, j["d"].iloc[j["n1"]:].mean() > 0)
+    group = T.cuts(p, p.errors(range(T.STRENGTH)), p.errors(range(T.STRENGTH + 1)), names=["M0", "M1", "M2"])
+    assert group["months"] > j["months"]                                              # 組ごとの行は、組の市場の半分以上に値のある月
+
+
 # --------------------------------------------------------------------------- 点検（5 章）
 def write(folder, key, b):
     folder.mkdir(parents=True, exist_ok=True)
@@ -291,6 +306,7 @@ def test_the_report_says_what_it_is_and_what_not_to_do(tmp_path, crowd):
     c = T.check(tmp_path, NOW)
     res = T.run(tmp_path, count=6, draws=200)
     text = "\n".join(T.report_lines(res, c, "2026-12-23 10:00"))
+    assert "高く出やすい数字なので、100% でも、それだけで確かな証拠とは読まない" in text
     assert "儲けの検証ではない" in text and "1 回目として" in text and "偶然でもいくつ通るか" in text and "判定しない" in text
     assert res["judged"]["word"] in (V.GOOD, V.UNSURE, V.BAD) and f"**{res['judged']['word']}**" in text
     for form in ("1 か月先", "論文と同じ足し方", "同じ重みで測った荒れ具合", "その日数の間の荒れ具合で割った形", "2008 年と 2020 年を除いた形", *T.GROUPS):
@@ -298,10 +314,11 @@ def test_the_report_says_what_it_is_and_what_not_to_do(tmp_path, crowd):
     assert not any(w in text for w in ("シャープ", "ボラティリティ", "買い時", "買い", "nan"))
 
 
-@pytest.mark.parametrize("word, start", [(V.GOOD, "「一方向に強く動いた後は、その先も荒れやすい」が"), (V.UNSURE, "後半だけでは"), (V.BAD, "手元の式で、もう足りている")])
+@pytest.mark.parametrize("word, start", [(V.GOOD, "「一方向に強く動いた後は、その先も荒れやすい」が"), (V.UNSURE, "後半だけでは"), (V.BAD, "流れの強さを足しても、はっきり良くなったとは言えなかった")])
 def test_the_reading_was_decided_beforehand(word, start):
     read, after = T.reading(word)
     assert read.startswith(start) and "お金は入れない" in after
+    assert f"| {word} | {read} |" in (Path(__file__).resolve().parents[1] / "docs" / "trend_vol.md").read_text(encoding="utf-8")       # 先に書いた読み方（7 章）と、1 字もちがわない
 
 
 # --------------------------------------------------------------------------- 1 回だけの印
@@ -310,6 +327,21 @@ def test_the_marker_keeps_the_word_and_the_report(tmp_path):
     assert T.done(marker) is None
     T.mark(marker, {"judged": {"word": V.BAD}}, ["# 題"], "2026-12-23 10:00")
     assert T.done(marker)["word"] == V.BAD and json.loads(marker.read_text(encoding="utf-8"))["report"] == ["# 題"]
+
+
+def test_a_failed_save_leaves_no_half_written_marker(tmp_path):
+    """空き容量が足りずに書ききれなかったとき、欠けた印を残さない（欠けた印は「計算した」とみなすので、結果が無いまま、二度と計算できなくなる）。"""
+    marker = tmp_path / "trendvol" / "AX8_DONE.json"
+    soft, hard = resource.getrlimit(resource.RLIMIT_FSIZE)
+    resource.setrlimit(resource.RLIMIT_FSIZE, (4096, hard))
+    try:
+        with pytest.raises(OSError):
+            T.mark(marker, {"judged": {"word": V.BAD}}, ["あ" * 20_000], "2026-12-23 10:00")
+    finally:
+        resource.setrlimit(resource.RLIMIT_FSIZE, (soft, hard))
+    assert T.done(marker) is None and not list(marker.parent.glob("*"))
+    T.mark(marker, {"judged": {"word": V.BAD}}, ["# 題"], "2026-12-23 10:00")           # 空きができたら、同じように書ける
+    assert T.done(marker)["word"] == V.BAD
 
 
 def test_a_broken_marker_still_counts_as_done(tmp_path):

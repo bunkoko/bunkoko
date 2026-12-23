@@ -26,6 +26,7 @@ from cfdbot.context import fetch_yahoo  # noqa: E402
 from cfdbot.universe import BY_KEY  # noqa: E402
 
 SINCE, WAIT, GIVE_UP = "2000-01-01", 1.0, 3                                # 取り始める日・1 つ取るごとに待つ秒・続けて断られたら止める回数
+SHORTER, LATER = 0.9, 40                                                   # 手元の行数のこの割合より短い・始まりが手元よりこの日数を超えて遅い表では、書き換えない
 CODES = ("1", "2", "3", "4")
 
 
@@ -43,6 +44,23 @@ def seen_warnings(text: str) -> set[str]:
     return names
 
 
+def held(p: Path) -> pd.DatetimeIndex | None:
+    """手元のファイルの日付。無い・読めない・見出しだけなら None（取り直す）。"""
+    try:
+        day = pd.DatetimeIndex(pd.to_datetime(pd.read_csv(p, usecols=["date"])["date"]))
+        return day if len(day) else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def fit_to_replace(new: pd.DataFrame, old: pd.DatetimeIndex | None) -> None:
+    """空の表や、手元よりずっと短い表なら、断る（良いファイルを、そのまま残す）。"""
+    if new.empty:
+        raise RuntimeError("空の表が返った")
+    if old is not None and (len(new) < SHORTER * len(old) or pd.to_datetime(new["date"].iloc[0]) > old[0] + pd.Timedelta(days=LATER)):
+        raise RuntimeError(f"前より短い表が返った（{new['date'].iloc[0]} からの {len(new):,} 行。手元のは {old[0]:%Y-%m-%d} からの {len(old):,} 行）。手元のを残した")
+
+
 def fetch(data: Path, today: pd.Timestamp, get=fetch_yahoo, wait=time.sleep) -> None:
     """無い市場と、古い市場だけを取る。きのうと今日の行は、まだ途中かもしれないので捨てる。"""
     folder = data / T.DIR
@@ -50,7 +68,8 @@ def fetch(data: Path, today: pd.Timestamp, get=fetch_yahoo, wait=time.sleep) -> 
     kept, took, failed, row = 0, 0, [], 0
     for k in T.KEYS:
         p, m = T.path(data, k), BY_KEY[k]
-        if p.exists() and (today - pd.Timestamp(pd.read_csv(p, usecols=["date"])["date"].iloc[-1])).days <= T.OLD:
+        old = held(p)
+        if old is not None and (today - old[-1]).days <= T.OLD:
             kept += 1
             continue
         if took or failed:
@@ -58,18 +77,20 @@ def fetch(data: Path, today: pd.Timestamp, get=fetch_yahoo, wait=time.sleep) -> 
         try:
             f = get(m.ticker, SINCE)
             f = f[pd.to_datetime(f["date"]) < today - pd.Timedelta(days=1)]
+            fit_to_replace(f, old)
             part = p.with_suffix(".tmp")
             f.to_csv(part, index=False)
             part.replace(p)
-            took, row = took + 1, 0
             print(f"  ✓ {m.label}: {f['date'].iloc[0]}〜{f['date'].iloc[-1]}（{len(f):,} 行）", flush=True)
+            took, row = took + 1, 0
         except Exception as e:  # noqa: BLE001  1 つ取れなくても、次へ進む
             failed.append(m.label)
             row += 1
             print(f"  ✗ {m.label}: {str(e)[:120]}", flush=True)
             if row >= GIVE_UP:
                 sys.exit(f"止めた: 続けて {GIVE_UP} 回、取れなかった（Yahoo に断られているか、回線の不調）。取った分は残してある。今日はもう動かさない。別の日に、同じコマンドで続きから")
-    print(f"取った {took}・もう新しいのがあった {kept}・取れなかった {len(failed)}" + (f"（{'・'.join(failed)}）" if failed else "") + "。次は ./cfd trendvol --check", flush=True)
+    after = ("別の日にもう一度 ./cfd trendvol --fetch（取れなかった分だけ取る）。2 回やっても取れない市場は、そのまま外して ./cfd trendvol --check" if failed else "./cfd trendvol --check")
+    print(f"取った {took}・もう新しいのがあった {kept}・取れなかった {len(failed)}" + (f"（{'・'.join(failed)}）" if failed else "") + f"。次は{'、' if failed else ' '}{after}", flush=True)
 
 
 def save(path: Path, lines: list[str]) -> None:
@@ -113,7 +134,10 @@ def main(argv: list[str] | None = None, root: Path | None = None, today=None, **
     print("計算を始める（数分）", flush=True)
     res = T.run(data)
     lines = T.report_lines(res, c, f"{now:%Y-%m-%d %H:%M}")
-    T.mark(marker, res, lines, f"{now:%Y-%m-%d %H:%M}")                    # 先に印（報告の中身も入る）。この後で止まっても、動かし直さない
+    try:
+        T.mark(marker, res, lines, f"{now:%Y-%m-%d %H:%M}")                # 先に印（報告の中身も入る）。この後で止まっても、動かし直さない
+    except OSError as e:
+        sys.exit(f"止めた: 計算は終わったが、印を書けなかった（{e}）。結果は、まだ見せていないので、1 回に数えない。空き容量を確かめて（./cfd news status）、同じコマンドで、もう一度")
     path = root / "output" / "trendvol" / f"{now:%Y%m%d-%H%M}" / "report.md"
     save(path, lines)
     print("\n".join(lines[: lines.index("## 3. 計算の前の点検（書き写し）")]), flush=True)

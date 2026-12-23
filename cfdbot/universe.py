@@ -128,7 +128,7 @@ def with_costs(frame: pd.DataFrame, m: Market, g: Group | None = None) -> pd.Dat
 
 
 def hold_returns(frame: pd.DataFrame) -> pd.Series:
-    """持っているだけ（買って持ち続ける）の日ごとの変化率（コストなし。比べる相手として）。"""
+    """持っているだけ（買って持ち続ける）の日ごとの変化率（コストなし。比べる相手として）。日の数え方の注意は day_returns と同じ。"""
     c = frame["close"].astype(float)
     keys = trading_day_keys(c.index + pd.Timedelta(days=1))   # 足の終わりの時刻で、戦略の日ごとの資産と同じ日付にする
     r = pd.Series(c.to_numpy(), index=keys).groupby(level=0).last().pct_change().dropna()
@@ -156,7 +156,11 @@ def timeframe_costs(hourly: pd.DataFrame, costs: dict[str, float], atr_period: i
 
 # --------------------------------------------------------------------------- 集計
 def day_returns(equity: pd.Series, start: pd.Timestamp | None = None) -> pd.Series:
-    """取引日ごとの資産の変化率（日付の index）。"""
+    """取引日ごとの資産の変化率（日付の index）。
+
+    注意: Yahoo の日足（平日だけの市場）では、木曜と金曜が 1 日にまとまる（1 週間が 4 日）。√252 を掛けた強さは 1.12 倍に出る。
+    今までの文書の数字とくらべるための部品なので、変えない（docs/universe.md 7 章の終わり）。新しい道具では使わない。
+    """
     if equity.empty:
         return pd.Series(dtype=float)
     d = daily_equity(equity)

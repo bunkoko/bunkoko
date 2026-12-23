@@ -10,7 +10,8 @@ Windows は不要: EA のコンパイル・テスト・デモの試運転は Mac
 - 全体の道すじ（今どこにいて、この先に何があるか。柱ごとの段・判定の暦・産業の見通しの使い方）: **[docs/roadmap.md](docs/roadmap.md)**
   （証券会社の決定・口座開設・データ取得から本番までの、始めの手順は、その付録）
 - 利益を生む手段の総ざらい（オプションの情報・オプションの売買・統計の手法・当てなくてよい手段・ほかの柱。案の一覧で、何も計算していない）: [docs/all_means.md](docs/all_means.md)
-- arXiv の論文から集めた、統計の手法の一覧（29 個と、勧めない 46 個。案の一覧で、相場のデータでは何も計算していない）: [docs/arxiv_methods.md](docs/arxiv_methods.md)
+- arXiv の論文から集めた、統計の手法の一覧（29 個と、勧めない 46 個）: [docs/arxiv_methods.md](docs/arxiv_methods.md)
+  - そのうち、手元で計算できるものの決まりと結果: [docs/arxiv_calc.md](docs/arxiv_calc.md)／過去で 1 回だけの検証の登録（流れの強さと、荒れ具合）: [docs/trend_vol.md](docs/trend_vol.md)
 - 複数銘柄の組み合わせと資金配分をデータから学習（H1、iPad も計算に参加可）: **[docs/training.md](docs/training.md)**
 - **これから何を・どの画面で・どうするか（作業手順書）: [docs/operations.md](docs/operations.md)**
 - **これまでの検証のまとめと、これからの方針（2026-10-11）: [docs/review.md](docs/review.md)**（2026-10-15 の研究チームの見直しは 7 章、元の報告は [docs/team_20261015/](docs/team_20261015/)）
