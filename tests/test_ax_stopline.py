@@ -272,6 +272,35 @@ def test_sizes_hold_the_tables_of_the_rules():
     assert [low3, low10, high3, high10] == [S.below(0.6, 0.13, s, y) for s in (0.25, 0.5) for y in (3, 10)]
 
 
+def test_the_swing_worked_back_from_growth_and_strength_by_hand():
+    # ふれ 0.2・強さ 0.5 の口座: 平均の儲け 0.1、掛け算の伸び（対数）は 0.1 − 0.2² ÷ 2 ＝ 0.08
+    assert S.implied_swing(exp(0.08) - 1, 0.5) == pytest.approx(0.2)
+
+
+def test_the_habit_of_counting_thursday_and_friday_as_one_day_is_the_size_we_correct_for():
+    """Yahoo の日足（足の終わりが米国の 18 時）で動く口座の強さを、今までの部品で出すと、HABIT 倍に大きく出る。"""
+    import pandas as pd
+
+    from cfdbot.events import ET
+    from cfdbot.metrics import compute_metrics
+
+    days = pd.bdate_range("2001-01-01", "2021-05-31")
+    ends = (days + pd.Timedelta(hours=18)).tz_localize(ET).tz_convert("UTC")
+    ratio = []
+    for seed in range(12):
+        r = np.random.default_rng(seed).normal(0.0006, 0.006, len(days))
+        written = compute_metrics(pd.Series(1e6 * np.cumprod(1 + r), index=ends), pd.DataFrame(), 1e6)["sharpe"]
+        ratio.append(written / (r.mean() / r.std() * sqrt(252)))
+    assert np.mean(ratio) == pytest.approx(S.HABIT, abs=0.01)
+
+
+def test_the_ea_swing_in_the_table_is_corrected_in_the_reference_line():
+    text = words(S.size_lines(S.sizes()))
+    # 強さ 0.52 ÷ √1.25 ＝ 0.4651、伸びの対数 ln 1.048 ＝ 0.04688 → ふれ ＝ 0.4651 − √(0.2163 − 0.09377) ＝ 0.115、要る強さ ＝ 0.115 × 3.4323 ＝ 0.39
+    assert "参考（決まりの外。2026-12-23 に足した）" in text
+    assert "直すと、ふれは 11.5% ほどで、要る強さは 0.39" in text and "範囲の上の端（0.37）を超える" in text
+
+
 # --------------------------------------------------------------------------- 報告の行
 def made(small, none, works, other=None) -> dict:
     """3 年の列（強さ 0 と 0.5）だけを、決めた数字に差し替える。other は、くじの形を替えたときの数字（無ければ同じ）。"""
@@ -351,7 +380,7 @@ def test_the_stop_line_report_does_not_say_more_than_its_own_tables(small):
 @pytest.mark.parametrize("make", [lambda small: S.chance_lines(small), lambda small: S.size_lines(S.sizes())])
 def test_the_report_is_plain_japanese_without_advice(small, make):
     text = words(make(small))
-    assert set(re.findall(r"[A-Za-z]+", text)) <= {"EA", "docs", "arxiv", "methods", "md", "AX"}
+    assert set(re.findall(r"[A-Za-z]+", text)) <= {"EA", "docs", "arxiv", "methods", "md", "AX", "leverage", "universe"}
     for word in ("買い", "売り", "シャープ", "ボラティリティ", "中央値", "分位", "シミュレーション", "おすすめ", "nan", "None"):
         assert word not in text
     assert text.count("**表 ") == (6 if "表 5" in text else 2)

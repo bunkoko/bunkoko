@@ -29,6 +29,10 @@ SHOWN = (0.10, 0.20)                           # 表 3 の深さを、高値か�
 PROMISES = ((0.6, 0.05), (0.7, 0.10), (0.5, 0.05))             # 「始めのお金の a 倍を下回る確率を b 以下に」の a と b。はじめの 1 つを、表 2 で使う
 PROMISE_STRENGTHS = (0.15, 0.25, 0.37, 0.5, 1.0)
 LIKELY = (0.15, 0.37)                          # 今までに良く見えた成績の、割り引いた強さの範囲（docs/reading_aids.md 7.1）
+# EA のふれ 10% の出どころ（docs/leverage.md の「先物の 20 年分」。1 回の損失 2%・上限 1 倍の、年率と強さ）。
+# この強さは、木曜と金曜を 1 日に数えるくせで、HABIT 倍に大きく書かれている（docs/universe.md 7 章の終わり）
+EA_BOOK = (0.048, 0.52)
+HABIT = sqrt(5 / 4)
 
 
 # --------------------------------------------------------------------------- くじ（平均 0・ばらつき 1。1 日に、道の数だけ引く）
@@ -138,6 +142,11 @@ def largest(strength: float, keep: float, chance: float) -> float:
 def needed(swing: float, keep: float, chance: float) -> float:
     """同じ約束を、このふれで守るのに要る強さ（largest の逆向き）。"""
     return swing * (1 + log(chance) / log(keep)) / 2
+
+
+def implied_swing(growth: float, strength: float) -> float:
+    """1 年の伸び（掛け算の年率）と強さから逆算した、1 年のふれ（強さ × ふれ − ふれ² ÷ 2 ＝ 伸びの対数、の小さいほうの答え）。"""
+    return strength - sqrt(strength**2 - 2 * log(1 + growth))
 
 
 def ever(keep: float, swing: float, strength: float) -> float:
@@ -303,8 +312,20 @@ def size_lines(got: dict) -> list[str]:
     text += ["", f"読み方: {low:g}〜{high:g} は、今までに良く見えた成績を、偶然の分だけ割り引いた強さ。約束を守れない見込みのほうが高いのは、{'・'.join(names)}。"
              if names else f"読み方: 要る強さが、割り引いた強さの範囲（{low:g}〜{high:g}）より上のものは、無い。",
              "", _inside(got),
-             "", "約束は「いつまでも続けたとき」のもので、3 年・10 年の確率は、それより小さい。下げは「始めのお金から」で数えていて、高値から数える止める線より甘い。量は、この表では変えない（決めるのは利用者）。"]
+             "", "約束は「いつまでも続けたとき」のもので、3 年・10 年の確率は、それより小さい。下げは「始めのお金から」で数えていて、高値から数える止める線より甘い。量は、この表では変えない（決めるのは利用者）。",
+             "", _ea_note(got)]
     return text
+
+
+def _ea_note(got: dict) -> str:
+    """EA のふれ 10% の出どころと、強さの書き方を直したときの数字（決まりの外の参考）。"""
+    growth, written = EA_BOOK
+    v = implied_swing(growth, written / HABIT)
+    need = needed(v, *got["promises"][0])
+    side = f"範囲の上の端（{LIKELY[1]:g}）を超えるので、EA の 10% の行も、「守れない見込みのほうが高い」側と見ておく" if need > LIKELY[1] else "範囲の中のまま"
+    return (f"参考（決まりの外。2026-12-23 に足した）: EA のふれ 10% は、先物の 20 年分の記録（年 {A.pct(growth, 1)}・強さ {written:g}。`docs/leverage.md`）から出した見当だった。"
+            f"この強さは、日の数え方のくせで、1 割ほど大きく書かれていたと、後で分かった（`docs/universe.md` 7 章の終わり）。直すと、ふれは {A.pct(v, 1)} ほどで、要る強さは {need:.2f}。{side}。"
+            "止める線の表（7.1）の読みは、10% でも 13% でも同じなので、変わらない。")
 
 
 def _inside(got: dict) -> str:
