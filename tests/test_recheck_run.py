@@ -174,7 +174,7 @@ def _decided(monkeypatch, plan_a: bool | None = True, reading: str | None = "fir
 def test_the_decisions_are_written_and_nothing_is_calculated_in_the_tool_as_it_is_committed():
     assert R.PLAN_A is True and R.READING == "first"                            # 利用者の 2 つの決め（2026-12-08「①入れる ②そろえる」。docs/survivorship.md 9.3）
     assert R.RESULT == {} and R.GO is None                                      # まだ計算していない。指令役の合図も、まだ（8.8 の 71）
-    assert R.BEFORE == (103, 109) and R.PLANNED == {True: 6, False: 4} and R.MARKER == "RECHECK_DONE.json"
+    assert R.BEFORE == (103, 110) and R.PLANNED == {True: 6, False: 4} and R.MARKER == "RECHECK_DONE.json"
     assert str(R.M2_SERIES) == "data/bundle/series/M2.csv"
 
 
@@ -190,8 +190,8 @@ def test_the_calculation_is_refused_until_everything_is_in_place(tmp_path, monke
             assert TWO_MISSING in R.refuse(tmp_path, 104) and GO_MISSING not in R.refuse(tmp_path, 104)
     for plan_a, reading in ((True, "first"), (False, "registered")):
         _decided(monkeypatch, plan_a, reading)
-        assert R.refuse(tmp_path, 103) is None and R.refuse(tmp_path, 109) is None          # 上の端: 決算 3・自社株買い 1・オプションの情報 2 が先に済んだとき
-        for bad in (None, 102, 110, True):
+        assert R.refuse(tmp_path, 103) is None and R.refuse(tmp_path, 110) is None          # 上の端: 決算 3・自社株買い 1・オプションの情報 2・流れの強さ 1 が先に済んだとき
+        for bad in (None, 102, 111, True):
             assert "--before <計算の前の試した数> が要る" in R.refuse(tmp_path, bad) and f"受け取った数: {bad}" in R.refuse(tmp_path, bad)
     R.marker(tmp_path).write_text("{}")
     assert R.marker(tmp_path) == tmp_path / "RECHECK_DONE.json" and "もう 1 回計算した" in R.refuse(tmp_path, 104)
@@ -258,7 +258,7 @@ def test_the_run_calculates_once_with_the_decisions_written_in_the_tool(tmp_path
     assert seen == {} and not R.marker(root).exists() and not (tmp_path / "out").exists()
     _decided(monkeypatch)
     with pytest.raises(J.Stop, match="--before"):
-        R.run(p, 110, out=tmp_path / "out", series=series, log=log)
+        R.run(p, 111, out=tmp_path / "out", series=series, log=log)
     assert seen == {}
     f = R.run(p, 104, out=tmp_path / "out", series=series, checks=["- 点検の行"], made="20270110-0930", log=log, draws=7)
     assert f == tmp_path / "out" / "20270110-0930" / "recheck.md"
@@ -370,7 +370,7 @@ def test_the_command_stops_before_checking_when_the_calculation_is_not_allowed(t
     with pytest.raises(SystemExit, match="止めた: --before <計算の前の試した数> が要る"):
         m.main(args)
     with pytest.raises(SystemExit, match="止めた: --before"):
-        m.main([*args, "--before", "110"])
+        m.main([*args, "--before", "111"])
     with pytest.raises(SystemExit, match="止めた: --trading-days"):
         m.main([*[a for a in args if a != "--trading-days" and not a.endswith("days.csv")], "--before", "104"])
     nofile = [str(tmp_path / "nofile.csv") if a.endswith("days.csv") else a for a in args]

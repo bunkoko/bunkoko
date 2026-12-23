@@ -13,6 +13,13 @@ from cfdbot import trendvol as T
 from cfdbot.universe import BY_KEY
 
 
+@pytest.fixture(autouse=True)
+def before_the_result_is_written(request, monkeypatch):
+    """道具を動かす試験は、記録する前の形（RESULT が空）で動かす。1 回計算して RESULT に書いた後も、そのまま通るように（すぐ下の試験だけは、書いた値を見る）。"""
+    if request.node.name != "test_the_answer_is_not_written_before_the_one_and_only_run":
+        monkeypatch.setattr(T, "RESULT", {})
+
+
 def test_the_answer_is_not_written_before_the_one_and_only_run():
     assert T.RESULT == {}
 
@@ -318,7 +325,8 @@ def test_the_report_says_what_it_is_and_what_not_to_do(tmp_path, crowd):
 def test_the_reading_was_decided_beforehand(word, start):
     read, after = T.reading(word)
     assert read.startswith(start) and "お金は入れない" in after
-    assert f"| {word} | {read} |" in (Path(__file__).resolve().parents[1] / "docs" / "trend_vol.md").read_text(encoding="utf-8")       # 先に書いた読み方（7 章）と、1 字もちがわない
+    assert f"| {word} | {read} | {after} |" in (Path(__file__).resolve().parents[1] / "docs" / "trend_vol.md").read_text(encoding="utf-8")       # 先に書いた読み方と、次にすること（7 章）と、1 字もちがわない
+    assert "閉じる" not in after                                                 # 何をしなくてよいのかが、伝わらない言葉
 
 
 # --------------------------------------------------------------------------- 1 回だけの印

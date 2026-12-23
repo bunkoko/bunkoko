@@ -370,6 +370,13 @@ def test_the_bet_size_report_names_only_the_sizes_that_need_more_than_the_likely
     assert "「範囲の中」は、「約束を守れる」という意味ではない" in text and "強さが 0.25 のとき、いつか 6 割を下回る確率は 13%" in text
 
 
+def test_the_likely_strength_is_not_taken_for_the_robots_own_and_both_swings_come_from_one_formula():
+    text = words(S.size_lines(S.sizes()))
+    assert "ほかの 17 の方法（株・為替や原油のキャリーなど）の成績を、偶然の分だけ割り引いた強さ" in text and "EA や暗号資産そのものを、割り引いた数字ではない" in text
+    # フィリップの 5 年分（年 10.5%・強さ 0.80。docs/leverage.md）: ふれ ＝ 0.8 − √(0.64 − 2 × ln 1.105) ＝ 13.6%、要る強さ ＝ 13.6% × 3.432 ＝ 0.47
+    assert "13% は、フィリップの 5 年分の、年率 ÷ 強さの、ただの割り算" in text and "13.6% ほどで、要る強さは 0.47" in text
+
+
 def test_the_stop_line_report_does_not_say_more_than_its_own_tables(small):
     text = words(S.chance_lines(small))
     assert "「1 年のふれ」は、1 年の成績が、平均から上下にどれくらい散らばるか" in text

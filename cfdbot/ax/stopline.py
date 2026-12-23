@@ -28,10 +28,11 @@ SHOWN = (0.10, 0.20)                           # 表 3 の深さを、高値か�
 # AX-12
 PROMISES = ((0.6, 0.05), (0.7, 0.10), (0.5, 0.05))             # 「始めのお金の a 倍を下回る確率を b 以下に」の a と b。はじめの 1 つを、表 2 で使う
 PROMISE_STRENGTHS = (0.15, 0.25, 0.37, 0.5, 1.0)
-LIKELY = (0.15, 0.37)                          # 今までに良く見えた成績の、割り引いた強さの範囲（docs/reading_aids.md 7.1）
+LIKELY = (0.15, 0.37)                          # 今までに良く見えた、ほかの 17 の方法の成績の、割り引いた強さの範囲（docs/reading_aids.md 7.1。EA・暗号資産は入っていない）
 # EA のふれ 10% の出どころ（docs/leverage.md の「先物の 20 年分」。1 回の損失 2%・上限 1 倍の、年率と強さ）。
 # この強さは、木曜と金曜を 1 日に数えるくせで、HABIT 倍に大きく書かれている（docs/universe.md 7 章の終わり）
 EA_BOOK = (0.048, 0.52)
+EA_PHILLIP = (0.105, 0.80)                     # 同じ表の、フィリップの 5 年分。ふれ 13% は、この 2 つの、ただの割り算
 HABIT = sqrt(5 / 4)
 
 
@@ -309,7 +310,8 @@ def size_lines(got: dict) -> list[str]:
                     [[who, _swing(v), f"{need:.2f}", "**守れない見込みのほうが高い**" if o else "範囲の中" if need >= low else "範囲より下", "／".join(A.pct(x) for x in p[:2]), "／".join(A.pct(x) for x in p[2:])]
                      for (who, v, need, *p), o in zip(got["rows"], over)])
     names = _names([r[:2] for r in got["rows"]], over)
-    text += ["", f"読み方: {low:g}〜{high:g} は、今までに良く見えた成績を、偶然の分だけ割り引いた強さ。約束を守れない見込みのほうが高いのは、{'・'.join(names)}。"
+    text += ["", f"読み方: {low:g}〜{high:g} は、今までに良く見えた、ほかの 17 の方法（株・為替や原油のキャリーなど）の成績を、偶然の分だけ割り引いた強さ。EA や暗号資産そのものを、割り引いた数字ではない（同じくらいの強さだとしたら、という読み方）。"
+             f"約束を守れない見込みのほうが高いのは、{'・'.join(names)}。"
              if names else f"読み方: 要る強さが、割り引いた強さの範囲（{low:g}〜{high:g}）より上のものは、無い。",
              "", _inside(got),
              "", "約束は「いつまでも続けたとき」のもので、3 年・10 年の確率は、それより小さい。下げは「始めのお金から」で数えていて、高値から数える止める線より甘い。量は、この表では変えない（決めるのは利用者）。",
@@ -322,9 +324,11 @@ def _ea_note(got: dict) -> str:
     growth, written = EA_BOOK
     v = implied_swing(growth, written / HABIT)
     need = needed(v, *got["promises"][0])
+    other = implied_swing(*EA_PHILLIP)
     side = f"範囲の上の端（{LIKELY[1]:g}）を超えるので、EA の 10% の行も、「守れない見込みのほうが高い」側と見ておく" if need > LIKELY[1] else "範囲の中のまま"
     return (f"参考（決まりの外。2026-12-23 に足した）: EA のふれ 10% は、先物の 20 年分の記録（年 {A.pct(growth, 1)}・強さ {written:g}。`docs/leverage.md`）から出した見当だった。"
             f"この強さは、日の数え方のくせで、1 割ほど大きく書かれていたと、後で分かった（`docs/universe.md` 7 章の終わり）。直すと、ふれは {A.pct(v, 1)} ほどで、要る強さは {need:.2f}。{side}。"
+            f"13% は、フィリップの 5 年分の、年率 ÷ 強さの、ただの割り算で、10% と同じ式で出すと {A.pct(other, 1)} ほどで、要る強さは {needed(other, *got['promises'][0]):.2f}。"
             "止める線の表（7.1）の読みは、10% でも 13% でも同じなので、変わらない。")
 
 

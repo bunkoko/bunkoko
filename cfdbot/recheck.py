@@ -1519,7 +1519,7 @@ RESULT: dict = {}                           # 計算した後に、指令役が�
 PLAN_A: bool | None = True                  # 利用者の決め ①（2026-12-08「入れる」。8.5・9.3）: True ＝ 案 A（S-J7 と S-M2b を足す）、False ＝ 案 B
 READING: str | None = "first"               # 利用者の決め ②（2026-12-08「そろえる」。8.8 の 25・9.3）: "first" ＝ 1 回目として、"registered" ＝ 登録どおり
 GO: str | None = None                       # 指令役の合図（8.8 の 71）: 有料のデータの点検と予行の行を見て「計算してよい」と書いた日付（"YYYY-MM-DD"）。None ＝ まだ（動かしても止まる）
-BEFORE = (103, 109)                         # 計算の前の試した数の幅（8.8 の 38）: 決算の検証 3・自社株買い 1・オプションの情報 2（docs/option_vol.md。2026-12-22 に足した）が、先に済んでも通る
+BEFORE = (103, 110)                         # 計算の前の試した数の幅（8.8 の 38）: 決算の検証 3・自社株買い 1・オプションの情報 2（docs/option_vol.md）・流れの強さ 1（docs/trend_vol.md。2026-12-23 に足した）が、先に済んでも通る
 PLANNED = {True: 6, False: 4}               # この文書で計画した検証の数（案 A ＋ S-E1s ＝ 6、案 B ＋ S-E1s ＝ 4。8.8 の 38）
 M2_SERIES = Path("data") / "bundle" / "series" / "M2.csv"   # 元の M2 の月ごとの系列（束ねる検証で書き出したもの。8.8 の 40）
 

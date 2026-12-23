@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+import re
 from pathlib import Path
 
 import pandas as pd
@@ -37,7 +38,6 @@ def shared(tmp_path_factory):
 def root(tmp_path, shared, monkeypatch):
     monkeypatch.setattr(T, "SHIFTS", 2)
     monkeypatch.setattr(V, "FLIPS", 100)
-    monkeypatch.setattr(T, "RESULT", {})
     (tmp_path / "data").mkdir()
     folder = tmp_path / "data" / "trendvol"
     folder.mkdir()
@@ -46,8 +46,14 @@ def root(tmp_path, shared, monkeypatch):
     return tmp_path
 
 
-def go(root, *argv, **kw):
-    return load_script().main(list(argv), root=root, today=TODAY, **kw)
+@pytest.fixture(autouse=True)
+def before_the_result_is_written(monkeypatch):
+    """道具を動かす試験は、記録する前の形（RESULT が空）で動かす。1 回計算して RESULT に書いた後も、そのまま通るように。"""
+    monkeypatch.setattr(T, "RESULT", {})
+
+
+def go(root, *argv, today=TODAY, **kw):
+    return load_script().main(list(argv), root=root, today=today, **kw)
 
 
 def test_the_check_writes_nothing_and_can_be_repeated(root, capsys):
@@ -127,6 +133,10 @@ def test_a_failed_save_shows_nothing_and_can_be_repeated(root, monkeypatch, caps
     assert go(root).exists() and (root / T.MARKER).exists()
 
 
+AGAIN = "今日はもう動かさない。別の日に、もう一度 ./cfd trendvol --fetch（取れなかった分だけ取る）"
+LEAVE = "どれも、別の日にも取れなかった市場なので、もう取りに行かない。次は ./cfd trendvol --check（外すかどうかは、道具が決める）"
+
+
 def yahoo(fail=()):
     asked = []
 
@@ -151,7 +161,7 @@ def test_fetch_takes_only_what_is_missing_or_old_and_leaves_unfinished_days_out(
     got = pd.read_csv(folder / "BRENT.csv")
     assert pd.Timestamp(got["date"].iloc[-1]) < TODAY - pd.Timedelta(days=1)          # まだ途中かもしれない、きのうと今日の行は捨てる
     out = capsys.readouterr().out
-    assert "プラチナ" in out and "取れなかった 1" in out and "--check" in out and not (folder / "PLATINUM.csv").exists()
+    assert "取れなかった 1（プラチナ）" in out and out.strip().endswith(AGAIN) and not (folder / "PLATINUM.csv").exists()
     assert not list(folder.glob("*.tmp"))
 
 
@@ -173,7 +183,7 @@ def test_empty_answers_in_a_row_also_stop_the_fetch(tmp_path):
     good, asked = yahoo()
     with pytest.raises(SystemExit, match="続けて 3 回"):
         go(tmp_path, "--fetch", get=lambda *a: good(*a).iloc[:0], wait=lambda s: None)
-    assert len(asked) == 3 and not list((tmp_path / "data" / "trendvol").glob("*"))
+    assert len(asked) == 3 and [p.name for p in (tmp_path / "data" / "trendvol").glob("*")] == ["fetch_failed.json"]      # 残るのは、取れなかった日の控えだけ
 
 
 def test_an_unreadable_old_file_is_fetched_again(tmp_path):
@@ -190,7 +200,7 @@ def test_missing_markets_are_asked_for_again_on_another_day_before_the_one_and_o
     """回線の不調で取れなかった市場を、1 回だけの計算から、うっかり外さない。"""
     get, _ = yahoo(fail=("PL=F",))
     go(tmp_path, "--fetch", get=get, wait=lambda s: None)
-    assert "次は、別の日にもう一度 ./cfd trendvol --fetch（取れなかった分だけ取る）。2 回やっても取れない市場は、そのまま外して ./cfd trendvol --check" in capsys.readouterr().out
+    assert capsys.readouterr().out.strip().endswith(AGAIN)
     get, asked = yahoo()
     go(tmp_path, "--fetch", get=get, wait=lambda s: None)
     out = capsys.readouterr().out
@@ -199,9 +209,67 @@ def test_missing_markets_are_asked_for_again_on_another_day_before_the_one_and_o
 
 def test_fetch_stops_after_three_refusals_in_a_row(tmp_path):
     get, asked = yahoo(fail="all")
-    with pytest.raises(SystemExit, match="続けて 3 回.*今日はもう動かさない"):
+    with pytest.raises(SystemExit, match="続けて 3 回.*" + re.escape(AGAIN)):
         go(tmp_path, "--fetch", get=get, wait=lambda s: None)
     assert len(asked) == 3
+
+
+def fetch_on(root, day, fail, capsys):
+    """day 日後に取りに行って、（聞いた市場, 終わりの行）を返す。"""
+    get, asked = yahoo(fail=fail)
+    try:
+        go(root, "--fetch", today=TODAY + pd.Timedelta(days=day), get=get, wait=lambda s: None)
+        last = capsys.readouterr().out.strip().splitlines()[-1]
+    except SystemExit as e:
+        last = str(e)
+    return [t for t, _ in asked], last
+
+
+def test_markets_that_fail_on_two_different_days_are_left_out(tmp_path, capsys):
+    """2 回やっても取れない市場は、外して点検へ。何回めかは、道具が覚えている（別の日の会話からは分からないため）。"""
+    assert fetch_on(tmp_path, 0, ("PL=F",), capsys)[1].endswith(AGAIN)
+    assert fetch_on(tmp_path, 0, ("PL=F",), capsys)[1].endswith(AGAIN)                # 同じ日に 2 度動かしても、まだ 1 回め
+    asked, last = fetch_on(tmp_path, 1, ("PL=F",), capsys)
+    assert asked == ["PL=F"] and "取れなかった 1（プラチナ）" in last and last.endswith(LEAVE)
+
+
+def test_three_markets_that_never_come_do_not_stop_the_test_for_ever(tmp_path, capsys):
+    """1 日めは間に取れた市場があるので「続けて 3 回」にならず、2 日めは残りの 3 つだけが続けて失敗する。そこで行き止まりにしない。"""
+    gone = ("PL=F", "EURJPY=X", "8604.T")
+    assert fetch_on(tmp_path, 0, gone, capsys)[1].endswith(AGAIN)
+    asked, last = fetch_on(tmp_path, 1, gone, capsys)
+    assert sorted(asked) == sorted(gone) and "続けて 3 回" in last and last.endswith(LEAVE)
+
+
+def test_markets_not_asked_for_yet_come_before_the_ones_that_failed(tmp_path, capsys):
+    """並んだ 3 つがいつも取れないと、その後ろの市場に、いつまでも届かない。別の日は、まだ聞いていない市場から。"""
+    gone = ("PL=F", "PA=F", "RB=F")
+    assert [T.KEYS.index(k) for k in ("PLATINUM", "PALLADIUM", "GASOLINE")] == [2, 3, 4]
+    asked, last = fetch_on(tmp_path, 0, gone, capsys)
+    assert len(asked) == 5 and "続けて 3 回" in last and last.endswith(AGAIN)
+    asked, last = fetch_on(tmp_path, 1, gone, capsys)
+    assert len(asked) == 40 and tuple(asked[-3:]) == gone and last.endswith(LEAVE)
+
+
+def test_a_refused_line_on_two_days_does_not_drop_markets_never_asked_for(tmp_path, capsys):
+    for day in (0, 1, 2):
+        asked, last = fetch_on(tmp_path, day, "all", capsys)
+        assert len(asked) == 3 and last.endswith(AGAIN)
+    asked, last = fetch_on(tmp_path, 3, (), capsys)
+    assert len(asked) == 42 and last.endswith("取れなかった 0。次は ./cfd trendvol --check")
+
+
+def test_a_market_that_came_back_starts_from_zero(tmp_path, capsys):
+    fetch_on(tmp_path, 0, ("PL=F",), capsys)
+    fetch_on(tmp_path, 1, (), capsys)                                                # 取れた
+    late = 40                                                                       # 古くなったので、また全部を取りに行く
+    assert fetch_on(tmp_path, late, ("PL=F",), capsys)[1].endswith(AGAIN)
+
+
+def test_a_broken_memory_of_failures_is_only_forgotten(tmp_path, capsys):
+    fetch_on(tmp_path, 0, ("PL=F",), capsys)
+    (tmp_path / "data" / "trendvol" / "fetch_failed.json").write_text("{", encoding="utf-8")
+    assert fetch_on(tmp_path, 1, ("PL=F",), capsys)[1].endswith(AGAIN)
 
 
 def test_the_command_is_wired_and_listed():

@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 import time
 from datetime import datetime
@@ -28,6 +29,9 @@ from cfdbot.universe import BY_KEY  # noqa: E402
 SINCE, WAIT, GIVE_UP = "2000-01-01", 1.0, 3                                # 取り始める日・1 つ取るごとに待つ秒・続けて断られたら止める回数
 SHORTER, LATER = 0.9, 40                                                   # 手元の行数のこの割合より短い・始まりが手元よりこの日数を超えて遅い表では、書き換えない
 CODES = ("1", "2", "3", "4")
+FAILED = "fetch_failed.json"                                               # 取れなかった日の控え（市場 → 日付）。何回めかを、別の日の会話でも分かるように
+AGAIN = "今日はもう動かさない。別の日に、もう一度 ./cfd trendvol --fetch（取れなかった分だけ取る）"
+LEAVE = "どれも、別の日にも取れなかった市場なので、もう取りに行かない。次は ./cfd trendvol --check（外すかどうかは、道具が決める）"
 
 
 def stop_if_done(marker: Path) -> None:
@@ -61,18 +65,33 @@ def fit_to_replace(new: pd.DataFrame, old: pd.DatetimeIndex | None) -> None:
         raise RuntimeError(f"前より短い表が返った（{new['date'].iloc[0]} からの {len(new):,} 行。手元のは {old[0]:%Y-%m-%d} からの {len(old):,} 行）。手元のを残した")
 
 
+def failures(p: Path) -> dict[str, list[str]]:
+    """市場ごとの、取れなかった日。控えが無い・読めないなら、空から数え直す（もう 1 日、取りに行くだけ）。"""
+    try:
+        return {k: list(v) for k, v in json.loads(p.read_text(encoding="utf-8")).items()}
+    except (OSError, ValueError, AttributeError, TypeError):
+        return {}
+
+
 def fetch(data: Path, today: pd.Timestamp, get=fetch_yahoo, wait=time.sleep) -> None:
-    """無い市場と、古い市場だけを取る。きのうと今日の行は、まだ途中かもしれないので捨てる。"""
+    """無い市場と、古い市場だけを取る。きのうと今日の行は、まだ途中かもしれないので捨てる。
+
+    取れなかった日は控えておき、残った市場がどれも 2 日とも取れなかったら「外して点検へ」と言う（同じ日に何度動かしても 1 日）。
+    前に取れなかった市場は後に回す（いつも取れない市場が並んでいると、その後ろに届かないため）。
+    """
     folder = data / T.DIR
     folder.mkdir(parents=True, exist_ok=True)
-    kept, took, failed, row = 0, 0, [], 0
-    for k in T.KEYS:
-        p, m = T.path(data, k), BY_KEY[k]
-        old = held(p)
-        if old is not None and (today - old[-1]).days <= T.OLD:
-            kept += 1
-            continue
-        if took or failed:
+    memo, bad = folder / FAILED, failures(folder / FAILED)
+    files = {k: held(T.path(data, k)) for k in T.KEYS}
+    todo = sorted((k for k, old in files.items() if old is None or (today - old[-1]).days > T.OLD), key=lambda k: k in bad)
+    kept, took, failed, row = len(files) - len(todo), 0, [], 0
+
+    def after(left: list[str]) -> str:
+        return LEAVE if all(len(bad.get(k, ())) >= 2 for k in left) else AGAIN
+
+    for i, k in enumerate(todo):
+        p, m, old = T.path(data, k), BY_KEY[k], files[k]
+        if i:
             wait(WAIT)
         try:
             f = get(m.ticker, SINCE)
@@ -83,14 +102,17 @@ def fetch(data: Path, today: pd.Timestamp, get=fetch_yahoo, wait=time.sleep) -> 
             part.replace(p)
             print(f"  ✓ {m.label}: {f['date'].iloc[0]}〜{f['date'].iloc[-1]}（{len(f):,} 行）", flush=True)
             took, row = took + 1, 0
+            bad.pop(k, None)
         except Exception as e:  # noqa: BLE001  1 つ取れなくても、次へ進む
-            failed.append(m.label)
+            failed.append(k)
             row += 1
+            bad[k] = sorted({*bad.get(k, ()), f"{today:%Y-%m-%d}"})
             print(f"  ✗ {m.label}: {str(e)[:120]}", flush=True)
-            if row >= GIVE_UP:
-                sys.exit(f"止めた: 続けて {GIVE_UP} 回、取れなかった（Yahoo に断られているか、回線の不調）。取った分は残してある。今日はもう動かさない。別の日に、同じコマンドで続きから")
-    after = ("別の日にもう一度 ./cfd trendvol --fetch（取れなかった分だけ取る）。2 回やっても取れない市場は、そのまま外して ./cfd trendvol --check" if failed else "./cfd trendvol --check")
-    print(f"取った {took}・もう新しいのがあった {kept}・取れなかった {len(failed)}" + (f"（{'・'.join(failed)}）" if failed else "") + f"。次は{'、' if failed else ' '}{after}", flush=True)
+        memo.write_text(json.dumps(bad, ensure_ascii=False) + "\n", encoding="utf-8")
+        if row >= GIVE_UP:
+            sys.exit(f"止めた: 続けて {GIVE_UP} 回、取れなかった（Yahoo に断られているか、回線の不調）。取った分は残してある。{after([*failed, *todo[i + 1:]])}")
+    names = f"（{'・'.join(BY_KEY[k].label for k in failed)}）" if failed else ""
+    print(f"取った {took}・もう新しいのがあった {kept}・取れなかった {len(failed)}{names}。{after(failed) if failed else '次は ./cfd trendvol --check'}", flush=True)
 
 
 def save(path: Path, lines: list[str]) -> None:

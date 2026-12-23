@@ -2283,8 +2283,8 @@ def cmd_buyback(args):
         sys.exit("自社株買いの検証: もう計算した（1 回だけ。結果は docs/buyback.md の記録）。動かし直さない")
     if not only_check and B.waiting():                          # ⚠ が無くても、指令役が点検の数を見るまでは計算しない（--warnings-seen でも越えられない）
         sys.exit("自社株買いの検証: " + B.waiting())
-    if not only_check and not (P.RESULT or P.MARKER.exists()):  # 通し番号の順: 決算を選んでまたぐ検証（106〜108）が先。合図が早く入っても、ここで止まる
-        sys.exit(f"自社株買いの検証: 決算を選んでまたぐ検証（通し番号 {P.TRIALS - 2}〜{P.TRIALS}。docs/pre_earnings.md）が、まだ済んでいない"
+    if not only_check and not (P.RESULT or P.MARKER.exists()):  # 通し番号の順: 決算を選んでまたぐ検証が先。合図が早く入っても、ここで止まる
+        sys.exit(f"自社株買いの検証: 決算を選んでまたぐ検証（docs/pre_earnings.md）が、まだ済んでいない"
                  f"（済んだ印 {P.MARKER} も、道具に書いた結果も無い）。通し番号の順のため、計算しない。"
                  "利用者に伝える（決算の検証を、勝手に始めない）。今できるのは点検だけ: ./cfd agents buyback --check")
     disc = C.load_disclosures(p["disclosures"])
@@ -2359,7 +2359,7 @@ def cmd_buyback(args):
             f"⚠ の行を、そのまま指令役に見せる（計算しない）。{'計算は、もう済んでいる（動かし直さない）。' if done else ''}{copy}" if warns else
             f"⚠ は無い。計算は、もう済んでいる（1 回だけ。動かし直さない。結果は docs/buyback.md の記録）。{files}" if done else
             f"⚠ は無い。まだ計算しない: {copy}。計算は、指令役の合図が道具に入った後だけ" if B.waiting() else
-            f"⚠ は無い。指令役の合図は入っているが、決算を選んでまたぐ検証（通し番号 {P.TRIALS - 2}〜{P.TRIALS}）が、まだ済んでいないので、まだ計算しない（動かしても、道具が止まる）。"
+            f"⚠ は無い。指令役の合図は入っているが、決算を選んでまたぐ検証が、まだ済んでいないので、まだ計算しない（動かしても、道具が止まる）。"
             f"利用者に伝える（決算の検証を、勝手に始めない）。数の行の書き写しは要らない。手順は {row}。{files}" if early else
             f"⚠ は無い。計算は ./cfd agents buyback（1 回だけ）。その前に、{row}の ⑤ を読む（決算を選んでまたぐ検証が済んでいるか・利用者への確かめ）。{files}"), flush=True)
         return None

@@ -1115,13 +1115,13 @@ def test_without_the_go_ahead_the_tool_stops_before_reading_anything_but_the_che
     assert str(stop.value) == WAIT and capsys.readouterr().out == "" and not B.MARKER.exists()
 
 
-ORDER = ("自社株買いの検証: 決算を選んでまたぐ検証（通し番号 106〜108。docs/pre_earnings.md）が、まだ済んでいない"
+ORDER = ("自社株買いの検証: 決算を選んでまたぐ検証（docs/pre_earnings.md）が、まだ済んでいない"
          "（済んだ印 data/agents/P_DONE.json も、道具に書いた結果も無い）。通し番号の順のため、計算しない。"
          "利用者に伝える（決算の検証を、勝手に始めない）。今できるのは点検だけ: ./cfd agents buyback --check")
 
 
 def test_the_tool_calculates_only_after_the_earnings_study(tmp_path, monkeypatch, capsys):
-    """通し番号の順（決算を選んでまたぐ検証 106〜108 → J14 109）を、道具も見る。合図が早く入っても、決算の検証の印か結果が無ければ、何も読まずに止まる。"""
+    """通し番号の順（決算を選んでまたぐ検証 → J14）を、道具も見る。合図が早く入っても、決算の検証の印か結果が無ければ、何も読まずに止まる。"""
     m, args = tool_world(tmp_path, monkeypatch)
     monkeypatch.setattr(P, "MARKER", tmp_path / "none.json")                        # 決算の検証は、まだ（印も、結果の記録も無い）
     order = ORDER.replace("data/agents/P_DONE.json", str(P.MARKER))
@@ -1133,7 +1133,7 @@ def test_the_tool_calculates_only_after_the_earnings_study(tmp_path, monkeypatch
     assert m.cmd_buyback(Namespace(**{**vars(args), "check": True})) is None        # 点検は、決算の検証の前でもできる
     last = capsys.readouterr().out.rstrip().splitlines()[-1]
     assert last.startswith("点検だけ") and not B.MARKER.exists()
-    assert "指令役の合図は入っているが、決算を選んでまたぐ検証（通し番号 106〜108）が、まだ済んでいないので、まだ計算しない（動かしても、道具が止まる）" in last   # 点検の最後の行も、道具の止めと同じことを言う
+    assert "指令役の合図は入っているが、決算を選んでまたぐ検証が、まだ済んでいないので、まだ計算しない（動かしても、道具が止まる）" in last   # 点検の最後の行も、道具の止めと同じことを言う
     assert "決算の検証を、勝手に始めない" in last and "計算は ./cfd agents buyback（1 回だけ）" not in last
     monkeypatch.setattr(B, "GO", None)                                              # 合図も無ければ、先に、合図が無いと言う
     with pytest.raises(SystemExit) as stop:
@@ -1156,9 +1156,9 @@ def test_the_tool_calculates_only_after_the_earnings_study(tmp_path, monkeypatch
 
 
 def test_the_order_stop_names_the_earnings_study():
-    assert P.MARKER.as_posix() in ORDER and f"{P.TRIALS - 2}〜{P.TRIALS}" in ORDER   # 止めの言う印と番号は、決算の検証の道具のもの
-    assert B.TRIALS == P.TRIALS + 1                                                 # 通し番号の順: 決算の検証（106〜108）→ J14（109）
-    assert P.TRIALS == 103 + 2 + 3                                                  # 103 個の後に、オプションの情報の 2 つ（docs/option_vol.md）と、決算の 3 つ
+    assert P.MARKER.as_posix() in ORDER                                             # 止めの言う印は、決算の検証の道具のもの（番号は計算した順に付けるので、言わない）
+    assert B.TRIALS == P.TRIALS + 1                                                 # 参考の列の数: 決算の検証 → J14 の順
+    assert P.TRIALS == 105 + 1 + 3                                                  # 105 個の後に、流れの強さの 1 つ（docs/trend_vol.md。先に済むと見て）と、決算の 3 つ
 
 
 def test_the_closing_line_in_the_state_the_mac_is_in_now(tmp_path, monkeypatch, capsys):
