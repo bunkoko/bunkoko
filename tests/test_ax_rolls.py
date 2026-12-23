@@ -28,6 +28,31 @@ def curve(start="1995-01-02", end="2024-04-05", daily=0.004, seed=0, rate=0.02):
     return pd.DataFrame({"c1": c1, "c2": c1 * (1 + rate)}, index=pd.DatetimeIndex(days, name="date")), base, new
 
 
+def close_bars(close):
+    """終わりの値段だけの足（始値 ＝ 前の日の終わり）。時刻は、Yahoo の日足と同じ並べ方。"""
+    c = close.to_numpy(float)
+    o = np.r_[c[0], c[:-1]]
+    at = (pd.DatetimeIndex(close.index) - pd.Timedelta(hours=6)).tz_localize("America/New_York", nonexistent="shift_forward", ambiguous=False).tz_convert("UTC")
+    return pd.DataFrame({"open": o, "high": np.maximum(o, c), "low": np.minimum(o, c), "close": c}, index=at)
+
+
+def real_bars(close, seed=0, steps=240):
+    """終わりの値段が close の、日中も動く日足（前の日の終わりから、その日の終わりまで、くじで歩かせる）。"""
+    f = close_bars(close)
+    a, b = np.log(f["open"].to_numpy()), np.log(f["close"].to_numpy())
+    vol = np.diff(np.log(close.to_numpy(float))).std()
+    walk = np.cumsum(np.random.default_rng([5, seed]).normal(0, vol / np.sqrt(steps), (len(f), steps)), axis=1)
+    u = np.arange(1, steps + 1) / steps
+    x = a[:, None] + walk - walk[:, -1:] * u + (b - a)[:, None] * u                           # 終わりが、ちょうど close になる歩き
+    return f.assign(high=np.exp(np.maximum(x.max(axis=1), a)), low=np.exp(np.minimum(x.min(axis=1), a)))
+
+
+def put_yahoo(data, bars, name="fut_wti"):
+    out = data / "context" / "yahoo"
+    out.mkdir(parents=True, exist_ok=True)
+    bars[["open", "high", "low", "close"]].set_axis(R.bar_days(bars.index).strftime("%Y-%m-%d"), axis=0).rename_axis("date").to_csv(out / f"{name}.csv")
+
+
 # --------------------------------------------------------------------------- 2 つのつなぎ方
 def test_the_same_contract_price_moves_only_with_the_goods_and_the_gap_is_the_day_before():
     cv, base, new = curve(end="1999-12-31", daily=0.0015)
@@ -101,17 +126,20 @@ def test_the_first_table_by_hand():
 
 
 # --------------------------------------------------------------------------- 表 2
-def test_the_made_up_bars_use_only_closes_and_end_on_their_own_day():
-    close = pd.Series([10.0, 12.0, 11.0], index=pd.to_datetime(["2024-03-06", "2024-03-07", "2024-03-08"]))
-    f = R.close_bars(close)
-    assert f["open"].tolist() == [10, 10, 12] and f["high"].tolist() == [10, 12, 12] and f["low"].tolist() == [10, 10, 11]
-    assert R.bar_days(f.index).tolist() == list(close.index)
+def test_the_bars_take_the_end_price_from_one_side_and_the_shape_of_the_day_from_the_other():
+    days = pd.to_datetime(["2024-03-06", "2024-03-07", "2024-03-08"])
+    bars = close_bars(pd.Series([100.0, 110.0, 99.0], index=days))
+    bars[["high", "low"]] = [[103.0, 98.0], [112.0, 97.0], [110.0, 90.0]]
+    f = R.shaped(pd.Series([50.0, 11.0, 7.0], index=pd.to_datetime(["2024-03-06", "2024-03-07", "2024-03-11"])), bars)
+    assert f.index.tolist() == bars.index[:2].tolist()                                        # 両方にある日だけ
+    np.testing.assert_allclose(f.to_numpy(), [[50.0, 51.5, 49.0, 50.0], [10.0, 11.2, 9.7, 11.0]])
+    assert R.bar_days(f.index).tolist() == list(days[:2])
 
 
 def test_every_day_of_a_week_is_its_own_day_on_both_clocks():
     """今までの道具の日づけでは、Yahoo の木曜と金曜が同じ日になる（1 週間が 4 日になり、強さが 1 割ほど大きく出る）。"""
     days = pd.to_datetime(["2024-03-04", "2024-03-05", "2024-03-06", "2024-03-07", "2024-03-08"])
-    yahoo = R.close_bars(pd.Series(1.0, index=days)).index
+    yahoo = close_bars(pd.Series(1.0, index=days)).index
     assert R.bar_days(yahoo).tolist() == list(days)
     tokyo = pd.DatetimeIndex([*days, pd.Timestamp("2024-03-09")]).tz_localize("Asia/Tokyo").tz_convert("UTC")
     assert R.bar_days(tokyo).tolist() == [*days, days[-1]]                                    # 土曜の朝の短い足は、金曜の続き
@@ -120,7 +148,7 @@ def test_every_day_of_a_week_is_its_own_day_on_both_clocks():
 def test_strength_is_the_mean_over_the_swing_of_plain_days():
     days = pd.bdate_range("2024-01-01", periods=300)
     r = np.random.default_rng(0).normal(0.001, 0.01, 300)
-    ends = R.close_bars(pd.Series(1.0, index=days)).index + pd.Timedelta("1D")
+    ends = close_bars(pd.Series(1.0, index=days)).index + pd.Timedelta("1D")
     eq = pd.Series(100 * np.cumprod(1 + r), index=ends)
     assert R.strength(eq) == pytest.approx(r[1:].mean() / r[1:].std(ddof=1) * np.sqrt(252))
     assert R.strength(eq.iloc[:0]) is None and R.strength(eq * 0 + 1) is None
@@ -129,7 +157,7 @@ def test_strength_is_the_mean_over_the_swing_of_plain_days():
 def test_the_width_of_luck_matches_a_simple_draw():
     """同じ中身を 6 割ほど分け合う 2 つの成績（本当の強さは同じ）を 400 組。差が幅より外に出るのは、20 回に 1 回ほど。"""
     rng = np.random.default_rng(1)
-    ends = R.close_bars(pd.Series(1.0, index=pd.bdate_range("2020-01-01", periods=756))).index + pd.Timedelta("1D")
+    ends = close_bars(pd.Series(1.0, index=pd.bdate_range("2020-01-01", periods=756))).index + pd.Timedelta("1D")
     out = []
     for _ in range(400):
         x = rng.normal(0, 0.006, (3, 756))
@@ -147,6 +175,9 @@ def oil(tmp_path_factory):
     cv, *_ = curve(daily=0.015, seed=2, rate=0.02)
     pull = np.repeat(rng.normal(0, 0.004, len(cv) // 60 + 1), 60)[: len(cv)]                  # 60 日ずつ続く向き
     cv = cv.mul(np.exp(np.cumsum(pull)), axis=0)
+    y = cv["c1"].loc["2000-08-23":].drop(pd.to_datetime(["2003-07-03", "2011-02-02"]))         # Yahoo は 2000-08 から。2 日だけ、足が無い
+    y.iloc[1000:1010] *= 1.03                                                                 # 10 日だけ、別の契約の値段
+    put_yahoo(data, real_bars(y))
     cv.loc["2020-04-20", "c1"] = -37.63
     cv.to_csv(data / "carry" / "wti_curve.csv")
     return data, R.compute_gaps(data)
@@ -158,6 +189,31 @@ def test_the_two_prices_go_through_the_same_rule(oil):
     for r in got["rule"]:
         assert all(np.isfinite(x["strength"]) and x["trades"] > 3 for x in r["runs"].values())
     assert got["dropped"] == 1
+    n = len(pd.bdate_range("2000-08-23", "2024-04-05"))
+    assert got["yahoo"]["first"] == "2000-08-23" and got["yahoo"]["days"] == n - 3 and got["yahoo"]["lost"] == 2   # 足の無い 2 日。0 より下の日は、先に外してある
+    assert got["yahoo"]["close"] == pytest.approx(1 - 10 / (n - 3))
+
+
+def test_the_third_column_uses_the_days_of_the_exchange_rule(oil):
+    data, got = oil
+    yahoo = R.yahoo_frame(R.ContextStore(data / "context"), "fut_wti")
+    want = R.oil_line(R.shaped(R.join(R.load_curve(data / "carry"), book=True)["same"], yahoo), pd.Timestamp("2001-01-01", tz="UTC"))[0]
+    runs = got["rule"][0]["runs"]
+    assert runs["book"] == want and runs["book"] != runs["same"]
+
+
+def test_a_price_with_no_trend_earns_nothing(monkeypatch):
+    """流れの無い、作った値段では、強さの平均は 0 の近く（コストの分だけ、少し下）。
+
+    終わりの値段だけの足（始値 ＝ 前の日の終わり）で数えていた前の道具では、平均 +0.5 と出た: 終わりの値段が止める線を越えた日も、
+    いつも、線の値段ちょうどで出られたことになり、日中に線に届いて戻った日は、見えないため（docs/arxiv_calc.md 3.8）。
+    """
+    out = []
+    for seed in range(10):
+        days = pd.bdate_range("2012-01-02", "2024-04-05")
+        close = pd.Series(50 * np.exp(np.cumsum(np.random.default_rng([6, seed]).normal(0, 0.02, len(days)))), index=days)
+        out.append(R.oil_line(R.shaped(close, real_bars(close, seed)), pd.Timestamp("2012-06-01", tz="UTC"))[0]["strength"])
+    assert -0.3 < np.mean(out) < 0.2
 
 
 def test_the_rule_run_has_the_stated_costs(monkeypatch):
@@ -171,7 +227,7 @@ def test_the_rule_run_has_the_stated_costs(monkeypatch):
 
     monkeypatch.setattr(R, "run_backtest", spy)
     cv, *_ = curve(start="2019-01-01", daily=0.015)
-    R.oil_line(R.join(cv)["spliced"], pd.Timestamp("2021-06-01", tz="UTC"))
+    R.oil_line(real_bars(R.join(cv)["spliced"]), pd.Timestamp("2021-06-01", tz="UTC"))
     np.testing.assert_allclose(seen["frame"]["spread"] * seen["inst"].point_size, 0.0008 * seen["frame"]["close"])
     assert seen["inst"].financing_long == seen["inst"].financing_short == 0.03 and seen["inst"].slippage == 0
     assert seen["cfg"].risk.max_drawdown_halt == 1.0 and seen["cfg"].trade_start == pd.Timestamp("2021-06-01", tz="UTC")
@@ -180,7 +236,7 @@ def test_the_rule_run_has_the_stated_costs(monkeypatch):
 
 def test_the_costs_really_bite(monkeypatch):
     cv, *_ = curve(start="2016-01-01", daily=0.015)
-    start, price = pd.Timestamp("2017-06-01", tz="UTC"), R.join(cv)["spliced"]
+    start, price = pd.Timestamp("2017-06-01", tz="UTC"), real_bars(R.join(cv)["spliced"])
     paid = R.oil_line(price, start)[0]
     monkeypatch.setitem(R.GROUPS, "core", replace(R.GROUPS["core"], cost=0.0, financing=0.0))
     free = R.oil_line(price, start)[0]
@@ -193,6 +249,38 @@ def test_the_reading_of_the_second_table(same, spliced, want):
     assert want in R.gap_word(same, spliced)
 
 
+def test_a_difference_just_beside_the_line_does_not_look_like_the_other_side():
+    assert "差は 0.1996 で、0.2 より小さい" in R.gap_word(0.4996, 0.30) and "差は 0.19 で" in R.gap_word(0.49, 0.30)
+    assert "より 0.20 低い" not in R.gap_word(0.50, 0.30) and "0.20 低い" in R.gap_word(0.50, 0.30)
+    assert "差は 0.2960 で、0.3 より小さい" in R.side_word(0.796, 0.5)
+    assert (R.size(0.3, 0.3), R.size(0.304, 0.3), R.size(0.2951, 0.3), R.size(0.29, 0.3)) == ("0.30", "0.3040", "0.2951", "0.29")
+    assert (R.size(0.29996, 0.3), R.size(0.300004, 0.3)) == ("0.299960", "0.300004")                 # 4 桁でも、まだ線の上に見えるとき
+
+
+def _rule(*rows):
+    return [{"start": s, "runs": {k: {"strength": x} for k, x in zip(("spliced", "same", "book"), v)}} for s, v in rows]
+
+
+def test_the_check_says_when_the_other_way_of_finding_the_switch_day_reads_differently():
+    text = R.gap_check(_rule(("2001-01", (0.30, 0.57, 0.48)), ("2021-06", (0.30, 0.55, 0.60))))
+    assert "2001-01 から 0.18 低い・2021-06 から 0.30 低い" in text
+    assert "2001-01 からの行は、上の読みと分かれる" in text and "はっきりしない" in text and "2021-06 からの行は" not in text
+
+
+@pytest.mark.parametrize("found, book, split", [(0.50, 0.55, False), (0.40, 0.12, False), (0.05, 0.02, False), (0.05, 0.20, True), (0.50, 0.49, True), (0.45, 0.05, True)])
+def test_the_check_splits_only_across_the_line(found, book, split):
+    text = R.gap_check(_rule(("2001-01", (0.30, found, book))))
+    assert ("上の読みと分かれる" in text) is split and ("上の読みと同じ" in text) is not split
+
+
+def test_the_check_with_a_strength_that_cannot_be_counted():
+    text = R.gap_check(_rule(("2001-01", (0.30, 0.57, None)), ("2021-06", (0.30, 0.10, 0.05))))
+    assert "2001-01 から 数えられない・2021-06 から 0.25 高い" in text and "上の読みと分かれる" not in text
+    assert "数えられた行は、上の読みと同じ" in text and "どの行も" not in text
+    none = R.gap_check(_rule(("2001-01", (0.30, 0.57, None)), ("2021-06", (None, 0.10, 0.05))))
+    assert "上の読みとは、くらべられない" in none and "同じ。" not in none
+
+
 def test_the_first_report(oil):
     text = R.gap_lines(json.loads(json.dumps(oil[1])))
     assert [t for t in text if t.startswith("**表")] == ["**表 1: 乗り換えの回数と、段差の大きさ**", "**表 2: EA の決まり（原油の行）を、2 つのつなぎ値段に当てる**"]
@@ -200,6 +288,10 @@ def test_the_first_report(oil):
     plain(whole)
     assert "段差が、1 日の値動きとくらべて小さい月は、数日ずれて見つかることが多い" in whole and "少し大きめに出る" in whole
     assert "Yahoo の値段そのものではなく" in whole and "2024-04 まで" in whole and "3 年足らず" in whole           # 表 2 の限り
+    assert "終値だけの足" not in whole and "見るのは、2 つの差だけ" in whole
+    assert "Yahoo の日足の始まり（2000-08-23）から" in whole and "Yahoo に足の無い 2 日は、使っていない" in whole
+    assert "同じ契約の値段だった（ちがいが 0.5% より小さい）日は 99.8%" in whole
+    assert "| 始まり | 段差の入った値段 | 同じ契約でつなぐ: 値段から見つけた日 | 同じ契約でつなぐ: 取引所の決まりの日 | 取引の数（左の順） |" in whole
 
 
 def test_the_days_missed_are_those_with_small_gaps():
@@ -224,15 +316,19 @@ def plain(text):
     assert set(re.findall(r"[A-Za-z]{2,}", re.sub(r"`[^`]*`", "", text))) <= {"EA", "EIA", "Yahoo", "WTI"}
 
 
-def test_a_missing_curve_says_how_to_get_it(tmp_path):
+def test_a_missing_file_says_how_to_get_it(tmp_path):
     with pytest.raises(A.NotReady, match="carry --fetch"):
+        R.compute_gaps(tmp_path)
+    (tmp_path / "carry").mkdir()
+    curve()[0].to_csv(tmp_path / "carry" / "wti_curve.csv")
+    with pytest.raises(A.NotReady, match="cfd context"):
         R.compute_gaps(tmp_path)
 
 
 # --------------------------------------------------------------------------- 表 3
 def frame(close, days, clock):
     """clock: yahoo = 前の日の 18:00（ニューヨーク）から、tokyo = 日本時間の 0 時から。"""
-    f = R.close_bars(pd.Series(close, index=days))
+    f = close_bars(pd.Series(close, index=days))
     f[["high", "low"]] = np.c_[f["high"] * 1.004, f["low"] * 0.996]
     if clock == "tokyo":
         f.index = days.tz_localize("Asia/Tokyo").tz_convert("UTC")
@@ -337,22 +433,31 @@ def test_the_reading_of_the_third_table(a, b, want):
 
 
 # --------------------------------------------------------------------------- 足の終わる時刻だけがちがうとき
-def two_clocks(seed, start="2021-01-04", end="2026-10-09"):
-    """同じ 1 時間足の値段を、フィリップの日足（日本時間の 0 時に終わり、土曜の朝の短い足がある）と、Yahoo の日足（ニューヨークの 18 時に終わる）に切る。"""
+HOW = {"open": "first", "high": "max", "low": "min", "close": "last"}
+
+
+def hourly(seed, start="2021-01-04", end="2026-10-09"):
+    """4 商品の、作った 1 時間足（時刻はニューヨーク）。50 日ずつ続く向きがある。"""
     g = np.random.default_rng([7, seed])
     h = pd.date_range(start, end, freq="1h", tz="America/New_York")
     w, hour = h.dayofweek, h.hour
     h = h[((w == 6) & (hour >= 18)) | ((w < 4) & (hour != 17)) | ((w == 4) & (hour < 17))]
-    common, broker, yahoo = g.standard_normal(len(h)), {}, {}
-    how = {"open": "first", "high": "max", "low": "min", "close": "last"}
+    common, out = g.standard_normal(len(h)), {}
     for s, p, v in (("GOLD", 1900.0, 0.010), ("SILVER", 25.0, 0.018), ("WTI", 70.0, 0.022), ("BRENT", 75.0, 0.021)):
-        pull = np.repeat(g.normal(0, 0.1 * v, len(h) // 1150 + 1), 1150)[:len(h)] / 23              # 50 日ずつ続く向き
+        pull = np.repeat(g.normal(0, 0.1 * v, len(h) // 1150 + 1), 1150)[:len(h)] / 23
         x = p * np.exp(np.cumsum(pull + v / np.sqrt(23) * (0.6 * common + 0.8 * g.standard_normal(len(h)))))
         o = np.r_[x[0], x[:-1]]
-        b = pd.DataFrame({"open": o, "high": np.maximum(o, x), "low": np.minimum(o, x), "close": x}, index=h)
-        y = b.groupby((h + pd.Timedelta(hours=6)).normalize().tz_localize(None)).agg(how)
+        out[s] = pd.DataFrame({"open": o, "high": np.maximum(o, x), "low": np.minimum(o, x), "close": x}, index=h)
+    return out
+
+
+def two_clocks(seed, **span):
+    """同じ 1 時間足の値段を、フィリップの日足（日本時間の 0 時に終わり、土曜の朝の短い足がある）と、Yahoo の日足（ニューヨークの 18 時に終わる）に切る。"""
+    broker, yahoo = {}, {}
+    for s, b in hourly(seed, **span).items():
+        y = b.groupby((b.index + pd.Timedelta(hours=6)).normalize().tz_localize(None)).agg(HOW)
         y.index = (y.index - pd.Timedelta(hours=6)).tz_localize("America/New_York").tz_convert("UTC")
-        t = b.groupby(h.tz_convert("Asia/Tokyo").normalize()).agg(how)
+        t = b.groupby(b.index.tz_convert("Asia/Tokyo").normalize()).agg(HOW)
         t.index = t.index.tz_convert("UTC")
         broker[s], yahoo[s] = t, y
     return broker, yahoo

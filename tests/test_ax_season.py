@@ -297,8 +297,8 @@ def test_the_reading_says_what_it_rests_on_and_how_to_place_real_oil():
     """強さを決めるのは、段差の % ではなく、ふだんの 1 日の動きの何倍か。"""
     text = "\n".join(S.lines(made((0.0, 0.0), (0.005, 0.29), (0.01, 0.5), (0.02, 1.2))))
     assert "商品は 14 個、ふだんの 1 日の動きは、大きさの平均で 1.2% ほど" in text
-    assert "ただし、これは、1 回 1% 以上の段差が、どの商品にも毎月あると置いた話" in text and "まだ測っていない" in text
-    assert "ふだんの 1 日の動きの何倍かは、Mac で出す表（`docs/arxiv_calc.md` 3.3 の表 1）で分かる" in text
+    assert "ただし、これは、1 回 1% 以上の段差が、どの商品にも毎月あると置いた話" in text and "この表では分からない" in text and "まだ測っていない" not in text
+    assert "ふだんの 1 日の動きの何倍かは、Mac の表（`docs/arxiv_calc.md` 8.3.1 の表 1）にある" in text
     assert "弱い順に並べたときの 4 番目と、強い順の 4 番目" in text
 
 

@@ -81,3 +81,22 @@ def test_numbers_are_saved_next_to_the_report(tmp_path):
     path = S.save(["### 7.1 題", "", "値 1"], {"AX-1": {"x": np.float64(0.5), "v": np.arange(2)}}, tmp_path, "calc", "2026-12-22 19:00")
     assert path.name == "calc.md" and "値 1" in path.read_text(encoding="utf-8")
     assert json.loads((path.parent / "calc.json").read_text(encoding="utf-8")) == {"AX-1": {"x": 0.5, "v": [0, 1]}}
+
+
+# --------------------------------------------------------------------------- 1 つずつ選ぶ
+SOME = [part("3.1", "AX-6", dict), part("3.2", "総点検 A2", dict), part("3.3", "総点検 A2 の続き", dict), part("4", "AX-7", dict)]
+
+
+@pytest.mark.parametrize("only, want", [("", ["3.1", "3.2", "3.3", "4"]), ("AX-6", ["3.1"]), ("8.3.1,8.3.3", ["3.1", "3.3"]), (" 8.3.3 , AX-7 ", ["3.3", "4"]), ("8.4,8.4", ["4"])])
+def test_tables_are_picked_by_item_or_by_their_number_in_the_report(only, want):
+    assert [p.number for p in S.pick(SOME, only, "8")] == want
+
+
+def test_an_unknown_name_is_told_with_the_ones_that_exist():
+    with pytest.raises(ValueError, match=r"知らない番号: 7\.3\.1, AX-99（あるのは 8\.3\.1 AX-6・8\.3\.2 総点検 A2・"):
+        S.pick(SOME, "8.3.1,7.3.1,AX-99", "8")
+
+
+def test_the_tables_for_the_mac_can_be_asked_by_the_numbers_written_in_the_steps():
+    """手順（CLAUDE.md・docs/arxiv_calc.md 6 章）に書いた番号が、道具の表と合っている。"""
+    assert [p.item for p in S.pick(S.parts(S.MAC), "8.3.1,8.3.3", "8")] == ["AX-6", "総点検 A2 の続き"]

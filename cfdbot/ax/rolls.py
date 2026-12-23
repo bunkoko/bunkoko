@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import re
 import tempfile
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
 
@@ -20,7 +20,7 @@ from pandas.tseries.holiday import USFederalHolidayCalendar
 from cfdbot import ax as A
 from cfdbot.backtest import BacktestConfig, Sleeve, run_backtest
 from cfdbot.carry import curve_path, load_curve, switch_days
-from cfdbot.context import ET, FUTURES_FOR, SPECS, ContextStore, yahoo_frame
+from cfdbot.context import FUTURES_FOR, SPECS, ContextStore, yahoo_frame
 from cfdbot.costnow import RECENT_DAYS, recent_levels
 from cfdbot.events import trading_day_keys
 from cfdbot.strategies import make_strategy
@@ -41,9 +41,12 @@ STARTS = ("2001-01", "2021-06")
 SPLIT = "2021-06-01"
 GAP_LINE, SIDE_LINE = 0.2, 0.3                 # 読み方の線（計算の前に決めた）
 FAR = 0.02
+SAME = 0.005                                   # Yahoo と EIA が、同じ契約の値段だったと見なす、終わりの値段のちがい（点検だけ）
 # 中身がまったく同じ値段を、足の終わる時刻だけ変えて切ったとき（作った 80 回）の、4 商品まとめた強さのちがい: 平均・10 回に 9 回が収まる所・SIDE_LINE 以上の回数。
 # 作り方と見張りは tests/test_ax_rolls.py の two_clocks（種 0〜79。2026-12-23）
 CLOCKS = {"worlds": 80, "usual": 0.28, "most": 0.51, "over": 32}
+# 替わった日の決め方（値段から見つける・取引所の決まりの日）がちがうだけで、表 2 の差が動く大きさ（散らばり。作った 200 回。どちら側にも、かたよりは無い。2026-12-23）
+WAYS = {"worlds": 200, "long": 0.1, "short": 0.2}
 NAMES = {"GOLD": "金", "SILVER": "銀", "WTI": "WTI", "BRENT": "ブレント"}
 
 
@@ -143,20 +146,23 @@ def gaps(j: pd.DataFrame) -> list[dict]:
     return rows
 
 
-def close_bars(close: pd.Series) -> pd.DataFrame:
-    """終値だけの足（始値 ＝ 前の終値）。時刻は、Yahoo の日足（context.yahoo_csv_frame）と同じ並べ方。"""
-    c = close.to_numpy(float)
-    o = np.r_[c[0], c[:-1]]
-    at = (pd.DatetimeIndex(close.index) - pd.Timedelta(hours=6)).tz_localize(ET, nonexistent="shift_forward", ambiguous=False).tz_convert("UTC")
-    return pd.DataFrame({"open": o, "high": np.maximum(o, c), "low": np.minimum(o, c), "close": c}, index=at)
+def shaped(close: pd.Series, bars: pd.DataFrame) -> pd.DataFrame:
+    """終わりの値段を close（取引日ごと）に替えた日足。始値・高値・安値は、bars の、終わりの値段に対する割合のまま。両方にある日だけ。
+
+    終わりの値段だけの足（始値 ＝ 前の日の終わり）は使わない。止める線を越えた日も、いつも線の値段ちょうどで出られたことになり、
+    日中に線に届いて戻った日も見えないので、流れの無い作った値段でも、強さが +0.5 ほど出る（docs/arxiv_calc.md 3.8）。
+    """
+    day = bar_days(bars.index)
+    b = bars.loc[day.isin(close.index) & ~day.duplicated(keep="last"), ["open", "high", "low", "close"]]
+    return b.mul(close.reindex(bar_days(b.index)).to_numpy(float) / b["close"].to_numpy(float), axis=0)
 
 
-def oil_line(price: pd.Series, start: pd.Timestamp) -> tuple[dict, pd.Series]:
-    """EA の決まりの原油の行を、終値だけの足に当てる（docs/universe.md と同じ道具・コスト）。"""
+def oil_line(bars: pd.DataFrame, start: pd.Timestamp) -> tuple[dict, pd.Series]:
+    """EA の決まりの原油の行を、日足に当てる（docs/universe.md と同じ道具・コスト）。"""
     p = next(x for x in load_picks(FINAL) if x.symbol == "WTI")
     m = BY_KEY["WTI"]
     sleeve = Sleeve(m.key, make_strategy(p.strategy, **p.params), dict(p.exit), risk_weight=p.multiplier)
-    res = run_backtest({m.key: with_costs(close_bars(price), m)}, {m.key: market_instrument(m)}, [sleeve], replace(account(), trade_start=start))
+    res = run_backtest({m.key: with_costs(bars, m)}, {m.key: market_instrument(m)}, [sleeve], replace(account(), trade_start=start))
     return {"strength": strength(res.equity), "trades": len(res.trades)}, res.equity
 
 
@@ -164,15 +170,21 @@ def compute_gaps(data) -> dict:
     root = Path(data) / "carry"
     if not curve_path(root).exists():
         raise A.NotReady("原油の、契約ごとの値段が無い（`./cfd carry --fetch` で取れる。数分）")
+    yahoo = yahoo_frame(ContextStore(Path(data) / "context"), FUTURES_FOR["WTI"])
+    if yahoo is None:
+        raise A.NotReady("Yahoo の原油の日足が無い（`./cfd context` で取れる）")
     curve = load_curve(root)
     j, b = join(curve), join(curve, book=True)
-    price = {"spliced": j["spliced"], "same": j["same"], "book": b["same"]}
+    price = {k: shaped(x, yahoo) for k, x in (("spliced", j["spliced"]), ("same", j["same"]), ("book", b["same"]))}
+    days = bar_days(price["spliced"].index)
+    far = np.log(by_day(yahoo.index, yahoo["close"]).reindex(days) / j["spliced"].reindex(days)).abs()
     rule = []
     for s in STARTS:
         runs = {k: oil_line(x, pd.Timestamp(f"{s}-01", tz="UTC")) for k, x in price.items()}
         rule.append({"start": s, "runs": {k: x for k, (x, _) in runs.items()}, "luck": luck(runs["spliced"][1], runs["same"][1])})
     return {"first": f"{j.index[0]:%Y-%m-%d}", "last": f"{j.index[-1]:%Y-%m-%d}", "dropped": len(curve) - len(j), "agree": float(b["switch"][j["switch"]].mean()),
             "size": {k: float(x["gap"].abs().mean()) for k, x in (("found", j), ("book", b))},
+            "yahoo": {"first": f"{days[0]:%Y-%m-%d}", "days": len(days), "lost": int((j.index >= days[0]).sum()) - len(days), "close": float((far < SAME).mean())},
             "table": gaps(j), "rule": rule, "cost": GROUPS["core"].cost, "holding": GROUPS["core"].financing}
 
 
@@ -186,6 +198,12 @@ def num(x: float | None, digits: int = 2) -> str:
     return "数えられない" if x is None else f"{x:.{digits}f}".replace("-", "−")
 
 
+def size(x: float, line: float) -> str:
+    """大きさを小数 2 桁で。丸めると、線（line）のどちら側かが変わって見えるときだけ、4 桁か 6 桁で書く。"""
+    said = [f"{x:.{d}f}" for d in (2, 4, 6)]
+    return next((t for t in said if np.sign(float(t) - line) == np.sign(x - line)), said[-1])
+
+
 def chance(x: float | None) -> str:
     return "" if x is None else f"。運だけでも、20 回に 1 回は {x:.1f} より大きくちがう"
 
@@ -195,27 +213,52 @@ def gap_word(same: float | None, spliced: float | None) -> str:
         return "強さを数えられないので、読まない"
     d = round(same - spliced, 6)
     if d >= GAP_LINE:
-        return f"段差の入った値段のほうが {d:.2f} 低い。原油では、段差が Yahoo の成績を悪く見せている"
+        return f"段差の入った値段のほうが {size(d, GAP_LINE)} 低い。原油では、段差が Yahoo の成績を悪く見せている"
     if d <= -GAP_LINE:
-        return f"段差の入ったほうが、良く見える（{-d:.2f} 高い）。Yahoo の成績が悪い理由は、段差ではない"
-    return f"差は {abs(d):.2f} で、{GAP_LINE} より小さい。段差は、食い違いの主な理由ではない"
+        return f"段差の入ったほうが、良く見える（{size(-d, GAP_LINE)} 高い）。Yahoo の成績が悪い理由は、段差ではない"
+    return f"差は {size(abs(d), GAP_LINE)} で、{GAP_LINE} より小さい。段差は、食い違いの主な理由ではない"
+
+
+def gap_check(rule: list[dict]) -> str:
+    """替わった日を、取引所の決まりの日にしたときの差。線（0.2）のどちら側かが gap_word とちがえば、そう書く（gap_word の読み方は変えない）。"""
+    said, split, known = [], [], 0
+    for r in rule:
+        x = [r["runs"][k]["strength"] for k in ("spliced", "same", "book")]
+        if None in x:
+            said.append(f"{r['start']} から 数えられない")
+            continue
+        known += 1
+        found, book = (round(v - x[0], 6) for v in x[1:])
+        said.append(f"{r['start']} から {size(abs(book), GAP_LINE)} {'低い' if book >= 0 else '高い'}")
+        if len({(d >= GAP_LINE) - (d <= -GAP_LINE) for d in (found, book)}) > 1:
+            split.append(f"{r['start']} から")
+    if split:
+        end = f"{'・'.join(split)}の行は、上の読みと分かれる（線 {GAP_LINE} の、ちがう側になる）ので、「はっきりしない」と、弱めて受け取る"
+    else:
+        end = "上の読みとは、くらべられない" if not known else "どの行も、上の読みと同じ" if known == len(rule) else "数えられた行は、上の読みと同じ"
+    return (f"- 点検（決まりの外。2026-12-23 に足した）: 替わった日を、値段から見つけた日ではなく、取引所の決まりの日にすると、段差の入った値段は、{'・'.join(said)}。{end}。"
+            f"替わった日の決め方がちがうだけで、差は、ふつう {STARTS[0]} からで {WAYS['long']:.1f}、{STARTS[1]} からで {WAYS['short']:.1f} ほど動く（作ったデータ {WAYS['worlds']} 回）")
 
 
 def gap_lines(got: dict) -> list[str]:
     head = ["期間", "回数", "段差の平均", "段差の大きさ", "1 年に足すと", "ふだんの 1 日の動きの", *(f"{h} 日の動きがまたぐ割合" for h in SPANS)]
     rows = [[r["years"], str(r["count"]), signed(r["mean"]), A.pct(r["size"], 1), signed(r["per_year"]), f"{r['times']:.1f} 倍",
              *(A.pct(r["share"][str(h)]) for h in SPANS)] for r in got["table"]]
+    ways = ("spliced", "same", "book")
     text = [f"原油（WTI）だけ。EIA の、契約ごとの 1 日の終わりの値段（{got['first']}〜{got['last']}。0 以下の値段の {got['dropped']} 日は外した）。", "",
             "**表 1: 乗り換えの回数と、段差の大きさ**", "", *A.table(head, rows), "",
             "- 段差は、値段が動いたのではなく、別の月の契約に替わっただけの差。プラスは「次の契約のほうが高い」。ふだんの 1 日の動きは、同じ契約どうしの動きの大きさの平均",
             f"- 替わった日は、値段の並びから見つけた。取引所の決まりの日と同じだったのは {A.pct(got['agree'])}（段差が、1 日の値動きとくらべて小さい月は、数日ずれて見つかることが多い）。段差の大きさの平均は、見つけた日で {A.pct(got['size']['found'], 2)}・決まりの日で {A.pct(got['size']['book'], 2)}（段差の大きい日を選びやすいので、見つけた日のほうが、少し大きめに出る）", "",
             "**表 2: EA の決まり（原油の行）を、2 つのつなぎ値段に当てる**", "",
-            *A.table(["始まり", "段差の入った値段: 強さ", "取引の数", "同じ契約でつないだ値段: 強さ", "取引の数"],
-                     [[f"{r['start']} から", *(t for k in ("spliced", "same") for t in (num(r["runs"][k]["strength"]), str(r["runs"][k]["trades"])))] for r in got["rule"]]), ""]
+            *A.table(["始まり", "段差の入った値段", "同じ契約でつなぐ: 値段から見つけた日", "同じ契約でつなぐ: 取引所の決まりの日", "取引の数（左の順）"],
+                     [[f"{r['start']} から", *(num(r["runs"][k]["strength"]) for k in ways), "・".join(str(r["runs"][k]["trades"]) for k in ways)] for r in got["rule"]]), ""]
     text += [f"- {r['start']} から: {gap_word(r['runs']['same']['strength'], r['runs']['spliced']['strength'])}{chance(r['luck'])}" for r in got["rule"]]
-    text += ["- 点検（読み方には使わない）: 替わった日を取引所の決まりの日にして、同じ契約でつなぐと、強さは " + "・".join(f"{r['start']} から {num(r['runs']['book']['strength'])}" for r in got["rule"])]
+    text += [gap_check(got["rule"])]
+    y = got["yahoo"]
     return text + ["- 使ったのは、Yahoo の値段そのものではなく、Yahoo と同じつなぎ方をした EIA の値段（2024-04 まで）。2021-06 からの行は 3 年足らずなので、運のふれが大きい",
-                   f"- 終値だけの足で、往復のコスト {A.pct(got['cost'], 2)}・持ち越し年 {A.pct(got['holding'])}。日中の値段で出入りする分は入らないので、EA の成績そのものではない",
+                   f"- 始値・高値・安値は、Yahoo の原油の日足の形（終わりの値段に対する割合）を、2 つの値段の両方に、同じように付けた。Yahoo の日足の始まり（{y['first']}）から使い、Yahoo に足の無い {y['lost']} 日は、使っていない。"
+                   f"Yahoo の終わりの値段と EIA のいちばん近い契約の値段が、同じ契約の値段だった（ちがいが {A.pct(SAME, 1)} より小さい）日は {A.pct(y['close'], 1)}",
+                   f"- 往復のコスト {A.pct(got['cost'], 2)}・持ち越し年 {A.pct(got['holding'])}。見るのは、2 つの差だけ（原油 1 つだけの成績なので、強さそのものは、運のふれが大きい）",
                    "- 金・銀・ブレントの段差は、契約ごとの値段が無いので分からない。この表で、EA の設定は変えない"]
 
 
@@ -243,38 +286,66 @@ def alike(broker: pd.DataFrame, yahoo: pd.DataFrame, start: pd.Timestamp) -> dic
     return {"alike": float(r["y"].corr(r["b"])), "alike5": float(five["y"].corr(five["b"])), "days": len(r), "only": int(only.sum()), "stay": int(stay.sum())}
 
 
-def side_by_side(broker: dict, yahoo: dict, rel: dict, picks, instruments: dict, bt: BacktestConfig, start: pd.Timestamp) -> dict:
-    """同じ期間・同じコスト・同じ決まりで、2 つの値段に当てる。
+@dataclass(frozen=True)
+class Bench:
+    """同じ期間・同じコスト・同じ決まりで、値段の作りだけを替えて当てるための台。"""
+    picks: list
+    instruments: dict
+    bt: BacktestConfig
+    rel: dict                                  # 商品ごとの、往復のコスト（値段に対する割合）
+    first: dict                                # 商品ごとの、使い始めの日（2 つの値段の両方にある、最初の日）
+    last: pd.Timestamp
+    begin: pd.Timestamp                        # 数え始めの日
 
-    2 つの値段とも、商品ごとに「両方にある最初の日」から後だけを使う（ならしの長さをそろえる）。
-    始まりは start か、全部の商品が両方の値段で決められるようになる日（ならしの足の次）の、おそいほう。
-    """
-    keys = [p.symbol for p in picks]
-    span = {k: (max(bar_days(f[k].index)[0] for f in (broker, yahoo)), min(bar_days(f[k].index)[-1] for f in (broker, yahoo))) for k in keys}
-    last = min(b for _, b in span.values())
-    begin, data, res = pd.Timestamp(start), {}, {}
-    for side, frames in (("broker", broker), ("yahoo", yahoo)):
-        data[side] = {}
-        for p in picks:
+    def prices(self, frames: dict) -> dict:
+        out = {}
+        for p in self.picks:
             k = p.symbol
-            f = _cut(frames[k], span[k][0], last)
+            f = _cut(frames[k], self.first[k], self.last)
+            out[k] = f.assign(spread=self.rel[k] * f["close"] / self.instruments[k].point_size)
+        return out
+
+    def run(self, prices: dict, picks: list) -> dict:
+        flat = {k: replace(v, spread=0.0, slippage=0.0) for k, v in self.instruments.items()}
+        at = self.begin.tz_localize("UTC")
+        period = Period("bench", "bench", prices, dict.fromkeys(prices, DAY), flat, self.bt, at, self.last.tz_localize("UTC") + 2 * DAY, lambda *_: None, run_frames)
+        return run_frames(period, picks, {}, at)
+
+    def runs(self, prices: dict) -> dict:
+        """全部まとめて（all）と、商品 1 つずつ。"""
+        return {k: self.run(prices, some) for k, some in [("all", self.picks), *((p.symbol, [p]) for p in self.picks)]}
+
+
+def bench(broker: dict, yahoo: dict, rel: dict, picks, instruments: dict, bt: BacktestConfig, start: pd.Timestamp) -> Bench:
+    """2 つの値段とも、商品ごとに「両方にある最初の日」から後だけを使う（ならしの長さをそろえる）。
+
+    数え始めは start か、全部の商品が両方の値段で決められるようになる日（ならしの足の次）の、おそいほう。
+    """
+    span = {p.symbol: (max(bar_days(f[p.symbol].index)[0] for f in (broker, yahoo)), min(bar_days(f[p.symbol].index)[-1] for f in (broker, yahoo))) for p in picks}
+    last, begin = min(b for _, b in span.values()), pd.Timestamp(start)
+    for frames in (broker, yahoo):
+        for p in picks:
+            first = span[p.symbol][0]
+            f = _cut(frames[p.symbol], first, last)
             warm = make_strategy(p.strategy, **p.params).warmup_bars()
             if len(f) <= warm + 1:
-                raise A.NotReady(f"{NAMES[k]}の値段が短すぎる（両方にあるのは {span[k][0]:%Y-%m-%d}〜{last:%Y-%m-%d}）")
-            data[side][k] = f.assign(spread=rel[k] * f["close"] / instruments[k].point_size)
+                raise A.NotReady(f"{NAMES[p.symbol]}の値段が短すぎる（両方にあるのは {first:%Y-%m-%d}〜{last:%Y-%m-%d}）")
             begin = max(begin, bar_days(f.index)[warm])
-    flat = {k: replace(v, spread=0.0, slippage=0.0) for k, v in instruments.items()}
-    at = begin.tz_localize("UTC")
-    end = last.tz_localize("UTC") + 2 * DAY
-    for side, frames in data.items():
-        period = Period(side, side, frames, dict.fromkeys(keys, DAY), flat, bt, at, end, lambda *_: None, run_frames)
-        res[side] = {k: run_frames(period, some, {}, at) for k, some in [("all", picks), *((p.symbol, [p]) for p in picks)]}
+    return Bench(list(picks), instruments, bt, rel, {k: a for k, (a, _) in span.items()}, last, begin)
 
-    def score(r):
-        return {"strength": strength(r["equity"]), "trades": len(r["trades"])}
 
+def score(res: dict) -> dict:
+    return {"strength": strength(res["equity"]), "trades": len(res["trades"])}
+
+
+def side_by_side(broker: dict, yahoo: dict, rel: dict, picks, instruments: dict, bt: BacktestConfig, start: pd.Timestamp) -> dict:
+    """同じ期間・同じコスト・同じ決まりで、2 つの値段に当てる。"""
+    on = bench(broker, yahoo, rel, picks, instruments, bt, start)
+    begin, last = on.begin, on.last
+    data = {"broker": on.prices(broker), "yahoo": on.prices(yahoo)}
+    res = {side: on.runs(frames) for side, frames in data.items()}
     rows = []
-    for k in keys:
+    for k in on.first:
         side = pd.DataFrame({s: by_day(f[k].index, held(res[s][k]["trades"], f[k].index + DAY)) for s, f in data.items()}).dropna()
         side = side[side.index >= begin]
         some = (side != 0).any(axis=1)
@@ -334,8 +405,8 @@ def side_word(broker: float | None, yahoo: float | None) -> str:
         return "強さを数えられないので、読まない"
     d = round(abs(broker - yahoo), 6)
     if d >= SIDE_LINE:
-        return f"4 商品まとめた強さは {d:.2f} ちがう（線は {SIDE_LINE}）。データの違いが残る（どちらが本物に近いかは、デモの記録でしか分からない）"
-    return f"4 商品まとめた強さの差は {d:.2f} で、{SIDE_LINE} より小さい。食い違いの多くは、期間とコストの違いだった"
+        return f"4 商品まとめた強さは {size(d, SIDE_LINE)} ちがう（線は {SIDE_LINE}）。データの違いが残る（どちらが本物に近いかは、デモの記録でしか分からない）"
+    return f"4 商品まとめた強さの差は {size(d, SIDE_LINE)} で、{SIDE_LINE} より小さい。食い違いの多くは、期間とコストの違いだった"
 
 
 def side_lines(got: dict) -> list[str]:
