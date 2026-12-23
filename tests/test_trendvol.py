@@ -21,7 +21,7 @@ def before_the_result_is_written(request, monkeypatch):
 
 
 def test_the_answer_is_not_written_before_the_one_and_only_run():
-    assert T.RESULT == {}
+    assert T.RESULT == {"date": "2026-12-23", "word": "足しになる", "trials": 106}      # 2026-12-23 に 1 回計算した（docs/trend_vol.md 10 章）
 
 
 # --------------------------------------------------------------------------- 市場（2.2）

@@ -28,7 +28,7 @@ GROUPS: dict[str, tuple[str, ...]] = {                          # docs/universe.
     "暗号資産": ("BTC", "ETH"),
 }
 KEYS = tuple(k for g in GROUPS.values() for k in g)
-RESULT: dict = {}                                               # 1 回計算して docs/trend_vol.md 10 章に書いたら、日付・判定・試した数を書く
+RESULT: dict = {"date": "2026-12-23", "word": "足しになる", "trials": 106}                                               # 1 回計算して docs/trend_vol.md 10 章に書いたら、日付・判定・試した数を書く
 DIR = Path("trendvol")                                          # data の下。日足（<市場>.csv）と印
 MARKER = Path("data") / DIR / "AX8_DONE.json"                   # 計算した印（消さない）
 TRIALS = 116                                                    # 参考の列の線に使う数: 今までの 105 ＋ 順番待ちの 10 ＋ この 1
