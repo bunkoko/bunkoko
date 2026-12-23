@@ -273,8 +273,8 @@ def test_tool_does_not_calculate_while_a_warning_stands(tmp_path, monkeypatch, c
     assert "⚠ 見てほしい所" in str(stop.value) and "指令役" in str(stop.value) and not P.MARKER.exists()
 
 
-def test_nothing_has_been_calculated_yet():
-    assert P.RESULT == {}                                                           # 1 回計算して docs/pre_earnings.md に書いたら、ここにも書く
+def test_the_one_calculation_is_recorded():
+    assert P.RESULT == {"date": "2026-12-24", "verdicts": {"P1": "使えない", "P2": "使えない", "P3": "使えない"}, "trials": 109}   # 2026-12-24 に 1 回計算した（docs/pre_earnings.md 9 章）
 
 
 def test_events_are_the_same_as_the_unselective_rule():

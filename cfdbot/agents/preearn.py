@@ -44,7 +44,7 @@ THRESHOLD = expected_max_z(TRIALS)   # 参考の列の全期間の線 2.561
 T_MIN, PLACEBO_MIN, SHORT = W.T_MIN, 95.0, W.SHORT
 MIN_CHOSEN = 500                     # 点検: 選ばれる決算がこれより少なければ ⚠
 MARKER = Path("data") / "agents" / "P_DONE.json"   # 1 回だけの印（リポジトリの根から）
-RESULT: dict = {}                    # 1 回計算して docs/pre_earnings.md に書いたら、ここにも書く（{"date":…, "verdicts": {...}, "trials": 計算した後の試した数}）。
+RESULT: dict = {"date": "2026-12-24", "verdicts": {"P1": "使えない", "P2": "使えない", "P3": "使えない"}, "trials": 109}  # 1 回計算して docs/pre_earnings.md 9 章に書いた（{"date":…, "verdicts": {...}, "trials": 計算した後の試した数}）。
 #                                      書いてあれば、印のファイルが無い別の機械でも動かさない
 
 
