@@ -69,7 +69,8 @@ def left(root: Path) -> list[int]:
 
 def unseen(found: Found, n: int) -> list[str]:
     """番号 n の当たった止める線のうち、指令役が、まだ「進めてよい」としていないもの。"""
-    return [why for why in found.of(n) if not any(word and why.startswith(word) and n in those for word, those in GO.seen.items())]
+    same = lambda why, word: word and why.startswith(word) and not re.match(r"[・.\d]", why[len(word):])      # 見た後に、年や数が増えたものは、まだ見ていない ⚠
+    return [why for why in found.of(n) if not any(same(why, word) and n in those for word, those in GO.seen.items())]
 
 
 def _six(root: Path) -> int:
@@ -164,6 +165,7 @@ def look(root: Path, trading_days: set[str] | None, log: Log | None = None) -> t
     bad = record(root, trading_days)
     r = A.prepare(root, log=log)
     found, plans = K.check(r, log=log)
+    found.record = bad
     found.lines.insert(0, f"- 取得の記録: {' ／ '.join(bad) if bad else '⚠ は無い'}" + ("" if trading_days else "（別の出所の営業日の表との突き合わせは、していない）"))
     return r, found, plans
 
@@ -171,7 +173,7 @@ def look(root: Path, trading_days: set[str] | None, log: Log | None = None) -> t
 def next_step(found: Found, root: Path, path: Path) -> str:
     """点検の最後の行: 次にしてよいこと（Mac の Claude が、この行だけで決められるように書く）。"""
     where, many = f"点検の行は、全部 {path} にも書いた", lambda x: "・".join(map(str, x))
-    hit, why = [n for n in (*K.PLANS, U.NUMBER) if found.of(n)], refuse(root)
+    hit, why = [n for n in (*K.PLANS, U.NUMBER) if found.of(n)], refuse(root) or ("取得の記録に ⚠ がある" if found.record else None)
     try:
         over = GO is not None and set(GO.numbers) <= set(marks(root)) | set(RESULT)
     except J.Stop:
@@ -181,8 +183,10 @@ def next_step(found: Found, root: Path, path: Path) -> str:
     todo = [] if why else left(root)
     new, lost = [n for n in todo if unseen(found, n)], [n for n in todo if n in found.absent]
     ready = todo and not new and not lost
-    head = [f"⚠ が {len(found.warns)} 行ある（当たった番号: {many(sorted(hit))}）" if found.warns else "⚠ は無い"]
-    if found.warns and not ready:
+    head = [f"⚠ が {len(found.warns)} 行ある（当たった番号: {many(sorted(hit))}）"] * bool(found.warns)
+    head += [f"取得の記録に{'も' * bool(head)} ⚠ が {len(found.record)} 行ある（1 行目）"] * bool(found.record)
+    head = head or ["⚠ は無い"]
+    if (found.warns or found.record) and not ready:
         head.append("直そうとしない。点検の行を全部、指令役に見せる")
     for label, those in (("合図のある番号のうち、指令役がまだ見ていない ⚠ のあるもの", new), ("合図のある番号のうち、使うデータがまだ無いもの", lost),
                          ("指令役が、もう見て「進めてよい」とした番号", [n for n in todo if n in hit and n not in new]),

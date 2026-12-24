@@ -209,6 +209,16 @@ def test_a_warning_that_came_after_the_signal_makes_the_number_wait_again(parts,
     assert T.left(root) == [16] and "- JM-16 優待・配当の権利の日の前に持つ: 指令役が見た理由／その後に出た理由" in text.split("### 1.2")[1]
 
 
+def test_a_year_added_after_the_commander_looked_is_a_new_warning(monkeypatch):
+    seen = "見くらべられない年がある: 2008・2009・2010"
+    go(monkeypatch, (1,), seen={seen: (1,), "合う割合が届かない年がある: 2016 93": (1,)})
+    for why, new in ((f"{seen}（もう取ってある）", False), (seen, False), (f"{seen}・2016（もう取ってある）", True), (f"{seen[:-1]}1（もう取ってある）", True),
+                     ("合う割合が届かない年がある: 2016 93%", False), ("合う割合が届かない年がある: 2016 93.2%", True), ("合う割合が届かない年がある: 2016 930%", True)):
+        found = K.Found()
+        found.stop((1,), why)
+        assert T.unseen(found, 1) == [why] * new, why
+
+
 def test_the_next_trial_number_must_follow_the_marked_ones(parts, root, monkeypatch):
     go(monkeypatch, (10,))
     compute(parts, root)

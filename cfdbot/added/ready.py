@@ -152,6 +152,17 @@ class Fund:
     splits: int = 0                         # 分割・併合の日の数
     over: int = 0                           # 昼か夜のうちに ±30% を超えて動いた所の数（指数では起きないので、分割か単位の誤りの印）
     blank: int = 0                          # 始まってから、終値の無い日の数
+    hole: int = 0                           # そのうち、続けて終値の無い、いちばん長い日の数
+    late: int = 0                           # データの終わりまで、続けて終値の無い日の数
+
+
+def _runs(gone: np.ndarray) -> tuple[int, int]:
+    """続けて True の、いちばん長い数と、終わりまで続く数。"""
+    now = most = 0
+    for x in gone:
+        now = now + 1 if x else 0
+        most = max(most, now)
+    return most, now
 
 
 def fund(panel: S.Panel, ticker: str, way: str) -> Fund | None:
@@ -173,5 +184,7 @@ def fund(panel: S.Panel, ticker: str, way: str) -> Fund | None:
     value = lambda **kw: P.build(raw_open * fix, raw * fix, raw=raw, clip=None, **kw)
     morning, evening = (value(dividends=paid, at=k).grow[:, 0] for k in ("open", "close"))
     morning[:there[0]] = evening[:there[0]] = np.nan
+    gone = raw[code].iloc[there[0]:].isna().to_numpy()
+    hole, late = _runs(gone)
     return Fund(morning, evening, pd.DatetimeIndex(paid["ex_date"]), splits=int((np.abs(step - 1) > 1e-9).to_numpy().sum()),
-                over=int(value().over.sum()), blank=int(raw[code].iloc[there[0]:].isna().sum()))
+                over=int(value().over.sum()), blank=int(gone.sum()), hole=hole, late=late)

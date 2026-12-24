@@ -75,7 +75,11 @@ def _place(e: Exception) -> str:
 def memory() -> str:
     """ここまでで、いちばん多く使ったメモリと、この機械のメモリ（本番の前に、足りるかを見るため）。"""
     most = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * (1 if sys.platform == "darwin" else 1024)      # Mac はバイト・Linux はキロバイト
-    return f"{most / 1e9:.1f} GB（この機械のメモリは {os.sysconf('SC_PAGE_SIZE') * os.sysconf('SC_PHYS_PAGES') / 1e9:.1f} GB）"
+    try:
+        whole = f"{os.sysconf('SC_PAGE_SIZE') * os.sysconf('SC_PHYS_PAGES') / 1e9:.1f} GB"
+    except (OSError, ValueError):                                                 # 聞き方の名前が無い機械もある。この 1 行のために、済んだ点検を失わない
+        whole = "不明"
+    return f"{most / 1e9:.1f} GB（この機械のメモリは {whole}）"
 
 
 def run(r: Ready, found: Found, plans: dict[int, Plan | Switch], log: Log | None = None) -> None:
@@ -123,4 +127,5 @@ def _run(r: Ready, found: Found, plans: dict[int, Plan | Switch], say: Log | Non
     many = lambda x: "・".join(map(str, sorted(x)))
     found.say("- 計算の通しの予行（値段の動きは、でたらめな数に置きかえた。成績は出さない・残さない）: "
               + (f"最後まで動いた番号: {many(ran)}" if ran else "最後まで動かせる番号が無い")
-              + (f"。月が {LEAST} つに満たないか、組が足りなくて、途中まで動かした番号: {many(short)}" if short else "") + note)
+              + (f"。月が {LEAST} つに満たないか、組が足りなくて、途中まで動かした番号: {many(short)}" if short else "") + note
+              + (f"。データがまだ無いので、動かしていない番号: {many(found.absent)}" if found.absent else ""))

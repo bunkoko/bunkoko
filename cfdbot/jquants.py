@@ -541,7 +541,8 @@ def fetch_plan(state: dict, root: Path, start: pd.Timestamp, end: pd.Timestamp, 
     todo: dict[str, list[str]] = {}
     for k in kinds:
         days = month_end_days(state, start, end)[0] if k == "master" else [f"{t:%Y-%m-%d}" for t in weekdays(start, end)]
-        todo[k] = [d for d in days if not item_done(items.get(k, {}).get(d), root, k, d, plan, now, retry_empty)]
+        again = retry_empty or k == "master"          # 一覧は、取引のあった日だけを頼むので、「行なし」は、いつも誤り。何度でも頼む
+        todo[k] = [d for d in days if not item_done(items.get(k, {}).get(d), root, k, d, plan, now, again)]
     return todo
 
 
@@ -706,7 +707,7 @@ def _cross_checks(state: dict, trading_days: set[str] | None) -> dict:
     bars, fins, master = items.get("bars", {}), items.get("fins", {}), items.get("master", {})
     have = sorted(d for d, e in bars.items() if _has_rows(e))
     empty = sorted(d for d, e in bars.items() if _is_empty(e))
-    c: dict = {"empty_days": empty, "empty_with_fins": [], "closed_with_fins": [], "isolated_empty": [], "odd_years": [], "checked": trading_days is not None,
+    c: dict = {"empty_days": empty, "empty_with_fins": [], "closed_with_fins": [], "traded_no_fins": [], "isolated_empty": [], "odd_years": [], "checked": trading_days is not None,
                "traded_but_empty": [], "empty_outside_calendar": [], "master_missing": [], "master_undecided": [], "master_extra": []}
     if not have:
         return c
@@ -715,6 +716,8 @@ def _cross_checks(state: dict, trading_days: set[str] | None) -> dict:
     rest = trading_days is not None and [d for d in said if min(trading_days) <= d <= max(trading_days) and d not in trading_days]
     c["closed_with_fins"] = rest or []                # 別の出所でも休みの日に出た開示は、取り漏れではない（8.8 の 74）
     c["empty_with_fins"] = [d for d in said if d not in c["closed_with_fins"]]
+    began = min((d for d, e in fins.items() if _has_rows(e)), default=None)
+    c["traded_no_fins"] = [d for d in have if began and d > began and _is_empty(fins.get(d))]          # 本当に 1 件も無い日もあるので、⚠ にはしない
     one = pd.offsets.BDay(1)
     c["isolated_empty"] = [d for d in empty if f"{pd.Timestamp(d) - one:%Y-%m-%d}" in hs and f"{pd.Timestamp(d) + one:%Y-%m-%d}" in hs]
     seen = hs | es
@@ -772,13 +775,16 @@ def status_lines(st: dict) -> list[str]:
                  f"（取引のあった日のはず。{retry}）")
     if c.get("closed_with_fins"):
         L.append(f"- 別の出所でも休みの日で、財務に開示のある平日 {len(c['closed_with_fins'])}: {every(c['closed_with_fins'])}（休みの日に出た開示。取り漏れではない）")
+    if c.get("traded_no_fins"):
+        L.append(f"- 取引のあった日なのに、財務の開示が 1 件も無い日 {len(c['traded_no_fins'])}: {every(c['traded_no_fins'])}"
+                 "（めったに無い。`--what fins --retry-empty` で 1 回だけ取り直して、残った日は、本当に無い日とみる）")
     if c.get("odd_years"):
         L.append(f"- ⚠ 行なしの平日の数が見当（年 {EMPTY_PER_YEAR[0]}〜{EMPTY_PER_YEAR[1]} 日）から外れた年: {every(c['odd_years'])}")
     if c.get("traded_but_empty"):
         L.append(f"- ⚠ 別の出所では取引のあった日なのに、日足が行なしの日 {len(c['traded_but_empty'])}: {every(c['traded_but_empty'])}（{retry}）")
     if c.get("empty_outside_calendar"):
         L.append(f"- ⚠ 別の出所の営業日の期間の外にあって、確かめられない行なしの日 {len(c['empty_outside_calendar'])}: "
-                 f"{show(c['empty_outside_calendar'])}")
+                 f"{show(c['empty_outside_calendar'])}（表の終わりより後の日なら、次の営業日の夜に、`./cfd jquants days` で表を作り直してから、もう一度）")
     if c.get("empty_days") and not c.get("checked"):
         L.append(f"- ⚠ 行なしの平日 {len(c['empty_days'])} 日を、別の出所の営業日とまだ突き合わせていない"
                  "（`./cfd jquants status --trading-days <1 列目が日付の CSV>`。docs/survivorship.md 8.2 の 8）"

@@ -161,6 +161,20 @@ def test_a_break_before_the_first_number_does_not_stop_the_check(trial, monkeypa
     assert numbers == (10, 16, 40) and "用意が、途中で止まった: MemoryError: 足りない" in why and [x for x in found.lines if "メモリ" not in x] == []
 
 
+def test_the_memory_line_never_loses_the_check(monkeypatch):
+    real = T.os.sysconf
+    monkeypatch.setattr(T.os, "sysconf", lambda name: (_ for _ in ()).throw(ValueError("unrecognized configuration name")) if name == "SC_PHYS_PAGES" else real(name))
+    assert re.fullmatch(r"[\d.]+ GB（この機械のメモリは 不明）", T.memory())
+
+
+def test_the_numbers_whose_data_is_not_there_yet_are_named(trial):
+    r, _, plans = trial
+    found = K.Found(absent={26: "まだ取っていない", 4: "まだ取っていない"})
+    T.run(r, found, {10: plans[10]})
+    assert found.stops == [] and found.lines[0].endswith("。データがまだ無いので、動かしていない番号: 4・26")
+    assert "動かしていない番号" not in drill(r, {10: plans[10]}).lines[0]
+
+
 def test_a_break_while_learning_is_told_as_39(trial, monkeypatch):
     r, _, plans = trial
     monkeypatch.setattr(L, "fit", lambda x, y: (_ for _ in ()).throw(ModuleNotFoundError("No module named 'sklearn'")))

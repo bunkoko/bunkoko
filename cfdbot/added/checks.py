@@ -28,6 +28,7 @@ from .found import years as _years
 from .funds import Switch
 from .judge import LEAST, LEAST_YEARS, NAMES, yearly
 from .picks import Plan
+from .prices import GAP
 from .ready import FUND, NIKKEI, Ready
 from .world import ALL, SMALL, World
 
@@ -223,14 +224,18 @@ def _say_near(head: str, t: pd.DataFrame, out: Found) -> None:
                 + "・".join(f"{y} {_pct(n / of)}／{of:,}" for y, n, of in cut[["cut_near", "cut_both"]].itertuples()))
 
 
+def _say_far(t: pd.DataFrame, unit: str, out: Found) -> None:
+    out.say(f"- 3 割より大きくちがう数（{unit}）: " + _years(t["far"], lambda x: f"{x:,}"))
+    out.say(f"- 合わない分の内わけ（自分で作ったほうが、大きい／小さい／会社の数。{unit}）: " + "・".join(f"{y} {a:,}／{b:,}／{c:,}" for y, a, b, c in t[["more", "less", "firms"]].itertuples()))
+
+
 def say_caps(r: Ready, out: Found) -> None:
     t, v = caps(r), valued(r)
     seen = t[t["given"] * 2 >= t["target"]]                                       # 日足に、時価総額のある年
     share = _near(seen)
     if len(seen):
         _say_near("- 時価総額（自分で作ったもの）が、日足のものと 1 割の内で合う割合: ", seen, out)
-        out.say("- 3 割より大きくちがう数（会社 × 月）: " + _years(seen["far"], lambda x: f"{x:,}"))
-        out.say("- 合わない分の内わけ（自分で作ったほうが、大きい／小さい／会社の数）: " + "・".join(f"{y} {a:,}／{b:,}／{c:,}" for y, a, b, c in seen[["more", "less", "firms"]].itertuples()))
+        _say_far(seen, "会社 × 月", out)
     if (share < CAP_LEAST).any():
         out.stop(NEED_CAP, f"時価総額が 1 割の内で合う割合が {CAP_LEAST:.0%} に届かない年がある: {_low(share, CAP_LEAST)}")
     rest = t.index.difference(seen.index)
@@ -247,14 +252,16 @@ def say_caps(r: Ready, out: Found) -> None:
     share = _near(v)
     if len(v):
         _say_near("- 日足に時価総額の無い年の、割安さの指標の時価総額（自分の株を引いた数。6 月と 12 月の終わり）と、1 割の内で合う割合: ", v, out)
+        _say_far(v, "会社 × 半年", out)
     if len(thin):
         out.say("- 割安さの指標の時価総額が、対象の会社の半分に付いていない年（付いている数／対象の数・付いている分の、1 割の内で合う割合）: "
                 + "・".join(f"{y} {thin.loc[y, 'given']:,}／{thin.loc[y, 'target']:,}・{_agree(thin.loc[[y]]).split(' ', 1)[1]}" for y in thin.index))
     if (share < CAP_LEAST).any():
         out.stop(NEED_CAP, f"時価総額が、割安さの指標と 1 割の内で合う割合が {CAP_LEAST:.0%} に届かない年がある: {_low(share, CAP_LEAST)}")
-    lost = rest.difference(v.index)
-    for those, why in ((lost.difference(there), f"割安さの指標を、まだ取っていない。{FETCH} で取る"),
-                       (lost.intersection(there), "割安さの指標は、もう取ってあるが、時価総額の付いている会社が、対象の会社の半分に届かない。取り直しても増えない")):
+    lost, left = rest.difference(v.index), r.gaps.get("valuation")                # left ＝ まだ取っていない分のことば（全部取ってあれば ""・取り始めていなければ None）
+    had = lost if left == "" else lost[:0] if left else lost.intersection(there)  # もう取ってあるのに、足りない年
+    for those, why in ((lost.difference(had), (f"割安さの指標に、まだ取っていない日がある。{FETCH} で取ってから、もう一度見る" if left else f"割安さの指標を、まだ取っていない。{FETCH} で取る")),
+                       (had, "割安さの指標は、もう取ってあるが、時価総額の付いている会社が、対象の会社の半分に届かない。取り直しても増えない")):
         if len(those):
             out.stop(NEED_CAP, f"日足にも割安さの指標にも時価総額が足りなくて、見くらべられない年がある: {'・'.join(map(str, those))}（{why}）")
 
@@ -377,6 +384,9 @@ def say_funds(r: Ready, out: Found) -> None:
         paid = f"（{x.paid[0]:%Y-%m-%d}〜{x.paid[-1]:%Y-%m-%d}）" if len(x.paid) else ""
         out.say(f"  {name}: 値段は {r.w.index[np.isfinite(x.evening).argmax()]:%Y-%m-%d} から（終値の無い日 {x.blank}）・分割か併合の日 {x.splits}・分配金 {len(x.paid)} 回{paid}"
                 f"・昼か夜のうちに ±30% を超えて動いた所 {x.over}")
+        if x.late or x.hole > GAP:
+            gone = f"終わりの {x.late:,} 日に、終値が無い" if x.late else f"続けて {x.hole:,} 日、終値が無い所がある"
+            out.stop(those, f"{name} の値段が、{gone}（毎日取引のあるものなので、日足の抜けのおそれ）")
         if x.over:
             out.stop(those, f"{name} の値段が、昼か夜のうちに ±30% を超えて動いた所が {x.over} ある（指数では起きない。分割か単位の誤りのおそれ）")
 
@@ -626,7 +636,7 @@ def check(r: Ready, numbers: Iterable[int] | None = None, log: Callable[[str], N
     if out.absent:
         out.say(f"- データをまだ取っていないので、点検も計算もしない番号（取るのは {FETCH}。31 は ./cfd edinet holdings）: " + "・".join(f"{n}（{X.label(X.NEEDS[n])}）" for n in out.absent))
     for name, gap in r.gaps.items():
-        those = [n for n in numbers if X.NEEDS.get(n) == name]
+        those = [n for n in numbers if X.NEEDS.get(n) == name or (name == "valuation" and n in NEED_CAP)]      # 割安さの指標は、時価総額の見くらべに使う
         if gap:
             out.stop(those, gap + ("" if name == "filings" else f"（{FETCH}）"))
     general = [("決算短信", NEED_DIVIDENDS, lambda: say_filled(w, out)), ("予想の修正", every, lambda: say_revisions(w, out)), ("対象の会社", NEED_DIVIDENDS, lambda: say_targets(w, out)),

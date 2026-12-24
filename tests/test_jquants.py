@@ -417,6 +417,41 @@ def test_a_statement_on_a_day_that_the_other_source_also_calls_closed_is_only_to
         assert c["empty_with_fins"] == ["2026-09-22", lost] and c["closed_with_fins"] == [] and len(lines(unknown)) == 1
 
 
+def test_a_monthly_list_that_came_back_empty_once_is_asked_again_by_the_same_command(tmp_path):
+    run = lambda get: J.run_fetch(_client(get), S0, S1, ["bars", "master"], "premium", root=tmp_path, now=NOW, log=lambda s: None)
+    run(_fake_sep(bad={("/equities/master", "2026-09-30"): (200, b'{"data": []}')})[0])
+    assert "月末の一覧が無い月 1（その月の最後の取引日）: 2026-09-30（同じ命令でもう一度）" in "\n".join(J.status_lines(J.fetch_status(tmp_path)))
+    get, calls = _fake_sep()
+    run(get)                                                                                         # 取引のあった日だけを頼むので、空の答えは、いつも誤り
+    assert calls == [("/equities/master", {"date": "2026-09-30"})] and J.fetch_status(tmp_path)["checks"]["master_missing"] == []
+    run(get)
+    assert len(calls) == 1                                                                           # 取れた後は、頼まない
+
+
+def test_a_trading_day_without_any_statement_is_told_with_its_date_but_does_not_stop(tmp_path):
+    empty = (200, b'{"data": []}')
+    get = _fake_sep(bad={("/fins/summary", "2026-09-01"): empty, ("/fins/summary", "2026-09-15"): empty})[0]
+    run = lambda get, kinds, **kw: J.run_fetch(_client(get), S0, S1, kinds, "premium", root=tmp_path, now=NOW, log=lambda s: None, **kw)
+    td = {f"{t:%Y-%m-%d}" for t in J.weekdays(S0, S1)} - SEP_HOL
+
+    def told():
+        lines = J.status_lines(J.fetch_status(tmp_path, td))
+        return [*(x for x in lines if "開示が 1 件も無い" in x), lines[-1]]
+    run(get, ["bars", "fins", "master"])
+    line, end = told()                                                                               # 休みの 3 日と、財務の始まり（この作り物では 9-02）より前の日は、言わない
+    assert line.startswith("- 取引のあった日なのに、財務の開示が 1 件も無い日 1: 2026-09-15（") and "`--what fins --retry-empty`" in line and "⚠" not in line and end == "- ⚠ は無い"
+    run(_fake_sep()[0], ["fins"], retry_empty=True)
+    assert told() == ["- ⚠ は無い"]
+
+
+def test_a_closed_day_after_the_end_of_the_table_asks_for_a_newer_table():
+    got = {"status": 200, "rows": 5, "pages": 1, "plan": "premium"}
+    state = {"items": {"bars": {"2026-12-29": got, "2026-12-30": got, "2026-12-31": got | {"rows": 0}}}}
+    line = lambda *td: next((x for x in J.status_lines({"root": "x", "kinds": {"bars": KIND}, "bytes": 0, "checks": J._cross_checks(state, set(td))}) if "期間の外" in x), "")
+    assert "⚠" in line("2026-12-29", "2026-12-30") and "2026-12-31" in line("2026-12-29", "2026-12-30") and "./cfd jquants days" in line("2026-12-29", "2026-12-30")
+    assert line("2026-12-29", "2026-12-30", "2027-01-04") == ""                                      # 年が明けて、次の営業日が表に入れば、消える
+
+
 KIND = {"days": 1, "rows": 1, "first": None, "last": None, "empty": 0, "bytes": 0, "plans": ["premium"], "failed": [], "gaps": [], "lost": [], "wrong_date": []}
 
 
@@ -588,3 +623,22 @@ def test_only_the_added_entrance_can_be_tried_in_another_folder(tmp_path, capsys
     assert "dividend: 取った 0 日（0 行）、行なし 0 日、取れなかった 3 日" in out and "止めた: 続けて 3 回断られたので止めた（最後は 400" in out
     assert "⚠ 取れなかった日 3" in out and len(calls) == 6                                                              # 4 日目は呼ばない
     assert [x.name for x in tmp_path.iterdir() if x.name != "home"] == ["probe"]                                                      # ほかの置き場所には、何も書かない
+
+
+def test_statements_that_are_refused_at_the_start_are_seen_in_the_probe_and_then_asked_from_later(tmp_path, capsys):
+    """財務の始まりより前の日が断られる作りのとき（docs/survivorship.md 8.9 の 2）: 試しの置き場所で分かる。本番は、財務だけを後の日から頼めば、⚠ は残らない。"""
+    mod = _script("jq_probe_fins")
+    refused = {("/fins/summary", d): (400, b'{"message": "out of range"}') for d in ("2026-09-01", "2026-09-02", "2026-09-03", "2026-09-04")}
+    get, calls = _fake_sep(bad=refused)
+    base = ["fetch", "--today", "2026-11-11", "--plan", "premium"]
+    run = lambda *more: (mod.main([*base, *more], getter=get, sleep=lambda s: None), capsys.readouterr().out)[1]  # noqa: E731
+    out = run("--dir", str(tmp_path / "probe"), "--what", "fins", "--from", "2026-09-01", "--to", "2026-09-03")
+    assert "fins: 取った 0 日（0 行）、行なし 0 日、取れなかった 3 日" in out and {p for p, _ in calls} == {"/fins/summary"}
+    real = ["--dir", str(tmp_path / "real"), "--to", "2026-09-30"]
+    run(*real, "--what", "bars,master", "--from", "2026-09-01")
+    out = run(*real, "--what", "fins", "--from", "2026-09-07")
+    assert "取れなかった 0 日" in out and "財務（開示）: 15 日分・15 行（2026-09-07〜2026-09-30）" in out
+    days = {f"{t:%Y-%m-%d}" for t in J.weekdays(S0, S1)} - SEP_HOL
+    assert J.status_lines(J.fetch_status(tmp_path / "real", trading_days=days))[-1] == "- ⚠ は無い"
+    out = run("--dir", str(tmp_path / "wrong"), "--to", "2026-09-30", "--from", "2026-09-01")                   # 試さずに、いっしょに頼むと、そこで止まって、⚠ が残る
+    assert "止めた: 続けて 3 回断られたので止めた" in out and "⚠ 取れなかった日 3" in out and not (tmp_path / "wrong" / "master").exists()

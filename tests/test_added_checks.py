@@ -18,6 +18,7 @@ from cfdbot.added import funds as F
 from cfdbot.added import ready as A
 from cfdbot.added.judge import NAMES
 from cfdbot.added.picks import Plan
+from cfdbot.added.prices import GAP
 from cfdbot.added.world import ALL
 from tests import added_market as M
 from tests.test_added_company import doc
@@ -105,7 +106,7 @@ def test_a_year_with_too_many_different_market_values_stops_the_numbers_that_use
     assert t.loc[2012, "far"] == 0 and t.loc[2013, "far"] > 50                        # 3 分の 1 のちがいは、「3 割より大きくちがう」
     line, = [x for x in out.lines if "合わない分の内わけ" in x]                        # 8 社だけの、ずっと続くちがい（自分で作ったほうが小さい）
     off = t["both"] - t["near"]
-    assert re.search(r"・2013 0／(\d+)／8・2014 ", line)[1] == str(off[2013]) and off[2013] > 80 and line.startswith("- 合わない分の内わけ（自分で作ったほうが、大きい／小さい／会社の数）: 2012 ")
+    assert re.search(r"・2013 0／(\d+)／8・2014 ", line)[1] == str(off[2013]) and off[2013] > 80 and line.startswith("- 合わない分の内わけ（自分で作ったほうが、大きい／小さい／会社の数。会社 × 月）: 2012 ")
     assert set(K.NEED_CAP) == {1, 2, 4, 5, 6, 9, 12, 14, 18, 20, 38, 39}
 
 
@@ -196,6 +197,42 @@ def test_the_half_yearly_table_must_cover_half_of_the_companies_and_an_odd_one_d
         assert any("無い年" in x and "（まん中の比 1）" in x for x in out.lines) != stopped
         thin = [x for x in out.lines if "対象の会社の半分に付いていない年" in x]
         assert len(thin) == stopped and (not stopped or f": 2014 {kept}／{len(on)}・" in thin[0] and "（まん中の比 1）" in thin[0])
+
+
+def test_the_mismatches_with_the_half_yearly_table_are_broken_down_too():
+    parts = market()
+    r, out = M.ready_of(**parts | {"cap": np.full_like(parts["cap"], np.nan)}), K.Found()
+    table = half_yearly(r, only=("2013-06", "2013-12", "2014-06", "2014-12"))
+    odd = table["Date"].str.startswith("2014") & table["Code"].isin(sorted(table["Code"].unique())[:12])
+    r.w.more = M.more(valuation=table.assign(MktCap=table["MktCap"] * np.where(odd, 2.0, 1.0)))
+    K.say_caps(r, out)
+    t = K.valued(r)
+    far, parted = ([x for x in out.lines if x.startswith(head)] for head in ("- 3 割より大きくちがう数（会社 × 半年）: ", "- 合わない分の内わけ（自分で作ったほうが、大きい／小さい／会社の数。会社 × 半年）: "))
+    assert t.loc[2014, "less"] > 5 and t.loc[2014, "more"] == 0 and any("割安さの指標と 1 割の内で合う割合が" in why for _, why in out.stops)
+    assert len(far) == len(parted) == 1 and far[0].endswith(f"2013 0・2014 {t.loc[2014, 'far']}") and parted[0].endswith(f"2013 0／0／0・2014 0／{t.loc[2014, 'less']}／{t.loc[2014, 'firms']}")
+
+
+def test_a_day_of_the_half_yearly_table_that_is_not_fetched_yet_stops_and_is_not_called_useless_to_fetch(whole):
+    r = whole[0]
+    kept = r.gaps
+    try:
+        r.gaps = {"valuation": "割安さの指標の、まだ取っていない日が 1 ある"}
+        out, _ = K.check(r, (3, 16, 20))
+    finally:
+        r.gaps = kept
+    assert out.of(20)[0] == "割安さの指標の、まだ取っていない日が 1 ある（./cfd jquants added --fetch）" and not any("割安さの指標の、まだ" in x for n in (3, 16) for x in out.of(n))
+    parts = market()
+    cap = parts["cap"].copy()
+    cap[year(INDEX, 2013)] = np.nan
+    r = M.ready_of(**parts | {"cap": cap})
+    empty, none = half_yearly(r, only=("2013-06",)).assign(MktCap=np.nan), half_yearly(r, only=("2014-06",))      # 2013 年の行が、空・1 行も無い
+    for gap, words, never in (("", "もう取ってあるが、", "--fetch"), ("割安さの指標の、まだ取っていない日が 1 ある", "まだ取っていない日がある。./cfd jquants added --fetch で取ってから、もう一度", "増えない")):
+        for table in (empty, none):
+            r.gaps, r.w.more, out = {"valuation": gap}, M.more(valuation=table), K.Found()
+            r.w._made.clear()
+            K.say_caps(r, out)
+            ((_, why),) = out.stops
+            assert "見くらべられない年がある: 2013（" in why and words in why and never not in why
 
 
 def test_a_year_whose_comparison_days_have_not_come_yet_is_only_mentioned():
@@ -628,6 +665,14 @@ def test_the_index_funds_are_told_in_one_line_each_and_a_doubtful_one_stops_thos
     K.say_funds(replace(r, funds={A.FUND: replace(fine, over=3), A.NIKKEI: replace(fine, over=1, paid=fine.paid[:0])}), out)
     assert "動いた所 3" in out.lines[1] and "分配金 0 回・" in out.lines[2]
     assert [those for those, _ in out.stops] == [tuple(NAMES), (37,)] and all("±30% を超えて動いた所が" in why and "分割か単位の誤り" in why for _, why in out.stops)
+    for change, words in (({"late": 1}, "終わりの 1 日に、終値が無い"), ({"hole": GAP + 1}, f"続けて {GAP + 1} 日、終値が無い")):      # 毎日取引のある投資信託なので、日足の抜けの印
+        out = K.Found()
+        K.say_funds(replace(r, funds={A.FUND: fine, A.NIKKEI: replace(fine, **change)}), out)
+        ((those, why),) = out.stops
+        assert those == (37,) and why.startswith("1321.T の値段が、") and words in why
+    out = K.Found()
+    K.say_funds(replace(r, funds={A.FUND: replace(fine, hole=GAP), A.NIKKEI: fine}), out)
+    assert not out.stops
     out = K.Found()
     K.say_funds(replace(r, funds={}), out)                                            # 1306 は、全部の番号の参考の列が使う・1321 は、37 だけ
     assert [those for those, _ in out.stops] == [tuple(NAMES), (37,)] and all("J-Quants の日足の中に無い" in why for _, why in out.stops)

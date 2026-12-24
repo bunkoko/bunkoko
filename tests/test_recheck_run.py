@@ -520,6 +520,7 @@ def test_a_table_that_starts_late_or_has_too_many_holes_is_warned(tmp_path, monk
     f, asked, run = _days_command(monkeypatch, tmp_path, (days := {d: 1.0 for d in OPEN if d >= "2008-05-08"}), days)
     run("--from", "2008-05-01")
     assert asked[0] == ("^N225", "2008-05-01") and "⚠ 表の始まり（2008-05-08）が、確かめ直しの始まり（2008-05-07）より後" in capsys.readouterr().out      # 1 日でも遅ければ知らせる
+    assert J.read_trading_days(f) == set(days)                                 # 前の表が無ければ、おかしくても書く（⚠ は出ている）
     days = {d: 1.0 for d in OPEN if not "2009-02-02" <= d <= "2009-03-31"}
     f, _, run = _days_command(monkeypatch, tmp_path, days, days)
     run()
@@ -542,6 +543,21 @@ def test_a_failure_keeps_the_table_of_the_last_time(tmp_path, monkeypatch):
         with pytest.raises(SystemExit, match=f"止めた: {words}"):
             run()
         assert f.read_text() == before
+
+
+def test_a_doubtful_table_does_not_replace_the_good_one_of_the_last_time(tmp_path, monkeypatch, capsys):
+    days = dict.fromkeys(OPEN, 1.0)
+    f, _, run = _days_command(monkeypatch, tmp_path, days, days)
+    run()
+    before, late = f.read_text(), {d: 1.0 for d in OPEN if d >= "2008-05-08"}                        # Yahoo が、始めのほうを返さなかった
+    holes = {d: 1.0 for d in OPEN if not "2009-02-02" <= d <= "2009-03-31"}
+    capsys.readouterr()
+    for bad, more, words in ((late, ("--from", "2008-05-01"), "⚠ 表の始まり（2008-05-08）"), (holes, (), "⚠ 休みの日の数が見当")):
+        assert _days_command(monkeypatch, tmp_path, bad, bad)[2](*more) == f and f.read_text() == before
+        shown = capsys.readouterr().out.splitlines()
+        assert len(shown) == 3                                                 # ⚠ は、どちらも 1 行だけ
+        assert shown[0].startswith(f"営業日の表: {f} は、前のまま残した（新しく取れたものは、下の ⚠ のとおり、おかしい。") and f"{min(bad)}〜{max(bad)}・{len(bad):,} 日" in shown[0]
+        assert any(x.startswith(words) for x in shown[1:])
 
 
 def test_only_the_date_and_the_volume_are_taken_from_yahoo(monkeypatch):

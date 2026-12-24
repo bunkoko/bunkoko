@@ -68,6 +68,42 @@ def test_the_check_reads_the_files_shows_the_lines_and_writes_them_to_a_file(fil
     assert not (root / T.MARKER).exists()                                             # 点検だけのときは、印を置かない
 
 
+def test_the_finished_lines_are_already_in_the_file_when_the_rehearsal_is_cut_off(files, tmp_path, monkeypatch):
+    index, root = files
+    m, args = tool(monkeypatch, root, tmp_path, index)
+
+    def cut(r, found, plans, log=None):
+        found.say("- 予行の行")
+        raise KeyboardInterrupt
+    monkeypatch.setattr(drill, "run", cut)
+    with pytest.raises(KeyboardInterrupt):
+        m.main([*args, "--check"])
+    f, = (tmp_path / "out").glob("*/added_check.txt")
+    lines = f.read_text(encoding="utf-8").splitlines()
+    assert lines[0].startswith("- 取得の記録: ") and any(x.startswith("- JM-39 ") for x in lines) and any(x.startswith("⚠ ") for x in lines) and "- 予行の行" not in lines
+    assert lines[-1].startswith("（計算の通しの予行を始める前まで") and "この行が残っていたら" in lines[-1]
+
+
+def test_a_warning_of_the_fetch_record_is_counted_in_the_last_line(monkeypatch, tmp_path):
+    (tmp_path / recheck.MARKER).write_text("{}", encoding="utf-8")
+    found, path = K.Found(record=["⚠ 月末の一覧が無い月 1: 2024-12-30"]), tmp_path / "x.txt"
+    line = T.next_step(found, tmp_path, path)
+    assert line.startswith("取得の記録に ⚠ が 1 行ある（1 行目）。直そうとしない。") and "⚠ は無い" not in line and "まだ計算しない（指令役が、点検の行を見て、合図を書くまで待つ）" in line
+    monkeypatch.setattr(T, "GO", T.Go("2027-01-10", (10, 16), before=116))
+    line = T.next_step(found, tmp_path, path)                                         # 合図があっても、記録に ⚠ がある間は、「計算は…」と言わない（計算の側でも止まる）
+    assert "計算は ./cfd" not in line and "まだ計算しない（理由: 取得の記録に ⚠ がある）" in line and "指令役に見せる" in line
+    found.stop((22,), "作った理由")
+    line = T.next_step(found, tmp_path, path)
+    assert line.startswith("⚠ が 1 行ある（当たった番号: 22）。取得の記録にも ⚠ が 1 行ある（1 行目）。") and "計算は ./cfd" not in line
+
+
+def test_the_look_carries_the_warnings_of_the_record(files, monkeypatch):
+    index, root = files
+    monkeypatch.setattr(T, "record", lambda *a: ["⚠ 作った記録の知らせ"])
+    found = T.look(root, None)[1]
+    assert found.record == ["⚠ 作った記録の知らせ"] and "⚠ 作った記録の知らせ" in found.lines[0]
+
+
 def test_the_last_line_of_the_check_says_what_may_be_done_next(monkeypatch, tmp_path):
     (tmp_path / recheck.MARKER).write_text("{}", encoding="utf-8")
     clean, bad = K.Found(), K.Found()

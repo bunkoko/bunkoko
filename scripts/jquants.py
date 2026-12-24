@@ -234,15 +234,15 @@ def _added(args) -> Path:
             T.gate(root, td)
         r, found, plans = T.look(root, td, log=say)
         if args.check:
-            drill.run(r, found, plans, log=say)
-        lines = found.lines + found.warns
-        if args.check:
-            f = Path(args.out) / made / "added_check.txt"
+            f = Path(args.out) / made / "added_check.txt"                          # 長い出力は、途中が省かれて届くことがあるので、ファイルにも書く
             f.parent.mkdir(parents=True, exist_ok=True)
-            f.write_text("\n".join(lines) + "\n", encoding="utf-8")                # 長い出力は、途中が省かれて届くことがあるので、ファイルにも書く
-            print("\n".join([*lines, T.next_step(found, root, f)]), flush=True)
+            save = lambda *more: f.write_text("\n".join([*found.lines, *found.warns, *more]) + "\n", encoding="utf-8")
+            save("（計算の通しの予行を始める前までの行。この行が残っていたら、予行の途中で切れている: 同じコマンドで、もう一度）")
+            drill.run(r, found, plans, log=say)
+            save()
+            print("\n".join([*found.lines, *found.warns, T.next_step(found, root, f)]), flush=True)
             return f
-        print("\n".join(lines), flush=True)
+        print("\n".join([*found.lines, *found.warns]), flush=True)
         print("\n1 回だけの計算を始める（数分〜数十分。途中で止まっても、印が無ければ、同じコマンドでやり直せる。やり直す前に、指令役に見せる）…", flush=True)
         f = T.run(r, found, plans, out=Path(args.out), made=made, log=say)
     except J.Stop as e:
@@ -268,13 +268,16 @@ def _days(args) -> Path:
         raise SystemExit(f"止めた: 営業日の表を取れなかった（{type(e).__name__}: {str(e)[:120]}）。時間をおいて、同じコマンドで")
     if len(days) < 20:
         raise SystemExit(f"止めた: 営業日の表に 20 日分も無い（{len(days)} 日）。時間をおいて、同じコマンドで")
-    out = Path(args.days_file)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text("Date\n" + "\n".join(days) + "\n", encoding="utf-8")
-    print(f"営業日の表: {out}（Yahoo の日経平均か 1306 に、出来高のある日。{days[0]}〜{days[-1]}・{len(days):,} 日）")
-    n, odd = J.holidays(days, since)
+    out, late, (n, odd) = Path(args.days_file), days[0] > PERIOD_START, J.holidays(days, since)
+    what = f"Yahoo の日経平均か 1306 に、出来高のある日。{days[0]}〜{days[-1]}・{len(days):,} 日）"
+    if (late or odd) and out.exists():                                             # おかしな表で、前の良い表をつぶさない
+        print(f"営業日の表: {out} は、前のまま残した（新しく取れたものは、下の ⚠ のとおり、おかしい。{what}")
+    else:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text("Date\n" + "\n".join(days) + "\n", encoding="utf-8")
+        print(f"営業日の表: {out}（{what}")
     print("平日のうち、表に無い日（休みの日）の数: " + "・".join(f"{y} {k}" for y, k in n.items()))
-    if days[0] > PERIOD_START:
+    if late:
         print(f"⚠ 表の始まり（{days[0]}）が、確かめ直しの始まり（{PERIOD_START}）より後。それより前の「行なしの平日」は突き合わせられない"
               "（この行をそのまま利用者に伝えて、指令役へ）")
     if odd:

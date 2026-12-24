@@ -247,6 +247,14 @@ def test_the_value_begins_with_the_first_price():
     assert A.fund(bars([np.nan] * 7, [np.nan] * 7), A.FUND, "f") is None and A.fund(bars(line, line, code="13210"), A.FUND, "f") is None
 
 
+def test_the_days_without_a_price_are_counted_in_a_row_and_at_the_end():
+    count = lambda line: (lambda x: (x.blank, x.hole, x.late))(A.fund(bars(line, line), A.FUND, "f"))
+    gone = np.nan
+    assert count([100, 100, 100, 100, 100, 100, 101]) == (0, 0, 0)
+    assert count([gone, 100, gone, gone, 100, gone, 101]) == (3, 2, 0)                 # 始まる前の日は、数えない
+    assert count([100, 100, gone, 100, gone, gone, gone]) == (4, 3, 3)                 # 最後の日まで値段が無い
+
+
 def test_the_day_the_price_falls_by_the_distribution_follows_the_rules_of_each_time():
     index = pd.bdate_range("2008-05-07", "2026-12-30")
     line = np.full(len(index), 1500.0)

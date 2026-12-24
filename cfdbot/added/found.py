@@ -16,6 +16,7 @@ class Found:
     lines: list[str] = field(default_factory=list)
     stops: list[tuple[tuple[int, ...], str]] = field(default_factory=list)
     absent: dict[int, str] = field(default_factory=dict)                          # データを、まだ取っていない番号 → そのことば（⚠ ではない。計算はしない）
+    record: list[str] = field(default_factory=list)                               # 取得の記録の ⚠（1 行目に出す。1 つでもあれば、どの番号も計算しない）
 
     def say(self, line: str) -> None:
         self.lines.append(line)
