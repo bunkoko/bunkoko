@@ -99,7 +99,7 @@ def _price_before(c: C.Company, j: np.ndarray, ex: np.ndarray) -> np.ndarray:
     """権利落ちの日の前の、最後の実際の終値（S.dividend_yield と同じく、GAP 営業日まで持ち越す）。"""
     out = np.full(len(j), np.nan)
     cols, first = np.unique(j, return_index=True)                                 # j は会社の順に並んでいる
-    for col, lo, hi in zip(cols, first, [*first[1:], len(j)], strict=True):
+    for col, lo, hi in zip(cols, first, np.append(first[1:], len(j))[:len(cols)], strict=True):
         priced = np.append(-10 ** 6, np.flatnonzero(np.isfinite(c.raw[:, col])))
         r = priced[np.searchsorted(priced, ex[lo:hi] - 1, side="right") - 1]
         ok = ex[lo:hi] - 1 - r <= S.GAP

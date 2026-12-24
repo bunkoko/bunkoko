@@ -429,3 +429,16 @@ def test_a_slow_literal_count_gives_the_same_months(seed):
     add = lambda x: np.bincount(np.clip(of[first[1]:], 0, len(r.months) - 1), weights=x[first[1]:])
     assert r.gross == pytest.approx(add(gross), abs=1e-12) and r.turn == pytest.approx(add(turn), abs=1e-12)
     assert np.abs(r.gross).max() > 0.001 and sum(r.counts.values()) > 0
+
+
+def test_random_items_never_include_a_pick_from_outside_the_population():
+    p = world({("b", "2020-03-10"): 0.20})                                            # 選んだのは b だけ。でたらめな版は、c・d・e から選ぶ（36）
+    r = B.run(p, [group("2020-03-02", "2020-04-01", "b", "abcde", draw="cde")], EVENT, seed=3)
+    assert r.gross[0] > 0 and np.allclose(r.rand[:, 0] / r.unit, -0.04)               # くらべる組の 20% ÷ 5 だけ負ける
+
+
+def test_the_comparison_can_leave_out_companies_that_were_only_picked():
+    p = world({("a", "2020-03-10"): 0.20})
+    whole = B.run(p, [group("2020-03-02", "2020-04-01", "a", "abcd")], EVENT)
+    apart = B.run(p, [group("2020-03-02", "2020-04-01", "a", "abcd", base=np.array([False, True, True, True]))], EVENT)
+    assert whole.items["excess"][0] == pytest.approx(0.15) and apart.items["excess"][0] == pytest.approx(0.20)

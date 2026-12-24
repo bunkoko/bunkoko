@@ -136,3 +136,10 @@ def test_the_table_reaches_the_group_that_held_the_night_before():
     ex = DAYS.get_loc(pd.Timestamp("2013-09-26"))
     assert p.grow[ex, 0] / p.grow[ex - 1, 0] == pytest.approx(1 + 10 / 500) and p.grow[ex + 1, 0] == p.grow[ex, 0]
     assert C.ANNUAL == 4
+
+
+def test_without_a_single_disclosure_the_table_is_empty():
+    empty = pd.DataFrame(columns=list(C.WANTED), dtype=str)
+    x = pd.DataFrame(500.0, index=DAYS, columns=["a"])
+    t, counts = D.table(C.build(C.table(empty), x, x * 0 + 1))
+    assert t.empty and list(t.columns) == ["code", "ex_date", "amount", "how"] and not any(counts.values())

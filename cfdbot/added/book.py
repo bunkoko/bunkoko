@@ -36,7 +36,7 @@ class Form:
 
 @dataclass
 class Group:
-    """同じ日に買った株の集まり。pick・draw・exits・kind は、どれも pool と同じ並び。"""
+    """同じ日に買った株の集まり。pick・draw・exits・kind・base は、どれも pool と同じ並び。"""
 
     b: int                                  # 買う朝の行
     e: int                                  # 売る朝の行（データの終わりを超えるなら、行の数）
@@ -46,6 +46,7 @@ class Group:
     slot: int = 0
     exits: np.ndarray | None = None         # 会社ごとの売る朝（15 だけ）
     kind: np.ndarray | None = None          # 会社ごとの業種（24 だけ。でたらめに選ぶのは、会社ではなく業種）
+    base: np.ndarray | None = None          # くらべる組に入る会社（真偽。None ＝ pool の全部。発表の形だけ）
 
 
 @dataclass
@@ -218,21 +219,21 @@ def _events(p: Prices, groups: list[Group], form: Form, mon: Months, rng, bench)
     counts, items, held = dict.fromkeys(COUNTS, 0), [], np.zeros(n)
     for g in groups:
         cols, ok = g.pool, p.can_buy[g.b, g.pool]
-        able = np.ones(len(cols), dtype=bool) if g.draw is None else g.draw | g.pick
+        able, whole = (np.ones(len(cols), dtype=bool) if x is None else x for x in (g.draw, g.base))
         want = np.zeros((1 + draws, len(cols)), dtype=bool)
         want[0] = g.pick
         if draws:
             want[1:] = draw(rng, draws, able, int(g.pick.sum()))
         have = want & ok
         counts[NO_BUY] += int((g.pick & ~ok).sum())
-        counts[NO_BUY_POOL] += int((~ok).sum())
+        counts[NO_BUY_POOL] += int((whole & ~ok).sum())
         ends = np.minimum(np.full(len(cols), g.e) if g.exits is None else g.exits, n)
         for e in np.unique(ends[have.any(0)]):
             who = have.any(0) & (ends == e)                                       # この朝に売る会社（本物・でたらめな版のどれかで持つもの）
             rows = mon.cuts(g.b, e)
             v, sold = _marks(p, g.b, e, rows, cols)
             v[-1] = sold
-            base = np.ones(len(rows)) if form.cash else bench[rows] / bench[g.b] if bench is not None else v[:, ok].mean(1)
+            base = np.ones(len(rows)) if form.cash else bench[rows] / bench[g.b] if bench is not None else v[:, whole & ok].mean(1)
             over = v[:, who] - base[:, None]
             np.add.at(acc.T, mon.at(rows[:-1]), np.diff(over, axis=0) @ have[:, who].T.astype(float))
             mine = np.flatnonzero(have[0, who])
