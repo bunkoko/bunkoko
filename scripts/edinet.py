@@ -6,6 +6,8 @@
     python scripts/edinet.py status     # 集めた量
     python scripts/edinet.py momentum   # 1C 文章で近い会社のモメンタム（月 1 回）。2026-10-21 に 1 回計算した（まだ判断できない）ので、止まる
     python scripts/edinet.py lazy       # 案 2 有報の文面の前年との差（月 1 回）。2026-10-21 に 1 回計算した（使えない）ので、止まる
+    python scripts/edinet.py holdings   # 大量保有の届出の「保有目的」「重要提案行為等」の欄を集める（docs/jquants_added.md の JM-31。6 時間ほど。続きから）
+                                        # --check: はじめの確かめ（6 件）／--status: 集めた量／--words: 言い方の表。値段は使わない・計算しない
 
 キーは EDINET のサイトでアカウントを作り、API キーの発行の画面で出す（登録は利用者が行う。docs/todo.md）。
 取った本文は data/edinet（コミットしない）。一覧は 2 秒に 1 件、書類は 3 秒に 1 件、同時に 1 本だけ。
@@ -31,6 +33,8 @@ sys.path.insert(0, str(ROOT))
 
 from cfdbot import edinet as ED  # noqa: E402
 from cfdbot import text_signals as TS  # noqa: E402
+from cfdbot.added import holdings as HO  # noqa: E402
+from cfdbot.wide.base import NotReady  # noqa: E402
 
 # 1 回だけ計算した判定（日付・結果・文書の場所）。書いてあるコマンドは止まる（動かし直さない。試験ではここを空にして動かす）
 JUDGED: dict[str, tuple[str, str, str]] = {
@@ -361,6 +365,42 @@ def cmd_lazy(args) -> Path:
     return write(Path(args.out), "lazy.md", lines)
 
 
+def cmd_holdings(args, today: pd.Timestamp, getter=None, sleep=None) -> Path | None:
+    """大量保有の届出の 2 つの欄を集める（JM-31）。集めるだけで、値段は使わない・計算しない。"""
+    data, out = Path(args.root).parent, Path(args.out)
+
+    def say(t: str) -> None:
+        print(t, flush=True)
+
+    if args.check + args.status + args.words > 1:
+        raise SystemExit("--check・--status・--words は、1 つだけ付ける")
+    try:
+        if args.status:
+            print("\n".join(HO.status_lines(data, today)))
+            return None
+        if args.words:
+            if not any(r["status"] == "ok" for r in HO.load(data)):
+                raise SystemExit("読めた届出が、まだ 1 件も無い。先に ./cfd edinet holdings")
+            shown, local = HO.words(data)
+            print("\n".join(shown))
+            path = write(out, "holdings_words.md", shown)
+            path.with_name("holdings_words_local.txt").write_text("\n".join(local) + "\n", encoding="utf-8")
+            return path
+        cl = client(args, getter, sleep)
+        keep_awake()
+        if args.check:
+            lines = HO.check(data, cl, today, say)
+            print("\n".join(lines))
+            return write(out, "holdings_check.md", lines)
+        got = HO.fetch(data, cl, today, log=say)
+        say(f"この回: 読めた {got['ok']:,}・欄が無い {got['empty']:,}・見られなくなっていた {got['gone']:,}・取れなかった {got['bad']:,}。残り {got['left']:,} 件"
+            + ("（同じコマンドで続きから）" if got["left"] else ""))
+        print("\n".join(HO.status_lines(data, today)))
+        return None
+    except (RuntimeError, NotReady) as e:
+        raise SystemExit(f"止めた: {e}")
+
+
 def keep_awake() -> None:
     """取得が終わるまで Mac を眠らせない（画面は消えてよい。ふたを閉じると眠る）。眠ると回線が切れて「状態 -1」で止まる（2026-10-21）。"""
     if sys.platform == "darwin":
@@ -369,7 +409,7 @@ def keep_awake() -> None:
 
 def main(argv: list[str] | None = None, getter=None, sleep=None, encoder=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("command", choices=["key", "check", "fetch", "status", "momentum", "lazy", "series"])
+    p.add_argument("command", choices=["key", "check", "fetch", "status", "momentum", "lazy", "series", "holdings"])
     p.add_argument("--root", default="data/edinet")
     p.add_argument("--data", default="data/stocks")
     p.add_argument("--out", default="output/edinet")
@@ -377,6 +417,9 @@ def main(argv: list[str] | None = None, getter=None, sleep=None, encoder=None):
     p.add_argument("--max-docs", type=int, default=6000, help="fetch: 1 回に取る有報の上限")
     p.add_argument("--lists-only", action="store_true", help="fetch: 一覧だけを見る（有報の本文は取らない）")
     p.add_argument("--placebo", type=int, default=300)
+    p.add_argument("--check", action="store_true", help="holdings: 6 件だけ取って、項目の名前と数を出す（文は出さない）")
+    p.add_argument("--status", action="store_true", help="holdings: 集めた量と、本文がそろっている最初の月")
+    p.add_argument("--words", action="store_true", help="holdings: 言い方の表（よくある言い方と数だけ。全部の文は手元のファイルだけ）")
     args = p.parse_args(argv)
     today = pd.Timestamp(args.today) if args.today else pd.Timestamp.now(tz="Asia/Tokyo").tz_localize(None).normalize()
 
@@ -396,6 +439,8 @@ def main(argv: list[str] | None = None, getter=None, sleep=None, encoder=None):
         return None
     if args.command == "series":                     # 束ねる検証（docs/bundle.md）のための書き出し。判定はしない
         return cmd_series(args, encoder)
+    if args.command == "holdings":
+        return cmd_holdings(args, today, getter, sleep)
     if args.command in JUDGED:
         when, verdict, where = JUDGED[args.command]
         raise SystemExit(f"判定はもう 1 回計算してある（{when}: {verdict}。{where}）。1 回だけの決まりなので、動かし直さない")

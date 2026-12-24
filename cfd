@@ -142,6 +142,7 @@ case "$cmd" in
   trendvol   一方向に強く動いているときほど、その先も荒れやすいか（docs/trend_vol.md）。--fetch → --check → 引数なしで判定（1 回だけ。利用者の「計算してよい」の後）
   jquants  J-Quants の無料プランで、過去の上場銘柄一覧に後で消えた会社が入るかなどを確かめる（key でキーを保存 → check。docs/survivorship.md）。fetch --from 日 --to 日 で日足・財務・月末の一覧を data/jquants/ に取る（続きから。Free は 13 秒に 1 件）→ status。recheck --check は、確かめ直しの計算の前の点検（数と名前だけ。つながない）。days は、営業日の突き合わせに使う表（Yahoo の 1306 の日付だけ）を data/jquants_days.csv に書く。--check を付けない recheck は 1 回だけの計算（有料のデータと、指令役の合図の後だけ）
   edinet   EDINET の有報の本文で文章の信号を確かめる（key → check → fetch → momentum・lazy。docs/text_signals.md）
+           holdings: 大量保有の届出の「保有目的」「重要提案行為等」の欄を集める（--check → 引数なし → --status → --words。docs/jquants_added.md の JM-31）
   edgar    米国の 10-K のリスク要因（案 2-US）。まず universe（点検 1: 時点ごとの S&P500 と値段。docs/us_text.md）
   overnight 夜だけ持つ（1306 を引けで買い翌朝の寄りで売る）の記録だけの売買の途中経過（docs/overnight.md。お金は動かさない）
   stockpick 個別株をルールで選ぶ検証（--market jp: docs/stockpick.md、--market us: docs/us_equity.md。--fetch で Yahoo から。数分）
