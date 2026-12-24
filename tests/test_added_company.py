@@ -1,0 +1,315 @@
+"""その日までに発表された、いちばん新しい会社の数字（docs/jquants_added.md 1.3・1.4）の試験。作った開示だけを使う。"""
+
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from cfdbot import jquants as J
+from cfdbot.added import company as C
+
+DAYS = pd.bdate_range("2012-01-02", "2016-12-30")
+KINDS = {"1Q": 3, "2Q": 6, "3Q": 9, "FY": 12}
+NAMES = {"earn": "EarnForecastRevision", "div": "DividendForecastRevision"}
+AMOUNTS = {"NP": 100, "OP": 150, "Sales": 2000, "CFO": 120, "EPS": 10, "TA": 3000, "Eq": 1000, "ShOutFY": 1000, "TrShFY": 0}
+
+
+def doc(day: str, kind: str, fy: str, time: str = "15:00:00", code: str = "a", no: str = "", style: str = "_Consolidated_JP", **values) -> dict:
+    """開示 1 つ（取ったままの形）。kind は 1Q・2Q・3Q・FY・earn（業績予想の修正）・div（配当予想の修正）、fy は決算期の終わりの日。"""
+    end = pd.Timestamp(fy)
+    start = end + pd.Timedelta(days=1) - pd.DateOffset(years=1)
+    row = {"DiscDate": day, "DiscTime": time, "Code": code, "DiscNo": no, "CurFYSt": f"{start:%Y-%m-%d}", "CurFYEn": fy,
+           "DocType": NAMES.get(kind) or f"{kind}FinancialStatements{style}"}
+    if kind in KINDS:
+        last = start + pd.DateOffset(months=KINDS[kind]) - pd.Timedelta(days=1)
+        row |= {"CurPerType": kind, "CurPerSt": f"{start:%Y-%m-%d}", "CurPerEn": f"{last:%Y-%m-%d}", **AMOUNTS}
+    if kind == "FY":
+        row |= {"NxtFYSt": f"{end + pd.Timedelta(days=1):%Y-%m-%d}", "NxtFYEn": f"{end + pd.Timedelta(days=1) + pd.DateOffset(years=1) - pd.Timedelta(days=1):%Y-%m-%d}"}
+    return row | values
+
+
+def frame(docs: list[dict]) -> pd.DataFrame:
+    raw = pd.DataFrame(docs)
+    for c in C.WANTED:
+        if c not in raw:
+            raw[c] = ""
+    return C.table(raw.fillna("").astype(str))
+
+
+def market(codes, close: float = 500.0, splits: dict | None = None, gaps: dict | None = None):
+    """実際の終値と、分割・併合の係数（1 株を k 株にする日は 1/k）。"""
+    raw = pd.DataFrame(close, index=DAYS, columns=list(codes))
+    factor = pd.DataFrame(1.0, index=DAYS, columns=list(codes))
+    for code, items in (splits or {}).items():
+        for day, k in items:
+            raw.loc[day:, code] /= k
+            factor.loc[day, code] = 1 / k
+    for code, (a, b) in (gaps or {}).items():
+        raw.loc[a:b, code] = np.nan
+    return raw, factor
+
+
+def company(docs: list[dict], **kw) -> C.Company:
+    codes = sorted({d["Code"] for d in docs})
+    return C.build(frame(docs), *market(codes, **kw))
+
+
+def at(c: C.Company, day: str, code: str = "a") -> dict[str, float]:
+    j = c.codes.get_loc(code)
+    return {k: v[j] for k, v in c.as_of(c.index.get_loc(pd.Timestamp(day))).v.items()}
+
+
+FY13 = doc("2013-05-10", "FY", "2013-03-31", NP=90, DivAnn=20, NxFNp=110, NxFOP=170, NxFSales=2200, NxFDivAnn=22, NxFEPS=11, NxFNp2Q=50)
+
+
+# --------------------------------------------------------------------------- 1.3 今期と予想
+def test_after_the_annual_result_the_next_year_is_the_current_one():
+    got = at(company([FY13]), "2013-06-28")
+    assert got["np"] == 90 and got["f_np"] == 110 and got["f_op"] == 170 and got["f_sales"] == 2200 and got["f_eps"] == 11
+    assert got["f_div"] == 22 and got["div"] == 20
+    assert pd.Timestamp("1970-01-01") + pd.Timedelta(days=int(got["fy_end"])) == pd.Timestamp("2014-03-31")
+    empty = at(company([FY13 | {"NxtFYSt": "", "NxtFYEn": ""}]), "2013-06-28")
+    assert empty["fy_end"] == got["fy_end"]                          # 次の期の終わりの日が空なら、12 か月後
+
+
+def test_nothing_is_known_before_the_day_of_the_disclosure():
+    c = company([FY13])
+    assert np.isnan(at(c, "2013-05-09")["np"]) and at(c, "2013-05-10")["np"] == 90
+
+
+def test_a_disclosure_after_twenty_oclock_counts_from_the_next_day():
+    late, exact, none = (company([FY13 | {"DiscTime": t}]) for t in ("20:00:01", "20:00:00", ""))
+    assert np.isnan(at(late, "2013-05-10")["np"]) and at(late, "2013-05-13")["np"] == 90
+    assert at(exact, "2013-05-10")["np"] == 90 and at(none, "2013-05-10")["np"] == 90
+    assert late.counts["次の日に回した開示"] == 1 and exact.counts["次の日に回した開示"] == 0
+
+
+def test_the_newest_document_decides_the_forecast_and_an_empty_one_means_none():
+    more = [FY13, doc("2013-08-09", "1Q", "2014-03-31", FNP=130, FDivAnn=24)]
+    assert at(company(more), "2013-08-30")["f_np"] == 130 and at(company(more), "2013-08-30")["f_div"] == 24
+    assert at(company(more), "2013-08-08")["f_np"] == 110
+    gone = [*more, doc("2013-10-01", "earn", "2014-03-31", FSales=2300)]          # 純利益の予想を取り下げた
+    assert np.isnan(at(company(gone), "2013-10-31")["f_np"]) and at(company(gone), "2013-10-31")["f_sales"] == 2300
+    assert at(company(gone), "2013-10-31")["f_div"] == 24                          # 配当の欄の無い修正は、配当の予想を消さない
+
+
+def test_a_revision_of_only_the_half_year_does_not_touch_the_full_year_and_the_other_way_round():
+    c = company([FY13, doc("2013-09-10", "earn", "2014-03-31", FNP2Q=60), doc("2013-09-20", "earn", "2014-03-31", FNP=140)])
+    assert at(c, "2013-09-30")["f_np"] == 140 and at(c, "2013-09-30")["f_np_half"] == 60
+    assert at(c, "2013-09-10")["f_np"] == 110
+
+
+def test_a_dividend_revision_changes_the_dividend_only_and_zero_is_a_number():
+    c = company([FY13, doc("2013-09-10", "div", "2014-03-31", FDivAnn=0)])
+    got = at(c, "2013-09-30")
+    assert got["f_div"] == 0 and got["f_np"] == 110
+    empty = at(company([FY13, doc("2013-09-10", "div", "2014-03-31")]), "2013-09-30")
+    assert np.isnan(empty["f_div"])                                                # 「未定」
+    both = at(company([FY13, doc("2013-09-10", "earn", "2014-03-31", FNP=120, FDivAnn=25)]), "2013-09-30")
+    assert both["f_div"] == 25                                                     # 業績予想の修正に、配当の欄が入っていれば使う
+
+
+def test_a_revision_of_the_year_that_ended_leaves_the_current_year_alone():
+    c = company([FY13, doc("2013-05-20", "div", "2013-03-31", FDivAnn=99), doc("2013-05-20", "earn", "2013-03-31", FNP=77)])
+    got = at(c, "2013-06-28")
+    assert got["f_div"] == 22 and got["f_np"] == 110
+
+
+def test_documents_of_the_same_moment_are_read_revision_first_whatever_their_numbers():
+    for a, b in (("1", "2"), ("2", "1")):
+        docs = [FY13, doc("2013-08-09", "1Q", "2014-03-31", FNP=130, no=a), doc("2013-08-09", "earn", "2014-03-31", FNP=120, no=b)]
+        assert at(company(docs), "2013-08-30")["f_np"] == 130
+        assert at(company(docs[::-1]), "2013-08-30")["f_np"] == 130
+    later = [FY13, doc("2013-08-09", "1Q", "2014-03-31", FNP=130, time="13:00:00"), doc("2013-08-09", "earn", "2014-03-31", FNP=120, time="15:00:00")]
+    assert at(company(later), "2013-08-30")["f_np"] == 120                         # 時刻が違えば、時刻の順
+    blank = [FY13, doc("2013-08-09", "1Q", "2014-03-31", FNP=130, time=""), doc("2013-08-09", "earn", "2014-03-31", FNP=120, time="15:00:00")]
+    assert at(company(blank), "2013-08-30")["f_np"] == 130                         # 時刻の無いものは、その日の終わり
+    night = [*blank[:2], doc("2013-08-09", "earn", "2014-03-31", FNP=120, time="21:00:00")]
+    assert at(company(night), "2013-08-09")["f_np"] == 130 and at(company(night), "2013-08-12")["f_np"] == 120
+
+
+def test_a_company_whose_year_is_too_old_or_too_far_is_not_used():
+    c = company([FY13])
+    assert at(c, "2014-07-31")["ok"] and not at(c, "2014-08-01")["ok"]             # 今期の終わり（2014-03-31）から 4 か月まで
+    odd = company([doc("2013-05-10", "FY", "2014-10-31", NP=90)])                  # 日付の誤り: 今期の終わりが 2015-10-31
+    assert not at(odd, "2013-06-28")["ok"]
+
+
+def test_second_statements_trusts_and_odd_periods_are_not_used():
+    again = company([FY13, doc("2013-05-31", "FY", "2013-03-31", NP=55, NxFNp=66)])
+    assert at(again, "2013-06-28")["np"] == 90 and again.counts["訂正とみなした決算短信"] == 1
+    trust = company([doc("2013-05-10", "FY", "2013-03-31", style="_Consolidated_REIT", NP=90)])
+    assert not at(trust, "2013-06-28")["ok"]
+    short = doc("2013-12-10", "3Q", "2013-12-31", CurFYSt="2013-04-01", NP=70, FNP=80)
+    c = company([FY13, short, doc("2014-05-09", "1Q", "2014-12-31", FNP=140, CurFYSt="2014-01-01", CurPerEn="2014-03-31")])
+    assert at(c, "2013-11-29")["ok"] and not at(c, "2013-12-30")["ok"]             # 決算期を変えた会社は、12 か月の期に戻るまで使わない
+    assert at(c, "2014-05-30")["ok"] and at(c, "2014-05-30")["f_np"] == 140
+    change = company([FY13 | {"NxtFYEn": "2013-12-31"}])                           # 次の期が 9 か月
+    assert not at(change, "2013-06-28")["ok"]
+
+
+def test_consolidated_figures_come_first_and_the_single_company_ones_fill_the_blank():
+    c = company([FY13 | {"NP": "", "NCNP": 44, "NxFNp": "", "NxFNCNP": 55, "TA": 3000, "NCTA": 9999}])
+    got = at(c, "2013-06-28")
+    assert got["np"] == 44 and got["f_np"] == 55 and got["ta"] == 3000
+
+
+# --------------------------------------------------------------------------- 1.3 実績・財産・1 年の伸び
+FY12 = doc("2012-05-10", "FY", "2012-03-31", NP=80, DivAnn=18, TA=2500, Eq=900, ShOutFY=950)
+Q13 = doc("2013-08-09", "1Q", "2014-03-31", FNP=130, TA=3300, Eq=1100)
+
+
+def test_annual_figures_are_dropped_after_400_days_and_assets_after_200():
+    c = company([FY13])
+    assert at(c, "2014-06-13")["np"] == 90 and np.isnan(at(c, "2014-06-16")["np"])          # 2013-05-10 から 400 日 ＝ 2014-06-14
+    assert at(c, "2013-11-26")["ta"] == 3000 and np.isnan(at(c, "2013-11-27")["ta"])        # 200 日 ＝ 2013-11-26
+
+
+def test_the_newest_statement_gives_assets_and_the_newest_annual_one_gives_results():
+    got = at(company([FY12, FY13, Q13]), "2013-08-30")
+    assert got["ta"] == 3300 and got["eq"] == 1100 and got["np"] == 90
+    assert got["year_ta"] == 3000                                                  # 終わった期の数字を割るときの総資産は、同じ本決算の値
+    assert got["before_np"] == 80 and got["before_ta"] == 2500
+
+
+def test_the_year_before_is_the_one_that_ended_twelve_months_earlier():
+    old = doc("2011-05-10", "FY", "2011-03-31", NP=70)
+    got = at(company([old, FY13]), "2013-06-28")
+    assert got["np"] == 90 and np.isnan(got["before_np"])
+
+
+def test_growth_compares_with_the_quarter_that_ended_exactly_twelve_months_ago():
+    got = at(company([FY12, FY13]), "2013-06-28")
+    assert got["g_ta"] == pytest.approx(3000 / 2500 - 1) and got["g_shares"] == pytest.approx(1000 / 950 - 1)
+    after = at(company([FY12, FY13, Q13]), "2013-08-30")                           # 去年の第 1 四半期の短信が無い
+    assert np.isnan(after["g_ta"]) and np.isnan(after["g_shares"])
+    split = company([FY12, FY13], splits={"a": [("2012-10-01", 2)]})                # 途中で 1 株が 2 株に。発表の数は 950 → 1000 のまま
+    assert at(split, "2013-06-28")["g_shares"] == pytest.approx(1000 / 1900 - 1)
+
+
+# --------------------------------------------------------------------------- 1.4 時価総額と分割
+def test_market_value_is_the_real_price_times_the_shares_outside_the_company():
+    got = at(company([FY13 | {"TrShFY": 100}]), "2013-06-28")
+    assert got["cap"] == 500 * 900 and got["price"] == 500
+    blank = company([FY13 | {"TrShFY": ""}])
+    assert at(blank, "2013-06-28")["cap"] == 500 * 1000 and blank.counts["自分の株の数が空（0 とみなした）"] == 1
+    assert at(blank, "2013-06-28")["cap_all"] == 500 * 1000
+
+
+def test_a_split_after_the_disclosure_multiplies_the_shares():
+    c = company([FY13], splits={"a": [("2013-06-20", 2)]})
+    assert at(c, "2013-06-19")["cap"] == 500 * 1000 and at(c, "2013-06-20")["cap"] == 250 * 2000
+
+
+@pytest.mark.parametrize(("printed", "cap"), [(2000, 250 * 2000), (1000, 250 * 2000), (1500, np.nan)])
+def test_a_split_between_the_quarter_end_and_the_disclosure_is_judged_by_the_number_before(printed, cap):
+    docs = [doc("2013-02-08", "3Q", "2013-03-31"), FY13 | {"ShOutFY": printed}]    # 4 月 2 日に 1 株が 2 株に。書いてある数が、もう新しいか・古いか
+    c = company(docs, splits={"a": [("2013-04-02", 2)]})
+    assert at(c, "2013-06-28")["cap"] == pytest.approx(cap, nan_ok=True)
+    assert at(c, "2013-04-30")["cap"] == 250 * 2000
+    assert c.counts["株の数が決められない決算短信"] == (1 if np.isnan(cap) else 0)
+    assert c.counts["分割をはさんで株の数を直した決算短信"] == (1 if printed == 1000 else 0)
+
+
+def test_without_an_earlier_number_a_split_before_the_disclosure_cannot_be_judged():
+    c = company([FY13], splits={"a": [("2013-03-27", 2)]})                         # 期の終わりの 2 営業日前
+    assert np.isnan(at(c, "2013-06-28")["cap"])
+    older = company([FY13], splits={"a": [("2013-03-21", 2)]})                     # 5 営業日前（3/22）より前: 何もしない
+    assert at(older, "2013-06-28")["cap"] == 250 * 1000
+    edge = company([FY13], splits={"a": [("2013-03-22", 2)]})
+    assert np.isnan(at(edge, "2013-06-28")["cap"])
+
+
+def test_two_splits_in_a_row_do_not_double_the_shares():
+    docs = [doc("2013-02-08", "3Q", "2013-03-31"),                                  # 1000 株
+            FY13 | {"ShOutFY": 1000},                                               # 4/2 に 2 株へ。書いてある数は、まだ古い
+            doc("2013-08-09", "1Q", "2014-03-31", ShOutFY=6000, FNP=1)]             # 7/2 に 3 株へ。書いてある数は、もう新しい（1000 × 2 × 3）
+    c = company(docs, splits={"a": [("2013-04-02", 2), ("2013-07-02", 3)]})
+    assert at(c, "2013-06-28")["cap"] == pytest.approx(250 * 2000)
+    assert at(c, "2013-07-31")["cap"] == pytest.approx(500 / 6 * 6000)
+    assert at(c, "2013-08-30")["cap"] == pytest.approx(500 / 6 * 6000)
+    between = [doc("2013-02-08", "3Q", "2013-03-31"), doc("2013-08-09", "1Q", "2014-03-31", ShOutFY=2000)]
+    far = company(between, splits={"a": [("2013-05-20", 2), ("2013-07-02", 3)]})    # 5 月の分は、前の短信の後・6 月の終わりより前: 先に掛けておく
+    assert at(far, "2013-08-30")["cap"] == pytest.approx(500 / 6 * 6000)            # 2000 は、7 月の分割の前の数
+
+
+def test_a_late_statement_that_already_counts_the_split_does_not_double_the_next_one():
+    docs = [doc("2012-11-09", "2Q", "2013-03-31"),
+            doc("2013-04-10", "3Q", "2013-03-31"),                                  # 遅れて出た短信（4/2 の分割の後）。書いてある数は、12 月の終わりの 1000 株
+            FY13 | {"ShOutFY": 2000}]                                               # 本決算の数は、もう新しい
+    c = company(docs, splits={"a": [("2013-04-02", 2)]})
+    assert at(c, "2013-04-30")["cap"] == 250 * 2000 and at(c, "2013-06-28")["cap"] == 250 * 2000
+
+
+def test_a_day_without_a_price_uses_the_last_one_of_ten_days_with_the_splits_up_to_then():
+    c = company([FY13], gaps={"a": ("2013-06-17", "2013-07-31")}, splits={"a": [("2013-06-20", 2)]})
+    assert at(c, "2013-06-27")["cap"] == 500 * 1000                                 # 最後の値段は 6/14。その日までの株の数で
+    assert np.isnan(at(c, "2013-06-28")["cap"])                                     # 6/14 は、もう 10 営業日の中に入らない
+
+
+# --------------------------------------------------------------------------- 1.4 予想の配当と分割・併合
+def dividend(docs, day="2013-06-28", **kw):
+    c = company(docs, **kw)
+    known = c.as_of(c.index.get_loc(pd.Timestamp(day)))
+    return known.v["div_yield"][0] * known.v["price"][0], known
+
+
+def test_the_dividend_forecast_is_empty_when_the_count_changed_within_the_year_unless_it_is_zero():
+    inside = {"a": [("2013-06-20", 2)]}
+    lost, known = dividend([FY13], splits=inside)
+    assert np.isnan(lost) and known.count("今期の途中に分割・併合があり、予想の配当を空にした") == 1
+    assert dividend([FY13 | {"NxFDivAnn": 0}], splits=inside)[0] == 0
+    before = {"a": [("2013-03-27", 2)]}                                             # 期が始まる前の分割は、今期の配当の数え方を変えない
+    assert dividend([FY13], splits=before)[0] == pytest.approx(22)
+    assert dividend([FY13])[0] == pytest.approx(22)
+
+
+def test_a_forecast_that_already_counts_a_coming_merger_is_put_back():
+    merge = {"a": [("2013-09-26", 0.2)]}                                            # 9 月の終わりに 5 株を 1 株に
+    done, known = dividend([FY13 | {"NxFDivAnn": 100}], splits=merge)                   # 実績 20 円・予想 100 円 ＝ もう 5 倍で書いてある
+    assert done == pytest.approx(20) and known.count("これからの分割・併合を織り込んだ予想の配当を、割って戻した") == 1
+    assert dividend([FY13 | {"NxFDivAnn": 22}], splits=merge)[0] == pytest.approx(22)       # まだ織り込んでいない
+    lost, known = dividend([FY13 | {"NxFDivAnn": 100, "DivAnn": ""}], splits=merge)
+    assert np.isnan(lost) and known.count("これから併合する会社で、決められず、予想の配当を空にした") == 1
+    assert dividend([FY13 | {"NxFDivAnn": 0, "DivAnn": ""}], splits=merge)[0] == 0          # 無配は、0 円のまま
+
+
+def test_a_coming_split_is_put_back_when_it_is_counted_and_never_empties_the_forecast():
+    split = {"a": [("2013-09-26", 2)]}
+    assert dividend([FY13 | {"NxFDivAnn": 11}], splits=split)[0] == pytest.approx(22)
+    assert dividend([FY13 | {"NxFDivAnn": 22}], splits=split)[0] == pytest.approx(22)
+    kept, known = dividend([FY13 | {"NxFDivAnn": 11, "DivAnn": 0}], splits=split)
+    assert kept == pytest.approx(11) and known.count("これから分割する会社で、決められず、予想の配当をそのまま使った") == 1
+
+
+def test_a_split_at_the_very_end_of_this_year_is_not_looked_at():
+    late = {"a": [("2014-03-27", 2)]}                                               # 今期の終わりの 2 営業日前
+    assert dividend([FY13 | {"NxFDivAnn": 11}], splits=late)[0] == pytest.approx(11)
+    five = {"a": [("2014-03-24", 2)]}                                               # 5 営業日前までは見る
+    assert dividend([FY13 | {"NxFDivAnn": 11}], splits=five)[0] == pytest.approx(22)
+
+
+def test_the_result_is_counted_in_the_new_shares_when_the_count_changed_at_the_year_end():
+    both = {"a": [("2013-03-27", 2), ("2013-09-26", 0.2)]}                          # 期末に 2 株へ。その後 5 株を 1 株に
+    assert dividend([FY13 | {"DivAnn": 40, "NxFDivAnn": 100}], splits=both)[0] == pytest.approx(20)       # 実績は、新しい数え方で 20 円
+    middle = {"a": [("2012-10-01", 2), ("2013-09-26", 0.2)]}                        # 前の期の途中にもあった: 決められない
+    assert np.isnan(dividend([FY13 | {"DivAnn": 20, "NxFDivAnn": 100}], splits=middle)[0])
+
+
+# --------------------------------------------------------------------------- 項目の名前・読み込み
+def test_a_missing_column_stops_with_its_name():
+    with pytest.raises(J.Stop, match="NxFNp"):
+        C.table(pd.DataFrame([{c: "" for c in C.WANTED if c != "NxFNp"}]))
+
+
+def test_the_documents_are_read_from_the_fetched_files(tmp_path):
+    from tests.test_survivorship import Files
+
+    w = Files(tmp_path)
+    for d in (FY13, Q13):
+        w.put("fins", d["DiscDate"], [dict.fromkeys(C.WANTED, "") | d])
+    w.put("fins", "2013-08-12", [dict.fromkeys(C.WANTED, "") | Q13 | {"DiscDate": "2013-08-12", "Code": "b"}], plan="free")
+    w.save()
+    t = C.load(tmp_path, "premium")
+    assert len(t) == 2 and t["code"].tolist() == ["a", "a"]                          # 別のプランで取った日は混ぜない
