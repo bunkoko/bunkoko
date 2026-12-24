@@ -261,10 +261,14 @@ def _alone_with_new_lists(data, client, today, log):
         store.unlock()
 
 
+def _codes(data) -> dict[str, str]:
+    """会社の EDINET の番号 → 証券コード（5 桁。後で見たほう）。"""
+    t = W._table(Path(data) / W.FCODES, W.COLS_CODES).sort_values("seen_on", kind="stable")
+    return {e.strip(): code5(s) for e, s in zip(t["edinetCode"], t["secCode"])}
+
+
 def _run(data, client, docs: pd.DataFrame, log) -> tuple[dict, list[tuple[dict, list[tuple[str, str]]]]]:
-    got, out, first, bad = {"ok": 0, "empty": 0, "gone": 0, "bad": 0}, [], CSV_FORM, 0
-    codes = W._table(Path(data) / W.FCODES, W.COLS_CODES).sort_values("seen_on", kind="stable")
-    codes = {e.strip(): code5(s) for e, s in zip(codes["edinetCode"], codes["secCode"])}
+    got, out, first, bad, codes = {"ok": 0, "empty": 0, "gone": 0, "bad": 0}, [], CSV_FORM, 0, _codes(data)
     for n, doc in enumerate(docs.itertuples(index=False), 1):
         rec, names, first = _take(client, doc, codes, first)
         _append(data, rec)
@@ -328,6 +332,20 @@ def first_month(t: pd.DataFrame) -> pd.Period | None:
     """本文が、月の初めからそろっている、最初の月: 読めた割合が 95% 以上の、最初の月（後の月の穴では、始まりをずらさない。様子に出す）。"""
     whole = t.index[t["read"] >= WHOLE * t["new"]]
     return pd.Period(whole[0], "M") if len(whole) else None
+
+
+def filings(data) -> pd.DataFrame:
+    """検証（JM-31）が使う表。新しい大量保有報告書ごとの、出した日と時刻・相手の会社・欄を読めたか・印 ①（Proposal）と ②（Purpose）。文は入れない。"""
+    cols, recs = ["SubDate", "SubTime", "Code", "Status", "Proposal", "Purpose"], {r["docID"]: r for r in load(data)}
+    if not recs or not (Path(data) / W.F350).exists():
+        return pd.DataFrame(columns=cols, dtype=str)
+    codes, rows = _codes(data), []
+    for d in new_reports(data).itertuples(index=False):
+        r = recs.get(d.docID, {"status": "", "code": "", "rows": []})
+        text = {k: [x["value"] for x in r["rows"] if x["kind"] == k] for k in NAMES}
+        rows.append((f"{d.when:%Y-%m-%d}", f"{d.when:%H:%M}", r["code"] or codes.get(d.issuerEdinetCode.strip(), ""), r["status"],
+                     "1" * any(map(has_proposal, text["proposal"])), "1" * any(map(has_purpose, text["purpose"]))))
+    return pd.DataFrame(rows, columns=cols, dtype=str)
 
 
 def status_lines(data, today) -> list[str]:

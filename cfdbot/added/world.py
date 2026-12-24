@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -100,12 +100,23 @@ class World:
     company: C.Company
     prices: P.Prices
     special: pd.DataFrame | None = None     # 特別・記念の配当（code・ex_date・amount。配当金の表から。JM-10 の参考の列だけが使う）
+    more: Callable[[str], Iterable[pd.DataFrame]] | None = None                   # 別に取るデータの読み方（extra.KINDS の名前 → 頼んだ日ごとの表。文字のまま）
     month: np.ndarray = field(init=False)   # 行 → 月の通し番号
     _line: dict[int, tuple[np.ndarray, np.ndarray]] = field(default_factory=dict)
     _spread: dict[int, np.ndarray] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         self.month = self.index.to_period("M").asi8
+
+    # 別に取るデータ（JM-4〜6・15・26〜33・37）
+    def pieces(self, name: str) -> Iterator[pd.DataFrame]:
+        """頼んだ日ごとの表（文字のまま）。取っていなければ、1 つも無い。"""
+        return iter(()) if self.more is None else iter(self.more(name))
+
+    def whole(self, name: str, *cols: str) -> pd.DataFrame:
+        """1 つにつないだ表の、cols の列（空は ""）。"""
+        parts = [t[list(cols)] for t in self.pieces(name)]
+        return (pd.concat(parts, ignore_index=True) if parts else pd.DataFrame(columns=list(cols), dtype=object)).fillna("")
 
     # 月
     def first(self, month) -> int:

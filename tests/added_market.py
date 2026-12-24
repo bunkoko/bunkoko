@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 from functools import lru_cache
 
 import numpy as np
@@ -212,3 +213,10 @@ def until(parts: dict, day: pd.Timestamp, told: pd.Timestamp | None = None) -> d
         out[k] = parts[k].copy()
         (out[k].iloc if isinstance(out[k], pd.DataFrame) else out[k])[~keep] = 0.0 if k in ("value", "volume") else np.nan
     return out | {"factor": parts["factor"], "docs": parts["docs"][late <= (told or day)], "lists": {k: v for k, v in parts["lists"].items() if pd.Timestamp(k) <= day}}
+
+
+# --------------------------------------------------------------------------- 別に取るデータ（JM-4〜6・15・26〜33・37）
+def more(**tables):
+    """World.more に渡す形。表を、取ったファイルを読んだときと同じ形（全部が文字。空は欠け）にして、頼んだ日ごとに分けずに 1 つで返す。"""
+    read = {name: pd.read_csv(io.StringIO(pd.DataFrame(t).to_csv(index=False)), dtype=str) for name, t in tables.items()}
+    return lambda name: [read[name]] if name in read else []

@@ -371,3 +371,23 @@ def test_words_before_anything_was_fetched_says_so(tmp_path):
     _list_files(tmp_path, DOCS)
     with pytest.raises(SystemExit, match="まだ 1 件も"):
         _command().main(["holdings", "--root", str(tmp_path / "edinet"), "--out", str(tmp_path / "out"), "--today", "2026-12-26", "--words"])
+
+
+# --------------------------------------------------------------------------- 検証が使う表（文は入れない）
+def test_the_table_for_the_test_has_signs_but_no_sentences(tmp_path):
+    _list_files(tmp_path, [*DOCS, _doc("D5", "2026-06-02 20:30", issuer="E2"), _doc("D6", "2026-06-03 09:00", issuer="E7")])
+    write = "状況に応じて重要提案行為等を行うことがある。"
+    _save(tmp_path, [_rec("D1", "2021-12-27 09:00", status="gone", code=""), _rec("D2", "2022-01-05 10:00", proposal="株主提案を行う"),
+                     _rec("D3", "2024-03-05 15:00", purpose=write, code=""), _rec("D4", "2026-06-01 15:00", code="99840"), _rec("CHG", "2024-03-05 15:00", purpose=write)])
+    t = H.filings(tmp_path)
+    assert list(t.columns) == ["SubDate", "SubTime", "Code", "Status", "Proposal", "Purpose"] and (t.map(type) == str).all(axis=None)
+    assert t.to_numpy().tolist() == [["2021-12-20", "10:00", "72030", "", "", ""], ["2021-12-27", "09:00", "72030", "gone", "", ""], ["2022-01-05", "10:00", "72030", "ok", "1", ""],
+                                     ["2024-03-05", "15:00", "72030", "ok", "", "1"], ["2026-06-01", "15:00", "99840", "ok", "", ""], ["2026-06-02", "20:30", "99840", "", "", ""],
+                                     ["2026-06-03", "09:00", "", "", "", ""]]
+    assert "提案" not in t.to_csv() and "投資" not in t.to_csv()
+
+
+def test_the_table_is_empty_before_anything_was_fetched(tmp_path):
+    assert len(H.filings(tmp_path)) == 0
+    _list_files(tmp_path, DOCS)
+    assert len(H.filings(tmp_path)) == 0                                             # 届出の一覧だけあって、文を 1 つも取っていない
