@@ -7,6 +7,7 @@
     python scripts/jquants.py status         # 何を何日分・何行取ったか（ネットにはつながない）
     python scripts/jquants.py recheck --check   # 確かめ直しの計算の前の点検と、道具の 2 つ目の予行（数と名前だけ。ネットにはつながない。docs/survivorship.md 8.7）
     python scripts/jquants.py days           # 別の出所の営業日の表（Yahoo の 1306 の日足の日付だけ）を data/jquants_days.csv に書く（status・recheck の --trading-days に渡す）
+    python scripts/jquants.py added --check  # 足す検証（docs/jquants_added.md）の、計算の前の点検（数と名前だけ。何度でもよい。ネットにはつながない）
 
 キーは J-Quants のダッシュボードの設定（Settings → API Key）で発行する（登録は利用者が行う）。
 取ったものは data/jquants/ に置く（コミットしない。規約: 個人の私的利用のみ・再配布は不可）。
@@ -169,6 +170,38 @@ def _recheck(args) -> Path:
     return f
 
 
+def _added(args) -> Path:
+    """足す検証（docs/jquants_added.md）。--check は点検だけ（何度でもよい）。付けなければ、もう一度点検してから、指令役の合図のある番号を、1 回だけ計算する。"""
+    from cfdbot.added import ready as A
+    from cfdbot.added import study as T
+
+    root, made = Path(args.dir), f"{pd.Timestamp.now(tz='Asia/Tokyo'):%Y%m%d-%H%M}"
+    say = lambda x: print(x, file=sys.stderr, flush=True)                          # 進み具合は、書き写す行と混ぜない
+    try:
+        why = None if args.check else T.refuse(root)
+        if why:                                                                    # 計算してはいけない理由は、営業日の表を読む前に言う
+            raise J.Stop(why)
+        td = J.read_trading_days(Path(args.trading_days)) if args.trading_days else None
+        if not args.check:
+            T.gate(root, td)
+        r, found, plans = T.look(root, td, log=say)
+        lines = found.lines + found.warns
+        if args.check:
+            f = Path(args.out) / made / "added_check.txt"
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text("\n".join(lines) + "\n", encoding="utf-8")                # 長い出力は、途中が省かれて届くことがあるので、ファイルにも書く
+            print("\n".join([*lines, T.next_step(found, root, f)]), flush=True)
+            return f
+        print("\n".join(lines), flush=True)
+        fund = A.fund(root, r.w.index)
+        print("\n1 回だけの計算を始める（数分〜数十分。途中で止まっても、印が無ければ、同じコマンドでやり直せる。やり直す前に、指令役に見せる）…", flush=True)
+        f = T.run(r, found, plans, fund, out=Path(args.out), made=made, log=say)
+    except J.Stop as e:
+        raise SystemExit(f"止めた: {e}")
+    print(f"\n報告: {f}（判定は 1 章。2 章からは参考で、判定しない）。1 回だけの計算は済んだ（印 {root / T.MARKER}。消さない・動かし直さない）", flush=True)
+    return f
+
+
 DAYS_FILE = Path("data") / "jquants_days.csv"       # 別の出所の営業日の表（Yahoo の 1306 の日足の日付だけ。J-Quants のデータではない。コミットしない）
 DAYS_FROM, PERIOD_START = "2008-01-01", "2008-05-07"   # 表を取り始める日・確かめ直しの始まり（docs/survivorship.md 2 章）
 
@@ -204,8 +237,8 @@ def _getter():
 
 def main(argv: list[str] | None = None, getter=None, sleep=None) -> Path | None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("command", choices=["check", "key", "fetch", "status", "recheck", "days"])
-    p.add_argument("--check", action="store_true", help="recheck: 計算の前の点検だけ（数と名前だけ。成績は出さない。何度でもよい）")
+    p.add_argument("command", choices=["check", "key", "fetch", "status", "recheck", "days", "added"])
+    p.add_argument("--check", action="store_true", help="recheck・added: 計算の前の点検だけ（数と名前だけ。成績は出さない。何度でもよい）")
     p.add_argument("--universe", default=str(S.UNIVERSE), help="recheck: 今の 490 社の一覧（既定 data/stocks/universe_jp.csv）")
     p.add_argument("--before", type=int, default=None, metavar="数",
                    help="recheck: 計算の前の試した数（その時点の docs/review.md の数。--check を付けないときに要る）")
@@ -251,6 +284,8 @@ def main(argv: list[str] | None = None, getter=None, sleep=None) -> Path | None:
         return _recheck(args)
     if args.command == "days":
         return _days(args)
+    if args.command == "added":
+        return _added(args)
 
     if getter is None:
         getter = _getter()

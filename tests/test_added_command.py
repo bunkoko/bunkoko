@@ -1,0 +1,170 @@
+"""./cfd jquants added（足す検証の点検と、1 回だけの計算）の試験。作ったファイルと、作った市場だけを使う。ネットには、つながない。"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import replace
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from cfdbot import jquants as J
+from cfdbot import overnight, recheck
+from cfdbot.added import checks as K
+from cfdbot.added import judge as Q
+from cfdbot.added import ready as A
+from cfdbot.added import study as T
+from tests import added_files as F
+from tests import added_market as M
+from tests.test_survivorship import _script
+
+LONG = pd.bdate_range("2017-06-01", "2025-06-30")
+
+
+def yahoo(monkeypatch, index) -> list:
+    """1306 の日足の替え玉（Yahoo には、つながない）。返り値は、呼ばれた数を見るため。"""
+    calls = []
+    line = 100 * np.cumprod(1 + np.random.default_rng(1).normal(0.0002, 0.01, len(index)))
+
+    def fetch(ticker, since):
+        calls.append(ticker)
+        return pd.DataFrame({"date": index.strftime("%Y-%m-%d"), "open": line * 0.999, "close": line})
+    monkeypatch.setattr(overnight, "fetch_adjusted", fetch)
+    return calls
+
+
+def tool(monkeypatch, root, tmp_path, index):
+    m = _script("jq_added")
+    monkeypatch.setattr(m, "_getter", lambda: (_ for _ in ()).throw(AssertionError("J-Quants につなごうとした")))
+    days = tmp_path / "days.csv"
+    days.write_text("Date\n" + "\n".join(index.strftime("%Y-%m-%d")) + "\n", encoding="utf-8")
+    return m, ["added", "--dir", str(root), "--trading-days", str(days), "--out", str(tmp_path / "out")]
+
+
+@pytest.fixture(scope="module")
+def files(tmp_path_factory):
+    index = pd.bdate_range("2024-01-04", "2025-12-30")
+    return index[:60], F.write(tmp_path_factory.mktemp("jq"), F.cut(M.lively(index, n=30, seed=1), 60))
+
+
+@pytest.fixture(scope="module")
+def market():
+    return M.ready_of(**M.lively(LONG, n=260, seed=5))
+
+
+@pytest.fixture
+def long(market, tmp_path, monkeypatch):
+    """本物の大きさに近い長さ（8 年）の市場を、ファイルを読む所だけ替え玉にして、コマンドに渡す。"""
+    root = tmp_path / "jq"
+    J.save_state(root, {"version": 1, "items": {"bars": {f"{LONG[-1]:%Y-%m-%d}": {"status": 200, "rows": 1, "pages": 1, "plan": "premium"}}}})
+    (root / recheck.MARKER).write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(A, "prepare", lambda *a, **k: replace(market, root=root))
+    monkeypatch.setattr(T, "record", lambda *a: [])
+    return root
+
+
+# --------------------------------------------------------------------------- 点検
+def test_the_check_reads_the_files_shows_the_lines_and_writes_them_to_a_file(files, tmp_path, monkeypatch, capsys):
+    index, root = files
+    m, args = tool(monkeypatch, root, tmp_path, index)
+    calls = yahoo(monkeypatch, index)
+    out = m.main([*args, "--check"])
+    shown = capsys.readouterr().out.splitlines()
+    assert out.name == "added_check.txt" and out.parent.parent == tmp_path / "out" and out.read_text(encoding="utf-8").splitlines() == shown[:-1]
+    assert shown[0].startswith("- 取得の記録: ") and any(x.startswith("- 日足: 2024-01-04〜") for x in shown) and any(x.startswith("- JM-39 ") for x in shown)
+    assert str(out) in shown[-1] and shown[-1].startswith("⚠ が ") and "指令役に見せる" in shown[-1]    # 60 日分の作り物なので、止める線に、いくつも当たる
+    assert not calls and not (root / T.MARKER).exists() and not (root / "added_1306.csv").exists()   # 点検だけのときは、どこにもつながない・印も置かない
+
+
+def test_the_last_line_of_the_check_says_what_may_be_done_next(monkeypatch, tmp_path):
+    (tmp_path / recheck.MARKER).write_text("{}", encoding="utf-8")
+    clean, bad = K.Found(), K.Found()
+    bad.stop((16, 22), "作った理由")
+    path = tmp_path / "x.txt"
+    assert T.next_step(clean, tmp_path, path).startswith("⚠ は無い。まだ計算しない") and str(path) in T.next_step(clean, tmp_path, path)
+    line = T.next_step(bad, tmp_path, path)
+    assert line.startswith("⚠ が 1 行ある（当たった番号: 16・22）") and "直そうとしない" in line and str(path) in line
+    monkeypatch.setattr(T, "GO", T.Go("2027-01-10", (10, 16), before=116))
+    assert "計算は ./cfd jquants added（1 回だけ）" in T.next_step(clean, tmp_path, path) and "10・16" in T.next_step(clean, tmp_path, path)
+    assert "計算は" not in T.next_step(bad, tmp_path, path)                            # 合図にある番号が、止める線に当たっている間は、先に指令役へ
+    monkeypatch.setattr(T, "GO", T.Go("2027-01-10", (10, 16), before=116, seen=(16,)))
+    assert "計算は ./cfd jquants added（1 回だけ）" in T.next_step(bad, tmp_path, path)  # 指令役が見て「進めてよい」とした番号だけなら、進める
+    (tmp_path / T.MARKER).write_text(json.dumps({"10": {}, "16": {}}), encoding="utf-8")
+    assert "もう済んでいる" in T.next_step(clean, tmp_path, path)
+    (tmp_path / T.MARKER).unlink()
+    (tmp_path / recheck.MARKER).unlink()                                              # 登録済みの 6 つが、まだ済んでいない間は、合図があっても「計算は…」と言わない
+    assert "まだ計算しない" in T.next_step(clean, tmp_path, path) and "計算は ./cfd" not in T.next_step(clean, tmp_path, path)
+
+
+def test_the_check_says_why_when_there_is_nothing_to_read(tmp_path, monkeypatch):
+    m, args = tool(monkeypatch, tmp_path / "none", tmp_path, LONG[:40])
+    with pytest.raises(SystemExit, match="止めた: 取ったものがまだ無い"):
+        m.main([*args, "--check"])
+
+
+# --------------------------------------------------------------------------- 計算
+def test_nothing_is_computed_without_the_signal(files, tmp_path, monkeypatch, capsys):
+    index, root = files
+    m, args = tool(monkeypatch, root, tmp_path, index)
+    monkeypatch.setattr(A, "prepare", lambda *a, **k: (_ for _ in ()).throw(AssertionError("読み始めた")))
+    with pytest.raises(SystemExit, match="止めた: 登録済みの 6 つの計算が、まだ済んでいない"):
+        m.main(args)
+    other = tmp_path / "jq"
+    J.save_state(other, J.load_state(root))
+    (other / recheck.MARKER).write_text("{}", encoding="utf-8")
+    m, args = tool(monkeypatch, other, tmp_path, index)
+    for table in (args, [x.replace("days.csv", "nofile.csv") for x in args]):           # 合図が無いことを、営業日の表が読めないことより先に言う
+        with pytest.raises(SystemExit, match="止めた: 指令役の「計算してよい」が、まだ道具に書かれていない"):
+            m.main(table)
+    monkeypatch.setattr(T, "GO", T.Go("2027-01-10", (10,), before=116))
+    with pytest.raises(SystemExit, match="止めた: --trading-days"):
+        m.main([a for a in args if a != "--trading-days" and not a.endswith("days.csv")])
+    assert capsys.readouterr().out == "" and not (other / T.MARKER).exists()
+
+
+def test_the_command_checks_again_computes_once_and_says_where_the_report_is(long, tmp_path, monkeypatch, capsys):
+    m, args = tool(monkeypatch, long, tmp_path, LONG)
+    calls = yahoo(monkeypatch, LONG)
+    monkeypatch.setattr(T, "GO", T.Go("2027-01-10", (10, 22), before=116, seen=(10, 22)))
+    f = m.main(args)
+    shown = capsys.readouterr().out
+    assert f.name == "added.md" and f"報告: {f}" in shown and "1 回だけの計算は済んだ" in shown and str(long / T.MARKER) in shown
+    text = f.read_text(encoding="utf-8")
+    assert "- 取得の記録: ⚠ は無い" in text.split("## 5.")[1] and "| JM-10 " in text and "| JM-22 " in text and calls == ["1306.T"]
+    assert set(json.loads((long / T.MARKER).read_text(encoding="utf-8"))) == {"10", "22"}
+    with pytest.raises(SystemExit, match="止めた: 合図のある番号は、どれも、もう 1 回計算した"):
+        m.main(args)
+
+
+def test_a_failed_fetch_of_the_fund_stops_before_any_number_is_computed(long, tmp_path, monkeypatch):
+    m, args = tool(monkeypatch, long, tmp_path, LONG)
+    monkeypatch.setattr(T, "GO", T.Go("2027-01-10", (10,), before=116, seen=(10,)))
+    monkeypatch.setattr(overnight, "fetch_adjusted", lambda *a: (_ for _ in ()).throw(OSError("回線")))
+    monkeypatch.setattr(T, "run", lambda *a, **k: (_ for _ in ()).throw(AssertionError("計算を始めた")))
+    with pytest.raises(SystemExit, match="止めた: 1306.T の日足を取れなかった"):
+        m.main(args)
+    assert not (long / T.MARKER).exists()
+
+
+def test_when_every_number_is_stopped_nothing_is_written(long, tmp_path, monkeypatch):
+    m, args = tool(monkeypatch, long, tmp_path, LONG)
+    yahoo(monkeypatch, LONG)
+    monkeypatch.setattr(T, "GO", T.Go("2027-01-10", (16, 22), before=116))
+    found = K.Found()
+    found.stop((16, 22), "作った理由")
+    monkeypatch.setattr(K, "check", lambda r, numbers=None, log=None: (found, {}))
+    with pytest.raises(SystemExit, match="止めた: 合図のある番号（16・22）が、どれも、止める線に当たっている.*作った理由"):
+        m.main(args)
+    assert not (long / T.MARKER).exists() and not list((tmp_path / "out").glob("*/added.md"))
+
+
+def test_the_words_on_the_screen_never_carry_a_result_before_the_report_is_written(long, tmp_path, monkeypatch, capsys):
+    m, args = tool(monkeypatch, long, tmp_path, LONG)
+    yahoo(monkeypatch, LONG)
+    monkeypatch.setattr(T, "GO", T.Go("2027-01-10", (22,), before=116, seen=(22,)))
+    monkeypatch.setattr(T.P, "report", lambda *a, **k: (_ for _ in ()).throw(J.Stop("書けなかった")))
+    with pytest.raises(SystemExit, match="止めた: 書けなかった"):
+        m.main(args)
+    shown = "".join(capsys.readouterr())
+    assert not any(w in shown for w in (Q.GOOD, Q.UNSURE, Q.BAD)) and "t 値" not in shown.split("1 回だけの計算を始める")[1] and not (long / T.MARKER).exists()
