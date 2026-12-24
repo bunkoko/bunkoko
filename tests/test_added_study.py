@@ -209,6 +209,17 @@ def test_a_warning_that_came_after_the_signal_makes_the_number_wait_again(parts,
     assert T.left(root) == [16] and "- JM-16 優待・配当の権利の日の前に持つ: 指令役が見た理由／その後に出た理由" in text.split("### 1.2")[1]
 
 
+def test_words_of_the_commander_that_stop_before_the_years_never_count_as_seen(monkeypatch):
+    why = "見くらべられない年がある: 2008・2009・2010（もう取ってある）"
+    count = "組が 1 つも無い年がある（1／8）"
+    for word, new in (("見くらべられない年がある", True), ("見くらべられない年がある:", True), ("見くらべられない年がある: ", True), ("見くらべられない年がある: 2008", True),
+                      ("見くらべられない年がある: 2008・2009・2010", False), (why, False), (count[:-5], True), (count[:-4], True), (count, False)):
+        go(monkeypatch, (1,), seen={word: (1,)})
+        found, text = K.Found(), count if word[0] == "組" else why
+        found.stop((1,), text)
+        assert T.unseen(found, 1) == [text] * new, word                                 # 短く切ったことばを通すと、後から増えた年まで、黙って通してしまう
+
+
 def test_a_year_added_after_the_commander_looked_is_a_new_warning(monkeypatch):
     seen = "見くらべられない年がある: 2008・2009・2010"
     go(monkeypatch, (1,), seen={seen: (1,), "合う割合が届かない年がある: 2016 93": (1,)})

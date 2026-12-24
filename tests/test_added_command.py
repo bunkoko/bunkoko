@@ -61,14 +61,14 @@ def test_the_check_reads_the_files_shows_the_lines_and_writes_them_to_a_file(fil
     m, args = tool(monkeypatch, root, tmp_path, index)
     out = m.main([*args, "--check"])
     shown = capsys.readouterr().out.splitlines()
-    assert out.name == "added_check.txt" and out.parent.parent == tmp_path / "out" and out.read_text(encoding="utf-8").splitlines() == shown[:-1]
+    assert out.name == "added_check.txt" and out.parent.parent == tmp_path / "out" and out.read_text(encoding="utf-8").splitlines() == shown          # いちばん終わりの行も、書き写すファイルに入れる
     assert shown[0].startswith("- 取得の記録: ") and any(x.startswith("- 日足: 2024-01-04〜") for x in shown) and any(x.startswith("- JM-39 ") for x in shown)
     assert sum(x.startswith("- 計算の通しの予行") for x in shown) == 1                # 計算の道も、でたらめな値段で、最後まで動かしてみる
     assert str(out) in shown[-1] and shown[-1].startswith("⚠ が ") and "指令役に見せる" in shown[-1]    # 60 日分の作り物なので、止める線に、いくつも当たる
     assert not (root / T.MARKER).exists()                                             # 点検だけのときは、印を置かない
 
 
-def test_the_finished_lines_are_already_in_the_file_when_the_rehearsal_is_cut_off(files, tmp_path, monkeypatch):
+def test_the_finished_lines_are_already_in_the_file_when_the_rehearsal_is_cut_off(files, tmp_path, monkeypatch, capsys):
     index, root = files
     m, args = tool(monkeypatch, root, tmp_path, index)
 
@@ -82,6 +82,8 @@ def test_the_finished_lines_are_already_in_the_file_when_the_rehearsal_is_cut_of
     lines = f.read_text(encoding="utf-8").splitlines()
     assert lines[0].startswith("- 取得の記録: ") and any(x.startswith("- JM-39 ") for x in lines) and any(x.startswith("⚠ ") for x in lines) and "- 予行の行" not in lines
     assert lines[-1].startswith("（計算の通しの予行を始める前まで") and "この行が残っていたら" in lines[-1]
+    said = capsys.readouterr()
+    assert said.out == "" and str(f) in said.err                                       # 切れたときに、どのファイルを見ればよいかが、記録に残っている
 
 
 def test_a_warning_of_the_fetch_record_is_counted_in_the_last_line(monkeypatch, tmp_path):

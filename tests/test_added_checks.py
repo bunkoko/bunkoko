@@ -178,6 +178,8 @@ def test_a_year_without_the_given_market_value_is_compared_with_the_half_yearly_
     there, line = [x for x in out.lines if "割安さの指標" in x]                       # 2013 年は、日足に時価総額があるので、止める線は当てない（見くらべた数だけ出す）
     assert there.startswith("- 日足に時価総額のある年") and "止める線は無い" in there and f"2013 {'100%' if scale == 1.05 else '0%'}（まん中の比 {middle}）" in there and "2014" not in there
     assert "日足に時価総額の無い年" in line and "2014" in line and "2013" not in line and f"まん中の比 {middle}" in line
+    for head in ("- 3 割より大きくちがう数（会社 × 半年）: ", "- 合わない分の内わけ（自分で作ったほうが、大きい／小さい／会社の数。会社 × 半年）: "):
+        assert [x[len(head):][:4] for x in out.lines if x.startswith(head)] == ["2013", "2014"]       # 内わけは、どちらの年にも出す（契約の前の点検では、日足に時価総額がある年しか無い）
     assert [n for n, _ in out.stops] == ([K.NEED_CAP] if stopped else []) and (not stopped or "割安さの指標" in out.stops[0][1])
 
 

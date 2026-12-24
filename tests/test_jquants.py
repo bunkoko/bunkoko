@@ -428,6 +428,23 @@ def test_a_monthly_list_that_came_back_empty_once_is_asked_again_by_the_same_com
     assert len(calls) == 1                                                                           # 取れた後は、頼まない
 
 
+def test_a_monthly_list_that_came_back_with_another_date_is_asked_again_by_the_same_command(tmp_path):
+    run = lambda get, **kw: J.run_fetch(_client(get), S0, S1, ["bars", "master"], "premium", root=tmp_path, now=NOW, log=lambda s: None, **kw)
+    wrong = lambda: [x for x in J.status_lines(J.fetch_status(tmp_path)) if "日付が指定と違う日" in x]
+    other = lambda path: {(path, "2026-09-30"): (200, json.dumps({"data": [{"Date": "2026-09-29", "Code": "13010", "C": 11.0}]}).encode())}
+    run(_fake_sep(bad=other("/equities/master"))[0])
+    line, = wrong()
+    assert "違う日 1: 2026-09-30" in line and "同じ命令でもう一度" in line
+    get, calls = _fake_sep()
+    run(get)
+    assert calls == [("/equities/master", {"date": "2026-09-30"})] and wrong() == []
+    run(get)
+    assert len(calls) == 1                                                                           # 直った後は、頼まない
+    J.run_fetch(_client(_fake_sep(bad=other("/equities/bars/daily"))[0]), S1, S1, ["bars"], "premium", root=tmp_path / "b", now=NOW, log=lambda s: None)
+    again = lambda **kw: J.fetch_plan(J.load_state(tmp_path / "b"), tmp_path / "b", S1, S1, ["bars"], "premium", NOW, **kw)["bars"]
+    assert again() == [] and again(retry_empty=True) == ["2026-09-30"]                                # 日足は、--retry-empty を付けたときだけ
+
+
 def test_a_trading_day_without_any_statement_is_told_with_its_date_but_does_not_stop(tmp_path):
     empty = (200, b'{"data": []}')
     get = _fake_sep(bad={("/fins/summary", "2026-09-01"): empty, ("/fins/summary", "2026-09-15"): empty})[0]

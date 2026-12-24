@@ -42,7 +42,7 @@ class Go:
     date: str                               # 「計算してよい」と書いた日（YYYY-MM-DD）
     numbers: tuple[int, ...]                # 計算してよい番号
     before: int                             # 計算の前の、試した数（docs/review.md の数）
-    seen: dict[str, tuple[int, ...]] = field(default_factory=dict)   # 指令役が見て「進めてよい」とした ⚠: その始めの言葉（「⚠ 」の後ろから）→ 進めてよい番号
+    seen: dict[str, tuple[int, ...]] = field(default_factory=dict)   # 指令役が見て「進めてよい」とした ⚠: 「⚠ 」の後ろから「 → 止める番号」の前までを、そのまま全部（年や数の並びの前や途中で切らない）→ 進めてよい番号
     last: bool = False                      # これで全部終わるか（「偶然でもいくつ通るか」の表を出す。40 を計算できるのは、この回だけ）
     without: tuple[int, ...] = ()           # 計算できないと決めた番号（理由は 11 章。last のときは、残りの番号を全部、numbers かここに書く）
 
@@ -69,7 +69,7 @@ def left(root: Path) -> list[int]:
 
 def unseen(found: Found, n: int) -> list[str]:
     """番号 n の当たった止める線のうち、指令役が、まだ「進めてよい」としていないもの。"""
-    same = lambda why, word: word and why.startswith(word) and not re.match(r"[・.\d]", why[len(word):])      # 見た後に、年や数が増えたものは、まだ見ていない ⚠
+    same = lambda why, word: word and why.startswith(word) and not re.match(r"\s*(?:[:・.\d]|（\d)", why[len(word):])   # 後ろに年や数が続く（見た後に増えた・短く切って書いた）ものは、まだ見ていない ⚠
     return [why for why in found.of(n) if not any(same(why, word) and n in those for word, those in GO.seen.items())]
 
 

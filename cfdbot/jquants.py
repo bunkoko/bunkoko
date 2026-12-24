@@ -498,6 +498,8 @@ def item_done(entry: dict | None, root: Path, kind: str, day: str, plan: str, no
 
     プランを替えたら全部取り直す（調整後の値は「取った日」が基準のはずなので、Free で試した分と有料で取った分を混ぜない）。
     """
+    if retry_empty and _has_rows(entry) and entry.get("dates", [day]) != [day]:
+        return False                                 # 返ってきた行の日付が、指定と違う日（使わないので、「行なし」と同じように、もう一度聞く）
     if _has_rows(entry):
         return entry.get("plan") == plan and day_file(root, kind, day).exists()
     if _is_empty(entry) and not retry_empty:
@@ -764,7 +766,7 @@ def status_lines(st: dict) -> list[str]:
         if v.get("stray"):
             L.append(f"  - ⚠ 記録に無いのにファイルがある日 {len(v['stray'])}: {show(v['stray'])}（前のプランの残りなど。計算では読まない。消してよい）")
         if v["wrong_date"]:
-            L.append(f"  - ⚠ 返ってきた行の日付が指定と違う日 {len(v['wrong_date'])}: {show(v['wrong_date'])}（確かめ直しでは使わない）")
+            L.append(f"  - ⚠ 返ってきた行の日付が指定と違う日 {len(v['wrong_date'])}: {show(v['wrong_date'])}（確かめ直しでは使わない。同じ命令でもう一度。一覧のほかは、--retry-empty を付けて）")
         if len(v["plans"]) > 1:
             L.append("  - ⚠ プランの違う回が混ざっている（調整後の値の基準がずれるおそれ。判定の計算は 1 つのプランで取り直した分だけで行う。"
                      "docs/survivorship.md 8.2 の 5）")

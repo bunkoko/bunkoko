@@ -242,6 +242,7 @@ def say_caps(r: Ready, out: Found) -> None:
     extra = v[v.index.isin(seen.index) & (v["both"] > 0)]                         # 検証が使うのは、自分の株を引いた数なので、こちらも見くらべる（1.4）
     if len(extra):
         _say_near("- 日足に時価総額のある年の、割安さの指標の時価総額（自分の株を引いた数。6 月と 12 月の終わり）と、1 割の内で合う割合（見るだけで、止める線は無い）: ", extra, out)
+        _say_far(extra, "会社 × 半年", out)
     later = rest.difference(v.index)
     if len(later):
         out.say(f"- 時価総額を見くらべる日（6 月と 12 月の終わり）が、データにまだ来ていない年: {'・'.join(map(str, later))}")

@@ -238,9 +238,11 @@ def _added(args) -> Path:
             f.parent.mkdir(parents=True, exist_ok=True)
             save = lambda *more: f.write_text("\n".join([*found.lines, *found.warns, *more]) + "\n", encoding="utf-8")
             save("（計算の通しの予行を始める前までの行。この行が残っていたら、予行の途中で切れている: 同じコマンドで、もう一度）")
+            say(f"  ここまでの点検の行は {f} に書いた。計算の通しの予行を始める…")
             drill.run(r, found, plans, log=say)
-            save()
-            print("\n".join([*found.lines, *found.warns, T.next_step(found, root, f)]), flush=True)
+            last = T.next_step(found, root, f)
+            save(last)
+            print("\n".join([*found.lines, *found.warns, last]), flush=True)
             return f
         print("\n".join([*found.lines, *found.warns]), flush=True)
         print("\n1 回だけの計算を始める（数分〜数十分。途中で止まっても、印が無ければ、同じコマンドでやり直せる。やり直す前に、指令役に見せる）…", flush=True)

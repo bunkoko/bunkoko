@@ -281,11 +281,24 @@ def test_first_month_is_the_first_almost_complete_one_and_later_gaps_are_named(t
     assert "読めた 165" in text and "見られなくなっていた 35" in text
 
 
+def test_the_status_shows_the_first_days_with_a_mark_so_that_the_month_of_the_contract_can_be_chosen(tmp_path):
+    sign = {"proposal": "株主提案をします"}
+    days = [("2021-12-27", sign), ("2021-12-28", {"status": "gone"}), ("2022-01-05", {}), ("2022-01-07", sign | {"code": ""}),       # そろっていない 12 月・印なし・知らない会社は、入れない
+            *((f"2022-01-{d:02d}", sign) for d in (20, 12, 27)), ("2022-01-31", {"purpose": "重要提案行為等を行うことがある"}), ("2022-02-01", sign), ("2022-02-02", sign)]
+    recs = [_rec(f"d{i}", f"{day} 10:00", **more) for i, (day, more) in enumerate(days)]
+    _list_files(tmp_path, [_doc(r["docID"], r["submitDateTime"], issuer="" if r["code"] == "" else "E1") for r in recs])
+    _save(tmp_path, recs)
+    line, = [x for x in H.status_lines(tmp_path, TODAY) if x.startswith("印のある届出")]
+    assert line == "印のある届出の、早いほうから 5 件の日（会社の証券コードが分かるものだけ。言葉の一覧を直すと変わる）: 2022-01-12・2022-01-20・2022-01-27・2022-01-31・2022-02-01"
+    _save(tmp_path, [r | {"rows": []} for r in recs])
+    assert [x for x in H.status_lines(tmp_path, TODAY) if x.startswith("印のある届出")][0].endswith("）: まだ無い")
+
+
 def test_without_a_complete_month_the_status_does_not_promise_any_date(tmp_path):
     _list_files(tmp_path, [_doc(f"d{i}", f"2022-01-{i % 28 + 1:02d} 10:00") for i in range(40)])
     _save(tmp_path, [_rec(f"d{i}", f"2022-01-{i % 28 + 1:02d} 10:00", status="ok" if i < 20 else "gone") for i in range(40)])
     text = "\n".join(H.status_lines(tmp_path, TODAY))
-    assert "本文がそろっている最初の月: まだ無い" in text and "31 番の検証には" not in text
+    assert "本文がそろっている最初の月: まだ無い" in text and "31 番の検証には" not in text and "印のある届出" not in text
 
 
 def test_words_table_shows_short_frequent_wordings_and_keeps_the_rest_local(tmp_path):

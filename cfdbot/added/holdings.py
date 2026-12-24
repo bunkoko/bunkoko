@@ -31,6 +31,7 @@ CSV_FORM, XBRL_FORM = 5, 1                          # 書類の取り方: 表に
 MAX_BAD = 5                                         # 続けてこの数だけ取れなければ止める（相手に迷惑をかけない）
 NAMES = {"purpose": "保有目的", "proposal": "重要提案行為等"}
 WHOLE = 0.95                                        # 「本文がそろっている月」: 新しい大量保有報告書のうち、欄を読めた割合（docs/jquants_added.md 11 章）
+FIRST = 5                                           # 取得の様子に出す、印のある届出の日の数（契約する月を決めるのに使う。docs/survivorship.md 9.3）
 OFTEN, SHORT_TEXT, AROUND = 5, 24, 12               # 言い方の表に出すのは、5 回以上の言い方だけ。24 字より長い文は、言葉の前後と終わりの 12 字ずつ
 DONE = ("ok", "empty", "gone")
 KEY_WORD = "重要提案行為"
@@ -396,6 +397,9 @@ def status_lines(data, today) -> list[str]:
         if m is not None:
             L.append(f"31 番の検証には {LEAST} か月が要る: 日足が {m + LEAST - 1} の終わりまであれば届く"
                      f"（{m} の後ろのほうまで、印のある届出が 1 件も無ければ、{m + LEAST} の終わりまで）")
+            f = filings(data)
+            days = f.loc[((f["Proposal"] == SIGN) | (f["Purpose"] == SIGN)) & (f["Code"] != "") & (f["SubDate"] >= f"{m}-01"), "SubDate"]           # 出た順
+            L.append(f"印のある届出の、早いほうから {FIRST} 件の日（会社の証券コードが分かるものだけ。言葉の一覧を直すと変わる）: " + ("・".join(days.head(FIRST)) or "まだ無い"))
         short = t[(t["read"] < WHOLE * t["new"]) & (t.index > str(m))] if m is not None and not len(left) else t.head(0)
         if len(short):
             L.append(f"⚠ その後で、読めた割合が {WHOLE:.0%} に届かない月: " + "、".join(f"{i}（{r.read}/{r.new}）" for i, r in zip(short.index, short.itertuples())))
