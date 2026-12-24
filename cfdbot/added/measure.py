@@ -187,7 +187,7 @@ def measure(r: Ready, plans: dict[int, Plan | Switch], funds: dict[str, Fund], b
         if got.judged["verdict"] == Q.SHORT:                                      # 月が足りない番号は、成績を 1 つも出さない（1.8）
             continue
         net = got.net
-        got.common = {COSTLY: stat(n, pd.Series(x.net(wide(n)), index=x.months)), INDEX: None if fund or n in NO_INDEX else ref(n, plan, w.prices, bench=funds[FUND].morning),
+        got.common = {COSTLY: stat(n, pd.Series(x.net(wide(n)), index=x.months)), INDEX: None if n in NO_INDEX else ref(n, plan, w.prices, bench=funds[FUND].morning),
                       BEFORE: stat(n, net[net.index < LATER]), AFTER: stat(n, net[net.index >= LATER])}
         if fund:
             continue

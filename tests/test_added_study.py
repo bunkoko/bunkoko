@@ -225,6 +225,9 @@ def test_a_fund_that_is_not_there_stops_before_anything_is_computed(parts, root,
         with pytest.raises(J.Stop, match=f"投資信託の日足が無い（{words}）"):
             compute((r, plans | {37: switch(A.NIKKEI)}, have), root)
     assert not (root / T.MARKER).exists() and not (root.parent / "out").exists()
+    go(monkeypatch, (22,))
+    compute((r, plans | {37: switch(A.NIKKEI)}, funds), root)                          # 今は計算しない番号の投資信託は、無くてもよい
+    assert T.left(root) == []
 
 
 @pytest.mark.parametrize(("numbers", "tickers"), [((22,), ["1306.T"]), ((22, 37), ["1306.T", "1321.T"])])

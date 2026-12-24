@@ -12,8 +12,10 @@ from cfdbot.added import book as B
 from cfdbot.added import checks as K
 from cfdbot.added import checks_extra as KE
 from cfdbot.added import company as C
+from cfdbot.added import funds as F
 from cfdbot.added import ready as A
 from cfdbot.added.picks import Plan
+from cfdbot.added.world import ALL
 from tests import added_market as M
 from tests.test_added_company import doc
 
@@ -101,11 +103,26 @@ def test_a_year_without_the_given_market_value_is_compared_with_the_half_yearly_
     cap = parts["cap"].copy()
     cap[year(INDEX, 2014)] = np.nan
     r, out = M.ready_of(**parts | {"cap": cap}), K.Found()
-    r.w.more = M.more(valuation=half_yearly(r, scale))
+    r.w.more = M.more(valuation=half_yearly(r, scale, ("2013-06", "2013-12", "2014-06", "2014-12")))
     K.say_caps(r, out)
-    line = next(x for x in out.lines if "割安さの指標" in x)
+    line = next(x for x in out.lines if "割安さの指標" in x)                          # 2013 年は、日足に時価総額があるので、見くらべない
     assert "2014" in line and "2013" not in line and f"まん中の比 {1 / scale:.3g}" in line
     assert [n for n, _ in out.stops] == ([K.NEED_CAP] if stopped else []) and (not stopped or "割安さの指標" in out.stops[0][1])
+
+
+def test_the_half_yearly_table_must_cover_half_of_the_companies_and_an_odd_one_does_not_move_the_middle():
+    parts = market()
+    cap = parts["cap"].copy()
+    cap[year(INDEX, 2014)] = np.nan
+    r = M.ready_of(**parts | {"cap": cap})
+    table, on = half_yearly(r, only=("2014-06",)), r.w.codes[r.w.target(r.w.last("2014-06") + 1, ALL)]
+    table = table[table["Code"].isin(on)].reset_index(drop=True)
+    table.loc[0, "MktCap"] /= 1000                                                    # 1 社だけ、けたの違う値
+    for kept, stopped in (((len(on) + 1) // 2, False), ((len(on) + 1) // 2 - 1, True)):
+        out, r.w.more = K.Found(), M.more(valuation=table.iloc[:kept])
+        r.w._made.clear()
+        K.say_caps(r, out)
+        assert ["見くらべられない" in why for _, why in out.stops] == [True] * stopped and any("（まん中の比 1）" in x for x in out.lines) != stopped
 
 
 def test_a_year_in_neither_table_still_waits_and_says_what_to_fetch():
@@ -263,9 +280,19 @@ def test_the_number_of_companies_held_at_the_same_time_is_counted_day_by_day(r):
 
 
 # --------------------------------------------------------------------------- 全部
+def by_event(lines) -> set[int]:
+    """「同時に持つ件数」の行のある番号（発表のたびに買う形だけに出す）。"""
+    now, out = None, set()
+    for x in lines:
+        now = int(m[1]) if (m := re.match(r"- JM-(\d+) ", x)) else now
+        out |= {now} if "同時に持つ件数" in x else set()
+    return out
+
+
 @pytest.fixture(scope="module")
 def whole():
     r = M.ready_of(**M.lively(pd.bdate_range("2024-12-24", "2026-09-25"), n=300, seed=5))
+    r.lines.append("- 材料を作るときの行の見本")
     return r, *K.check(r, (1, 3, 10, 16, 20, 21, 35, 36))
 
 
@@ -277,6 +304,8 @@ def test_the_whole_check_runs_on_a_short_data_set_and_lists_every_number(whole):
     assert not any(word in text + "\n".join(out.warns) for word in ("t 値", "儲け", "nan", "途中で止まった"))   # 成績は、1 つも出さない
     assert not any(line.rstrip().endswith(":") for line in out.lines)                                             # 中身の無い行は、出さない
     assert any("権利の月の半分" in why for why in out.of(16)) and not any("権利の月の半分" in why for why in out.of(1))
+    assert by_event(out.lines) == {10}                                                                            # 36 も発表の形だが、この期間には、移った会社がいない
+    assert "- 材料を作るときの行の見本" in out.lines
     marked = {int(j) for g in plans[16].groups for j in g.pool[g.pick]}
     line = next(x for x in out.lines if x.startswith("- JM-16 印の付いた会社の"))
     assert sum(int(x) for x in re.findall(r" (\d+)(?=・|$)", line)) == len(marked) > 0
@@ -291,6 +320,7 @@ def test_numbers_whose_data_is_not_there_yet_are_named_once_without_a_warning(wh
     out, plans = K.check(r, (3, 15, 29, 31))
     line, = [x for x in out.lines if "まだ取っていない" in x]
     assert set(plans) == {3} and set(out.absent) == {15, 29, 31} and "15（決算の予定日）・29（投資家の種類ごとの売り買い）・31（EDINET の届出の文）" in line
+    assert not K.check(r, (29,))[0].stops                                             # 点検する番号が 1 つも無ければ、⚠ も無い（配当の止める線は、40 も止めるが、40 だけの行は出さない）
     assert not any(out.of(n) for n in (15, 29, 31)) and not any("JM-15" in x or "JM-29" in x for x in out.lines)
     assert (3, 40) in [those for those, _ in out.stops] and all(set(those) <= {3, 40} for those, _ in out.stops)      # 止める番号に並べるのは、点検した番号と、束ねる 40 だけ
 
@@ -327,6 +357,8 @@ def test_every_number_with_extra_data_goes_through_the_same_check(full):
     for label in ("くわしい決算（番号 4・5・6）", "決算の予定日（番号 15）", "信用の残り（番号 26）", "空売りの報告（番号 27）", "売り買いの内わけ（番号 28）", "投資家の種類ごとの売り買い（番号 29）",
                   "大株主（番号 30）", "大量保有の届出の文（番号 31）", "大量保有（番号 32）", "持ち合い（番号 33）", "日経 225 オプション（番号 37）"):
         assert sum(x.startswith(f"- {label}") for x in out.lines) == 1, label
+    assert not any(why.startswith("（") for _, why in out.stops)                       # 全部そろっているデータは、「まだ取っていない」と言わない
+    assert by_event(out.lines) == {15, 31, 32}
     assert {4, 5, 6, 26, 33} <= {int(n) for n in re.findall(r"- JM-(\d+) の対象のうち、株の数が決められない会社の割合", text)}
 
 
@@ -334,14 +366,34 @@ def test_the_months_before_the_data_starts_are_not_missing_months(full):
     assert not [why for _, why in full[1].stops if any(f"{y}-" in why for y in range(2013, 2025))]
 
 
-def test_the_forms_that_hold_or_wait_show_how_often_they_change(full):
+@pytest.mark.parametrize("n", [29, 37])
+def test_the_forms_that_hold_or_wait_show_how_often_they_change(full, n):
     r, out, plans = full
-    line, more = (lambda k: out.lines[k:k + 2])(next(i for i, x in enumerate(out.lines) if x.startswith("- JM-37 ")))
-    first = plans[37].first
-    hold = plans[37].hold[first:]
-    assert f"数える日 {r.w.index[first]:%Y-%m-%d}〜2026-09-25" in line and "月 " in line and "後半は" in line and f"持っている日の割合 {hold.mean():.1%}" in line
+    line, more = (lambda k: out.lines[k:k + 2])(next(i for i, x in enumerate(out.lines) if x.startswith(f"- JM-{n} ")))
+    first = plans[n].first
+    hold = plans[n].hold[first:]
+    months = pd.period_range(f"{r.w.index[first]:%Y-%m}", "2026-09", freq="M")
+    assert f"数える日 {r.w.index[first]:%Y-%m-%d}〜2026-09-25・月 {len(months)}（後半は {months[len(months) // 2]} から）" in line and f"持っている日の割合 {hold.mean():.1%}" in line
     many = int((hold[1:] != hold[:-1]).sum()) + int(not hold[0])
     assert "持つと待つの、入れ替えの回数: " in more and sum(int(x) for x in re.findall(r"20\d\d (\d+)", more)) == many > 5
+
+
+def test_a_form_that_can_never_begin_is_told_in_one_line(full):
+    w, out = full[0].w, K.Found()
+    K.say_number(w, 29, F.Switch(A.FUND, np.ones(len(w.index), dtype=bool), np.zeros(0, dtype=int), len(w.index)), out)
+    assert len(out.lines) == 1 and out.lines[0].endswith("数え始められない（決めるための数字が、始めから足りない）")
+
+
+def test_a_gap_stops_only_the_numbers_that_use_that_data(full):
+    r = full[0]
+    kept = r.gaps
+    try:
+        r.gaps = kept | {"margin": "信用の残り（番号 26）の、まだ取っていない日が 3 ある"}
+        out, _ = K.check(r, (15, 26, 29, 37))
+    finally:
+        r.gaps = kept
+    assert [those for those, why in out.stops if "まだ取っていない" in why] == [(26,)]
+    assert (40,) not in [those for those, _ in out.stops]
 
 
 def test_the_years_before_the_prices_are_not_shown():

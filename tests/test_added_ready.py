@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import sys
+import types
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -94,12 +97,12 @@ def test_the_extra_data_beside_the_main_data_can_be_read(tmp_path, market, monke
         F.put(E.beside(root), "margin", day, pd.DataFrame({"Date": day, "Code": ["10000", "10010"], "LongVol": ["5", ""]}), items, "premium")
     J.save_state(E.beside(root), {"version": 1, "items": items})
     monkeypatch.setattr(H, "filings", lambda data: pd.DataFrame({"Where": [str(data)]}))
-    monkeypatch.setattr(H, "gap", lambda data, end: "まだ取っていない届出が 7 件ある")
+    monkeypatch.setattr(H, "gap", lambda data, end: f"{end:%Y-%m-%d} まで無い")
     got = A.prepare(root)
     assert [t["Date"].tolist() for t in got.w.pieces("margin")] == [[d] * 2 for d in fridays[:3]] and got.w.whole("margin", "LongVol")["LongVol"].tolist() == ["5", ""] * 3
     assert got.w.whole("filings", "Where")["Where"].tolist() == [str(tmp_path / "data")]                      # 届出の文は、もとのデータの 1 つ上の置き場所から
     assert got.gaps == {"margin": f"信用の残り（番号 26）の、まだ取っていない日が {len(E.asked(E.KINDS['margin'], [str(d.date()) for d in INDEX[:45]])) - 3} ある",
-                        "filings": "まだ取っていない届出が 7 件ある"}
+                        "filings": f"{INDEX[44]:%Y-%m-%d} まで無い"}                     # 届出の一覧が、日足の最後の日まであるかを見る
 
 
 def test_the_funds_already_fetched_come_along_without_connecting(tmp_path, market, monkeypatch):
@@ -148,7 +151,7 @@ def test_the_fund_is_read_once_and_lined_up_with_the_market_days(tmp_path):
 
     def fetch(ticker, since):
         asked.append((ticker, since))
-        return yahoo(["2024-01-04", "2024-01-05", "2024-01-10"], [100.0, np.nan, 110.0], [101.0, 104.0, 111.0], [0, 0, 2.5])
+        return yahoo(["2024-01-04", "2024-01-05", "2024-01-10"], [100.0, np.nan, 110.0], [101.0, 104.0, 111.0], [0, np.nan, 2.5])
     assert A.stored(tmp_path, index) is None                                         # 点検は、つながない
     got = A.fund(tmp_path, index, fetch=fetch)
     assert got.morning.tolist() == [100, 101, 104, 110, 111]                         # 朝の値段の無い日は、前の引け。最後は、データの最後の日の引け
@@ -163,6 +166,25 @@ def test_the_fund_is_read_once_and_lined_up_with_the_market_days(tmp_path):
         A.fund(tmp_path, later, fetch=fetch)                                         # 新しい日が足りなければ、取り直す。取り直しても足りなければ、止める
     assert len(asked) == 2
     assert A.fund(tmp_path, later, fetch=lambda *a: yahoo(["2024-01-10", "2024-01-11"], [110.0, 112.0], [111.0, 113.0])).morning.tolist()[-3:] == [110, 112, 113]
+
+
+def test_the_prices_from_yahoo_are_adjusted_and_dated_in_japan(monkeypatch):
+    asked = []
+
+    class Ticker:
+        def __init__(self, name):
+            self.name = name
+
+        def history(self, **kw):
+            asked.append((self.name, kw["start"], kw["interval"], kw["auto_adjust"], kw["actions"], kw["raise_errors"]))
+            days = pd.DatetimeIndex(["2024-01-04", "2024-01-05", "2024-01-05"], tz="Asia/Tokyo")
+            return pd.DataFrame({"Open": [1.0, 2, 3], "Close": [4.0, 5, 6], "Dividends": [0.0, 0, 7]}, index=days) if self.name == "1306.T" else pd.DataFrame()
+    monkeypatch.setitem(sys.modules, "yfinance", types.SimpleNamespace(Ticker=Ticker))
+    got = A.yahoo("1306.T", "2008-01-01")
+    assert got.to_dict("list") == {"date": ["2024-01-04", "2024-01-05"], "open": [1, 3], "close": [4, 6], "paid": [0, 7]}
+    assert asked == [("1306.T", "2008-01-01", "1d", True, True, True)]                 # 配当と分割を直した値段
+    with pytest.raises(RuntimeError, match="1321.T のデータが空"):
+        A.yahoo("1321.T", "2008-01-01")
 
 
 def test_an_old_file_without_the_distributions_is_read_again(tmp_path):

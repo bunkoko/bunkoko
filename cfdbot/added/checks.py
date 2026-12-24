@@ -29,7 +29,6 @@ from .ready import Ready
 from .world import ALL, SMALL, World
 
 PLANS: dict[int, Callable[[World], Plan | Switch]] = {**picks.PLANS, **news.PLANS, **picks_extra.PLANS, **news_extra.PLANS, **funds.PLANS, 39: learn.counted}
-EVENTS = (10, 11, 12, 13, 14, 15, 31, 32, 34, 36)                                # 発表のたびに買う形（1.6）
 
 # 止める線（数を見る前に決めた。5 章の表）と、止める番号
 NEED_CAP = (1, 2, 4, 5, 6, 9, 12, 14, 18, 20, 38, 39)                             # 時価総額を使うもの
@@ -119,10 +118,8 @@ def say_caps(r: Ready, out: Found) -> None:
     if (share < CAP_LEAST).any():
         out.stop(NEED_CAP, f"時価総額が 1 割の内で合う割合が {CAP_LEAST:.0%} に届かない年がある: {_low(share, CAP_LEAST)}")
     rest = t.index.difference(seen.index)
-    if not len(rest):
-        return
     v = valued(r, rest)
-    v = v[(v["given"] > 0) & (v["given"] * 2 >= v["target"])]
+    v = v[v["given"] * 2 >= v["target"]]
     share = v["near"] / v["both"].clip(lower=1)
     if len(v):
         out.say("- 日足に時価総額の無い年の、割安さの指標の時価総額（自分の株を引いた数。6 月と 12 月の終わり）と、1 割の内で合う割合: "
@@ -277,7 +274,7 @@ def say_number(w: World, number: int, plan: Plan | Switch, out: Found) -> None:
         out.say("  " + "・".join(f"{k} {v:,}" for k, v in B.run(w.prices, plan.groups, plan.form).counts.items()))
     if len(t):
         year = w.index[t["s"]].year
-        if number in EVENTS:
+        if not plan.form.slots:                                                   # 発表のたびに買う形（1.6）
             out.say("  年ごとの、選んだ件数: " + _years(t.groupby(year)["pick"].sum(), lambda x: f"{x:,}") + _held(w, plan))
         else:
             mean = t.groupby(year)[["target", "pool", "pick"]].mean()
@@ -367,7 +364,7 @@ def check(r: Ready, numbers: Iterable[int] | None = None, log: Callable[[str], N
         out.say(f"- データをまだ取っていないので、点検も計算もしない番号（取るのは {FETCH}。31 は ./cfd edinet holdings）: " + "・".join(f"{n}（{X.label(X.NEEDS[n])}）" for n in out.absent))
     for name, gap in r.gaps.items():
         those = [n for n in numbers if X.NEEDS.get(n) == name]
-        if gap and those:
+        if gap:
             out.stop(those, gap + ("" if name == "filings" else f"（{FETCH}）"))
     general = [("決算短信", NEED_SHARES, lambda: say_filled(w, out)), ("時価総額", NEED_CAP, lambda: say_caps(r, out)), ("配当", NEED_DIVIDENDS, lambda: say_dividends(r, out)),
                ("業種", NEED_SECTORS, lambda: say_sectors(r.frames, out)), ("株の数", TARGETS, lambda: say_undecided(w, numbers, out)), ("数字が無い理由", every, lambda: _say_reasons(w, out))]

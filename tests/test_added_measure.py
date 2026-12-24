@@ -9,7 +9,7 @@ import pytest
 from cfdbot.added import book as B
 from cfdbot.added import funds as F
 from cfdbot.added import measure as X
-from cfdbot.added import news, picks
+from cfdbot.added import news, news_extra, picks, picks_extra
 from cfdbot.added import ready as A
 from cfdbot.added.judge import judge, yearly
 from cfdbot.wide.core import t_value
@@ -38,7 +38,7 @@ def fund():
     line, other = 100 * np.cumprod(1 + rng.normal(0.0002, 0.01, (2, len(INDEX) + 1)), axis=1)
     line[:400] = np.nan                                                               # 投資信託の記録は、途中から
     none = pd.DatetimeIndex([])
-    return {A.FUND: A.Fund(line, line * 1.01, none), A.NIKKEI: A.Fund(other, other * (1 + rng.normal(0, 0.005, len(other))), none)}
+    return {A.FUND: A.Fund(line, line * (1 + rng.normal(0, 0.005, len(line))), none), A.NIKKEI: A.Fund(other, other * (1 + rng.normal(0, 0.005, len(other))), none)}
 
 
 @pytest.fixture(scope="module")
@@ -138,6 +138,15 @@ def test_holding_or_waiting_with_a_fund_is_counted_against_always_holding_it(r, 
     same(common[A.VARIANTS["close"]], 37, pd.Series(late.gross - 0.0005 * late.turn, index=late.months))
     assert [k for k, v in common.items() if v is None] == [X.INDEX, *(A.VARIANTS[k] for k in ("wide", "last", "plain", "paid"))]
     assert not (got.own or got.more or got.big or got.overs)
+
+
+def test_the_references_of_the_extra_data_numbers_come_from_their_own_lists(r, plans, fund, monkeypatch):
+    other = plans[22]
+    for part, n in ((picks_extra, 33), (news_extra, 31)):
+        monkeypatch.setattr(part, "refs", lambda w, number, of, n=n: {f"{number} の作った参考の列": other} if (number, of) == (n, plans[16]) else {})
+    got = X.measure(r, {33: plans[16], 31: plans[16], 26: plans[16]}, fund)
+    assert {n: list(g.own) for n, g in got.items()} == {26: [], 31: ["31 の作った参考の列"], 33: ["33 の作った参考の列"]}
+    same(got[33].own["33 の作った参考の列"], 33, net_of(r.w.prices, other))
 
 
 def test_without_the_paid_dividends_that_column_is_empty(r, plans, fund):
