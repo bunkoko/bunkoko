@@ -214,7 +214,10 @@ def margin(w: World) -> dict[int, np.ndarray]:
 
 
 def remaining(w: World, s: int) -> tuple[np.ndarray, np.ndarray]:
-    """s の夜に分かっている、いちばん新しい信用買いの残りと、その日の行（無ければ −1）。"""
+    """s の夜に分かっている、いちばん新しい信用買いの残りと、その日の行（無ければ −1）。
+
+    コードの使い回しは、見分けなくてよい: 対象の会社は、直近 60 営業日のほとんどに売買があるので、FRESH 日のうちに、別の会社に替わっていることは無い。
+    """
     left, seen = np.full(len(w.codes), np.nan), np.full(len(w.codes), -1)
     for r, x in margin(w).items():                                                # 古い週から重ねる。次の週の 2 番目の営業日の夕方に公表される
         if s - FRESH <= r <= s - TOLD:
@@ -228,7 +231,7 @@ def jm26(w: World) -> Plan:
 
     def pick(s, held):
         left, seen = remaining(w, s)
-        ok = (seen >= 0) & (seen >= w.spell[s]) & (w.company.splits.between(cols, seen, np.full(len(cols), s))[1] == 0)
+        ok = (seen >= 0) & (w.company.splits.between(cols, seen, np.full(len(cols), s))[1] == 0)
         on, mark = w.target(s + 1, ALL), np.where(ok, over(left, w.company.as_of(s).v["shares"]), np.nan)
         size, spot = SIZES[w.lists.size[w.lists.use[s + 1]]], np.full(len(cols), np.nan)
         for k in (1, 2, 3):
@@ -314,11 +317,13 @@ def jm28(w: World) -> Plan:
     new, every, have = buying(w)
 
     def part(s: int, z: int, days: int, least: int) -> np.ndarray:
-        """z の行までの days 営業日の、信用の新しい買いの割合（合計どうし。記録が least 日以上ある会社だけ）。"""
-        rows = np.arange(max(z - days + 1, 0), z + 1)
-        on = have[rows] & (rows[:, None] >= w.spell[s])
-        total = lambda x: np.where(on, x[rows], 0).sum(axis=0, dtype=float)
-        return np.where(on.sum(axis=0) >= least, over(total(new), total(every)), np.nan)
+        """z の行までの days 営業日の、信用の新しい買いの割合（合計どうし。記録が least 日以上ある会社だけ）。
+
+        コードの使い回し（60 営業日より長い空きの後）があると、前の会社の記録を足しても、least 日には届かない。
+        """
+        rows = slice(max(z - days + 1, 0), max(z + 1, 0))
+        total = lambda x: x[rows].sum(axis=0, dtype=float)                        # 記録の無い所は 0
+        return np.where(have[rows].sum(axis=0) >= least, over(total(new), total(every)), np.nan)
     return calendar(w, w.ends("2015-10"), 3, ranked(w, ALL, lambda s: part(s, s, *LATELY) - part(s, s - LATELY[0], *USUAL), low=True), **SLOW)
 
 

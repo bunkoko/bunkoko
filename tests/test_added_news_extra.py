@@ -52,7 +52,8 @@ def test_the_end_of_the_quarter_is_read_from_the_scheduled_day():
     assert got("2015-08-05", "1Q", "0331") == "2015-06-30" and got("2015-01-13", "1Q", "0831") == "2014-11-30"
     assert got("2015-04-10", "FY", "0299") == got("2015-04-10", "FY", "0228") == "2015-02-28" and got("2016-04-08", "FY", "0228") == "2016-02-29"
     assert got("2015-10-09", "2Q", "0299") == "2015-08-31" and got("2015-05-01", "FY", "0320") == "2015-03-20" and got("2014-12-26", "3Q", "0220") == "2014-11-20"
-    assert got("2016-05-20", "FY", "0331") == "2016-03-31" and got("", "FY", "0331") == got("2015-05-13", "FY", "") == got("2015-05-13", "その他", "0331") == str(np.datetime64(K.C.NEVER, "D"))
+    assert got("2016-05-20", "FY", "0331") == "2016-03-31" and got("2015-03-31", "FY", "0331") == "2014-03-31"      # 予定の日より前の、いちばん近いもの
+    assert {got("", "FY", "0331"), got("2015-05-13", "FY", ""), got("2015-05-13", "FY", "1331"), got("2015-05-13", "その他", "0331")} == {str(np.datetime64(K.C.NEVER, "D"))}
 
 
 BEFORE = [third(i, "2014-02-12", 2013) for i in range(N)]                             # 去年は、みな 43 日後
@@ -65,20 +66,23 @@ def early(changes: dict[int, dict | list[dict] | None], done: dict[int, str] | N
         x = changes.get(i, plan_of(i, day, "2015-02-12"))
         rows += x if isinstance(x, list) else [x] if x else []
     out = {i: "2015-02-12" for i in range(N)} | (done or {})
-    return BEFORE + [third(i, x) for i, x in out.items() if x], {"earnings": pd.DataFrame(rows).sort_values("PubDate", kind="stable")}
+    return BEFORE + [third(i, x) for i, x in out.items() if x], {"earnings": pd.DataFrame(rows)}
 
 
 def test_jm15_buys_companies_that_moved_their_results_a_week_forward():
     docs, tables = early({0: plan_of(0, "2015-01-20", "2015-02-05"), 1: plan_of(1, "2015-01-20", "2015-02-06"), 2: plan_of(2, "2015-01-21", "2015-02-03")},
                          {0: "2015-02-05", 1: "2015-02-06", 2: "2015-02-04"})
+    docs += [third(4, "2015-02-20", no="直し")] + [d | {"DiscTime": "20:30:00"} for d in docs if d["Code"] == M.code(5) and d["DiscDate"] == "2015-02-12"]
+    docs = [d for d in docs if (d["Code"], d["DiscDate"], d["DiscTime"]) != (M.code(5), "2015-02-12", "15:00:00")]           # 5 は、20 時より後に出した
     w = world(docs, tables=tables)
     plan = K.plan(w, 15)
     assert bought(plan, w) == {"2015-01-21": [0], "2015-01-22": [2]}
     a, b = plan.groups
     assert peers(a) == [0, 1, *range(3, N)] and peers(b) == [2] and len(a.pool) == N and plan.form.slots == 0
     out = dict(zip(a.pool.tolist(), a.exits.tolist(), strict=True))
-    assert out[0] == row("2015-02-06") and out[1] == row("2015-02-09") and out[3] == row("2015-02-13")       # 本当に出た日の、次の営業日の朝
-    assert b.exits[b.pool.tolist().index(2)] == row("2015-02-05") and a.e == row("2015-02-13")
+    assert out[0] == row("2015-02-06") and out[1] == row("2015-02-09") and out[3] == out[4] == row("2015-02-13")      # 本当に出た日の、次の営業日の朝（4 の、後の直しは見ない）
+    assert out[5] == row("2015-02-16")
+    assert b.exits[b.pool.tolist().index(2)] == row("2015-02-05") and a.e == row("2015-02-16")
 
 
 def test_jm15_measures_the_move_against_companies_with_the_same_quarter_end():
@@ -93,6 +97,14 @@ def test_jm15_measures_the_move_against_companies_with_the_same_quarter_end():
     assert bought(K.plan(world(docs, tables=tables), 15), w) == {"2015-01-21": [0]}
 
 
+def test_jm15_compares_only_companies_with_the_same_last_day_of_the_quarter():
+    other = {i: plan_of(i, "2015-02-02", "2015-03-04" if i > 20 else "2015-02-25", fye="0420") for i in range(20, N)}       # 四半期の終わりは 01-20。20 は 7 日早いが、仲間が 10 社しか無い
+    docs, tables = early(other, dict.fromkeys(range(20, N)))
+    docs = [d for d in docs if int(d["Code"][:4]) - 1000 < 20] + [third(i, day, fy=f"{day[:4]}-04-20") for i in range(20, N) for day in ("2014-03-04", "2015-03-04")]
+    w = world(docs, tables=tables)
+    assert K.plan(w, 15).groups == [] and K.schedules(w)["early"].tolist() == [0] * 20 + [7] + [0] * 9
+
+
 def test_jm15_counts_only_schedules_that_were_already_public():
     """まん中は、その日までに公表した会社だけで決める（後の日に、みなが早い予定を出しても、変わらない）。"""
     late = {i: plan_of(i, "2015-01-22", "2015-02-02") for i in range(21, N)}
@@ -104,7 +116,7 @@ def test_jm15_counts_only_schedules_that_were_already_public():
 def test_jm15_looks_only_at_the_first_schedule_of_a_quarter():
     docs, tables = early({0: [plan_of(0, "2015-01-13", "2015-02-12"), plan_of(0, "2015-01-20", "2015-01-28")],       # 早めたのは、2 回目
                           1: [plan_of(1, "2015-01-13", ""), plan_of(1, "2015-01-20", "2015-01-28")],                 # はじめは「未定」
-                          2: [plan_of(2, "2015-01-20", "2015-01-28"), plan_of(2, "2015-01-23", "2015-02-12")]},      # 後で遅らせた
+                          2: [plan_of(2, "2015-01-23", "2015-02-12"), plan_of(2, "2015-01-20", "2015-01-28")]},      # 後で遅らせた
                          {0: "2015-01-28", 1: "2015-01-28"})
     w = world(docs, tables=tables)
     plan = K.plan(w, 15)
@@ -121,6 +133,13 @@ def test_jm15_leaves_out_companies_whose_day_has_come():
     assert bought(plan, w) == {"2015-01-21": [2, 3]} and peers(g) == [2, 3, *range(4, N)]
     out = dict(zip(g.pool.tolist(), g.exits.tolist(), strict=True))
     assert out[2] == g.b + 60 and out[3] == row("2015-01-23")                                       # いつまでも出なければ、60 営業日で売る
+    assert plan.notes.got == {K.CUT_N: {2015: [1, 2]}}
+    just = f"{INDEX[g.b + 59]:%Y-%m-%d}"                                                            # 59 営業日後の夜に出て、60 営業日後の朝に売るのは、数えない
+    w = world([d for d in docs] + [third(2, just)], tables=tables)
+    assert K.plan(w, 15).notes.got == {K.CUT_N: {2015: [0, 2]}}
+    short = INDEX[:g.b + 50]                                                                        # データの終わりまでに 60 営業日たっていなければ、数えない
+    plan = K.plan(world(docs, short, tables), 15)
+    assert plan.notes.got == {} and plan.groups[0].exits.max() == len(short)
 
 
 def test_jm15_needs_last_years_result_and_starts_in_october_2014():
@@ -128,6 +147,10 @@ def test_jm15_needs_last_years_result_and_starts_in_october_2014():
     docs = [d for d in docs if not (d["Code"] == M.code(0) and d["DiscDate"] == "2014-02-12")]
     w = world(docs, tables=tables)
     assert K.plan(w, 15).groups == []
+    w = world([*docs, third(0, "2015-01-21", 2013)], tables=tables)                                 # 去年の分が、今年の予定より後に出た
+    assert K.plan(w, 15).groups == []
+    w = world([*docs, third(0, "2015-01-20", 2013)], tables=tables)                                 # 同じ日の夜なら、もう分かっている
+    assert bought(K.plan(w, 15), w) == {"2015-01-21": [0]}
     half = lambda i, day, year: doc(day, "1Q" if i < 0 else "2Q", f"{year}-03-31", code=M.code(i))
     docs = [half(i, "2013-11-13", 2014) for i in range(N)] + [half(i, "2014-11-13", 2015) for i in range(2, N)] + [half(0, "2014-11-05", 2015), half(1, "2014-11-05", 2015)]
     rows = [plan_of(i, "2014-09-30", "2014-11-13", "2Q") for i in range(2, N)] + [plan_of(0, "2014-09-30", "2014-11-05", "2Q"), plan_of(1, "2014-10-01", "2014-11-05", "2Q")]
@@ -147,6 +170,7 @@ def test_jm31_buys_after_a_filing_that_speaks_of_important_proposals():
     rows = [told(0, "2021-12-28", proposal=H.SIGN), *(told(9, "2021-12-29", status="") for _ in range(3)),                      # 12 月は、まだ文がそろっていない
             told(1, "2022-01-05", proposal=H.SIGN), told(2, "2022-01-05", purpose=H.SIGN), told(3, "2022-01-05", proposal=H.DENIED, purpose=H.DENIED), told(4, "2022-01-05", status="gone"),
             told(5, "2022-01-05", proposal=H.SIGN, time="20:30"), told(6, "2022-01-08", purpose=H.SIGN), told(6, "2022-01-08"),     # 20 時より後・土曜。同じ会社に 2 つ
+            told(1, "2022-01-05", proposal=H.SIGN) | {"Code": "99990"},                                                         # 知らない会社
             *(told(7, "2022-01-11") for _ in range(20)), told(8, "2026-05-01", proposal=H.SIGN), told(8, "2026-04-30", proposal=H.SIGN)]
     w = world(index=LATE, tables={"filings": pd.DataFrame(rows)})
     plan = K.plan(w, 31)
@@ -159,7 +183,7 @@ def test_jm31_buys_after_a_filing_that_speaks_of_important_proposals():
 
 def test_jm31_without_any_text_makes_no_group():
     assert K.plan(world(index=LATE), 31).groups == []
-    w = world(index=LATE, tables={"filings": pd.DataFrame([told(0, "2022-01-05", status="bad"), told(1, "2022-01-05", status="")])})
+    w = world(index=LATE, tables={"filings": pd.DataFrame([told(0, "2022-01-05", status="bad"), told(1, "2022-01-05", status=""), told(2, "2022-01-05", proposal=H.SIGN)])})
     assert K.plan(w, 31).groups == []
 
 
@@ -171,7 +195,7 @@ def large(i: int, day: str, *names: str, title: str = "大量保有報告書", k
 def test_jm32_follows_a_fixed_list_of_active_owners():
     rows = [large(0, "2021-07-29", "エフィッシモ"), large(1, "2021-08-03", "だれか", "Effissimo Capital Management Pte Ltd"), large(2, "2021-08-03", "株式会社レノ"),
             large(3, "2021-08-03", "レノックス株式会社"), large(4, "2021-08-03", "ｵｱｼｽ･ﾏﾈｼﾞﾒﾝﾄ", title="変更報告書No.3"), large(5, "2021-08-03", "オアシス マネジメント", kind="360"),
-            large(6, "2021-08-03", "オアシス マネジメント", title="訂正報告書（大量保有報告書）"), large(7, "2026-05-07", "ダルトン・インベストメンツ", time="21:00")]
+            large(6, "2021-08-03", "オアシス マネジメント", title="訂正報告書（大量保有報告書）"), large(1, "2021-08-03", "エフィッシモ") | {"Code": "99990"}, large(7, "2026-05-07", "ダルトン・インベストメンツ", time="21:00")]
     w = world(index=LATE, tables={"large": pd.DataFrame(rows)})
     plan = K.plan(w, 32)
     assert bought(plan, w) == {"2021-08-04": [1, 2], "2026-05-11": [7]}

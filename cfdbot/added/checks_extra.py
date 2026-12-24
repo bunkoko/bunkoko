@@ -55,6 +55,11 @@ def _by_year(w: World, rows: list[tuple]) -> pd.DataFrame:
     return t.drop(columns=0).groupby(w.index[t[0].to_numpy(dtype=np.int64)].year).sum() if len(t) else pd.DataFrame(columns=[1, 2, 3], dtype=float)
 
 
+def _share(t: pd.DataFrame, k: int) -> pd.Series:
+    """年ごとの、対象の会社（1 番目の数）のうちの、k 番目の数の割合。対象の会社が無い年は、出さない。"""
+    return (t[k] / t[1]).dropna()
+
+
 def whole_months(w: World, since: str) -> pd.PeriodIndex:
     """since（データが後から始まるなら、その最初の月）から、最後の月まで。データの中に、まるごと入っている月だけ（端の平日が 1 日だけ欠けるのは、休みとみる）。"""
     a, z = w.index[0], w.index[-1]
@@ -109,16 +114,15 @@ def books(r: Ready, plans: dict, out: Found) -> None:
             got.update(X.nine(w, s, a)[1][X.cheap_fifth(w, s)[2]].tolist())
         out.say(f"  JM-6 安い 20% の会社の、数えられた項目の数（{X.ENOUGH} つに満たなければ、選ばない）: " + "・".join(f"{k} が {got[k]:,}" for k in sorted(got)))
     bad = {}
-    for n in sorted({4, 5, 6} & set(plans)):
+    for n in (4, 5, 6):
         size, more = TARGETS[n]
         rows = []
         for s in june(w, int(ASSETS_SINCE)):
             on_, have = w.target(s + 1, size, **more), np.isfinite(a["ca"][w.company.as_of(s).at["year0"]])
             rows.append((s, on_.sum(), (on_ & have).sum()))
-        t = _by_year(w, rows)
-        filled = t[2] / t[1].clip(lower=1)
-        if ((filled < ASSETS_LEAST) & (t[1] > 0)).any():
-            bad[n] = low(filled[t[1] > 0], ASSETS_LEAST)
+        filled = _share(_by_year(w, rows), 2)
+        if (filled < ASSETS_LEAST).any():
+            bad[n] = low(filled, ASSETS_LEAST)
     if bad:
         out.stop((4, 5, 6), f"くわしい決算の、流動資産の埋まっている割合が、対象の会社の {ASSETS_LEAST:.0%} に届かない年がある: " + "／".join(f"JM-{n} は {x}" for n, x in bad.items()))
 
@@ -160,8 +164,7 @@ def margins(r: Ready, plans: dict, out: Found) -> None:
     for s in w.ends("2012-02"):
         on = w.target(s + 1, ALL)
         rows.append((s, on.sum(), (on & (X.remaining(w, s)[1] >= 0)).sum()))
-    t = _by_year(w, rows)
-    share = (t[2] / t[1].clip(lower=1))[t[1] > 0]
+    share = _share(_by_year(w, rows), 2)
     out.say(f"- 信用の残り（番号 26）: 週の数: {years(pd.Series(w.index[weeks].year).value_counts().sort_index())}・対象の会社のうち、記録のある割合: {years(share, pct)}")
     _records(w, 26, share, out)
 
@@ -169,8 +172,7 @@ def margins(r: Ready, plans: dict, out: Found) -> None:
 def breakdowns(r: Ready, plans: dict, out: Found) -> None:
     w, t = r.w, plans[28].sizes
     days = pd.Series(X.buying(w)[2].any(axis=1)).groupby(w.index.year).sum()
-    by = t.groupby(w.index[t["s"]].year)[["target", "pool"]].sum()
-    share = (by["pool"] / by["target"].clip(lower=1))[by["target"] > 0]
+    share = _share(_by_year(w, t[["s", "target", "pool"]].to_records(index=False).tolist()), 2)
     out.say(f"- 売り買いの内わけ（番号 28）: 記録のある日の数: {years(days[days > 0])}・対象の会社のうち、要る日の数の記録がある割合: {years(share, pct)}")
     _records(w, 28, share, out)
 
@@ -282,7 +284,7 @@ def cross(r: Ready, plans: dict, out: Found) -> None:
     if n.empty:
         out.stop((33,), "持ち合いの表をくらべる年が無い")
         return
-    share = n[4] / n[1].clip(lower=1)
+    share = _share(n, 4)
     out.say(f"  対象の会社のうち、2 年つづけて表のある会社: {years(n[2], _count)}・そのうち、片方の年だけ空の欄がある会社: {years(n[3], _count)}・同じ欄に数字のある割合: {years(share, pct)}")
     if (share < PAIRS_LEAST).any():
         out.stop((33,), f"2 年つづけて、同じ欄に数字のある会社が、対象の {PAIRS_LEAST:.0%} に届かない年がある: {low(share, PAIRS_LEAST)}")

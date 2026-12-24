@@ -46,19 +46,19 @@ def _keep(n: int, at: np.ndarray, on: np.ndarray) -> np.ndarray:
 # --------------------------------------------------------------------------- JM-29
 @once
 def foreign(w: World) -> pd.DataFrame:
-    """東証一部（2022-04 からはプライム）の、海外の投資家の、1 週間の買い越し。end ＝ 週の終わりの日・pub ＝ 公表の日・value。公表の順。"""
-    t = w.whole("investors", "PubDate", "EnDate", "Section", "FrgnBal").drop_duplicates()
+    """東証一部（2022-04 からはプライム）の、海外の投資家の、1 週間の買い越し。end ＝ 週の終わりの日・pub ＝ 公表の日・value。"""
+    t = w.whole("investors", "PubDate", "EnDate", "Section", "FrgnBal")
     t = t.assign(pub=day_of(t["PubDate"]), end=day_of(t["EnDate"]), value=numbers(t["FrgnBal"]))
     top = np.where(t["end"] < (pd.Timestamp(REFORM) - pd.Timestamp(0)).days, FIRST_SECTION, PRIME)
     t = t[(t["Section"] == top) & (t["pub"] > C.NEVER) & (t["end"] > C.NEVER) & np.isfinite(t["value"])]
-    return t[["end", "pub", "value"]].sort_values(["pub", "end"], kind="stable").reset_index(drop=True)
+    return t[["end", "pub", "value"]].reset_index(drop=True)
 
 
 def jm29(w: World) -> Switch:
     t, n = foreign(w), len(w.index)
     known: dict[int, float] = {}
     at, on, fresh = [], [], []
-    for (pub, rows) in t.groupby("pub"):                                          # 公表の日ごとに、その夜までに分かった、いちばん新しい 4 週を足す
+    for pub, rows in t.groupby("pub"):                                            # 公表の日ごとに、その夜までに分かった、いちばん新しい 4 週を足す
         new = not set(rows["end"]) <= set(known)
         known |= dict(zip(rows["end"], rows["value"], strict=True))
         b = int(following(w, np.array([pub]))[0])
@@ -100,7 +100,7 @@ def jm37(w: World) -> Switch:
     at, on = [], []
     for i, r in enumerate(rows):
         past = value[(rows >= r - YEAR_ROWS) & (rows < r) & np.isfinite(value)]
-        if np.isfinite(value[i]) and len(past) and r + 1 < n:                     # どちらかの IV が空か 0 の週は、前のまま
+        if np.isfinite(value[i]) and len(past):                                   # どちらかの IV が空か 0 の週は、前のまま
             at.append(r + 1)
             on.append(value[i] > np.median(past))
     at = np.array(at, dtype=np.int64)

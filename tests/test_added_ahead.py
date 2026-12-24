@@ -1,4 +1,8 @@
-"""先を見ていないか: 選ぶ日 s より後の開示・一覧・値段を消しても、どの番号も、次の朝に買う会社が変わらない（docs/jquants_added.md 1.1・10 章）。"""
+"""どの番号にも当てはまる決まりを、にぎやかな作った市場で、まとめて確かめる（docs/jquants_added.md 1.1・1.2・10 章）。
+
+- 先を見ていないか: 選ぶ日 s より後の開示・一覧・値段を消しても、次の朝に買う会社が変わらない
+- 対象の会社が、1.2 の表のとおりか
+"""
 
 from __future__ import annotations
 
@@ -9,6 +13,7 @@ import pytest
 from cfdbot.added import funds, news_extra, picks_extra
 from cfdbot.added import news as E
 from cfdbot.added import picks as K
+from cfdbot.added import world as W
 from tests import added_market as M
 
 INDEX, LATER = pd.bdate_range("2008-05-07", "2014-12-30"), pd.bdate_range("2014-06-02", "2022-12-30")
@@ -29,6 +34,12 @@ def wider():
     parts = M.lively(LATER, n=300, seed=5)
     tables = M.extras(parts)
     return parts, tables, world(parts, tables)
+
+
+@pytest.fixture(scope="module")
+def plans(market, wider):
+    """番号 → その番号を試す市場の、組の並び（本物と、参考の列）。"""
+    return {n: plans_of(market[1], n) for n in PLANS} | {n: plans_of(wider[2], n) for n in WIDER}
 
 
 def world(parts, tables):
@@ -69,10 +80,8 @@ def days_for(plans: dict[int, dict], per: int, seed: int = 3) -> dict[int, list[
     return out
 
 
-def same_choices(parts, tables, whole, numbers, per: int) -> None:
-    index = whole.index
-    plans = {n: plans_of(whole, n) for n in numbers}
-    days = days_for(plans, per)
+def same_choices(parts, tables, index, plans, numbers, per: int) -> None:
+    days = days_for({n: plans[n] for n in numbers}, per)
     for b, those in days.items():
         s, eve = index[b - 1], index[b] - pd.Timedelta(days=1)                        # 発表の後に買う番号は、買う日の前の日（休みの日も）の開示まで
         for told in {s, eve}:
@@ -84,13 +93,33 @@ def same_choices(parts, tables, whole, numbers, per: int) -> None:
     assert {n for seen in days.values() for n in seen} == set(numbers)
 
 
-def test_nothing_after_the_choosing_day_changes_a_choice(market):
-    same_choices(market[0], {}, market[1], PLANS, 2)
+def test_nothing_after_the_choosing_day_changes_a_choice(market, plans):
+    same_choices(market[0], {}, INDEX, plans, PLANS, 2)
 
 
-def test_nothing_published_after_the_choosing_day_changes_a_choice_from_the_extra_data(wider):
-    parts, tables, whole = wider
-    same_choices(parts, tables, whole, WIDER, 2)
+def test_nothing_published_after_the_choosing_day_changes_a_choice_from_the_extra_data(wider, plans):
+    same_choices(wider[0], wider[1], LATER, plans, WIDER, 2)
+
+
+# 1.2 の表: 番号 →（大きい会社も入るか・金融も入るか・1 日の売買代金のまん中の線・60 営業日のうち、売買の要る日の数）
+WHO = {**dict.fromkeys((1, 10, 12, 14, 17, 18, 19, 24), (False, True, 30e6, 55)), **dict.fromkeys((4, 7, 8, 9), (False, False, 30e6, 55)),
+       5: (False, False, 3e6, 50), 20: (False, True, 10e6, 55), **dict.fromkeys((2, 6, 33, 38), (True, False, 30e6, 55)),
+       **dict.fromkeys((11, 13, 15, 16, 21, 22, 23, 26, 27, 28, 30, 31, 32, 35, 36), (True, True, 30e6, 55)), 3: (True, True, 100e6, 55)}
+
+
+def test_every_number_looks_at_the_companies_in_the_table(market, wider, plans):
+    assert set(WHO) == (set(PLANS) | set(WIDER)) - {29, 34, 37}                      # 34 は、買い取りの発表の後の 5 日で見る・29 と 37 は投資信託（39 は、機械学習の試験で）
+    for n, (large, finance, middle, days) in WHO.items():
+        w, seen = (wider[2] if n in WIDER else market[1]), []
+        for g in plans[n]["本物"].groups:
+            pool = np.asarray(g.pool)
+            k = w.lists.use[g.b]
+            size, bank, (mid, traded) = w.lists.size[k][pool], np.isin(w.lists.sector[k][pool], (7050, 7100, 7150, 7200)), w.line(g.b)
+            seen.append(np.column_stack([size != W.OUTSIDE, bank, mid[pool], traded[pool], w.lists.stock[k][pool]]))
+        big, bank, mid, traded, stock = np.vstack(seen).T
+        assert (stock == 1).all() and mid.min() >= middle and traded.min() >= days, n
+        assert (big.any(), bank.any()) == (large, finance), n
+        assert mid.min() < 2 * max(middle, 30e6), n                                  # 線の近くの会社まで入っている
 
 
 def test_nothing_after_the_choosing_day_changes_what_the_machine_chose(market):

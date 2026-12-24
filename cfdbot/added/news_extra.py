@@ -34,9 +34,9 @@ def quarter_ends(t: pd.DataFrame) -> np.ndarray:
 
     月の終わりの日（2 月は 28 日より後なら、どれも）で終わる決算期は、どの四半期も、月の終わりの日。読めなければ C.NEVER。
     """
-    day, quarter = day_of(t["SchDate"]), t["FQName"].fillna("").str.strip().map(QUARTERS)
+    day, quarter = day_of(t["SchDate"]), t["FQName"].map(QUARTERS)
     when = t["FYE"].fillna("").str.extract(r"(\d\d)(\d\d)$").apply(pd.to_numeric)
-    ok = (day > C.NEVER) & (quarter.notna() & when[0].between(1, 12) & (when[1] >= 1)).to_numpy()
+    ok = (day > C.NEVER) & (quarter.notna() & when[0].between(1, 12)).to_numpy()
     out = np.full(len(t), C.NEVER, dtype=np.int64)
     month, date, q = when[0][ok].to_numpy(dtype=np.int64), when[1][ok].to_numpy(dtype=np.int64), quarter[ok].to_numpy(dtype=np.int64)
     whole = date >= np.array([31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31])[month - 1]
@@ -59,13 +59,12 @@ def schedules(w: World) -> pd.DataFrame:
     """
     t = w.whole("earnings", "PubDate", "SchDate", "FQName", "FYE", "Code")
     end = quarter_ends(t)
-    t = pd.DataFrame({"j": w.codes.get_indexer(t["Code"]), "kind": t["FQName"].str.strip().map(QUARTERS), "pub": day_of(t["PubDate"]), "sch": day_of(t["SchDate"]),
+    t = pd.DataFrame({"j": w.codes.get_indexer(t["Code"]), "kind": t["FQName"].map(QUARTERS), "pub": day_of(t["PubDate"]), "sch": day_of(t["SchDate"]),
                       "end": end, "month": C._month(end)})
     t = t[(t["j"] >= 0) & (t["pub"] > C.NEVER) & (t["end"] > C.NEVER)].sort_values("pub", kind="stable").drop_duplicates(["j", "kind", "end"])
     d = w.company.docs
-    real = pd.DataFrame({"j": d["j"], "kind": d["kind"], "month": C._month(d["per_end"]), "out": d["day"], "per": d["per_end"]})
-    real = real[real["kind"].between(1, C.ANNUAL) & (real["month"] > C.NEVER)].drop_duplicates(["j", "kind", "month"])      # その四半期の、最初の決算短信
     key = ["j", "kind", "month"]
+    real = pd.DataFrame({"j": d["j"], "kind": d["kind"], "month": C._month(d["per_end"]), "out": d["day"], "per": d["per_end"]}).drop_duplicates(key)      # その四半期の、最初の決算短信
     t = t.merge(real.drop(columns="per"), on=key, how="left").merge(real.assign(month=real["month"] + 12).rename(columns={"out": "was"}), on=key, how="left")
     known = t["was"] <= t["pub"]
     return t.assign(early=((t["was"] - t["per"]) - (t["sch"] - t["end"])).where(known), out=t["out"].fillna(C.NEVER).astype(np.int64)).drop(columns=["was", "per"])
