@@ -59,6 +59,14 @@ def test_the_months_begin_when_everything_but_the_learning_form_is_there():
     assert np.allclose(alone.net[:"2014-02"], 0.0165) and np.allclose(alone.net["2014-03":], 0.024)
 
 
+def test_each_number_is_lined_up_by_its_own_months():
+    when = lambda start, n: (np.arange(n) + pd.Period(start, "M").ordinal) / 1e5      # 数字を見れば、どの月の分かが分かる
+    parts = {n: part(when(start, many), start=start) for n, start, many in ((16, "2008-08", 130), (17, "2009-01", 130), (20, "2010-04", 100))}
+    g = U.make(parts, joined=False)
+    assert (str(g.net.index[0]), str(g.net.index[-1])) == ("2010-04", "2018-07")      # いちばん遅く始まる番号の始めから、いちばん早く終わる番号の終わりまで
+    assert np.allclose(g.net, when("2010-04", 100), rtol=0, atol=1e-9)                # 始まりも終わりも番号ごとにちがっても、同じ月どうしを平均する
+
+
 def test_costs_and_random_picks_are_bundled_in_the_same_way():
     rng = np.random.default_rng(0)
     parts = {n: part(rng.normal(0, 0.01, 120), turn=n, rand=rng.normal(0, 0.01, (3, 120))) for n in U.MEMBERS}

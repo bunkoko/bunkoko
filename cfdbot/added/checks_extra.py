@@ -298,11 +298,15 @@ def holders(r: Ready, plans: dict, out: Found) -> None:
 
 
 def cross(r: Ready, plans: dict, out: Found) -> None:
-    w, t, rows = r.w, X.crossed(r.w), []
+    w, t, rows, size = r.w, X.crossed(r.w), [], {}
     for s in w.ends("2021-07", months=(7,)):
         on = w.target(s + 1, ALL, finance=False)
-        _, _, same, differ, blank = X.holdings(w, t, s)
+        ratio, _, same, differ, blank = X.holdings(w, t, s)
         rows.append((s, *((on & x).sum() for x in (on, same | differ | blank, differ, same, blank))))
+        x = ratio[on & np.isfinite(ratio)]
+        if len(x):
+            few, middle, many = np.quantile(x, (0.1, 0.5, 0.9))
+            size[w.index[s].year] = f"下から 1 割 {few:.3g}・まん中 {middle:.3g}・上から 1 割 {many:.3g}・1 を超える会社 {(x > 1).sum():,}"
     n = _by_year(w, rows)
     out.say(f"- 持ち合い（番号 33）: 報告書の数: {years(pd.Series(year_of(t['day'])).value_counts().sort_index())}")
     out.say(_late(t.drop_duplicates("DocId")["late"]))
@@ -312,6 +316,8 @@ def cross(r: Ready, plans: dict, out: Found) -> None:
     share = _share(n, 4)
     out.say(f"  対象の会社のうち、2 年つづけて表のある会社: {years(n[2], _count)}・そのうち、片方の年だけ空の欄がある会社: {years(n[3], _count)}・会社自身の欄が空の会社: {years(n[5], _count)}"
             f"・同じ欄に数字のある割合: {years(share, pct)}")
+    if size:                                                                      # 帳簿の額の単位が、公式の案内に書いていないため（順位だけを使うので、全部が同じ単位なら、何でもよい）
+        out.say(f"  持ち合いの額 ÷ 純資産（単位が混ざっていれば、けたの離れた値が並ぶ）: {'／'.join(f'{y} {x}' for y, x in size.items())}")
     if (share < PAIRS_LEAST).any():
         out.stop((33,), f"2 年つづけて、同じ欄に数字のある会社が、対象の {PAIRS_LEAST:.0%} に届かない年がある: {low(share, PAIRS_LEAST)}")
 
@@ -344,7 +350,8 @@ def large(r: Ready, plans: dict, out: Found) -> None:
     w, t = r.w, N.new_large(r.w)
     many = _monthly(t["SubDate"])
     out.say(f"- 大量保有（番号 32）: 新しい報告書の数: {years(many) or '無い'}")
-    out.say(f"  一覧の名前の株主の報告書: {years(t['SubDate'][t['active'].astype(bool)].str.slice(0, 4).value_counts().sort_index()) or '無い'}")
+    of = lambda name: years(t["SubDate"][t[name].astype(bool)].str.slice(0, 4).value_counts().sort_index()) or "無い"
+    out.say(f"  一覧の名前の株主の報告書: {of('active')}。うち、同じ株主 × 同じ会社の最初の 1 回（印を付けるもの）: {of('first')}")
     out.say(_late(N.late(t)))
     few = _few_months(w, many, N.ACTIVE_SINCE, REPORTS_LEAST)
     if few:

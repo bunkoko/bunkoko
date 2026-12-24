@@ -202,3 +202,15 @@ def test_jm32_follows_a_fixed_list_of_active_owners():
     g = plan.groups[0]
     assert peers(g) == [1, 2, 3] and g.e - g.b == 20
     assert [bought(x, w) for x in K.refs(w, 32, plan).values()] == [{"2021-08-04": [1, 2]}, {"2026-05-11": [7]}]
+
+
+def test_jm32_counts_one_owner_and_one_company_only_once():
+    owner, other = "エフィッシモ キャピタル マネージメント", "オアシス マネジメント カンパニー リミテッド"
+    rows = [large(1, "2022-09-08", owner), large(1, "2022-09-01", "ｴﾌｨｯｼﾓ ｷｬﾋﾟﾀﾙ･ﾏﾈｰｼﾞﾒﾝﾄ"), large(1, "2021-09-01", owner, "だれか"),        # 並びは、ばらばらでよい
+            large(1, "2022-09-12", other), large(1, "2022-10-03", owner, other), large(2, "2022-09-08", owner),
+            large(3, "2021-07-30", owner), large(3, "2022-09-08", owner),                                       # 数え始める前（2021-07-30 に出て、8 月に買うことになる分）は、使わない・1 回と数えない
+            large(4, "2022-09-08", "だれか"), large(4, "2022-09-08", owner, time="15:30"), large(4, "2022-09-08", owner, time="21:00")]
+    w = world(index=LATE, tables={"large": pd.DataFrame(rows)})
+    plan = K.plan(w, 32)
+    assert bought(plan, w) == {"2021-09-02": [1], "2022-09-09": [2, 3, 4], "2022-09-13": [1]}
+    assert peers(plan.groups[1]) == [1, 2, 3, 4]                                      # くらべる母集団は、2 回目からの届出も入れたまま

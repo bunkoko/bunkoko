@@ -306,6 +306,7 @@ def test_the_large_holdings_are_counted_by_month_with_the_named_owners():
     many = dict.fromkeys(MONTHS, 30) | {"2021-07": 2, "2022-06": 5}
     out, text = run(K.large, E.world(index=SHORT, tables={"large": pd.DataFrame(reports(who, many))}), 32)
     assert not out.stops and "新しい報告書の数: 2021-07 2・2021-08 30" in text and "一覧の名前の株主の報告書: 2021 6・2022 6" in text and "次の日に回した報告書: 無い" in text
+    assert "うち、同じ株主 × 同じ会社の最初の 1 回（印を付けるもの）: 2021 1" in text and "最初の 1 回（印を付けるもの）: 2021 1・2022" not in text
     late = pd.DataFrame(reports(who, many)).assign(SubTime="21:00")
     assert f"次の日に回した報告書: {len(late)}" in run(K.large, E.world(index=SHORT, tables={"large": late}), 32)[1]
     for month in ("2021-08", "2021-12"):
@@ -335,3 +336,12 @@ def test_companies_without_a_figure_of_their_own_are_counted_among_the_pairs():
     out, text = run(K.cross, X.cross_world(rows, index=X.NEW[X.NEW < "2022-07-01"]), 33)
     assert "2 年つづけて表のある会社: 2021 125・そのうち、片方の年だけ空の欄がある会社: 2021 5・会社自身の欄が空の会社: 2021 30・同じ欄に数字のある割合: 2021 72.0%" in text
     assert "20 時より後なので、次の日に回した報告書: 5" in text and not out.stops
+
+
+def test_the_size_of_cross_holdings_against_equity_is_shown_so_that_a_mixed_unit_can_be_seen():
+    rows = {i: [X.crossed(i, 2020, (10, 5)), X.crossed(i, 2021, (9, 500 if i < 100 else 5e5))] for i in range(X.N)}           # 純資産は 1 万。100 社は 5%・25 社は、単位のちがいで 50 倍
+    index = X.NEW[X.NEW < "2022-07-01"]
+    value = np.full((len(index), X.N), 1e9)
+    value[:, 120:] = 0                                                                # 対象でない会社（単位のちがう 5 社）は、数えない
+    out, text = run(K.cross, X.cross_world(rows, index=index, value=value), 33)
+    assert "持ち合いの額 ÷ 純資産（単位が混ざっていれば、けたの離れた値が並ぶ）: 2021 下から 1 割 0.05・まん中 0.05・上から 1 割 50・1 を超える会社 20" in text and not out.stops

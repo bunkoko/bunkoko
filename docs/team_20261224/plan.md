@@ -82,6 +82,6 @@ run(p, groups, form, seed, bench) -> Result(months, gross, turn, rand, sides, un
 - [x] **7. 点検・判定・報告・1 回だけの止め**（`judge.py`・`checks.py`・`ready.py`・`measure.py`・`report.py`・`study.py`）と、`./cfd jquants added --check`・`added`。試験: 止める線で、その番号だけが止まる／番号の印／`RECHECK_DONE.json` が無ければ動かない／指令役が書いた番号のほかは動かない／点検に成績が出ない
 - [x] **8. 別データの取得**（`extra.py`・`added --fetch`。試験 27 個と、コマンドの試験）。試験: 番号ごとの入口と引数・使う項目だけが残る・続きから・同時に 1 本
 - [x] **9. 13 個の選び方**（`picks_extra.py`・`news_extra.py`・`funds.py`。試験 26・11・14 個と、「選ぶ日より後のデータを消しても変わらない」の `test_added_ahead.py`）と、その点検と止める線（`checks_extra.py`。試験 25 個）。1 行ずつわざと壊して、試験が気づくかも見た
-- [ ] **10. 束ねる 40 番**・全部の試験・別の目での点検・Mac の手順
+- [x] **10. 束ねる 40 番**（`bundle.py`。試験 10 個）・全部の試験・別の目での点検（読み手 8 人・指摘 58 件。直した所は `docs/jquants_added.md` 11 章の道具 ⑪）・Mac の手順（`CLAUDE.md` の「足す検証の点検をして」「届出の文を取って」「足す検証のデータを取って」の行）
 
 7 まで済んだら、無料で取れたデータで、Mac の点検を 1 回する（その間に 8〜10 を作る）。10 まで済んで、点検を読んだ後に、「契約してください」。

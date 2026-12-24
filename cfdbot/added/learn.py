@@ -62,7 +62,7 @@ def near_high(w: World, s: int) -> np.ndarray:
 def inputs(w: World, s: int, news: np.ndarray | None = None) -> np.ndarray:
     """30 個の入力（順位に直す前。入力 × 会社。空は欠け）。news ＝ _news(w)（毎月、作り直さないため）。"""
     v, op = w.company.as_of(s).v, K.earning(w, s)
-    amount = lambda days: w.value[max(s - days + 1, 0):s + 1].sum(axis=0, dtype=float) if s + 1 >= days else np.full(len(w.codes), np.nan)
+    amount = lambda days: np.where((w.spell[s] >= 0) & (w.spell[s] <= s - days + 1), w.value[max(s - days + 1, 0):s + 1].sum(axis=0, dtype=float), np.nan)      # 上場から、その日数に満たない会社は、空
     got = {
         "純資産 ÷ 時価総額": K.over(v["eq"], v["cap"]), "予想の純利益 ÷ 時価総額": K.over(v["f_np"], v["cap"]), "終わった期の純利益 ÷ 時価総額": K.over(v["np"], v["cap"]),
         "予想の売上 ÷ 時価総額": K.over(v["f_sales"], v["cap"]), "予想の配当 ÷ 株価": v["div_yield"], "予想の営業利益 ÷（時価総額 ＋ 負債）": K.over(op, v["cap"] + v["debt"]),

@@ -71,7 +71,10 @@ def stocks(frames: dict[str, pd.DataFrame]) -> set[str]:
 
 
 def paid(root: Path, plan: str, log: Log | None = None) -> tuple[pd.DataFrame | None, pd.DataFrame | None, list[str]]:
-    """配当金の表（code・ex_date・amount）と、そのうちの記念・特別の分・出す行。取っていない・要る項目が無いときは、None。"""
+    """配当金の表（code・ex_date・amount）と、記念・特別の分だけの通知（それが 1 つでもある会社の行。金額は、その分だけ。無ければ None）・出す行。
+
+    取っていない・要る項目が無いときは、どちらも None。
+    """
     days, parts, extra = S.plan_days(J.load_state(root), V.KIND, plan), [], []
     if not days:
         return None, None, ["- 配当金のデータ: 取っていない（配当の金額の見くらべと、参考の列の 1 つは、作れない）"]
@@ -86,8 +89,10 @@ def paid(root: Path, plan: str, log: Log | None = None) -> tuple[pd.DataFrame | 
         extra.append(t.assign(amount=sum((pd.to_numeric(raw[c], errors="coerce").fillna(0.0) for c in PARTS if c in raw), pd.Series(0.0, index=raw.index))))
         if log and (i + 1) % 1000 == 0:
             log(f"  配当金を読んでいる… {i + 1:,}/{len(days):,} 日")
-    whole, special = (_positive(pd.concat(x, ignore_index=True)) for x in (parts, extra))
-    return whole, special, [f"- 配当金のデータ: {len(days):,} 日分・配当 {len(whole):,} 件（うち、記念・特別の分が書いてあるもの {len(special):,} 件）"]
+    told = pd.concat(extra, ignore_index=True)
+    whole, special = _positive(pd.concat(parts, ignore_index=True)), _positive(told)
+    told = told[told["code"].isin(set(special["code"]))].reset_index(drop=True)
+    return whole, told if len(told) else None, [f"- 配当金のデータ: {len(days):,} 日分・配当 {len(whole):,} 件（うち、記念・特別の分が書いてあるもの {len(special):,} 件）"]
 
 
 def _positive(t: pd.DataFrame) -> pd.DataFrame:
@@ -110,7 +115,7 @@ def prepare(root: Path = J.DATA_DIR, plan: str | None = None, log: Log | None = 
     own, counts = D.table(company)
     div, special, lines = paid(root, panel.plan, log)
     w = W.build(panel, extra, frames, company, P.of(panel, extra, own, (open_, close)), (open_, close))
-    w.special = special if special is not None and len(special) else None
+    w.special = special
     side, texts = E.beside(root), root.parent                                     # 別に取るデータの置き場所と、届出の文の置き場所（data）
     w.more = lambda name: [H.filings(texts)] if name == "filings" else E.parts(name, side, panel.plan)
     gaps, filings = E.gaps(root), H.gap(texts, w.index[-1])

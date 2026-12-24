@@ -5,6 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
+from cfdbot import dividends as V
 from cfdbot.added import news as E
 from tests import added_market as M
 from tests.test_added_company import doc
@@ -99,8 +100,46 @@ def test_jm10_looks_only_at_small_companies_and_its_references_do_not():
     daily = refs["1 日に同じ額（全体の 30 分の 1）で分けた版"]
     assert daily.form.slots == 30 and all(g.slot == g.b % 30 and g.e == g.b + 30 for g in daily.groups)
     assert not any("特別" in k for k in refs)                                        # 配当金の表が無ければ、作らない
-    w.special = pd.DataFrame({"code": [CODES[1]], "ex_date": [pd.Timestamp("2010-03-29")], "amount": [2.0]})
+    w.special = pd.DataFrame([special(1, "2009-08-07", 1)], columns=V.COLUMNS)
     assert bought(E.refs(w, 10, plan)["特別・記念の配当で増えた分を除いた版（2022-06 から）"]) == {}
+    assert bought(E.jm10(w, ordinary=True)) == {"2009-08-10": [1], "2009-09-02": [2]}
+
+
+def special(i: int, day: str, amount: float, no: str = "", of: str = "", stat: str = "1", ex: str = "2010-03-29") -> dict:
+    """配当金の表の 1 行（予想の通知。金額は、記念・特別の分だけ）。of ＝ 直した元の通知の番号。"""
+    no = no or f"{day}-{i}"
+    return {"code": M.code(i), "day": pd.Timestamp(day), "sec": 54000.0, "ex": pd.Timestamp(ex), "amount": float(amount), "fr": "2", "stat": stat, "ref": no, "ca": of or no}
+
+
+def test_jm10_without_the_part_raised_by_special_dividends():
+    new = (25, 25, 35, 25, 30, 25, 110, 25, 25, 120)
+    docs = [year(i, NxFDivAnn=30 if i in (2, 4) else 20) for i in range(10)] + [told(i, "2009-08-07", FDivAnn=x) for i, x in enumerate(new)]
+    w = world(docs, splits=[(6, "2009-09-28", 0.2), (9, "2009-09-28", 0.2)])         # 6・9 は、これから 5 株を 1 株に（110 円は、織り込んだ後の数え方 ＝ 今の 22 円）
+    main = E.jm10(w)
+    assert bought(main) == {"2009-08-10": [0, 1, 2, 3, 5, 6, 7, 8, 9]}                  # 4 は、合計が同じなので、もとの形でも引き上げではない
+    w.special = pd.DataFrame([
+        special(0, "2009-08-07", 5),                                                 # 増えた 5 円が、ぜんぶ特別
+        special(1, "2009-08-07", 2),                                                 # ふだんの分も 3 円増えた
+        special(2, "2009-05-08", 10),                                                # 前の予想にも、同じ特別が入っていた → ふだんの分が 5 円増えた
+        special(3, "2009-10-01", 5),                                                 # まだ知らされていない
+        special(4, "2009-05-08", 10, no="x"), special(4, "2009-08-07", 10, of="x", stat="3"),      # 特別をやめて、ふだんの分を増やした
+        special(6, "2009-08-07", 10), special(9, "2009-08-07", 10),                  # 110 円・120 円のうちの 10 円（今の数え方で 2 円）
+        special(7, "2009-08-07", 5, ex="2009-03-27"),                                # 別の決算期の分
+        special(8, "2009-05-08", 3, no="y"), special(8, "2009-08-07", 8, of="y")], columns=V.COLUMNS)      # 特別を 3 円から 8 円に直した
+    assert bought(E.jm10(w, ordinary=True)) == {"2009-08-10": [1, 2, 3, 5, 7, 9]}
+    assert bought(E.jm10(w)) == bought(main)                                         # もとの形は変わらない
+
+
+def test_the_version_without_special_dividends_begins_in_june_2022():
+    index = pd.bdate_range("2021-06-01", "2022-12-30")
+    docs = [doc("2022-05-10", "FY", "2022-03-31", code=M.code(i), NxFDivAnn=20, DivAnn=20) for i in range(3)]
+    docs += [doc("2022-05-20", "div", "2023-03-31", code=M.code(0), FDivAnn=25)] + [doc("2022-08-05", "div", "2023-03-31", code=M.code(i), FDivAnn=25) for i in (1, 2)]
+    x = M.flat(index, CODES)
+    w = M.world_of(x, x, docs=docs)
+    w.special = pd.DataFrame([special(1, "2022-08-05", 5, ex="2023-03-30")], columns=V.COLUMNS)
+    plan, days = E.plan(w, 10), lambda p: {f"{index[g.b]:%Y-%m-%d}": g.pool[g.pick].tolist() for g in p.groups}
+    assert days(plan) == {"2022-05-23": [0], "2022-08-08": [1, 2]}
+    assert days(E.refs(w, 10, plan)["特別・記念の配当で増えた分を除いた版（2022-06 から）"]) == {"2022-08-08": [2]}
 
 
 # --------------------------------------------------------------------------- JM-11
@@ -118,6 +157,20 @@ def test_jm11_wants_a_beaten_plan_and_a_modest_new_one():
     assert bought(E.plan(world(early), 11)) == {}                                    # b が 2009-04 から
     early[1] |= {"DiscDate": "2009-03-31"}
     assert bought(E.plan(world(early), 11)) == {"2009-04-01": [0]}
+
+
+def test_jm11_leaves_out_results_whose_next_year_is_not_twelve_months():
+    docs = []
+    for i, (end, nxt) in enumerate((("2010-12-31", 90), ("2011-03-31", 90), ("2011-06-30", 130), ("2011-03-31", 130))):
+        docs += [doc("2010-02-05", "3Q", "2010-03-31", code=M.code(i), FNP=100), doc("2010-05-10", "FY", "2010-03-31", code=M.code(i), NP=110, NxFNp=nxt, NxtFYEn=end)]
+    w = world(docs)
+    plan = E.plan(w, 11)
+    assert bought(plan) == {"2010-05-11": [1]}
+    g = plan.groups[0]
+    assert g.pool[g.draw].tolist() == [1, 3]                                         # でたらめに選ぶほうにも入れない
+    M.known(w, w.last("2010-04"), cap=1e6)
+    x = E.surprise(w)
+    assert np.isfinite(x[(w.company.events["kind"] == E.C.ANNUAL).to_numpy()]).all()         # JM-12（終わった 12 か月どうしをくらべる）は、そのまま使う
 
 
 # --------------------------------------------------------------------------- JM-12

@@ -11,6 +11,7 @@ from dataclasses import replace
 import numpy as np
 import pandas as pd
 
+from .. import dividends as V
 from .. import fins_events as F
 from . import book as B
 from . import company as C
@@ -62,7 +63,7 @@ def items(plan: Plan) -> list[tuple[int, int]]:
 def dividend_change(w: World) -> pd.DataFrame:
     """発表の表の行ごとの、配当の予想（株の数え方をそろえた後）と、同じ決算期の前の予想（JM-10・39）。
 
-    known ＝ くらべられる・inside ＝ 決算期の始まりから開示の日までに分割・併合があった（くらべない）・back ＝ これからの分割・併合を織り込んだ予想とみて割った。
+    known ＝ くらべられる・inside ＝ 決算期の始まりから開示の日までに分割・併合があった（くらべない）・back ＝ これからの分割・併合を織り込んだ予想とみて割った（per で）。
     """
     e = w.company.events
     j, new, old = e["j"].to_numpy(), e["div_new"].to_numpy(dtype=float), e["div_old"].to_numpy(dtype=float)
@@ -74,13 +75,13 @@ def dividend_change(w: World) -> pd.DataFrame:
     with np.errstate(divide="ignore", invalid="ignore"):
         ratio = np.where((new > 0) & (old > 0), new / old, np.nan)
         back = (many > 0) & (np.abs(np.log(ratio / f)) < np.abs(np.log(ratio)))   # 1 より、f のほうに近い
-    return pd.DataFrame({"b": r + 1, "j": j, "new": np.where(back, new / f, new), "old": old, "known": both & ~inside, "inside": both & inside, "back": back & both & ~inside})
+    per = np.where(back, f, 1.0)
+    return pd.DataFrame({"b": r + 1, "j": j, "new": new / per, "old": old, "known": both & ~inside, "inside": both & inside, "back": back & both & ~inside, "per": per})
 
 
-def dividend_raise(t: pd.DataFrame, less: np.ndarray | float = 0.0) -> np.ndarray:
-    """本当の引き上げか。割って戻した予想は、2% を超えて多いものだけ（会社は、1 株の配当を丸めて出すため）。less ＝ 引いてからくらべる額。"""
-    new, old = t["new"].to_numpy() - less, t["old"].to_numpy()
-    return t["known"].to_numpy() & (new > old * np.where(t["back"], 1 + W.ROUND + W.TINY, 1))
+def dividend_raise(t: pd.DataFrame) -> np.ndarray:
+    """本当の引き上げか。割って戻した予想は、2% を超えて多いものだけ（会社は、1 株の配当を丸めて出すため）。"""
+    return t["known"].to_numpy() & (t["new"].to_numpy() > t["old"].to_numpy() * np.where(t["back"], 1 + W.ROUND + W.TINY, 1))
 
 
 def profit_raise(w: World) -> np.ndarray:
@@ -99,10 +100,13 @@ def _pick(marks: Marks, on: np.ndarray) -> Marks:
     return marks[0][on], marks[1][on]
 
 
-def jm10(w: World, size: str = SMALL, less: np.ndarray | float = 0.0, skip: set | None = None) -> Plan:
-    """less・skip ＝ 参考の列（特別な配当を引く・その日の、その会社を除く）。"""
+def jm10(w: World, size: str = SMALL, ordinary: bool = False, skip: set | None = None) -> Plan:
+    """ordinary・skip ＝ 参考の列（特別・記念の分を引いても増えているものだけ・その日の、その会社を除く）。"""
     t, told = dividend_change(w), every(w)
-    up = dividend_raise(t, less)
+    up = dividend_raise(t)
+    if ordinary:
+        new, old = special_part(w, up)
+        up &= dividend_raise(t.assign(new=t["new"] - new / t["per"], old=t["old"] - old))
     if skip:
         up &= np.array([x not in skip for x in zip(t["b"], t["j"], strict=True)], dtype=bool)
     plan = after(w, _pick(told, up), told, 30, size)
@@ -124,14 +128,18 @@ def jm10(w: World, size: str = SMALL, less: np.ndarray | float = 0.0, skip: set 
     return plan
 
 
-def special_part(w: World) -> np.ndarray:
-    """発表の表の行ごとの、その決算期の、特別・記念の配当の合計（配当金の表の、分けて書いてある額。JM-10 の参考の ③）。"""
+def special_part(w: World, use: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """発表の表の行（use だけ）ごとの、その決算期の特別・記念の配当の合計。その開示の日までに知らされていた分と、前の予想の日までに知らされていた分（JM-10 の参考の ③）。"""
     e, x = w.company.events, w.special
-    day = (pd.to_datetime(x["ex_date"]) - pd.Timestamp(0)).dt.days.to_numpy()
-    paid: dict[int, list[tuple[int, float]]] = {}
-    for j, d, a in zip(w.codes.get_indexer(x["code"]), day, x["amount"], strict=True):
-        paid.setdefault(int(j), []).append((int(d), float(a)))
-    return np.array([sum(a for d, a in paid.get(j, ()) if start <= d <= end) for j, start, end in e[["j", "start", "end"]].itertuples(index=False)], dtype=float)
+    since = lambda s: (pd.to_datetime(s) - pd.Timestamp(0)).dt.days
+    rows = {j: g for j, g in x.assign(on=since(x["day"])).groupby(w.codes.get_indexer(x["code"])) if j >= 0}
+    out = np.zeros((2, len(e)))
+    for i in np.flatnonzero(use & e["j"].isin(list(rows)).to_numpy()):
+        mine, start, end = rows[e["j"].iat[i]], e["start"].iat[i], e["end"].iat[i]
+        for k, day in enumerate((e["day"].iat[i], e["div_told"].iat[i])):
+            t, _ = V.table(mine[mine["on"] <= day])
+            out[k, i] = t["amount"][since(t["ex_date"]).between(start, end)].sum()
+    return out[0], out[1]
 
 
 def jm10_refs(w: World, plan: Plan) -> dict[str, Plan]:
@@ -139,7 +147,7 @@ def jm10_refs(w: World, plan: Plan) -> dict[str, Plan]:
     out = {"同じ日に、利益の予想も 5% 以上引き上げた発表を除いた版": jm10(w, skip=profit), "大きい会社も入れた版": jm10(w, ALL)}
     if w.special is not None:
         since = w.first("2022-06")
-        part = jm10(w, less=special_part(w))
+        part = jm10(w, ordinary=True)
         out["特別・記念の配当で増えた分を除いた版（2022-06 から）"] = replace(part, groups=[g for g in part.groups if g.b >= since])
     daily = [replace(g, slot=g.b % 30) for g in plan.groups]
     return out | {"1 日に同じ額（全体の 30 分の 1）で分けた版": Plan(B.Form(30), daily)}
@@ -148,7 +156,7 @@ def jm10_refs(w: World, plan: Plan) -> dict[str, Plan]:
 # --------------------------------------------------------------------------- JM-11・12
 def jm11(w: World) -> Plan:
     e, told = w.company.events, every(w)
-    annual = (e["kind"] == C.ANNUAL).to_numpy()
+    annual = ((e["kind"] == C.ANNUAL) & e["whole"]).to_numpy()                    # 来期が 12 か月でない本決算は、使わない（決算期を変える会社。1.3）
     act, last, nxt = (e[k].to_numpy(dtype=float) for k in ("act", "ago_np", "next_np"))
     return after(w, _pick(told, annual & (act > last) & (nxt < act) & (act > 0)), _pick(told, annual), 120, ALL, since=w.first("2009-04"))
 

@@ -329,13 +329,79 @@ def test_days_after_the_data_are_counted_as_the_calendar_will_be(ends):
         assert (C.rows_of(index[index <= end], look) == C.rows_of(index, look)).all()     # 休みに当たる月の終わり（土日・大みそか）でも、ずれない
 
 
-def test_revisions_of_the_single_company_figures_only_are_counted():
+def rows(c: C.Company, code: str = "a") -> pd.DataFrame:
+    """発表の表の、その会社の分。"""
+    return c.events[c.events["j"] == c.codes.get_loc(code)].reset_index(drop=True)
+
+
+def test_a_revision_of_only_the_single_company_figures_leaves_the_consolidated_forecast():
     alone = {"FNP": "", "FNCNP": 60}
-    docs = [doc("2013-08-09", "1Q", "2014-03-31", FNP=110, FNCNP=70), doc("2013-09-10", "earn", "2014-03-31", **alone),      # 連結の予想を出している会社の、単体だけの修正
-            doc("2013-10-10", "earn", "2014-03-31", FNP=120, FNCNP=80), doc("2013-11-08", "2Q", "2014-03-31", FNP=112),
-            doc("2013-08-09", "1Q", "2014-03-31", code="b", **alone), doc("2013-09-10", "earn", "2014-03-31", code="b", **alone | {"FNCNP": 50})]
+    docs = [doc("2013-08-09", "1Q", "2014-03-31", FNP=110, FNCNP=70, FNP2Q=50, FDivAnn=20),
+            doc("2013-09-10", "earn", "2014-03-31", **alone, FNCNP2Q=30, FDivAnn=25),                    # 連結の予想を出している会社の、単体だけの修正（配当の欄は読む）
+            doc("2013-10-10", "earn", "2014-03-31", FNP=121, FNCNP=80), doc("2013-11-08", "2Q", "2014-03-31", FNP=121),
+            doc("2013-08-09", "1Q", "2014-03-31", code="b", **alone), doc("2013-09-10", "earn", "2014-03-31", code="b", **alone | {"FNCNP": 75}),     # 単体だけの会社
+            doc("2013-09-10", "earn", "2014-03-31", code="c", **alone)]                                                                    # まだ決算短信の無い会社
     c = company(docs)
-    assert c.counts[C.SOLO_N] == 1 and at(c, "2013-09-30")["f_np"] == 60 and at(c, "2013-09-30", "b")["f_np"] == 50
+    got = at(c, "2013-09-30")
+    assert c.counts[C.SOLO_N] == 1 and c.counts[C.MIXED_N] == 0 and got["f_np"] == 110 and got["f_np_half"] == 50 and got["f_div"] == 25
+    assert at(c, "2013-09-30", "b")["f_np"] == 75 and at(c, "2013-09-30", "c")["f_np"] == 60
+    np.testing.assert_allclose(rows(c)["rev"], [np.nan, np.nan, 0.10, 0.0])
+    np.testing.assert_allclose(rows(c, "b")["rev"], [np.nan, 0.25])
+    assert rows(c)["ago_half"][3] == 50 and rows(c)["div_new"][1] == 25 and rows(c)["div_old"][1] == 20
+    assert np.datetime64(int(rows(c)["div_told"][1]), "D") == np.datetime64("2013-08-09")          # 前の配当の予想の出た日
+
+
+def test_consolidated_and_single_company_figures_are_not_compared():
+    solo = lambda x: {"FNP": "", "FNCNP": x}
+    ended = [FY13, doc("2013-08-09", "1Q", "2014-03-31", **solo(130)), doc("2013-11-08", "2Q", "2014-03-31", NP="", NCNP=60, **solo(143))]      # 連結をやめた会社
+    kept = [doc("2013-02-08", "3Q", "2013-03-31", code="b", **solo(40)), FY13 | {"Code": "b", "NxFNp": "", "NxFNCNP": 60}]                     # 予想は単体だけ・実績は連結
+    half = [doc("2013-08-09", "1Q", "2014-03-31", code="c", FNP=100, FNP2Q="", FNCNP2Q=5), doc("2013-11-08", "2Q", "2014-03-31", code="c", FNP=100, NP=40)]
+    same = [doc("2013-02-08", "3Q", "2013-03-31", code="d", **solo(40)), FY13 | {"Code": "d", "NP": "", "NCNP": 50, "NxFNp": "", "NxFNCNP": 60}]
+    c = company([*ended, *kept, *half, *same])
+    a, b, h, d = (rows(c, x) for x in "abcd")
+    np.testing.assert_allclose(a["rev"], [110 / 90 - 1, np.nan, 0.10])
+    assert np.isnan(b["rev"][1]) and np.isnan(b["ago_np"][1]) and np.isnan(b["next_np"][1]) and b["act"][1] == 90
+    assert np.isnan(h["ago_half"][1]) and h["ago_np"][1] == 100 and h["rev"][1] == 0
+    assert d["ago_np"][1] == 40 and d["next_np"][1] == 60 and d["rev"][1] == pytest.approx(0.20)
+    assert c.counts[C.MIXED_N] == 3                                               # くらべなかった書類の数（a の第 1 四半期・b の本決算・c の第 2 四半期）
+
+
+def test_a_next_year_that_is_not_twelve_months_is_not_compared_with_the_year_that_ended():
+    before = doc("2013-02-08", "3Q", "2013-03-31", FNP=80)
+    for end, whole in (("2013-12-31", False), ("2014-06-30", False), ("2014-03-31", True), ("", True)):
+        e = rows(company([before, FY13 | {"NxtFYEn": end}]))
+        assert e["ago_np"][1] == 80 and e["act"][1] == 90 and e["whole"].tolist() == [True, whole]
+        assert np.isfinite(e["next_np"][1]) == np.isfinite(e["rev"][1]) == whole
+
+
+# --------------------------------------------------------------------------- 日付の誤り
+Q1 = doc("2013-08-09", "1Q", "2014-03-31", FNP=130)
+
+
+def test_a_statement_of_a_twelve_month_year_ends_the_absence_after_a_wrong_date():
+    wrong = doc("2013-10-15", "earn", "2014-03-31", FNP=150, CurFYSt="2013-10-01")                 # 始まりの日だけ、まちがい
+    c = company([FY13, Q1, wrong, doc("2013-10-21", "div", "2014-03-31", FDivAnn=20), doc("2013-11-08", "2Q", "2014-03-31", FNP=140)])      # 戻すのは、決算短信だけ
+    assert at(c, "2013-09-30")["ok"] and not at(c, "2013-10-31")["ok"] and at(c, "2013-11-29")["ok"] and at(c, "2013-11-29")["f_np"] == 140
+    c = company([FY13 | {"NxtFYEn": "2013-09-30"}, Q1])                                            # 次の期の終わりだけ、まちがい
+    assert not at(c, "2013-07-31")["ok"] and at(c, "2013-08-30")["ok"] and at(c, "2013-08-30")["f_np"] == 130
+
+
+def test_a_company_that_really_changes_its_year_stays_away_until_the_new_twelve_months():
+    told = doc("2013-05-01", "earn", "2013-12-31", FNP=80, CurFYSt="2013-04-01")                   # 本決算より先に、9 か月の期の予想
+    c = company([told, FY13 | {"NxtFYSt": "", "NxtFYEn": ""}, doc("2013-08-09", "1Q", "2013-12-31", CurFYSt="2013-04-01", CurPerEn="2013-06-30"),
+                 doc("2014-05-09", "1Q", "2014-12-31", FNP=140, CurFYSt="2014-01-01", CurPerEn="2014-03-31")])
+    assert not any(at(c, day)["ok"] for day in ("2013-05-31", "2013-08-30", "2014-04-30")) and at(c, "2014-05-30")["ok"]
+
+
+def test_a_document_pointing_more_than_fifteen_months_ahead_is_left_out_alone():
+    far = doc("2013-10-15", "earn", "2024-03-31", FNP=150)                                         # 決算期を、10 年まちがえた修正
+    c = company([FY13, Q1, far, doc("2014-05-12", "FY", "2014-03-31", NP=135, NxFNp=145)])
+    assert c.counts[C.FAR_N] == 1 and at(c, "2013-10-31")["f_np"] == 130 and at(c, "2016-06-30")["ok"] == False and at(c, "2014-06-30")["f_np"] == 145      # noqa: E712
+    ahead = company([FY13 | {"NxtFYEn": "2024-03-31"}])                                            # 次の期の終わりのほうなら、空とみなす（12 か月後）
+    got = at(ahead, "2013-06-28")
+    assert ahead.counts[C.FAR_N] == 1 and got["ok"] and got["f_np"] == 110 and rows(ahead)["next_np"][0] == 110
+    edge = [doc("2013-01-04", "earn", day, code=code, FNP=150) for code, day in (("a", "2014-04-04"), ("b", "2014-04-05"))]      # ちょうど 15 か月後までは使う
+    assert company(edge).counts[C.FAR_N] == 1
 
 
 def test_a_missing_column_stops_with_its_name():

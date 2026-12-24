@@ -9,6 +9,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from cfdbot import dividends as V
 from cfdbot import jquants as J
 from cfdbot.added import extra as E
 from cfdbot.added import holdings as H
@@ -70,7 +71,9 @@ def test_the_market_value_and_the_paid_dividends_are_kept_for_the_checks(ready):
     both = np.isfinite(v["cap_all"]) & np.isfinite(ready.extra.cap[s])
     assert both.sum() > 20 and np.median(np.abs(v["cap_all"][both] / ready.extra.cap[s][both] - 1)) < 1e-3
     assert list(ready.paid.columns) == ["code", "ex_date", "amount"] and ready.paid["ex_date"].min() >= pd.Timestamp("2013-06-01")
-    assert len(ready.w.special) == 1 and ready.w.special["amount"].tolist() == [3.5]                            # 記念 1.5 円 ＋ 特別 2 円
+    x = ready.w.special                                                                                          # 記念 1.5 円 ＋ 特別 2 円（その会社の行だけを、知らされた日と一緒に）
+    assert list(x.columns) == V.COLUMNS and x["code"].nunique() == 1 and x.loc[x["amount"] > 0, "amount"].tolist() == [3.5] and x["day"].is_monotonic_increasing
+    assert any("記念・特別の分が書いてあるもの 1 件" in line for line in ready.lines)
 
 
 def test_without_the_paid_dividends_the_rest_still_works(tmp_path, market):

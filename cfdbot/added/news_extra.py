@@ -139,16 +139,25 @@ def jm31(w: World) -> Plan:
 
 @once
 def new_large(w: World) -> pd.DataFrame:
-    """新しい大量保有報告書（変更・訂正は除く。見分け方は W6 と同じ）と、一覧の名前の株主がいるか（active）。"""
+    """新しい大量保有報告書（変更・訂正は除く。見分け方は W6 と同じ。出た順）と、一覧の名前の株主がいるか（active）。
+
+    first ＝ 数え始める月から後で、その株主 × その会社の、最初の届出（W6 の「最初の 1 回だけ」。一覧の株主が何人もいれば、1 人でも初めてなら）。
+    """
     t = w.whole("large", "Code", "SubDate", "SubTime", "DocTypeCode", "DocTitle", "Names")
-    t = t[(t["DocTypeCode"] == NEW) & t["DocTitle"].map(W6.is_new_report).astype(bool)].reset_index(drop=True)
-    return t.assign(active=[any(map(W6.is_activist, json.loads(x or "[]"))) for x in t["Names"]])
+    t = t[(t["DocTypeCode"] == NEW) & t["DocTitle"].map(W6.is_new_report).astype(bool)].sort_values(["SubDate", "SubTime"], kind="stable", ignore_index=True)
+    who = [{W6.norm(x) for x in json.loads(names or "[]") if W6.is_activist(x)} for names in t["Names"]]
+    seen, first = set(), []
+    for code, day, names in zip(t["Code"], t["SubDate"], who, strict=True):
+        new = {(code, x) for x in names} - seen if day >= ACTIVE_SINCE else set()
+        seen |= new
+        first.append(bool(new))
+    return t.assign(active=[bool(x) for x in who], first=first)
 
 
 def jm32(w: World) -> Plan:
     t = new_large(w)
     told = filed(w, t)
-    return after(w, _known(told, t["active"].to_numpy(dtype=bool)), _known(told, np.ones(len(t), dtype=bool)), HOLD_ACTIVE, ALL, since=w.first(ACTIVE_SINCE))
+    return after(w, _known(told, t["first"].to_numpy(dtype=bool)), _known(told, np.ones(len(t), dtype=bool)), HOLD_ACTIVE, ALL, since=w.first(ACTIVE_SINCE))
 
 
 def reform_refs(w: World, plan: Plan) -> dict[str, Plan]:

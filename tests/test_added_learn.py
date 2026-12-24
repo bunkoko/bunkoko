@@ -111,6 +111,16 @@ def test_a_rounding_after_a_merger_of_shares_is_no_change_and_changes_stop_at_do
     assert got[:6] == pytest.approx([0, 18 / 20.4 - 1, 20 / 20.4 - 1, 1.0, -1.0, 0])      # 100 ÷ 5 ＝ 20 は、丸めの違い（数え方を戻したときだけ）
 
 
+def test_the_turnover_of_a_company_listed_for_less_than_the_window_is_empty():
+    raw_open, raw = walk()
+    s = INDEX.get_loc("2010-06-30")
+    for i, days in ((1, 119), (2, 120)):                                             # 上場から 119 日目・120 日目
+        raw.iloc[:s - days + 1, i] = raw_open.iloc[:s - days + 1, i] = np.nan
+    w = M.world_of(raw_open, raw)
+    M.known(w, s, **NUMBERS)
+    assert np.isfinite(named(w, s)["20 営業日 ÷ 120 営業日の売買代金"][:4]).tolist() == [True, False, True, True]
+
+
 def test_the_short_windows_need_most_of_their_days():
     raw_open, raw = walk()
     s = INDEX.get_loc("2010-06-30")
