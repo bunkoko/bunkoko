@@ -47,6 +47,7 @@ class Prices:
     grow: np.ndarray                        # その朝の値打ちの積み上げ（配当込み）。b に買った会社の t の朝の値打ち ＝ grow[t] / grow[b]
     stop: np.ndarray                        # その会社の値打ちが止まる行（後で同じコードを別の会社が使う、その最初の行。無ければ行の数）
     sell_at: np.ndarray                     # その日の朝に売ると、どの行の朝の値段になるか（1.5「売れなかった株」）
+    priced: np.ndarray                      # その日の朝の値段がある
     can_buy: np.ndarray                     # その日の朝に買える（1.2「買えなかった会社」に当たらない）
     lives: np.ndarray                       # その日から 60 営業日のうちに値段が付く（1.2「もう値段の付かない会社」に当たらない）
     over: np.ndarray                        # その日の昼・夜の分のうち、±30% を超えた数（0〜2）
@@ -181,7 +182,7 @@ def build(open_: pd.DataFrame, close: pd.DataFrame, *, raw: pd.DataFrame, divide
     ordinary, any_price = _next(price & ~stuck(down), 10 * n + GAP), _next(np.isfinite(c) | np.isfinite(o), 10 * n + GAP)
     in_time = (ordinary <= rows + GAP) & (ordinary < stop)
     return Prices(index=close.index, codes=close.columns, grow=grow, stop=stop, sell_at=np.where(in_time, ordinary, limit),
-                  can_buy=price & ~stuck(up), lives=(any_price <= rows + GAP) & (any_price < stop), over=over, unplaced=unplaced)
+                  priced=price, can_buy=price & ~stuck(up), lives=(any_price <= rows + GAP) & (any_price < stop), over=over, unplaced=unplaced)
 
 
 def of(panel: S.Panel, extra: Extra, dividends: pd.DataFrame | None = None,

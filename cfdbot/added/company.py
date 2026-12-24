@@ -259,7 +259,7 @@ def _read(d: dict[str, np.ndarray]) -> tuple[dict[str, np.ndarray], pd.DataFrame
     whole = _twelve(d["fy_start"], d["fy_end"])
     d["fy_start"] = np.where(d["fy_start"] > NEVER, d["fy_start"], np.where(d["fy_end"] > NEVER, _shift(d["fy_end"], -1) + 1, NEVER))
     nx_end = np.where(d["nx_end"] > NEVER, d["nx_end"], _shift(d["fy_end"], 1))   # 次の期の終わりが空なら、12 か月後（1.3）
-    next_whole = _twelve(d["fy_end"] + 1, nx_end)
+    d["nx_end"], next_whole = nx_end, _twelve(d["fy_end"] + 1, nx_end)
     per = _month(d["per_end"])
     some = {k: np.logical_or.reduce([np.isfinite(d[c]) for c in cols]).tolist() for k, cols in (("full", FULL), ("half", HALF), ("div", PAID))}
     pick = lambda main, first: np.where(d["kind"] == ANNUAL, d[first], d[main]).tolist()
