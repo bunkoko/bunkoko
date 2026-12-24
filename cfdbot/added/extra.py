@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import re
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -196,8 +196,8 @@ def gaps(main: Path, now: pd.Timestamp | None = None) -> dict[str, str]:
             for name, (many, days) in left(main, beside(main), _now(now)).items() if len(days) < many}
 
 
-def status_lines(main: Path, root: Path, now: pd.Timestamp | None = None, more: Iterable[str] = ()) -> list[str]:
-    """取った分の様子（数だけ。つながない）。more ＝ 一緒に出す行（投資信託の日足の様子）。"""
+def status_lines(main: Path, root: Path, now: pd.Timestamp | None = None) -> list[str]:
+    """取った分の様子（数だけ。つながない）。"""
     now = _now(now)
     (plan, _, work), items = _work(main, now), J.load_state(Path(root))["items"]
     show = lambda days, name: "、".join(f"{d}（{items[name][d]['message']}）" for d in days[:3]) + (f" ほか {len(days) - 3}" if len(days) > 3 else "")
@@ -212,13 +212,12 @@ def status_lines(main: Path, root: Path, now: pd.Timestamp | None = None, more: 
         L += [f"  - 新しい日で、行がまだ無い日 {len(new):,}（{new[0]}〜{new[-1]}）"] if new else []
         soon += new
         rest, hours = rest + len(days), hours + len(days) * J.call_interval(J.PLAN_INTERVAL[plan], KINDS[name].path) / 3600
-    L += more
-    if rest and rest == len(soon) and not any("⚠" in x for x in more):
+    if rest and rest == len(soon):
         until = max(pd.Timestamp(d) for d in soon) + pd.Timedelta(days=J.EMPTY_RECHECK_DAYS)
         return [*L, f"残りは、新しい日で、行がまだ無い日だけ（{rest:,} 日）。{until:%Y-%m-%d} から後に、同じコマンドをもう一度で済む（それまで待つ）"]
     if rest:
         return [*L, f"⚠ まだ取っていない分がある: 残り {rest:,} 日（少なくとも {hours:.1f} 時間。同じコマンドで続きから）"]
-    return [*L, "⚠ まだ取っていない分がある（上の ⚠ の行）。時間をおいて、同じコマンドで続きから" if any("⚠" in x for x in more) else "⚠ は無い。頼む日は、全部取れている"]
+    return [*L, "⚠ は無い。頼む日は、全部取れている"]
 
 
 def _now(now) -> pd.Timestamp:
@@ -331,10 +330,13 @@ def _samples(kind: Kind, days: list[str]) -> list[list[str]]:
     return [old, [d for d in new if d not in old]] if ends[0] != ends[1] else [new]
 
 
+HIDDEN = ("DocTitle", "SchDate", "FYE")     # 書き方だけを出す項目（番号や日付の数字は、0 にそろえる）
+
+
 def _forms(rows: list[dict], name: str) -> str:
     """その項目の、書き方の種類と数（番号や日付の数字は 0 にそろえる）。"""
     text = [str(r.get(name)) for r in rows]
-    if name in ("DocTitle", "SchDate", "FYE"):
+    if name in HIDDEN:
         text = [re.sub(r"\d+", lambda m: "0" * len(m.group()) if name != "DocTitle" else "0", x) for x in text]
     many = Counter(text).most_common()
     return "・".join(f"{k or '（空）'} {n:,}" for k, n in many[:12]) + (f"・ほか {len(many) - 12} 種類" if len(many) > 12 else "")
@@ -373,7 +375,7 @@ def sample(client: J.Client, main: Path, root: Path, now: pd.Timestamp | None = 
                 L.append(f"  - 項目の名前: {'・'.join(top)}")
                 if inner and kind.inside[1]:
                     L.append(f"  - {kind.inside[0]} の中の名前: {'・'.join(inner)}")
-                L += [f"  - {x} の書き方: {_forms(rows, x)}" for x in kind.shown]
+                L += [f"  - {x} の書き方{'（数字は、どれも 0 に替えて出す）' if x in HIDDEN else ''}: {_forms(rows, x)}" for x in kind.shown]
                 if name == "details":
                     many = Counter(k for r in rows if kind_of(r.get("DocType")) == ANNUAL for k in r.get("FS") or {} if ACCOUNT.search(k))
                     L.append(f"  - 本決算の書類にあった、使うかもしれない科目の名前（かっこは、その科目のある書類の数）: {'・'.join(f'{k}（{n:,}）' for k, n in many.most_common())}")

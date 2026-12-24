@@ -345,7 +345,8 @@ def test_the_sample_takes_an_old_and_a_new_day_and_shows_only_names_and_numbers(
     lines = "\n".join(E.sample(client(site), tmp_path / "main", tmp_path / "more", now=NOW, log=lambda x: None))
     assert site.of("details") == [{"date": "2022-05-13"}, {"date": "2026-05-14"}]      # 決算の多い日（5-14 か、その前の平日）
     assert site.of("margin") == [{"date": "2022-01-07"}, {"date": "2026-05-29"}] and len(site.of("investors")) == 2
-    for word in ("Current assets", "Current assets (IFRS)", "LongVol", "TSEStandard", "大量保有報告書", "変更報告書No.0", "HldrName", "ListedIss"):
+    for word in ("Current assets", "Current assets (IFRS)", "LongVol", "TSEStandard", "大量保有報告書", "変更報告書No.0", "HldrName", "ListedIss",
+                 "- SchDate の書き方（数字は、どれも 0 に替えて出す）: 0000-00-00 ", "- FYE の書き方（数字は、どれも 0 に替えて出す）: 0000-00-00 ", "- FQName の書き方: "):
         assert word in lines, word
     for word in (SECRET, "会社の名前", "株主1", "住所", "987", "38000"):
         assert word not in lines, word

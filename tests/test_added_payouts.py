@@ -65,6 +65,13 @@ def test_only_amounts_that_have_not_come_out_yet_use_the_newest_forecast():
     assert paid([first, Q2, empty], until="2014-04-30")[0] == {"2013-09-26": 10}      # 「未定」になった
 
 
+def test_a_late_statement_of_an_older_year_does_not_bring_back_the_old_forecast():
+    first = doc("2013-08-09", "1Q", "2014-03-31", FDiv2Q=10, FDivFY=12, FDivAnn=22)
+    old = doc("2013-09-10", "FY", "2013-03-31", DivFY=9, NxFDiv2Q=3, NxFDivAnn=3)                    # 元の書類がデータの始まりより前にある、前の期の本決算の訂正
+    got, _, t = paid([first, old], until="2013-10-31")
+    assert got == {"2013-03-27": 9, "2013-09-26": 10} and t["how"].tolist() == [D.ACTUAL, D.FORECAST]
+
+
 def test_the_forecast_of_a_year_that_was_replaced_is_not_paid():
     short = {"CurFYSt": "2013-04-01"}                                                # 3 月決算 → 12 月決算に変えた
     docs = [FY13 | {"NxFDiv2Q": 10, "NxFDivFY": 12}, doc("2013-11-08", "2Q", "2013-12-31", Div2Q=8, FDivFY=9, **short),
@@ -98,7 +105,13 @@ def test_a_forecast_told_after_the_ex_rights_day_and_a_split_is_not_paid():
 def test_an_amount_told_after_a_split_is_read_by_the_year_before(day, said, real):
     docs = [FY13 | {"DivFY": 12}, FY14 | {"Div2Q": "", "DivFY": said}]
     got, counts, _ = paid(docs, until="2014-05-30", splits={"a": [(day, 2)]})
-    assert got == {"2013-03-27": 12, "2014-03-27": real} and counts[D.RESTORED_N] == int(said < 12)
+    assert got == {"2013-03-27": 12, "2014-03-27": real} and counts[D.RESTORED_N] == int(said < 12) and counts[D.KEPT_N] == int(said >= 12)
+
+
+def test_an_ex_rights_day_before_the_prices_is_not_counted_as_judged():
+    docs = [doc("2011-02-10", "FY", "2010-12-31", DivFY=12), doc("2012-02-10", "FY", "2011-12-31", DivFY=12)]
+    got, counts, _ = paid(docs, until="2012-05-30", splits={"a": [("2012-01-10", 2)]})
+    assert got == {} and counts[D.KEPT_N] == counts[D.RESTORED_N] == counts[D.UNKNOWN_N] == 0
 
 
 def test_a_clear_split_between_the_two_years_is_taken_into_account():

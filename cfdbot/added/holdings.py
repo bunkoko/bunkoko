@@ -24,6 +24,7 @@ import pandas as pd
 
 from .. import edinet as ED
 from ..wide import w6 as W
+from .judge import LEAST
 
 FILE = Path("edinet_holdings") / "texts.jsonl"     # data の下
 CSV_FORM, XBRL_FORM = 5, 1                          # 書類の取り方: 表にしたもの（項目の日本語の名前つき）と、もとの XBRL
@@ -392,6 +393,9 @@ def status_lines(data, today) -> list[str]:
                  + "、".join(f"{i} {r.read}/{r.new}" for i, r in zip(t.index[:3], t.head(3).itertuples())))
         L.append("本文がそろっている最初の月: " + (f"{m}（そこから今月まで {(pd.Period(today, 'M') - m).n + 1} か月）" if m is not None else "まだ無い")
                  + ("。取得が終わると変わる" if len(left) else ""))
+        if m is not None:
+            L.append(f"31 番の検証には {LEAST} か月が要る: 日足が {m + LEAST - 1} の終わりまであれば届く"
+                     f"（{m} の後ろのほうまで、印のある届出が 1 件も無ければ、{m + LEAST} の終わりまで）")
         short = t[(t["read"] < WHOLE * t["new"]) & (t.index > str(m))] if m is not None and not len(left) else t.head(0)
         if len(short):
             L.append(f"⚠ その後で、読めた割合が {WHOLE:.0%} に届かない月: " + "、".join(f"{i}（{r.read}/{r.new}）" for i, r in zip(short.index, short.itertuples())))

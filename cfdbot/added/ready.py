@@ -25,7 +25,11 @@ from . import world as W
 PAID_FROM = pd.Timestamp("2013-02-01")      # J-Quants の配当金の表があるのは、2013-02 から（1.9 の 7・5 章）
 PARTS = ("CommDivRate", "SpecDivRate")      # 配当金の表の、記念・特別の配当の欄（分けて書いてあるのは 2022-06 から。JM-10 の参考の列）
 FUND, NIKKEI = "1306.T", "1321.T"           # TOPIX に連動する投資信託（1.9 の 2 と JM-29）・日経平均に連動する投資信託（JM-37）
-SINCE = "2008-01-01"                        # 投資信託の日足を取り始める日（どの長さのデータでも同じにして、取ったファイルを使い回す）
+# 投資信託の、J-Quants のコード・決算の日・分配金（年 → 1 口あたりの円。運用会社の公表。分割の前の年は、分割の前の 1 口あたり。docs/jquants_added.md 11 章の 2026-12-25）
+FUNDS = {FUND: ("13060", "07-10", {2008: 19.44, 2009: 18.8, 2010: 16.1, 2011: 20.7, 2012: 15.1, 2013: 19.4, 2014: 20.6, 2015: 23.0, 2016: 27.3, 2017: 26.0, 2018: 30.5, 2019: 33.3,
+                                   2020: 32.9, 2021: 36.6, 2022: 46.4, 2023: 52.1, 2024: 57.9, 2025: 69.5, 2026: 7.9}),
+         NIKKEI: ("13210", "07-08", {2013: 187, 2014: 199, 2015: 230, 2016: 269, 2017: 286, 2018: 350, 2019: 409, 2020: 389, 2021: 365, 2022: 497, 2023: 576, 2024: 617,
+                                     2025: 723, 2026: 812})}
 VARIANTS = {"wide": "±30% にそろえない", "last": "上場をやめる前の 5 営業日を除く", "plain": "配当を入れない", "paid": "2013-02 から配当金の表を使う", "close": "引けの値段で売り買い"}
 Log = Callable[[str], None]
 
@@ -46,7 +50,8 @@ class Ready:
     info: dict                              # S.adjusted の、分割・併合の確かめ
     lines: list[str]                        # 読んだときの、数と名前
     gaps: dict[str, str] = field(default_factory=dict)                            # 別に取るデータの、取り始めた種類 → 足りない分のことば（そろっていれば ""）
-    funds: dict[str, Fund] = field(default_factory=dict)                          # 置いてある投資信託の値打ち（無ければ、入っていない）
+    funds: dict[str, Fund] = field(default_factory=dict)                          # 投資信託の値打ち（日足に無ければ、入っていない）
+    yahoo: pd.DataFrame | None = None                                             # 手元の Yahoo の配当（大きい会社だけ。点検で見くらべるだけ）
 
     def variant(self, name: str) -> P.Prices:
         """参考の列のための、数え方を 1 つだけ変えた値打ちの表（VARIANTS）。"""
@@ -100,6 +105,16 @@ def _positive(t: pd.DataFrame) -> pd.DataFrame:
     return div.loc[div["amount"] > 0, ["code", "ex_date", "amount"]].reset_index(drop=True)
 
 
+def yahoo(root: Path) -> pd.DataFrame | None:
+    """手元の Yahoo の配当の表（stocks_study が書く。code・ex_date・amount）。額は、後の分割で直してある。無いか、要る列が無ければ None。"""
+    path = Path(root).parent / "stocks" / "jp_div.csv"
+    t = pd.read_csv(path, dtype=str) if path.exists() else pd.DataFrame()
+    if not {"date", "ticker", "amount"} <= set(t.columns):
+        return None
+    return pd.DataFrame({"code": t["ticker"].str.removesuffix(".T") + "0", "ex_date": pd.to_datetime(t["date"], format="ISO8601", errors="coerce"),
+                         "amount": pd.to_numeric(t["amount"], errors="coerce")}).dropna(ignore_index=True)
+
+
 def prepare(root: Path = J.DATA_DIR, plan: str | None = None, log: Log | None = None) -> Ready:
     """取ったファイルから、材料を全部作る（本物の大きさで、数分・メモリ 6〜7GB の見当）。"""
     root = Path(root)
@@ -109,9 +124,11 @@ def prepare(root: Path = J.DATA_DIR, plan: str | None = None, log: Log | None = 
         raise J.Stop("月末の一覧が無い（対象の会社を決められない）")
     extra = P.load_extra(root, panel, log=log)
     listed = stocks(frames)
+    pair = P.narrow(panel, extra, [c for c, *_ in FUNDS.values() if c in panel.close.columns])[0]      # 投資信託の分は、会社だけにしぼる前に、取り分ける
     panel, extra = P.narrow(panel, extra, [c for c in panel.close.columns if c in listed])
     open_, close, info = S.adjusted(panel)
-    company = C.build(C.load(root, panel.plan, log), panel.raw, panel.factor, info.get("again", info["first"])["way"])
+    way = info.get("again", info["first"])["way"]
+    company = C.build(C.load(root, panel.plan, log), panel.raw, panel.factor, way)
     own, counts = D.table(company)
     div, special, lines = paid(root, panel.plan, log)
     w = W.build(panel, extra, frames, company, P.of(panel, extra, own, (open_, close)), (open_, close))
@@ -119,75 +136,42 @@ def prepare(root: Path = J.DATA_DIR, plan: str | None = None, log: Log | None = 
     side, texts = E.beside(root), root.parent                                     # 別に取るデータの置き場所と、届出の文の置き場所（data）
     w.more = lambda name: [H.filings(texts)] if name == "filings" else E.parts(name, side, panel.plan)
     gaps, filings = E.gaps(root), H.gap(texts, w.index[-1])
-    funds = {t: x for t in (FUND, NIKKEI) if (x := stored(root, w.index, t)) is not None}
+    funds = {t: x for t in FUNDS if (x := fund(pair, t, way)) is not None}
     return Ready(root=root, plan=panel.plan, w=w, panel=panel, extra=extra, adjusted=(open_, close), own=own, own_counts=counts, paid=div, frames=frames,
-                 skipped=skipped, info=info, lines=lines, gaps=gaps | ({} if filings is None else {"filings": filings}), funds=funds)
+                 skipped=skipped, info=info, lines=lines, gaps=gaps | ({} if filings is None else {"filings": filings}), funds=funds, yahoo=yahoo(root))
 
 
 # --------------------------------------------------------------------------- 投資信託（1306・1321）
 @dataclass
 class Fund:
-    """投資信託の、日ごとの値打ち（配当と分割を直したもの）。行の数 ＋ 1 で、最後の 1 つは、データの最後の日の引け。値段の無い日は、前の引けのまま。始まりより前は、欠け。"""
+    """投資信託の、日ごとの値打ち（分配金と分割を直したもの。始まりを 1 とする）。行の数 ＋ 1 で、最後の 1 つは、データの最後の日の引け。値段の無い日は、前の引けのまま。始まりより前は、欠け。"""
 
     morning: np.ndarray
     evening: np.ndarray                     # 引けの値打ち（引けの値段で売り買いした、参考の列だけが使う）
     paid: pd.DatetimeIndex                  # 分配金の、権利落ちの日
+    splits: int = 0                         # 分割・併合の日の数
+    over: int = 0                           # 昼か夜のうちに ±30% を超えて動いた所の数（指数では起きないので、分割か単位の誤りの印）
+    blank: int = 0                          # 始まってから、終値の無い日の数
 
 
-def yahoo(ticker: str, since: str) -> pd.DataFrame:
-    """Yahoo の日足（配当と分割を直した始値・終値）と、分配金の額。列: date・open・close・paid。"""
-    import yfinance as yf  # type: ignore
+def fund(panel: S.Panel, ticker: str, way: str) -> Fund | None:
+    """投資信託の値打ち。J-Quants の、実際に付いた値段を、分割の係数で直して、公表された分配金を足す。日足に無ければ None。
 
-    h = yf.Ticker(ticker).history(start=since, interval="1d", auto_adjust=True, actions=True, raise_errors=True, timeout=30)
-    if h is None or h.empty:
-        raise RuntimeError(f"Yahoo: {ticker} のデータが空")
-    days = (h.index.tz_localize(None) if h.index.tz is not None else h.index).strftime("%Y-%m-%d")
-    t = pd.DataFrame({"date": days, "open": h["Open"].to_numpy(float), "close": h["Close"].to_numpy(float), "paid": h["Dividends"].to_numpy(float)})
-    return t.drop_duplicates("date", keep="last")
-
-
-def _file(root: Path, ticker: str) -> Path:
-    return Path(root) / f"added_{ticker.split('.')[0]}.csv"
-
-
-def stored(root: Path, index: pd.DatetimeIndex, ticker: str = FUND) -> Fund | None:
-    """置いてある日足を読む（つながない）。まだ取っていないか、index の終わりに足りなければ None。"""
-    f = _file(root, ticker)
-    t = pd.read_csv(f) if f.exists() else None
-    if t is None or "paid" not in t or t["date"].max() < f"{index[-1]:%Y-%m-%d}":
+    way ＝ 係数の向き（S.adjust_check。会社の分割の全部から決めたもの）。±30% にそろえることは、しない。
+    """
+    code, closing, amounts = FUNDS[ticker]
+    if code not in panel.raw.columns or not panel.raw[code].notna().any():
         return None
-    days = pd.to_datetime(t["date"])
-    line = lambda k: pd.Series(t[k].to_numpy(dtype=float), index=days).reindex(index)
-    held = line("close").ffill()
-    morning = line("open").where(lambda x: x.notna(), held.shift(1))
-    last = held.iloc[-1]
-    return Fund(np.append(morning.to_numpy(), last), np.append(held.to_numpy(), last), pd.DatetimeIndex(days[t["paid"].fillna(0) > 0]))
-
-
-def fund(root: Path, index: pd.DatetimeIndex, ticker: str = FUND, fetch: Callable[[str, str], pd.DataFrame] | None = None) -> Fund:
-    """投資信託の値打ち。Yahoo から 1 回だけ取って `root/added_1306.csv` に置く（新しい日が足りなくなったら、取り直す）。"""
-    if stored(root, index, ticker) is None:
-        try:
-            t = (fetch or yahoo)(ticker, SINCE)
-        except Exception as e:  # noqa: BLE001  Yahoo の誤りは種類が多い。止めた理由を 1 行で出す
-            raise J.Stop(f"{ticker} の日足を取れなかった（{type(e).__name__}: {str(e)[:120]}）。時間をおいて、同じコマンドで") from None
-        f = _file(root, ticker)
-        f.parent.mkdir(parents=True, exist_ok=True)
-        t.to_csv(f, index=False)
-    got = stored(root, index, ticker)
-    if got is None:
-        raise J.Stop(f"{ticker} の日足が、データの最後の日（{index[-1]:%Y-%m-%d}）まで無い。時間をおいて、同じコマンドで")
-    return got
-
-
-def fund_lines(root: Path, take: bool) -> list[str]:
-    """2 つの投資信託の日足の様子。take なら、無いものを取る（取れなくても、⚠ の行にするだけ。J-Quants から取った分は、そのまま使えるため）。"""
-    index, out = pd.DatetimeIndex(E.traded(root)), []
-    for ticker in (FUND, NIKKEI):
-        why = ""
-        try:
-            there = (fund(root, index, ticker) if take else stored(root, index, ticker)) is not None
-        except J.Stop as e:
-            there, why = False, f"（{e}）"
-        out.append(f"- 投資信託の日足（{ticker}）: {'取れている' if there else f'⚠ まだ無い{why}'}")
-    return out
+    raw_open, raw, factor = (getattr(panel, k)[[code]].astype(float) for k in ("raw_open", "raw", "factor"))
+    index, there = raw.index, np.flatnonzero(raw[code].notna())
+    step = factor.where(factor > 0, 1.0)
+    later = step[::-1].cumprod()[::-1].shift(-1, fill_value=1.0)                  # その日より後の、係数の積
+    fix = later if way == "f" else 1 / later
+    years = [y for y in amounts if index[there[0]] < pd.Timestamp(f"{y}-{closing}") <= index[-1]]
+    rows = D.ex_rows(index, np.array([f"{y}-{closing}" for y in years], dtype="datetime64[D]").astype(np.int64))
+    paid = pd.DataFrame({"code": code, "ex_date": index[np.maximum(rows, 0)], "amount": [amounts[y] for y in years]})[rows > there[0]]
+    value = lambda **kw: P.build(raw_open * fix, raw * fix, raw=raw, clip=None, **kw)
+    morning, evening = (value(dividends=paid, at=k).grow[:, 0] for k in ("open", "close"))
+    morning[:there[0]] = evening[:there[0]] = np.nan
+    return Fund(morning, evening, pd.DatetimeIndex(paid["ex_date"]), splits=int((np.abs(step - 1) > 1e-9).to_numpy().sum()),
+                over=int(value().over.sum()), blank=int(raw[code].iloc[there[0]:].isna().sum()))

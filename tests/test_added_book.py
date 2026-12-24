@@ -121,6 +121,13 @@ def test_companies_that_cannot_be_bought_leave_every_side():
     assert r.counts["買えなかった（選んだ側）"] == 1 and r.counts["買えなかった（くらべる側）"] == 2
 
 
+@pytest.mark.parametrize("slots", [1, 0])
+def test_companies_that_left_before_the_selling_day_are_counted_apart(slots):
+    p = world({}, gone={"a": ("2020-03-20", "2099-12-31"), "b": ("2020-04-01", "2020-04-02")})
+    r = B.run(p, [group("2020-03-02", "2020-04-01", "abc", "abcd")], B.Form(slots))
+    assert r.counts["売る日に値段が無かった"] == 2 and r.counts["そのうち、上場をやめた会社"] == 1
+
+
 def test_a_company_without_a_price_on_the_selling_day_is_sold_at_the_next_one():
     p = world({("a", "2020-04-03"): -0.20}, gone={"a": ("2020-04-01", "2020-04-02")})
     r = B.run(p, [group("2020-03-02", "2020-04-01", "a", "ab")], ONE)
@@ -129,7 +136,7 @@ def test_a_company_without_a_price_on_the_selling_day_is_sold_at_the_next_one():
     close.loc["2020-04-03":, "a"] = 80.0                                             # 値段の無い間に下がった
     close.loc["2020-04-01":"2020-04-02", "a"] = np.nan
     r = B.run(P.build(close, close, raw=close), [group("2020-03-02", "2020-04-01", "a", "ab")], ONE)
-    assert r.gross[0] == pytest.approx(-0.20 + 0.10) and r.counts["売る日に値段が無かった"] == 1
+    assert r.gross[0] == pytest.approx(-0.20 + 0.10) and r.counts["売る日に値段が無かった"] == 1 and r.counts["そのうち、上場をやめた会社"] == 0
     assert r.turn[:2] == pytest.approx([1.0, 0.8])
 
 

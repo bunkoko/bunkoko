@@ -150,6 +150,9 @@ def schedules(r: Ready, plans: dict, out: Found) -> None:
     spread = lambda x: "・".join(f"{name} {v:,.0f}" for name, v in zip(("1 割目", "まん中", "9 割目"), np.quantile(x, (0.1, 0.5, 0.9)), strict=True)) if len(x) else "無い"
     share = lambda on: years(pd.Series(np.asarray(on)).groupby(year).mean(), pct)
     out.say("- 決算の予定日（番号 15）: 最初の予定の数: " + years(pd.Series(year).value_counts().sort_index()))
+    raw = w.whole("earnings", "PubDate", "SchDate", "FQName", "FYE", "Code")
+    dated = X.day_of(raw["SchDate"]) > C.NEVER
+    out.say(f"  取った行 {len(raw):,}・予定の日が空の行 {(~dated).sum():,}・四半期の終わりを読めない行 {(dated & (N.quarter_ends(raw) == C.NEVER)).sum():,}")
     out.say(f"  実際の発表と結べた割合: {share(told)}（まだ発表の無い、終わりの年は、低くてよい）")
     out.say("  去年の同じ四半期の発表と結べた割合: " + share(np.isfinite(t["early"])))
     wait = (row("out") - row("pub"))[told]
@@ -232,8 +235,7 @@ def prices(r: Ready, number: int, plan: F.Switch, out: Found) -> None:
     if plan.first >= len(w.index):
         out.stop((number,), f"JM-{number}: 数え始められない（決めるための数字が、始めから足りない）")
         return
-    if fund is None:
-        out.stop((number,), f"{name} の日足がまだ無くて、分配金と値段を確かめられない（./cfd jquants added --fetch が、いっしょに取る）")
+    if fund is None:                                                              # 日足が無いことは、checks.say_funds が ⚠ にしている
         return
     first, last = w.index[plan.first], w.index[-1]
     paid = fund.paid[(fund.paid >= first) & (fund.paid <= last)].year.value_counts()

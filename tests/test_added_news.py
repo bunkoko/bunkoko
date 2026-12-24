@@ -81,9 +81,9 @@ def test_jm10_does_not_take_a_split_for_a_raise():
     docs = [year(i) for i in range(6)] + [told(i, "2009-08-07", FDivAnn=x) for i, x in enumerate((22, 100, 102, 110, 100, 22))]
     plan = E.plan(world(docs, splits=[(0, "2009-07-01", 2), *merge, *late]), 10)
     assert bought(plan) == {"2009-08-10": [3, 4, 5]}                                 # 0 は期の途中で分割・1 は同じ・2 は 2% ちょうど（丸め）
-    assert total(plan, "期の途中に分割・併合があり、数えなかった") == [1, 0]
-    assert total(plan, "分割・併合を織り込んだ予想とみて、割ってくらべた") == [3, 0]
-    assert total(plan, "丸めの違い（2% 以内）とみなした") == [2, 0] and total(plan, "3 倍以上の引き上げ（0 円からを除く）") == [1, 3]
+    assert total(plan, "期の途中に分割・併合があり、くらべなかった予想（対象でない会社も入れて）") == [1, 0]
+    assert total(plan, "分割・併合を織り込んだ予想とみて、割ってくらべた予想（対象でない会社も入れて）") == [3, 0]
+    assert total(plan, "そのうち、丸めの違い（2% 以内）とみなした予想") == [2, 0] and total(plan, "3 倍以上の引き上げ（0 円からを除く）") == [1, 3]
 
 
 def test_jm10_looks_only_at_small_companies_and_its_references_do_not():
@@ -358,8 +358,16 @@ def test_jm34_ends_when_the_company_leaves_and_tells_how_many_left():
     plan = E.plan(w, 34)
     g, = plan.groups
     assert g.exits.tolist() == [320] and total(plan, "印の後の 120 営業日のうちに、上場をやめた") == [1, 1]
+    assert total(plan, "持っている 30 営業日のうちに、上場をやめた") == [1, 1]
+    for gone, inside in ((334, 1), (335, 0)):                                        # 買う日 305・売る日 335
+        raw = offer(level=1101.0)
+        raw.iloc[gone:, 0] = np.nan
+        plan = E.plan(world(raw=raw), 34)
+        assert total(plan, "持っている 30 営業日のうちに、上場をやめた") == [inside, 1] and total(plan, "印の後の 120 営業日のうちに、上場をやめた") == [1, 1]
     late = offer(start=len(INDEX) - 60)
     assert "印の後の 120 営業日のうちに、上場をやめた" not in E.plan(world(raw=late), 34).notes.got
+    unfinished = E.plan(world(raw=offer(start=len(INDEX) - 20)), 34)                 # 30 営業日が、まだ終わっていない
+    assert len(unfinished.groups) == 1 and "持っている 30 営業日のうちに、上場をやめた" not in unfinished.notes.got
     other, = E.refs(w, 34, plan).values()
     assert not other.form.cash and other.groups[0].pool.tolist() == list(range(N)) and other.groups[0].base.all()
 

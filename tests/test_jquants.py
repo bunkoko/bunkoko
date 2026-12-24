@@ -400,6 +400,26 @@ def test_trading_day_remembered_as_empty_is_flagged_and_master_stays_one_per_mon
     assert "まだ突き合わせていない" in "\n".join(J.status_lines(J.fetch_status(tmp_path)))
 
 
+def test_a_statement_on_a_day_that_the_other_source_also_calls_closed_is_only_told():
+    got = {"status": 200, "rows": 5, "pages": 1, "plan": "premium"}
+    days = [f"{t:%Y-%m-%d}" for t in J.weekdays(pd.Timestamp("2026-09-14"), pd.Timestamp("2026-10-02"))]
+    closed, lost = {"2026-09-21", "2026-09-22", "2026-09-23"}, "2026-09-25"                        # 休みの 3 日と、取引があったのに、行なしと覚えた日
+    state = {"items": {"bars": {d: got | {"rows": 0} if d in closed or d == lost else got for d in days},
+                       "fins": {d: got for d in ("2026-09-18", "2026-09-22", lost)}}}
+    lines = lambda td: [x for x in J.status_lines({"root": "x", "kinds": {}, "bytes": 0, "checks": J._cross_checks(state, td)} | {"kinds": {"bars": KIND}}) if "開示" in x]
+    td = set(days) - closed
+    c = J._cross_checks(state, td)
+    assert (c["empty_with_fins"], c["closed_with_fins"], c["traded_but_empty"]) == ([lost], ["2026-09-22"], [lost])
+    warn, told = lines(td)
+    assert "⚠" in warn and lost in warn and "2026-09-22" not in warn and "⚠" not in told and "2026-09-22" in told and "別の出所でも休みの日" in told
+    for unknown in (None, {d for d in td if d < "2026-09-20"}):                                      # 突き合わせていないか、表がその日まで無ければ、今までどおり ⚠
+        c = J._cross_checks(state, unknown)
+        assert c["empty_with_fins"] == ["2026-09-22", lost] and c["closed_with_fins"] == [] and len(lines(unknown)) == 1
+
+
+KIND = {"days": 1, "rows": 1, "first": None, "last": None, "empty": 0, "bytes": 0, "plans": ["premium"], "failed": [], "gaps": [], "lost": [], "wrong_date": []}
+
+
 def test_non_200_after_first_page_is_a_failure_not_an_empty_day(tmp_path):
     get, _ = _fake_sep(page2={("/equities/bars/daily", "2026-09-02"): 210, ("/equities/bars/daily", "2026-09-03"): 500})
     r = J.run_fetch(_client(get), S0, pd.Timestamp("2026-09-04"), ["bars"], "premium", root=tmp_path, now=NOW, log=lambda s: None)

@@ -50,6 +50,19 @@ def test_who_can_be_chosen_follows_the_list_of_the_month_before():
     assert w.lists.sector[w.lists.use[b]].tolist() == [3650, 7050, 7200, 50, 3650, 3650]
 
 
+def test_share_classes_and_the_two_banks_that_are_not_companies_are_left_out():
+    codes = ["25930", "25935", "83010", "84210", "130A0", "84250", "94346"]         # ふつうの株・優先株・日本銀行・信金中央金庫・英字の入った会社・ふつうの株・2 つ目の優先株
+    x = M.flat(INDEX, codes)
+    w = M.world_of(x, x, lists=M.lists_of(INDEX, codes, market="0112"))
+    assert W.ordinary(pd.Index(codes)).tolist() == [True, False, False, False, True, True, False]
+    assert w.target(row("2008-10-01"), W.ALL).tolist() == W.ordinary(w.codes).tolist() and w.lists.stock.any(axis=0).tolist() == W.ordinary(w.codes).tolist()
+
+
+def test_the_list_tells_whether_a_company_already_has_a_size_in_the_index():
+    sizes = ["TOPIX Core30", "TOPIX Mid400", "TOPIX Small 1", "-", "知らない区分", "TOPIX Small 2"]
+    assert plain(lists=M.lists_of(INDEX, CODES, size=sizes)).lists.sized[0].tolist() == [True, True, True, False, False, True]
+
+
 def test_a_change_in_the_list_counts_from_the_first_day_of_the_next_month():
     def edit(day, df):
         if day >= pd.Timestamp("2008-09-30"):

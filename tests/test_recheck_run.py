@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 import re
+import sys
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -471,38 +473,90 @@ def test_the_command_calculates_when_nothing_warns_and_stops_when_the_tables_can
 
 
 # --------------------------------------------------------------------------- 別の出所の営業日の表（./cfd jquants days。8.2 の 8）
-def test_the_days_command_writes_only_the_dates_of_the_other_source(tmp_path, monkeypatch, capsys):
-    from cfdbot import overnight as O
+WEEKDAYS = [f"{t:%Y-%m-%d}" for t in pd.bdate_range("2008-01-04", "2009-12-30")]
+CLOSED = WEEKDAYS[5::17]                                                     # 休みの平日（2008 年に 15 日・2009 年に 16 日）
+OPEN = [d for d in WEEKDAYS if d not in CLOSED]
 
-    m = T._script("jq_days")
+
+def _days_command(monkeypatch, tmp_path, nikkei, topix):
+    """./cfd jquants days を、Yahoo の替え玉（日付 → 出来高。誤りなら、その誤り）で動かす。"""
+    m, asked = T._script("jq_days"), []
     monkeypatch.setattr(m, "_getter", lambda: (_ for _ in ()).throw(AssertionError("J-Quants につなごうとした")))
-    later = [f"{t:%Y-%m-%d}" for t in pd.bdate_range("2008-05-09", "2008-06-30")]
-    seen = []
 
     def fetch(ticker, since):
-        seen.append((ticker, since))
-        return pd.DataFrame({"date": ["2008-05-08", "2008-05-07", "2008-05-08", *later], "open": 1.5, "close": 2.5})
+        asked.append((ticker, since))
+        got = {"^N225": nikkei, "1306.T": topix}[ticker]
+        if isinstance(got, Exception):
+            raise got
+        return pd.DataFrame({"date": list(got), "volume": list(got.values())})
+    monkeypatch.setattr(J, "yahoo_volume", fetch)
+    f = tmp_path / "days" / "table.csv"
+    return f, asked, lambda *more: m.main(["days", "--days-file", str(f), *more])
 
-    monkeypatch.setattr(O, "fetch_adjusted", fetch)
-    f = tmp_path / "days" / "1306.csv"
-    assert m.main(["days", "--days-file", str(f)]) == f and seen == [("1306.T", "2008-01-01")]
-    assert f.read_text().splitlines() == ["Date", "2008-05-07", "2008-05-08", *later]          # 日付だけ（値段は書かない）。重なりは 1 つに・日の順
-    assert J.read_trading_days(f) == {"2008-05-07", "2008-05-08", *later}
-    out = capsys.readouterr().out
-    assert f"営業日の表: {f}（Yahoo の 1306 の日足の日付。2008-05-07〜2008-06-30・{len(later) + 2:,} 日）" in out and "⚠" not in out
-    assert str(m.DAYS_FILE) == "data/jquants_days.csv" and m.PERIOD_START == "2008-05-07"
-    monkeypatch.setattr(O, "fetch_adjusted", lambda ticker, since: seen.append(since) or pd.DataFrame({"date": ["2008-05-08", *later]}))
-    m.main(["days", "--days-file", str(f), "--from", "2007-06-01"])
-    assert seen[-1] == "2007-06-01"
-    assert "⚠ 表の始まり（2008-05-08）が、確かめ直しの始まり（2008-05-07）より後" in capsys.readouterr().out   # 1 日でも遅ければ知らせる
+
+def test_the_days_with_trades_in_either_source_are_written_without_prices(tmp_path, monkeypatch, capsys):
+    late = [d for d in OPEN if d >= "2009-01-05"]                              # 1306 の日足は、2009 年からしか無い
+    nikkei = dict.fromkeys(OPEN, 9.0) | {OPEN[30]: float("nan"), OPEN[300]: 0.0, CLOSED[4]: 0.0}       # 本当の営業日なのに、出来高が 0 の日がある
+    topix = dict.fromkeys(late, 5.0) | {CLOSED[20]: 0.0, CLOSED[21]: 0.0}      # 休みの日なのに、出来高 0 の行がある
+    del nikkei[OPEN[301]]                                                      # 片方に、行の無い日
+    f, asked, run = _days_command(monkeypatch, tmp_path, nikkei, topix)
+    assert run() == f and asked == [("^N225", "2008-01-01"), ("1306.T", "2008-01-01")]
+    want = [d for d in OPEN if d != OPEN[30]]                                  # 2008 年は、日経平均だけで決まる
+    assert f.read_text().splitlines() == ["Date", *want] and J.read_trading_days(f) == set(want)
+    assert capsys.readouterr().out.splitlines() == [
+        f"営業日の表: {f}（Yahoo の日経平均か 1306 に、出来高のある日。{want[0]}〜{want[-1]}・{len(want):,} 日）",
+        "平日のうち、表に無い日（休みの日）の数: 2008 19・2009 16"]              # 2008 年は、1 月 1〜3 日と、出来高の空だった 1 日も入れて
+
+
+def test_the_known_gaps_of_both_sources_are_filled_in(tmp_path, monkeypatch):
+    days = dict.fromkeys([d for d in OPEN if d != "2009-09-01"], 9.0)          # 2009-09-01 は火曜で、本当は営業日
+    f, _, run = _days_command(monkeypatch, tmp_path, days, days)
+    run()
+    assert "2009-09-01" in OPEN and J.read_trading_days(f) == set(OPEN)         # 期間の外の、2010 年の 2 日は、足さない
+
+
+def test_a_table_that_starts_late_or_has_too_many_holes_is_warned(tmp_path, monkeypatch, capsys):
+    assert str(T._script("jq_days").DAYS_FILE) == "data/jquants_days.csv"
+    f, asked, run = _days_command(monkeypatch, tmp_path, (days := {d: 1.0 for d in OPEN if d >= "2008-05-08"}), days)
+    run("--from", "2008-05-01")
+    assert asked[0] == ("^N225", "2008-05-01") and "⚠ 表の始まり（2008-05-08）が、確かめ直しの始まり（2008-05-07）より後" in capsys.readouterr().out      # 1 日でも遅ければ知らせる
+    days = {d: 1.0 for d in OPEN if not "2009-02-02" <= d <= "2009-03-31"}
+    f, _, run = _days_command(monkeypatch, tmp_path, days, days)
+    run()
+    shown = capsys.readouterr().out.splitlines()
+    assert len(shown) == 3 and shown[2].startswith("⚠ 休みの日の数が見当（年 10〜25 日）から外れた年がある: 2009（")
+    days = {d: 1.0 for d in WEEKDAYS}                                          # 休みの日にも出来高のある、おかしな表
+    f, _, run = _days_command(monkeypatch, tmp_path, days, days)
+    run()
+    assert capsys.readouterr().out.splitlines()[-1].startswith("⚠ 休みの日の数が見当（年 10〜25 日）から外れた年がある: 2008（")      # 途中までの 2009 年は、少なくてもふつう
+
+
+def test_a_failure_keeps_the_table_of_the_last_time(tmp_path, monkeypatch):
+    days = dict.fromkeys(OPEN, 1.0)
+    f, _, run = _days_command(monkeypatch, tmp_path, days, days)
+    run()
     before = f.read_text()
-    monkeypatch.setattr(O, "fetch_adjusted", lambda ticker, since: pd.DataFrame({"date": later[:19]}))
-    with pytest.raises(SystemExit, match="止めた: 営業日の表に 20 日分も無い（19 日）"):
-        m.main(["days", "--days-file", str(f)])
-    monkeypatch.setattr(O, "fetch_adjusted", lambda ticker, since: (_ for _ in ()).throw(RuntimeError("Yahoo: 1306.T のデータが空")))
-    with pytest.raises(SystemExit, match="止めた: 営業日の表を取れなかった（RuntimeError: Yahoo: 1306.T のデータが空）"):
-        m.main(["days", "--days-file", str(f)])
-    assert f.read_text() == before                                             # 取れなかったときは、前の表を残す
-    monkeypatch.setattr(O, "fetch_adjusted", fetch)
-    monkeypatch.chdir(tmp_path)
-    assert m.main(["days"]) == m.DAYS_FILE and (tmp_path / "data" / "jquants_days.csv").read_text() == before.replace("2008-05-08\n", "2008-05-07\n2008-05-08\n", 1)
+    few = dict.fromkeys(OPEN[:19], 1.0)
+    for nikkei, topix, words in ((few, few, "営業日の表に 20 日分も無い（19 日）"), (days, RuntimeError("1306.T のデータが空"), "営業日の表を取れなかった（RuntimeError: 1306.T のデータが空）")):
+        run = _days_command(monkeypatch, tmp_path, nikkei, topix)[2]
+        with pytest.raises(SystemExit, match=f"止めた: {words}"):
+            run()
+        assert f.read_text() == before
+
+
+def test_only_the_date_and_the_volume_are_taken_from_yahoo(monkeypatch):
+    asked = []
+
+    class Ticker:
+        def __init__(self, name):
+            self.name = name
+
+        def history(self, **kw):
+            asked.append((self.name, kw["start"], kw["interval"], kw["raise_errors"]))
+            days = pd.DatetimeIndex(["2024-01-04", "2024-01-05", "2024-01-05"], tz="Asia/Tokyo")
+            return pd.DataFrame({"Open": 1.0, "Close": 2.0, "Volume": [5, 6, 0]}, index=days) if self.name == "^N225" else pd.DataFrame()
+    monkeypatch.setitem(sys.modules, "yfinance", SimpleNamespace(Ticker=Ticker))
+    got = J.yahoo_volume("^N225", "2008-01-01")
+    assert got.to_dict("list") == {"date": ["2024-01-04", "2024-01-05", "2024-01-05"], "volume": [5, 6, 0]} and asked == [("^N225", "2008-01-01", "1d", True)]
+    with pytest.raises(RuntimeError, match="1306.T のデータが空"):
+        J.yahoo_volume("1306.T", "2008-01-01")

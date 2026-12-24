@@ -276,8 +276,16 @@ def test_first_month_is_the_first_almost_complete_one_and_later_gaps_are_named(t
     assert H.first_month(t.loc[["2021-12"]]) is None
     text = "\n".join(H.status_lines(tmp_path, TODAY))
     assert "本文がそろっている最初の月: 2022-01（そこから今月まで 60 か月）" in text
+    assert "31 番の検証には 60 か月が要る: 日足が 2026-12 の終わりまであれば届く（2022-01 の後ろのほうまで、印のある届出が 1 件も無ければ、2027-01 の終わりまで）" in text
     assert "⚠ その後で、読めた割合が 95% に届かない月: 2022-02（37/40）" in text
     assert "読めた 165" in text and "見られなくなっていた 35" in text
+
+
+def test_without_a_complete_month_the_status_does_not_promise_any_date(tmp_path):
+    _list_files(tmp_path, [_doc(f"d{i}", f"2022-01-{i % 28 + 1:02d} 10:00") for i in range(40)])
+    _save(tmp_path, [_rec(f"d{i}", f"2022-01-{i % 28 + 1:02d} 10:00", status="ok" if i < 20 else "gone") for i in range(40)])
+    text = "\n".join(H.status_lines(tmp_path, TODAY))
+    assert "本文がそろっている最初の月: まだ無い" in text and "31 番の検証には" not in text
 
 
 def test_words_table_shows_short_frequent_wordings_and_keeps_the_rest_local(tmp_path):

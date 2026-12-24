@@ -36,8 +36,8 @@ def _show(groups: list[tuple[int, ...]]) -> str:
     return "／".join("・".join(map(str, g)) for g in groups) + f"（／の間は、同じ重さ）。入れなかった番号: {'・'.join(map(str, left)) or '無い'}"
 
 
-def make(parts: dict[int, dict[str, np.ndarray]], joined: bool) -> Got | None:
-    """束ねた 1 本。parts ＝ 計算の済んだ番号の、月ごとの数字。残ったまとまりが 2 つに満たなければ None。
+def make(parts: dict[int, dict[str, np.ndarray]], joined: bool, least: int | None = None) -> Got | None:
+    """束ねた 1 本。parts ＝ 計算の済んだ番号の、月ごとの数字。残ったまとまりが 2 つに満たなければ None。least は measure.judged と同じ。
 
     期間は、39 のほかが全部そろう最初の月から。39 が始まる前は、39 を抜いて平均する。
     """
@@ -62,7 +62,7 @@ def make(parts: dict[int, dict[str, np.ndarray]], joined: bool) -> Got | None:
         early = [tuple(n for n in g if n != LATE) for g in groups]
         return np.where(months < first.get(LATE, start), over([g for g in early if g]), over(groups))
     x = B.Result(pd.PeriodIndex.from_ordinals(months, freq="M"), bundled("gross"), bundled("turn"), bundled("rand"), np.zeros((2, 0)), float("nan"), B._items([]))
-    got = Got(NUMBER, None, x, judged(NUMBER, x))
+    got = Got(NUMBER, None, x, judged(NUMBER, x, least))
     if got.judged["verdict"] == SHORT:
         return got
     lines = {label: pd.Series(bundled(f"ref_{key}"), index=x.months) if all(f"ref_{key}" in parts[n] for n in use) else None for label, key in KEYS.items()}

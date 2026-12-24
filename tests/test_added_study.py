@@ -295,20 +295,6 @@ def test_a_fund_that_is_not_there_stops_before_anything_is_computed(parts, root,
     assert T.left(root) == []
 
 
-@pytest.mark.parametrize(("numbers", "tickers"), [((22,), ["1306.T"]), ((22, 37), ["1306.T", "1321.T"])])
-def test_the_funds_are_fetched_before_the_check_only_when_computing(parts, root, monkeypatch, numbers, tickers):
-    r, asked, seen = parts[0], [], []
-    go(monkeypatch, numbers)
-    monkeypatch.setattr(T, "record", lambda *a: [])
-    monkeypatch.setattr(A, "prepare", lambda *a, **k: replace(r, root=root, funds={}))
-    monkeypatch.setattr(A, "fund", lambda root, index, ticker: asked.append(ticker) or ticker)
-    monkeypatch.setattr(K, "check", lambda r, log=None: seen.append(list(r.funds)) or (K.Found(), {}))
-    T.look(root, None)
-    assert not asked and seen == [[]]
-    T.look(root, None, fetch=True)
-    assert asked == tickers and seen[1] == tickers
-
-
 def test_the_learning_test_is_compared_with_the_mixed_test_of_an_earlier_run(parts, root, monkeypatch):
     r, plans, fund = parts
     go(monkeypatch, (38,))

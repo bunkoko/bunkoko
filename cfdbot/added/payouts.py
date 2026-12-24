@@ -17,8 +17,9 @@ ACTUAL, FORECAST = "実績", "予想"
 EMPTY_N, FORECAST_N = "予想があったのに、実績が空だった（配当なしとみなした）", "実績がまだ出ていないので、予想の金額を使った"
 SPLIT_FORECAST_N = "予想と権利落ちの間に分割・併合があり、足さなかった"
 RESTORED_N, UNKNOWN_N = "分割・併合の後に出た実績を、元の数え方に戻した", "分割・併合の後に出た実績で、前の年が無く、足さなかった"
+KEPT_N = "分割・併合の後に出た実績を、前の年とくらべて、そのまま使った"
 HUGE_N = "株価の 20% 以上で、数え違いとみなして足さなかった"
-COUNTS = (EMPTY_N, FORECAST_N, SPLIT_FORECAST_N, RESTORED_N, UNKNOWN_N, HUGE_N)
+COUNTS = (EMPTY_N, FORECAST_N, SPLIT_FORECAST_N, RESTORED_N, KEPT_N, UNKNOWN_N, HUGE_N)
 
 
 def ex_rows(index: pd.DatetimeIndex, record: np.ndarray) -> np.ndarray:
@@ -49,6 +50,7 @@ def _slots(c: C.Company, until: int | None) -> dict[str, np.ndarray]:
     has = np.logical_or.reduce([np.isfinite(d[k]) for k in C.PAID]).tolist()
     seen_by = c.index[until].to_datetime64().astype("datetime64[D]").astype(np.int64) if until is not None else None
     use = ((d["kind"] != C.ODD) & (d["fy_end"] > C.NEVER) & (d["j"] >= 0) & ((d["day"] <= seen_by) if until is not None else True)).tolist()
+    stale = d["stale"].tolist()
     rows: list[tuple] = []
     now, seen, out, info, newest, told, last = None, set(), {}, {}, {}, {}, None
 
@@ -78,6 +80,8 @@ def _slots(c: C.Company, until: int | None) -> dict[str, np.ndarray]:
             seen.add((f, k))
             out.setdefault(f, []).append(i)
         info[f] = (start[i], end[i])
+        if stale[i]:                                                              # もっと後の期の短信が、もう出ている: 実績だけを読む
+            continue
         target = f
         if k == C.ANNUAL:
             target = nxt[i]
@@ -161,8 +165,8 @@ def table(c: C.Company, until: int | None = None) -> tuple[pd.DataFrame, dict[st
         final[i] = back if abs(np.log(back / old)) < abs(np.log(amount / old)) else amount
         if big(i):
             counts[HUGE_N], final[i] = counts[HUGE_N] + 1, np.nan
-        elif final[i] != amount:
-            counts[RESTORED_N] += int(inside[i])
+        else:
+            counts[RESTORED_N if final[i] != amount else KEPT_N] += int(inside[i])
     on = inside & (final > 0)
     counts[FORECAST_N] = int((on & (how == 1)).sum())
     out = pd.DataFrame({"code": c.codes[j[on]], "ex_date": c.index[ex[on]], "amount": final[on], "how": np.where(how[on] == 1, FORECAST, ACTUAL)})

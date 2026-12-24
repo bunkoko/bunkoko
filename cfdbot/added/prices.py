@@ -23,7 +23,8 @@ GAP = S.GAP                                 # 値段の無いまま待つ営業�
 CLIP = S.CLIP                               # 昼の分・夜の分を、それぞれ ±30% にそろえる（1.5）
 COLUMNS = {"high": ("H", "High"), "low": ("L", "Low"), "up": ("UL", "UpperLimit"), "down": ("LL", "LowerLimit"), "cap": ("MktCap",)}
 MUST = ("high", "low", "up", "down")        # 無いと、買えなかった会社・売れなかった会社を見分けられない（時価総額は、無くなる予定があるので、無くてもよい）
-VERSION = 1                                 # 足し分の表の作り方を変えたら上げる
+MILLION = 1e6                               # 日足の時価総額は、百万円（1.4。2026-12-25 の点検で、けたを見て決めた）
+VERSION = 2                                 # 足し分の表の作り方を変えたら上げる（2 ＝ 時価総額を、円に直して持つ）
 
 
 @dataclass
@@ -34,7 +35,7 @@ class Extra:
     low: np.ndarray
     up: np.ndarray                          # その日、値幅の上限に当たった
     down: np.ndarray                        # 下限に当たった
-    cap: np.ndarray                         # 日足に付いている時価総額（点検で見くらべるだけ）
+    cap: np.ndarray                         # 日足に付いている時価総額（円に直した。点検で見くらべるだけ）
     names: dict[str, str | None]            # 項目の、実際の名前
 
 
@@ -81,7 +82,7 @@ def load_extra(root: Path, panel: S.Panel, cache: bool = True, log: Callable[[st
         for k, name in fld.items():
             if name:
                 v = pd.to_numeric(df[name], errors="coerce").to_numpy(dtype=float)[ok]
-                mats[k][i, j[ok]] = v == 1 if k in ("up", "down") else v
+                mats[k][i, j[ok]] = v == 1 if k in ("up", "down") else v * MILLION if k == "cap" else v
         if log and (i + 1) % 500 == 0:
             log(f"  高値・安値などを読んでいる… {i + 1:,}/{len(idx):,} 日")
     tmp = f.with_name(f.stem + ".tmp.npz")

@@ -183,7 +183,7 @@ def test_the_other_columns_are_read_for_the_same_days_and_companies_and_kept(tmp
     assert np.nanmax(np.abs(got.low[:, a] - panel.raw_open.to_numpy()[:, a])) == 0
     day = panel.close.index.get_loc(pd.Timestamp("2024-01-10"))
     assert got.up[day, a] and got.up.sum() == 1 and not got.down.any()
-    assert got.cap[day, a] == 123 and np.isnan(got.cap[day, b])
+    assert got.cap[day, a] == 123e6 and np.isnan(got.cap[day, b])                       # 日足の時価総額は、百万円。円に直して持つ
     assert got.names == {"high": "H", "low": "L", "up": "UL", "down": "LL", "cap": "MktCap"}
     monkeypatch.setattr(J, "read_day", lambda *a, **k: pytest.fail("置いた表を使わずに、読み直している"))
     again = P.load_extra(w.root, panel, log=None)

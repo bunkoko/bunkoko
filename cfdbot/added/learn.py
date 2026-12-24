@@ -120,12 +120,12 @@ def fit(x: np.ndarray, y: np.ndarray) -> list:
     return [Ridge(alpha=ALPHA).fit(x, y), HistGradientBoostingRegressor(**GBM_PARAMS).fit(x, y)]
 
 
-def scores(w: World, notes: K.Notes, log: Callable[[str], None] | None = None) -> dict[int, tuple[np.ndarray, np.ndarray]]:
-    """選ぶ日ごとの、仲間と点数（会社ごと。2 つの学び方の、点数の位置の平均）。"""
+def scores(w: World, notes: K.Notes, log: Callable[[str], None] | None = None, since: str = PICK) -> dict[int, tuple[np.ndarray, np.ndarray]]:
+    """選ぶ日ごとの、仲間と点数（会社ごと。2 つの学び方の、点数の位置の平均）。since ＝ 選び始める月（1 月）。"""
     news, ends = _news(w), w.ends(LEARN)
-    ready = {s: prepared(w, s, news, notes if w.month[s] >= W._month(PICK) else None) for s in ends}
+    ready = {s: prepared(w, s, news, notes if w.month[s] >= W._month(since) else None) for s in ends}
     out, models = {}, None
-    for s in w.ends(PICK):
+    for s in w.ends(since):
         if w.index[s].month == 1:
             past = lessons(w, s)
             y = [W.place(move, ready[t][0])[ready[t][0]] for t, move in zip(past, answers(w, s, past), strict=True)]
@@ -149,13 +149,20 @@ def counted(w: World) -> K.Plan:
     return plan
 
 
-def jm39(w: World, log: Callable[[str], None] | None = None) -> K.Plan:
+def start(w: World, plan: K.Plan) -> str | None:
+    """通しの予行（drill.py）で、選び始める月: 学ぶ会社が 1 つでもある、最初の 1 月（決まりの PICK より早くはしない）。無ければ None。plan ＝ 点検で数えたもの（counted）。"""
+    pool = {s: many for s, _, many, _ in plan.rows}
+    return next((f"{w.index[s]:%Y-%m}" for s in w.ends(PICK, months=(1,)) if sum(pool.get(t, 0) for t in lessons(w, s))), None)
+
+
+def jm39(w: World, log: Callable[[str], None] | None = None, since: str = PICK) -> K.Plan:
+    """since ＝ 選び始める月。決まりの PICK のほかを渡すのは、通しの予行だけ。"""
     notes = K.Notes()
-    got = scores(w, notes, log)
+    got = scores(w, notes, log, since)
 
     def pick(s: int, held: np.ndarray | None):
         pool, score = got[s]
         return w.target(s + 1, ALL, finance=False), pool, W.sell_line(score, pool, held)
-    plan = K.calendar(w, w.ends(PICK), 1, pick, line=True, keep=True)
+    plan = K.calendar(w, w.ends(since), 1, pick, line=True, keep=True)
     plan.notes = notes
     return plan

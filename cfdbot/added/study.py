@@ -159,15 +159,10 @@ def series(number: int, mark: dict) -> pd.Series:
 
 
 # --------------------------------------------------------------------------- 点検（何度でもよい）
-def look(root: Path, trading_days: set[str] | None, log: Log | None = None, fetch: bool = False) -> tuple[Ready, Found, dict[int, Plan | Switch]]:
-    """取ったファイルから材料を作って、点検する。値動きの成績は、出さない。
-
-    fetch ＝ 計算の前だけ。計算に要る投資信託の日足（1306 はいつも・1321 は 37 を計算するとき）を、無ければ Yahoo から取る（取れなければ、点検の前に止まる）。
-    """
+def look(root: Path, trading_days: set[str] | None, log: Log | None = None) -> tuple[Ready, Found, dict[int, Plan | Switch]]:
+    """取ったファイルから材料を作って、点検する。値動きの成績は、出さない。"""
     bad = record(root, trading_days)
     r = A.prepare(root, log=log)
-    if fetch:
-        r.funds |= {t: A.fund(root, r.w.index, t) for t in (A.FUND, *([A.NIKKEI] if 37 in left(root) else []))}
     found, plans = K.check(r, log=log)
     found.lines.insert(0, f"- 取得の記録: {' ／ '.join(bad) if bad else '⚠ は無い'}" + ("" if trading_days else "（別の出所の営業日の表との突き合わせは、していない）"))
     return r, found, plans
@@ -231,7 +226,6 @@ def run(r: Ready, found: Found, plans: dict[int, Plan | Switch], out: Path = Pat
     waits = [n for n in held if n != U.NUMBER]
     if U.NUMBER in todo and waits:                                                # 40 は、後から足せないので、ほかの全部がかたづくまで待つ
         held[U.NUMBER] = [f"ほかの番号（{'・'.join(map(str, waits))}）が、まだ計算できていない"]
-    whole = GO.last and not held                                                  # 待っている番号があれば、まとめも、次の回に出す
     use = {n: plans[n] for n in todo if n not in held and n != U.NUMBER}
     if len(held) == len(todo):
         raise J.Stop(f"合図のある番号（{'・'.join(map(str, todo))}）が、どれも、止める線に当たっている。計算しない: " + " ／ ".join(sorted({x for why in held.values() for x in why})))
@@ -240,12 +234,26 @@ def run(r: Ready, found: Found, plans: dict[int, Plan | Switch], out: Path = Pat
         raise J.Stop(f"投資信託の日足が無い（{'・'.join(lost)}）。計算しない")
     if 39 in use:
         use[39] = learn.jm39(r.w, log)
-    got = X.measure(r, use, r.funds, before={n: series(n, v) for n, v in done.items() if n == 38 and v["file"]}, log=log)
-    made = made or f"{pd.Timestamp.now(tz='Asia/Tokyo'):%Y%m%d-%H%M}"
-    folder, trial, now = Path(out) / made, GO.before, {}
+    folder = Path(out) / (made or f"{pd.Timestamp.now(tz='Asia/Tokyo'):%Y%m%d-%H%M}")
+    f, done = compute(GO, r, plans, use, found, held, done, folder, log=log)
+    new = r.root / (MARKER + ".tmp")
+    new.write_text(json.dumps({str(n): done[n] for n in sorted(done)}, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    new.replace(r.root / MARKER)
+    return f
+
+
+def compute(go: Go, r: Ready, plans: dict[int, Plan | Switch], use: dict[int, Plan | Switch], found: Found, held: dict[int, list[str]], done: dict[int, dict],
+            folder: Path, log: Log | None = None, least: int | None = None) -> tuple[Path, dict[int, dict]]:
+    """use の番号と、合図にあれば束ねる 40 を計算して、月ごとの数字と報告を folder に書く。返り値は、報告のファイルと、済んだ番号の印（置くのは run）。
+
+    plans ＝ 点検で作った全部の組・held ＝ 今回は計算しない番号と理由・done ＝ 前の回までの印。least は、通しの予行（drill.py）だけが渡す（measure.judged）。
+    """
+    whole = go.last and not held                                                  # 待っている番号があれば、まとめも、次の回に出す
+    got = X.measure(r, use, r.funds, before={n: series(n, v) for n, v in done.items() if n == 38 and v["file"]}, log=log, least=least)
+    made, trial, now = folder.name, go.before, {}
     folder.mkdir(parents=True, exist_ok=True)
     f = folder / "added.md"
-    mark = lambda verdict: {"date": made, "go": GO.date, "report": str(f), "verdict": verdict, "trial": None, "file": None}
+    mark = lambda verdict: {"date": made, "go": go.date, "report": str(f), "verdict": verdict, "trial": None, "file": None}
 
     def keep(n: int, g: X.Got) -> None:
         """印の中身を作り、月ごとの数字を置く。月が足りない番号は、試した数に入れない・数字も残さない。"""
@@ -264,17 +272,14 @@ def run(r: Ready, found: Found, plans: dict[int, Plan | Switch], out: Path = Pat
             now[n]["market_t"] = g.more[X.MARKET]["t"]
     for n, g in got.items():
         keep(n, g)
-    if U.NUMBER in todo and U.NUMBER not in held:
+    if U.NUMBER in set(go.numbers) - set(done) - set(held):
         every = done | now
-        one = U.make({n: saved(v) for n, v in every.items() if v["file"]}, joined=joined(every))
+        one = U.make({n: saved(v) for n, v in every.items() if v["file"]}, joined=joined(every), least=least)
         if one is None:
             now[U.NUMBER], held[U.NUMBER] = mark("作らない（残ったまとまりが 2 つに満たない）"), ["残ったまとまりが 2 つに満たないので、作らない"]
         else:
             got[U.NUMBER] = one
             keep(U.NUMBER, one)
     before, done = done, done | now
-    f.write_text(P.report(GO, got, now, held, found, r, made, before, summary(done) if whole else None), encoding="utf-8")
-    new = r.root / (MARKER + ".tmp")
-    new.write_text(json.dumps({str(n): done[n] for n in sorted(done)}, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
-    new.replace(r.root / MARKER)
-    return f
+    f.write_text(P.report(go, got, now, held, found, r, made, before, summary(done) if whole else None), encoding="utf-8")
+    return f, done

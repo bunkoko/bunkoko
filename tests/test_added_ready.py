@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-import sys
-import types
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -56,7 +55,7 @@ def ready(root):
 
 def test_the_same_market_comes_out_of_the_fetched_files(ready, made):
     w = ready.w
-    assert ready.plan == "premium" and list(w.codes) == list(made.codes) and F.FUND not in w.codes          # 投資信託は、使わない
+    assert ready.plan == "premium" and list(w.codes) == list(made.codes) and not set(F.FUNDS) & set(w.codes)      # 投資信託は、会社に数えない
     assert w.index.equals(made.index)
     for name in ("close", "open", "held", "high", "low", "value", "volume"):
         np.testing.assert_allclose(getattr(w, name), getattr(made, name), rtol=1e-5, err_msg=name)
@@ -96,10 +95,23 @@ def test_without_the_paid_dividends_the_rest_still_works(tmp_path, market):
 
 
 def test_the_direction_of_the_split_numbers_is_read_from_the_data(tmp_path, market):
-    F.write(tmp_path, F.cut(market, 160), flip=True)                                  # 係数が、逆数で書いてあるデータ
+    index = INDEX[:160]
+    line = np.where(np.arange(160) < 100, 1500.0, 150.0)
+    F.write(tmp_path, F.cut(market, 160), flip=True,                                  # 係数が、逆数で書いてあるデータ
+            funds={"13060": pd.DataFrame({"open": line, "close": line, "factor": np.where(np.arange(160) == 100, 0.1, 1.0)}, index=index)})
     got, there = A.prepare(tmp_path), M.world_of(**F.cut(market, 160))
     assert got.info["first"]["way"] == "1/f" and got.info["first"]["splits"] >= 3
     pd.testing.assert_series_equal(pd.Series(got.w.company.counts), pd.Series(there.company.counts))
+    np.testing.assert_allclose(got.w.company.as_of(150).v["cap"], there.company.as_of(150).v["cap"], rtol=1e-5)
+    np.testing.assert_allclose(got.funds[A.FUND].morning, 1)                           # 投資信託の分割も、会社と同じ向きで直す（2 つだけでは、向きを決められないため）
+    assert (got.funds[A.FUND].splits, got.funds[A.FUND].over) == (1, 0)
+
+
+def test_the_direction_is_read_again_when_the_given_adjusted_prices_are_not_adjusted(tmp_path, market):
+    F.write(tmp_path, F.cut(market, 160), flip=True, asis=True)                       # 調整後の値が直っていないので、はじめの点検だけでは、向きが決まらない
+    got, there = A.prepare(tmp_path), M.world_of(**F.cut(market, 160))
+    assert got.info["rebuilt"] and (got.info["first"]["way"], got.info["again"]["way"]) == ("f", "1/f")
+    np.testing.assert_allclose(got.w.close, there.close, rtol=1e-5)
     np.testing.assert_allclose(got.w.company.as_of(150).v["cap"], there.company.as_of(150).v["cap"], rtol=1e-5)
 
 
@@ -121,15 +133,48 @@ def test_the_extra_data_beside_the_main_data_can_be_read(tmp_path, market, monke
                         "filings": f"{INDEX[44]:%Y-%m-%d} まで無い"}                     # 届出の一覧が、日足の最後の日まであるかを見る
 
 
-def test_the_funds_already_fetched_come_along_without_connecting(tmp_path, market, monkeypatch):
-    root = F.write(tmp_path, F.cut(market, 45))
-    monkeypatch.setattr(A, "yahoo", lambda *a: (_ for _ in ()).throw(AssertionError("つなごうとした")))
-    assert A.prepare(root).funds == {}
-    days = [f"{d:%Y-%m-%d}" for d in INDEX[:45]]
-    yahoo(days, 100.0, 101.0).to_csv(root / "added_1321.csv", index=False)
-    yahoo(days[:-1], 100.0, 101.0).to_csv(root / "added_1306.csv", index=False)       # 終わりの日が足りないものは、入れない
-    got = A.prepare(root).funds
-    assert list(got) == ["1321.T"] and got["1321.T"].morning.tolist() == [100.0] * 45 + [101.0]
+def test_the_funds_come_from_the_same_daily_bars_with_the_published_distributions(ready):
+    index = ready.w.index
+    assert list(ready.funds) == [A.FUND, A.NIKKEI]
+    for ticker, day, step in ((A.FUND, "2013-07-08", 19.4 / 1500), (A.NIKKEI, "2013-07-04", 187 / 30000)):        # 決算の日（7-10・7-08）の、2 営業日前が、権利落ちの日
+        x, i = ready.funds[ticker], index.get_loc(pd.Timestamp(day))
+        want = np.where(np.arange(len(index) + 1) < i, 1, 1 + step)                    # 値段は動かないので、変わるのは、分配金の分だけ
+        assert x.paid.tolist() == [pd.Timestamp(day)] and x.splits == x.over == x.blank == 0
+        np.testing.assert_allclose(x.morning, want)
+        np.testing.assert_allclose(x.evening, want)
+
+
+def test_a_fund_does_not_get_the_distribution_that_came_off_on_its_first_day():
+    for first, paid in (("2013-07-05", ["2013-07-08"]), ("2013-07-08", [])):          # 1306 の、2013 年の権利落ちの日は、7-08
+        line = M.flat(pd.bdate_range("2013-06-03", "2013-07-31"), ["13060"], 1500.0)
+        line.loc[:pd.Timestamp(first) - pd.Timedelta(days=1)] = np.nan
+        x = A.fund(M.panel_of(line, line), A.FUND, "f")
+        assert x.paid.tolist() == [pd.Timestamp(d) for d in paid] and x.morning[-1] == pytest.approx(1 + 19.4 / 1500 * len(paid))
+
+
+def test_a_fund_that_is_not_in_the_daily_bars_is_left_out(tmp_path, market):
+    root = F.write(tmp_path, F.cut(market, 45), funds={"13210": None})
+    (root / "added_1321.csv").write_text("date,open,close,paid\n2012-10-01,1,1,0\n", encoding="utf-8")            # 前の道具が置いたファイルは、使わない
+    assert list(A.prepare(root).funds) == [A.FUND]
+
+
+def test_the_dividends_of_yahoo_are_read_when_the_table_is_there(tmp_path):
+    root = tmp_path / "jquants"
+    assert A.yahoo(root) is None
+    (tmp_path / "stocks").mkdir()
+    file = tmp_path / "stocks" / "jp_div.csv"
+    file.write_text("date,ticker,amount\n2024-03-28,7203.T,45.0\n2024-03-28,130A.T,1.5\n壊れた日,8306.T,3\n2024-03-28,8306.T,\n", encoding="utf-8")
+    t = A.yahoo(root)
+    assert t["code"].tolist() == ["72030", "130A0"] and t["amount"].tolist() == [45.0, 1.5] and (t["ex_date"] == pd.Timestamp("2024-03-28")).all()
+    file.write_text("date,ticker\n2024-03-28,7203.T\n", encoding="utf-8")
+    assert A.yahoo(root) is None                                                      # 額の列が無ければ、使わない
+
+
+def test_the_table_of_yahoo_beside_the_data_comes_with_the_materials(tmp_path, market):
+    root = F.write(tmp_path / "jquants", market)
+    (tmp_path / "stocks").mkdir()
+    (tmp_path / "stocks" / "jp_div.csv").write_text("date,ticker,amount\n2013-03-27,1000.T,5\n", encoding="utf-8")
+    assert A.prepare(root).yahoo["code"].tolist() == ["10000"]
 
 
 def test_a_missing_monthly_list_stops(tmp_path, market):
@@ -157,65 +202,58 @@ def test_the_reference_prices_differ_only_where_they_should(ready):
     assert len(gone) and (last.grow[-1, gone] != p.grow[-1, gone]).any()
 
 
-# --------------------------------------------------------------------------- 1306
-def yahoo(days, opens, closes, paid=0.0):
-    return pd.DataFrame({"date": days, "open": opens, "close": closes, "paid": paid})
+# --------------------------------------------------------------------------- 投資信託（1306・1321）
+WEEK = pd.bdate_range("2025-07-04", "2025-07-14")                                     # 金・月・火・水・木・金・月。1306 の決算の日（7-10）は木曜で、権利落ちの日は水曜
 
 
-def test_the_fund_is_read_once_and_lined_up_with_the_market_days(tmp_path):
-    index, asked = pd.DatetimeIndex(["2024-01-04", "2024-01-05", "2024-01-09", "2024-01-10"]), []
-
-    def fetch(ticker, since):
-        asked.append((ticker, since))
-        return yahoo(["2024-01-04", "2024-01-05", "2024-01-10"], [100.0, np.nan, 110.0], [101.0, 104.0, 111.0], [0, np.nan, 2.5])
-    assert A.stored(tmp_path, index) is None                                         # 点検は、つながない
-    got = A.fund(tmp_path, index, fetch=fetch)
-    assert got.morning.tolist() == [100, 101, 104, 110, 111]                         # 朝の値段の無い日は、前の引け。最後は、データの最後の日の引け
-    assert got.evening.tolist() == [101, 104, 104, 111, 111]                         # 引けの値打ち。値段の無い日は、前の引けのまま
-    assert got.paid.tolist() == [pd.Timestamp("2024-01-10")]
-    assert asked == [("1306.T", A.SINCE)] and A.SINCE < "2008-05-07"                 # 始まりは、いつも同じ（短い試しのデータのときに取ったファイルを、後で長いデータに使い回すため）
-    assert A.fund(tmp_path, index, fetch=fetch).morning.tolist() == got.morning.tolist() and len(asked) == 1
-    assert A.stored(tmp_path, index).evening.tolist() == got.evening.tolist() and A.stored(tmp_path, index, "1321.T") is None
-    later = index.append(pd.DatetimeIndex(["2024-01-11"]))
-    assert A.stored(tmp_path, later) is None
-    with pytest.raises(J.Stop, match="2024-01-11"):
-        A.fund(tmp_path, later, fetch=fetch)                                         # 新しい日が足りなければ、取り直す。取り直しても足りなければ、止める
-    assert len(asked) == 2
-    assert A.fund(tmp_path, later, fetch=lambda *a: yahoo(["2024-01-10", "2024-01-11"], [110.0, 112.0], [111.0, 113.0])).morning.tolist()[-3:] == [110, 112, 113]
+def bars(open_, close, factor=None, index=WEEK, code="13060") -> SimpleNamespace:
+    """投資信託の、実際に付いた値段と、分割の係数。"""
+    frame = lambda x: pd.DataFrame({code: np.asarray(x, dtype=float)}, index=index)
+    return SimpleNamespace(raw_open=frame(open_), raw=frame(close), factor=frame(np.ones(len(index)) if factor is None else factor))
 
 
-def test_the_prices_from_yahoo_are_adjusted_and_dated_in_japan(monkeypatch):
-    asked = []
-
-    class Ticker:
-        def __init__(self, name):
-            self.name = name
-
-        def history(self, **kw):
-            asked.append((self.name, kw["start"], kw["interval"], kw["auto_adjust"], kw["actions"], kw["raise_errors"]))
-            days = pd.DatetimeIndex(["2024-01-04", "2024-01-05", "2024-01-05"], tz="Asia/Tokyo")
-            return pd.DataFrame({"Open": [1.0, 2, 3], "Close": [4.0, 5, 6], "Dividends": [0.0, 0, 7]}, index=days) if self.name == "1306.T" else pd.DataFrame()
-    monkeypatch.setitem(sys.modules, "yfinance", types.SimpleNamespace(Ticker=Ticker))
-    got = A.yahoo("1306.T", "2008-01-01")
-    assert got.to_dict("list") == {"date": ["2024-01-04", "2024-01-05"], "open": [1, 3], "close": [4, 6], "paid": [0, 7]}
-    assert asked == [("1306.T", "2008-01-01", "1d", True, True, True)]                 # 配当と分割を直した値段
-    with pytest.raises(RuntimeError, match="1321.T のデータが空"):
-        A.yahoo("1321.T", "2008-01-01")
+SPLIT = [1, 1, 1, 1, 1, 0.1, 1]                                                       # 金曜に、1 口が 10 口になる
 
 
-def test_an_old_file_without_the_distributions_is_read_again(tmp_path):
-    index = pd.DatetimeIndex(["2024-01-04", "2024-01-05"])
-    table = yahoo(["2024-01-04", "2024-01-05"], [100.0, 101.0], [101.0, 102.0])
-    table.drop(columns="paid").to_csv(tmp_path / "added_1306.csv", index=False)
-    assert A.stored(tmp_path, index) is None and A.fund(tmp_path, index, fetch=lambda *a: table).paid.empty and A.stored(tmp_path, index) is not None
+@pytest.mark.parametrize(("factor", "way"), [(SPLIT, "f"), (1 / np.array(SPLIT), "1/f")])
+def test_a_split_and_a_distribution_do_not_move_the_value(factor, way):
+    line = [1000, 1000, 1000, 930.5, 930.5, 93.05, 93.05]                             # 権利落ちの日に、分配金（69.5 円）の分だけ下がり、分割の日に、10 分の 1 になる
+    got = A.fund(bars([800, *line[1:]], line, factor), A.FUND, way)
+    np.testing.assert_allclose(got.evening, 1)
+    np.testing.assert_allclose(got.morning, [1, *[1.25] * 7])                          # 始めの日の昼に、800 → 1000
+    assert got.paid.tolist() == [pd.Timestamp("2025-07-09")] and (got.splits, got.over, got.blank) == (1, 0, 0)
 
 
-def test_the_fund_is_empty_before_it_starts_and_a_failure_is_explained(tmp_path):
-    index = pd.DatetimeIndex(["2024-01-04", "2024-01-05", "2024-01-09"])
-    got = A.fund(tmp_path, index, fetch=lambda ticker, since: yahoo(["2024-01-05", "2024-01-09"], [102.0, 103.0], [104.0, 105.0]))
-    assert np.isnan(got.morning[0]) and got.morning[1:].tolist() == [102, 103, 105]
+def test_the_morning_value_runs_from_open_to_open_and_the_evening_value_from_close_to_close():
+    got = A.fund(bars([100, 104, 110, 100, 100, np.nan, 99], [102, 108, 100, 100, 104, np.nan, 100]), A.FUND, "f")
+    paid = 1 + 69.5 / 100                                                              # 水曜の朝に、分配金を足す（前の日の終値に対する割合）
+    np.testing.assert_allclose(got.morning, np.array([100, 104, 110, 100 * paid, 100 * paid, 104 * paid, 99 * paid, 100 * paid]) / 100)      # 朝の値段の無い金曜は、前の引け
+    np.testing.assert_allclose(got.evening, np.array([102, 108, 100, 100 * paid, 104 * paid, 104 * paid, 100 * paid, 100 * paid]) / 102)     # 引けの値段の無い日は、前の引けのまま
+    assert got.blank == 1 and got.over == 0                                            # 分配金を足した分が大きくても、値段の動きではないので、誤りの印にしない
 
-    def broken(ticker, since):
-        raise RuntimeError("no route")
-    with pytest.raises(J.Stop, match="1306"):
-        A.fund(tmp_path / "other", index, fetch=broken)
+
+def test_a_split_that_the_numbers_do_not_tell_is_noticed():
+    line = [1000, 1000, 1000, 930.5, 930.5, 93.05, 93.05]
+    got = A.fund(bars(line, line), A.FUND, "f")
+    assert got.over == 1 and got.splits == 0                                           # 夜のうちに、−90%
+    assert A.fund(bars(line, [*line[:5], 930.5, 93.05], [1, 1, 1, 1, 1, 1, 0.1]), A.FUND, "f").over == 2      # 朝だけが 10 分の 1 なら、夜の −90% と、昼の 10 倍
+
+
+def test_the_value_begins_with_the_first_price():
+    line = [np.nan, np.nan, np.nan, np.nan, 100, 100, 101]
+    got = A.fund(bars(line, line), A.FUND, "f")
+    assert np.isnan(got.morning[:4]).all() and np.isnan(got.evening[:4]).all() and got.morning[4:].tolist() == [1, 1, 1.01, 1.01]
+    assert got.paid.empty and got.blank == 0                                           # 始まる前の分配金は、受け取れない
+    assert A.fund(bars([np.nan] * 7, [np.nan] * 7), A.FUND, "f") is None and A.fund(bars(line, line, code="13210"), A.FUND, "f") is None
+
+
+def test_the_day_the_price_falls_by_the_distribution_follows_the_rules_of_each_time():
+    index = pd.bdate_range("2008-05-07", "2026-12-30")
+    line = np.full(len(index), 1500.0)
+    topix, nikkei = (A.fund(bars(line, line, index=index, code=code), ticker, "f") for ticker, code in ((A.FUND, "13060"), (A.NIKKEI, "13210")))
+    assert topix.paid.year.tolist() == list(range(2008, 2027)) and nikkei.paid.year.tolist() == list(range(2013, 2027))      # JM-37 が数え始めるのは、2017-08
+    known = {2008: "2008-07-07", 2010: "2010-07-07", 2016: "2016-07-06", 2018: "2018-07-06", 2019: "2019-07-08", 2021: "2021-07-08", 2022: "2022-07-07", 2025: "2025-07-09"}
+    assert {d.year: f"{d:%Y-%m-%d}" for d in topix.paid if d.year in known} == known    # 決算の日が土日の年（2010・2016・2021・2022）は、その前の営業日から数える
+    assert {d.year: f"{d:%m-%d}" for d in nikkei.paid if d.year in (2017, 2023, 2026)} == {2017: "07-05", 2023: "07-06", 2026: "07-07"}
+    steps = topix.evening[1:] / topix.evening[:-1] - 1
+    assert steps[steps > 1e-9].round(6).tolist()[:2] == [round(19.44 / 1500, 6), round(18.8 / 1500, 6)] and len(steps[steps > 1e-9]) == 19

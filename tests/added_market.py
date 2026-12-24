@@ -69,8 +69,9 @@ def ready_of(raw_open, raw, *, factor=None, value=None, volume=None, high=None, 
     div, counts = payouts.table(com)
     adjusted, frames = (panel.open, panel.close), lists or lists_of(raw.index, raw.columns)
     w = W.build(panel, extra, frames, com, P.of(panel, extra, div, adjusted=adjusted), **kw)
+    still = np.ones(len(raw) + 1)                                                     # 投資信託は、ずっと同じ値段
     return A.Ready(root=None, plan="premium", w=w, panel=panel, extra=extra, adjusted=adjusted, own=div, own_counts=counts, paid=paid, frames=frames, skipped=[],
-                   info={"first": {"way": "f", "splits": 0}, "rebuilt": False}, lines=[])
+                   info={"first": {"way": "f", "splits": 0}, "rebuilt": False}, lines=[], funds={t: A.Fund(still, still, pd.DatetimeIndex([])) for t in A.FUNDS})
 
 
 def blank(docs) -> pd.DataFrame:

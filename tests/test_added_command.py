@@ -6,13 +6,13 @@ import json
 import os
 from dataclasses import replace
 
-import numpy as np
 import pandas as pd
 import pytest
 
 from cfdbot import jquants as J
 from cfdbot import recheck
 from cfdbot.added import checks as K
+from cfdbot.added import drill
 from cfdbot.added import judge as Q
 from cfdbot.added import ready as A
 from cfdbot.added import study as T
@@ -22,18 +22,6 @@ from tests import test_added_extra as X
 from tests.test_survivorship import _script
 
 LONG = pd.bdate_range("2017-06-01", "2025-06-30")
-
-
-def yahoo(monkeypatch, index) -> list:
-    """投資信託の日足の替え玉（Yahoo には、つながない）。返り値は、呼ばれた数を見るため。"""
-    calls = []
-    line = 100 * np.cumprod(1 + np.random.default_rng(1).normal(0.0002, 0.01, len(index)))
-
-    def fetch(ticker, since):
-        calls.append(ticker)
-        return pd.DataFrame({"date": index.strftime("%Y-%m-%d"), "open": line * 0.999, "close": line, "paid": 0.0})
-    monkeypatch.setattr(A, "yahoo", fetch)
-    return calls
 
 
 def tool(monkeypatch, root, tmp_path, index):
@@ -71,13 +59,13 @@ def long(market, tmp_path, monkeypatch):
 def test_the_check_reads_the_files_shows_the_lines_and_writes_them_to_a_file(files, tmp_path, monkeypatch, capsys):
     index, root = files
     m, args = tool(monkeypatch, root, tmp_path, index)
-    calls = yahoo(monkeypatch, index)
     out = m.main([*args, "--check"])
     shown = capsys.readouterr().out.splitlines()
     assert out.name == "added_check.txt" and out.parent.parent == tmp_path / "out" and out.read_text(encoding="utf-8").splitlines() == shown[:-1]
     assert shown[0].startswith("- 取得の記録: ") and any(x.startswith("- 日足: 2024-01-04〜") for x in shown) and any(x.startswith("- JM-39 ") for x in shown)
+    assert sum(x.startswith("- 計算の通しの予行") for x in shown) == 1                # 計算の道も、でたらめな値段で、最後まで動かしてみる
     assert str(out) in shown[-1] and shown[-1].startswith("⚠ が ") and "指令役に見せる" in shown[-1]    # 60 日分の作り物なので、止める線に、いくつも当たる
-    assert not calls and not (root / T.MARKER).exists() and not (root / "added_1306.csv").exists()   # 点検だけのときは、どこにもつながない・印も置かない
+    assert not (root / T.MARKER).exists()                                             # 点検だけのときは、印を置かない
 
 
 def test_the_last_line_of_the_check_says_what_may_be_done_next(monkeypatch, tmp_path):
@@ -131,9 +119,16 @@ def test_an_argument_of_another_command_never_starts_the_only_computation(long, 
         m.main([*args, *more])
 
 
+def test_the_one_time_computation_does_not_rehearse(long, tmp_path, monkeypatch, capsys):
+    m, args = tool(monkeypatch, long, tmp_path, LONG)
+    monkeypatch.setattr(T, "GO", T.Go("2027-01-10", (22,), before=116))
+    monkeypatch.setattr(T, "unseen", lambda found, n: [])
+    monkeypatch.setattr(drill, "run", lambda *a, **k: (_ for _ in ()).throw(AssertionError("予行を始めた")))
+    assert "- 計算の通しの予行" not in m.main(args).read_text(encoding="utf-8") and "予行" not in "".join(capsys.readouterr())
+
+
 def test_two_computations_never_run_at_the_same_time(long, tmp_path, monkeypatch):
     m, args = tool(monkeypatch, long, tmp_path, LONG)
-    yahoo(monkeypatch, LONG)
     monkeypatch.setattr(T, "GO", T.Go("2027-01-10", (22,), before=116))
     held = []
     monkeypatch.setattr(T, "look", lambda *a, **k: held.append(J.LOCK_FILE.exists()) or (_ for _ in ()).throw(J.Stop("ここまで")))
@@ -169,33 +164,20 @@ def test_nothing_is_computed_without_the_signal(files, tmp_path, monkeypatch, ca
 
 def test_the_command_checks_again_computes_once_and_says_where_the_report_is(long, tmp_path, monkeypatch, capsys):
     m, args = tool(monkeypatch, long, tmp_path, LONG)
-    calls = yahoo(monkeypatch, LONG)
     monkeypatch.setattr(T, "GO", T.Go("2027-01-10", (10, 22), before=116))
     monkeypatch.setattr(T, "unseen", lambda found, n: [])                             # 作った市場は短いので、止める線には、いくつも当たる
     f = m.main(args)
     shown = capsys.readouterr().out
     assert f.name == "added.md" and f"報告: {f}" in shown and "1 回だけの計算は済んだ" in shown and str(long / T.MARKER) in shown
     text = f.read_text(encoding="utf-8")
-    assert "- 取得の記録: ⚠ は無い" in text.split("## 5.")[1] and "| JM-10 " in text and "| JM-22 " in text and calls == ["1306.T"]
+    assert "- 取得の記録: ⚠ は無い" in text.split("## 5.")[1] and "| JM-10 " in text and "| JM-22 " in text
     assert set(json.loads((long / T.MARKER).read_text(encoding="utf-8"))) == {"10", "22"}
     with pytest.raises(SystemExit, match="止めた: 合図のある番号は、どれも、もう 1 回計算した"):
         m.main(args)
 
 
-def test_a_failed_fetch_of_the_fund_stops_before_any_number_is_computed(long, tmp_path, monkeypatch):
-    m, args = tool(monkeypatch, long, tmp_path, LONG)
-    monkeypatch.setattr(T, "GO", T.Go("2027-01-10", (10,), before=116))
-    monkeypatch.setattr(T, "unseen", lambda found, n: [])
-    monkeypatch.setattr(A, "yahoo", lambda *a: (_ for _ in ()).throw(OSError("回線")))
-    monkeypatch.setattr(T, "run", lambda *a, **k: (_ for _ in ()).throw(AssertionError("計算を始めた")))
-    with pytest.raises(SystemExit, match="止めた: 1306.T の日足を取れなかった"):
-        m.main(args)
-    assert not (long / T.MARKER).exists()
-
-
 def test_when_every_number_is_stopped_nothing_is_written(long, tmp_path, monkeypatch):
     m, args = tool(monkeypatch, long, tmp_path, LONG)
-    yahoo(monkeypatch, LONG)
     monkeypatch.setattr(T, "GO", T.Go("2027-01-10", (16, 22), before=116))
     found = K.Found()
     found.stop((16, 22), "作った理由")
@@ -207,7 +189,6 @@ def test_when_every_number_is_stopped_nothing_is_written(long, tmp_path, monkeyp
 
 def test_the_words_on_the_screen_never_carry_a_result_before_the_report_is_written(long, tmp_path, monkeypatch, capsys):
     m, args = tool(monkeypatch, long, tmp_path, LONG)
-    yahoo(monkeypatch, LONG)
     monkeypatch.setattr(T, "GO", T.Go("2027-01-10", (22,), before=116))
     monkeypatch.setattr(T, "unseen", lambda found, n: [])
     monkeypatch.setattr(T.P, "report", lambda *a, **k: (_ for _ in ()).throw(J.Stop("書けなかった")))
@@ -219,9 +200,8 @@ def test_the_words_on_the_screen_never_carry_a_result_before_the_report_is_writt
 
 # --------------------------------------------------------------------------- 別に取るデータ（--fetch）
 def fetcher(monkeypatch, tmp_path):
-    """もとのデータの取得の記録だけを置いた場所と、作り物の相手。同時に 1 本の印は、試験の場所に置く。投資信託の日足も、替え玉。"""
+    """もとのデータの取得の記録だけを置いた場所と、作り物の相手。同時に 1 本の印は、試験の場所に置く。"""
     monkeypatch.setattr(J, "LOCK_FILE", tmp_path / "home" / "jquants.lock")
-    yahoo(monkeypatch, pd.DatetimeIndex(X.DAYS))
     m, root = _script("jq_added"), X.basis(tmp_path / "jq")
     locked = []
     site = X.Site(lambda path, params: locked.append(J.LOCK_FILE.exists()))
@@ -250,22 +230,6 @@ def test_an_argument_that_the_extra_fetch_would_ignore_is_refused(tmp_path, monk
     assert not site.calls
 
 
-def test_the_funds_are_fetched_with_the_extra_data_and_a_failure_is_only_a_line(tmp_path, monkeypatch, capsys):
-    run, site, _ = fetcher(monkeypatch, tmp_path)
-    good = A.yahoo
-    monkeypatch.setattr(A, "yahoo", lambda ticker, since: good(ticker, since) if ticker == A.FUND else (_ for _ in ()).throw(OSError("回線")))
-    run()
-    shown = capsys.readouterr().out.splitlines()
-    assert "- 投資信託の日足（1306.T）: 取れている" in shown and any(x.startswith("- 投資信託の日足（1321.T）: ⚠ まだ無い（1321.T の日足を取れなかった（OSError: 回線）") for x in shown)
-    assert shown[-1].startswith("⚠ まだ取っていない分がある") and "同じコマンドで" in shown[-1] and "は無い。頼む日は" not in shown[-1]
-    monkeypatch.setattr(A, "yahoo", good)
-    many = len(site.calls)
-    run()
-    shown = capsys.readouterr().out.splitlines()
-    assert "- 投資信託の日足（1321.T）: 取れている" in shown and "⚠ は無い" in shown[-1] and len(site.calls) == many
-    assert (tmp_path / "jq" / "added_1306.csv").exists() and (tmp_path / "jq" / "added_1321.csv").exists()
-
-
 def test_the_first_look_writes_the_names_to_a_file(tmp_path, monkeypatch, capsys):
     run, site, _ = fetcher(monkeypatch, tmp_path)
     f = run("--check")
@@ -278,7 +242,7 @@ def test_the_plan_of_the_fetch_can_be_seen_without_connecting(tmp_path, monkeypa
     run, site, _ = fetcher(monkeypatch, tmp_path)
     run("--dry-run", getter=None)
     shown = capsys.readouterr().out
-    assert "くわしい決算（番号 4・5・6）: 頼む日 20" in shown and "- 投資信託の日足（1306.T）: ⚠ まだ無い\n" in shown
+    assert "くわしい決算（番号 4・5・6）: 頼む日 20" in shown and "まだ取っていない分がある" in shown.splitlines()[-1]
     assert not site.calls and not (tmp_path / "jq_added").exists() and not list((tmp_path / "jq").glob("added_*"))
 
 

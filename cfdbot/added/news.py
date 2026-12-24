@@ -112,8 +112,8 @@ def jm10(w: World, size: str = SMALL, ordinary: bool = False, skip: set | None =
     plan = after(w, _pick(told, up), told, 30, size)
     year = lambda b: w.index[min(int(b), len(w.index) - 1)].year
     close = t["back"] & (np.abs(t["new"] - t["old"]) <= (W.ROUND + W.TINY) * t["old"])
-    for label, on in (("期の途中に分割・併合があり、数えなかった", t["inside"]), ("分割・併合を織り込んだ予想とみて、割ってくらべた", t["back"]),
-                      ("丸めの違い（2% 以内）とみなした", close)):
+    for label, on in (("期の途中に分割・併合があり、くらべなかった予想（対象でない会社も入れて）", t["inside"]),
+                      ("分割・併合を織り込んだ予想とみて、割ってくらべた予想（対象でない会社も入れて）", t["back"]), ("そのうち、丸めの違い（2% 以内）とみなした予想", close)):
         for b in t["b"][on]:
             plan.notes.add(label, year(b))
     first = {}                                                                    # 1 件ごとの、引き上げの大きさ（同じ日に 2 つあれば、いちばん大きいもの）
@@ -296,6 +296,8 @@ def jm34(w: World, cash: bool = True) -> Plan:
         gone = np.full(len(pool), n)
         for k in np.flatnonzero(chosen[pool]):
             gone[k] = left_at(w, int(s), int(pool[k]))
+            if b + HOLD_OFFER <= n:
+                plan.notes.add("持っている 30 営業日のうちに、上場をやめた", w.index[b].year, gone[k] < b + HOLD_OFFER, 1)
             if s + 120 < n:
                 plan.notes.add("印の後の 120 営業日のうちに、上場をやめた", w.index[b].year, gone[k] <= s + 120, 1)
         plan.rows.append((int(s), int(base.sum()), int(chosen.sum()), int(chosen.sum())))

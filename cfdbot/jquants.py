@@ -637,7 +637,37 @@ def read_trading_days(path: Path) -> set[str]:
     return {f"{x:%Y-%m-%d}" for x in t}
 
 
+DAY_SOURCES = ("^N225", "1306.T")                     # 別の出所の営業日を決める 2 つ。1306 だけだと、2009-01-05 からしか無く、休みの日にも、出来高 0 の行がある（8.8 の 73）
+DAYS_LOST = ("2009-09-01", "2010-07-20", "2010-09-15")   # 本当は営業日なのに、2 つのどちらにも行の無い日（祝日の表と見くらべて、手で足す）
+
+
+def yahoo_volume(ticker: str, since: str) -> pd.DataFrame:
+    """Yahoo の日足の、日付（date）と出来高（volume）だけ。値段は返さない。"""
+    import yfinance as yf  # type: ignore
+
+    h = yf.Ticker(ticker).history(start=since, interval="1d", raise_errors=True, timeout=30)
+    if h is None or h.empty:
+        raise RuntimeError(f"{ticker} のデータが空")
+    days = h.index.tz_localize(None) if h.index.tz is not None else h.index
+    return pd.DataFrame({"date": days.strftime("%Y-%m-%d"), "volume": h["Volume"].to_numpy(float)})
+
+
+def trading_days(since: str) -> list[str]:
+    """別の出所（Yahoo）の営業日: DAY_SOURCES のどちらかに、出来高のある日。"""
+    tables = [yahoo_volume(t, since) for t in DAY_SOURCES]
+    days = {str(d)[:10] for t in tables for d in t.loc[t["volume"] > 0, "date"]}
+    return sorted(days | {d for d in DAYS_LOST if days and min(days) < d < max(days)})
+
+
 EMPTY_PER_YEAR = (10, 25)                            # 1 年の「行なしの平日」の見当（祝日と年末年始で 15〜20 日）。外れた年は ⚠
+
+
+def holidays(days: list[str], since: str) -> tuple[pd.Series, list[int]]:
+    """since〜表の終わりの平日のうち、表（days）に無い日の、年ごとの数と、見当（EMPTY_PER_YEAR）から外れた年。途中までの年は、多すぎるときだけ。"""
+    span, there = weekdays(pd.Timestamp(since), pd.Timestamp(days[-1])), set(days)
+    n = pd.Series([f"{t:%Y-%m-%d}" not in there for t in span], dtype=int).groupby([t.year for t in span]).sum()
+    whole = lambda y: f"{y}-01-01" >= since and days[-1] >= f"{y}-12-25"
+    return n, [int(y) for y, k in n.items() if k > EMPTY_PER_YEAR[1] or (whole(y) and k < EMPTY_PER_YEAR[0])]
 
 
 def fetch_status(root: Path = DATA_DIR, trading_days: set[str] | None = None) -> dict:
@@ -676,12 +706,15 @@ def _cross_checks(state: dict, trading_days: set[str] | None) -> dict:
     bars, fins, master = items.get("bars", {}), items.get("fins", {}), items.get("master", {})
     have = sorted(d for d, e in bars.items() if _has_rows(e))
     empty = sorted(d for d, e in bars.items() if _is_empty(e))
-    c: dict = {"empty_days": empty, "empty_with_fins": [], "isolated_empty": [], "odd_years": [], "checked": trading_days is not None,
+    c: dict = {"empty_days": empty, "empty_with_fins": [], "closed_with_fins": [], "isolated_empty": [], "odd_years": [], "checked": trading_days is not None,
                "traded_but_empty": [], "empty_outside_calendar": [], "master_missing": [], "master_undecided": [], "master_extra": []}
     if not have:
         return c
     hs, es = set(have), set(empty)
-    c["empty_with_fins"] = [d for d in empty if _has_rows(fins.get(d))]
+    said = [d for d in empty if _has_rows(fins.get(d))]
+    rest = trading_days is not None and [d for d in said if min(trading_days) <= d <= max(trading_days) and d not in trading_days]
+    c["closed_with_fins"] = rest or []                # 別の出所でも休みの日に出た開示は、取り漏れではない（8.8 の 74）
+    c["empty_with_fins"] = [d for d in said if d not in c["closed_with_fins"]]
     one = pd.offsets.BDay(1)
     c["isolated_empty"] = [d for d in empty if f"{pd.Timestamp(d) - one:%Y-%m-%d}" in hs and f"{pd.Timestamp(d) + one:%Y-%m-%d}" in hs]
     seen = hs | es
@@ -737,6 +770,8 @@ def status_lines(st: dict) -> list[str]:
     if c.get("empty_with_fins"):
         L.append(f"- ⚠ 日足が行なしなのに、財務に開示のある平日 {len(c['empty_with_fins'])}: {every(c['empty_with_fins'])}"
                  f"（取引のあった日のはず。{retry}）")
+    if c.get("closed_with_fins"):
+        L.append(f"- 別の出所でも休みの日で、財務に開示のある平日 {len(c['closed_with_fins'])}: {every(c['closed_with_fins'])}（休みの日に出た開示。取り漏れではない）")
     if c.get("odd_years"):
         L.append(f"- ⚠ 行なしの平日の数が見当（年 {EMPTY_PER_YEAR[0]}〜{EMPTY_PER_YEAR[1]} 日）から外れた年: {every(c['odd_years'])}")
     if c.get("traded_but_empty"):

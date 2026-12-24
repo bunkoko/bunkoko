@@ -222,6 +222,14 @@ def test_jm16_finds_last_years_rush_before_the_rights_day_and_sells_that_morning
     assert [day(again, g.e) for g in K.plan(again, 16).groups] == [rights["2010-03"]]
 
 
+def test_jm16_counts_the_marks_that_were_made_on_the_day_of_the_results():
+    volume = pd.DataFrame(1000.0, index=INDEX, columns=CODES)
+    volume.loc["2009-03-25", CODES[:12]] = 5000.0
+    told = {0: ("2009-03-25", "earn"), 1: ("2009-03-24", "3Q"), 2: ("2009-03-23", "3Q"), 3: ("2009-03-26", "div"), 20: ("2009-03-25", "earn")}      # 前の日とその日だけ。20 は、印の無い会社
+    w = world(volume=volume, docs=[doc(when, kind, "2009-06-30", code=CODES[j]) for j, (when, kind) in told.items()])
+    assert K.plan(w, 16).notes.got["印のうち、1 年前の権利の日か、その前の日に、決算か予想の修正が出ていた"][2010] == [2, 12]
+
+
 def test_jm16_reference_splits_the_big_months_from_the_rest():
     volume = pd.DataFrame(1000.0, index=INDEX, columns=CODES)
     for month in ("2009-03", "2009-04", "2009-09"):
@@ -268,6 +276,10 @@ def test_jm18_compares_with_the_same_industry_among_the_quiet_half():
     g = only(K.plan(w, 18), "2008-09-01")
     assert g.pool.tolist() == list(range(4, 125)) and {4, 60} <= set(picked(g)) and len(picked(g)) == 24
     assert set(picked(g)) - {4, 60} <= set(range(5, 60)) | set(range(61, 125))
+    sector[4:24] = "9999"                                                            # 「その他」は、33 業種の 1 つではない（20 社いても、仲間にしない）
+    w = world(n, raw_open=raw, raw=raw, lists=M.lists_of(INDEX, codes, sector=sector))
+    M.known(w, s, cap=np.where(np.arange(n) < 125, 1e12, 1e10))
+    assert only(K.plan(w, 18), "2008-09-01").pool.tolist() == list(range(24, 125))
 
 
 def test_jm19_looks_at_two_years_and_skips_the_last_one():
@@ -401,6 +413,14 @@ def test_jm24_uses_only_industries_with_three_large_companies():
     assert {int(i) % 10 for i in g.pool} == set(range(9)) and {int(i) % 10 for i in picked(g)} == {0, 3, 4, 5, 6, 7, 8}
 
 
+def test_jm24_never_takes_the_code_for_others_as_an_industry():
+    def edit(sector, size):
+        return np.where(sector == M.SECTORS[9], "9999", sector), size
+    plan = K.plan(industry_world(edit), 24)                                          # いちばん上がった 10 社ずつが、業種「その他」
+    g = only(plan, "2008-09-01")
+    assert {int(i) % 10 for i in g.pool} == set(range(9)) and {int(i) % 10 for i in picked(g)} == set(range(2, 9))
+
+
 # --------------------------------------------------------------------------- JM-35・38
 def test_jm35_holds_companies_listed_half_a_year_to_three_years_ago():
     names = [f"会社{c}" for c in CODES]
@@ -422,6 +442,20 @@ def test_jm35_holds_companies_listed_half_a_year_to_three_years_ago():
     assert "2012-03-01" not in inside and plan.form.keep                                              # 36 か月後まで。その後は 1 社だけ → 組なし
     assert sum(v[0] for v in plan.notes.got["持株会社などへの作り替えとみて外した"].values()) == 3
     assert sum(v[0] for v in plan.notes.got["2013 年 7 月に初めて出たので外した"].values()) == 1
+
+
+def test_jm35_tells_how_many_newcomers_already_had_a_size_in_their_first_list():
+    first = dict.fromkeys(range(15), "2009-01")
+
+    def edit(d, df):
+        m = d.to_period("M")
+        df.loc[[*range(12)], "scale"] = "-" if m < pd.Period("2009-03", "M") else "TOPIX Small 2"      # ふつうの上場は、指数に入るまで区分が付かない
+        return df[[m >= pd.Period(first.get(i, "2000-01"), "M") for i in range(N)]]
+    w = world(lists=M.lists_of(INDEX, CODES, edit=edit))
+    plan = K.plan(w, 35)
+    label = "作り替えとはみなさなかったが、初めて出た一覧で、もう規模の区分が付いていた会社"
+    assert plan.notes.got[label] == {2009: [3, 0]} and plan.notes.got["一覧に初めて出た会社"] == {2009: [15, 0]}
+    assert picked(plan.groups[0]) == list(range(15))                                  # 数えるだけで、外さない
 
 
 def test_jm35_counts_from_the_first_list_even_if_it_was_another_market_and_never_from_the_future():

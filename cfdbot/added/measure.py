@@ -82,12 +82,13 @@ def stat(number: int, net: pd.Series | None) -> dict | None:
     return None if net is None else _stat(number, counted(number, net))
 
 
-def judged(number: int, x: B.Result) -> dict:
+def judged(number: int, x: B.Result, least: int | None = None) -> dict:
+    """1 回目としての判定。least ＝ 判定に要る月の数（21 は、回の数）。決まりの数（1.8）のほかを渡すのは、通しの予行（drill.py）だけ。"""
     rows = x.net(side(number)), x.gross, x.rand
     if number == 21:
         months, rows = Q.yearly(x.months, *rows)
-        return Q.judge(months, *rows, least=Q.LEAST_YEARS, times=1)
-    return Q.judge(x.months, *rows)
+        return Q.judge(months, *rows, least=least or Q.LEAST_YEARS, times=1)
+    return Q.judge(x.months, *rows, least=least or Q.LEAST)
 
 
 def references(number: int, x: B.Result, lines: dict[str, pd.Series | None]) -> dict[str, dict | None]:
@@ -167,7 +168,8 @@ def _more(w: World, got: Got, others: dict[int, pd.Series]) -> dict:
 
 
 # --------------------------------------------------------------------------- 全部
-def measure(r: Ready, plans: dict[int, Plan | Switch], funds: dict[str, Fund], before: dict[int, pd.Series] | None = None, log: Log | None = None) -> dict[int, Got]:
+def measure(r: Ready, plans: dict[int, Plan | Switch], funds: dict[str, Fund], before: dict[int, pd.Series] | None = None, log: Log | None = None,
+            least: int | None = None) -> dict[int, Got]:
     """plans の番号の全部を計算する。funds ＝ 投資信託の値打ち（1306 は、いつも要る）・before ＝ 前の回に計算した番号の、月ごとの d（39 を、38 とくらべるため）。
 
     値打ちの表は大きいので、参考の列は、表を 1 つずつ作り、全部の番号を数えてから捨てる。
@@ -194,7 +196,7 @@ def measure(r: Ready, plans: dict[int, Plan | Switch], funds: dict[str, Fund], b
         plan, seed = plans[n], SEED + n
         fund = isinstance(plan, Switch)
         x = timed(plan, funds[plan.ticker].morning, seed) if fund else B.run(w.prices, plan.groups, plan.form, seed=seed)
-        got = out[n] = Got(n, plan, x, judged(n, x))
+        got = out[n] = Got(n, plan, x, judged(n, x, least))
         if got.judged["verdict"] == Q.SHORT:                                      # 月が足りない番号は、成績を 1 つも出さない（1.8）
             continue
         got.lines[INDEX] = None if n in NO_INDEX else redo(n, plan, w.prices, bench=funds[FUND].morning)

@@ -225,7 +225,7 @@ def rights_row(w: World, month: int) -> int:
 
 
 def jm16(w: World) -> Plan:
-    plan = Plan(B.Form(3))
+    plan, docs = Plan(B.Form(3)), w.company.docs
     for m in range(pd.Period("2010-03", "M").ordinal, int(w.month[-1]) + 1):
         e, last = rights_row(w, m), rights_row(w, m - 12)
         b = e - 59
@@ -239,6 +239,8 @@ def jm16(w: World) -> Plan:
         ok = pool.sum() >= POOL and chosen.sum() >= 10
         year = pd.Period(ordinal=m, freq="M")
         plan.notes.add(f"{year.month} 月の権利の印", year.year, chosen.sum())
+        told = docs["j"][(docs["row"] == last) | (docs["row"] == last - 1)]       # 大商いが、決算のせいかもしれないもの（見るだけ）
+        plan.notes.add("印のうち、1 年前の権利の日か、その前の日に、決算か予想の修正が出ていた", year.year, chosen[np.unique(told)].sum(), chosen.sum())
         plan.notes.add("組を作れた権利の月", year.year, ok, 1)
         if ok:
             plan.groups.append(B.Group(b=b, e=e, pool=np.flatnonzero(pool), pick=chosen[pool], slot=m % 3))
@@ -283,7 +285,7 @@ def jm18(w: World) -> Plan:
         sector = w.lists.sector[w.lists.use[s + 1]].astype(np.int64)
         many = np.bincount(sector[half], minlength=sector.max() + 1)
         mean = over(np.bincount(sector[half], weights=move[half], minlength=len(many)), many)
-        pool = half & (many[sector] >= 5)                                         # 同じ業種の仲間が 5 社以上（自分も数える）
+        pool = half & (many[sector] >= 5) & (sector != W.OTHERS)                  # 同じ業種の仲間が 5 社以上（自分も数える）
         return on, pool, W.top(move - mean[sector], pool, W.share(pool.sum(), 20), low=True)
     return calendar(w, w.ends("2008-08"), 3, pick, **SLOW)
 
@@ -339,7 +341,7 @@ def jm24(w: World, small: bool = False) -> Plan:
         on, k = w.target(s + 1, SMALL), w.lists.use[s + 1]
         sector = w.lists.sector[k].astype(np.int64)
         move = w.change(w.last(int(w.month[s]) - 1), s)
-        base = (on if small else (w.lists.size[k] >= 1) & (w.lists.size[k] < W.OUTSIDE) & w.lists.stock[k]) & np.isfinite(move)
+        base = (on if small else (w.lists.size[k] >= 1) & (w.lists.size[k] < W.OUTSIDE) & w.lists.stock[k]) & np.isfinite(move) & (sector != W.OTHERS)
         many = np.bincount(sector[base], minlength=sector.max() + 1)
         mean = np.where(many >= 3, over(np.bincount(sector[base], weights=move[base], minlength=len(many)), many), np.nan)
         pool = on & np.isfinite(mean[sector])
@@ -362,6 +364,7 @@ def head(name: str) -> str:
 
 
 MOVED_N, REMADE_N, NEW_N = "2013 年 7 月に初めて出たので外した", "持株会社などへの作り替えとみて外した", "一覧に初めて出た会社"
+SIZED_N = "作り替えとはみなさなかったが、初めて出た一覧で、もう規模の区分が付いていた会社"        # ふつうの上場なら、区分は後から付く。名前の変わった作り替えの、見落としの見当（数えるだけ）
 
 
 def newcomers(w: World, notes: Notes) -> np.ndarray:
@@ -381,6 +384,8 @@ def newcomers(w: World, notes: Notes) -> np.ndarray:
             notes.add(REMADE_N, year)
         else:
             out[j] = m
+            if li.sized[first[j], j]:
+                notes.add(SIZED_N, year)
     return out
 
 

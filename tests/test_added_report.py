@@ -47,9 +47,10 @@ def test_only_the_next_step_on_paper_is_offered_when_a_number_passes():
     assert said(got(17, Q.BAD)) == "閉じる。" and "何もしない" in said(got(17, Q.UNSURE)) and "試した数にも入れない" in said(got(16, Q.SHORT))
 
 
-def test_the_rights_day_form_that_fails_says_only_that_the_mark_did_not_show_it():
-    words = "この目印では見えなかった（優待の効き目が無い、とは読まない）。"
-    assert said(got(16, Q.BAD)) == f"閉じる。 {words}" and said(got(16, Q.UNSURE)).endswith(words) and words not in said(got(16)) + said(got(16, Q.SHORT))
+def test_the_rights_day_form_never_speaks_of_the_gifts_themselves():
+    miss, hit = "この目印では見えなかった（優待の効き目が無い、とは読まない）。", "優待の効き目とは言わない（去年の権利の日に、大商いだった株、と読む）。"
+    assert said(got(16, Q.BAD)) == f"閉じる。 {miss}" and said(got(16, Q.UNSURE)).endswith(miss) and miss not in said(got(16)) + said(got(16, Q.SHORT))
+    assert hit in said(got(16)) and hit not in said(got(16, Q.BAD)) + said(got(16, Q.UNSURE)) + said(got(16, Q.SHORT)) + said(got(17))
 
 
 @pytest.mark.parametrize(("number", "kw", "words"), [

@@ -12,6 +12,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from .. import fins_events as F
 from . import book as B
 from . import bundle as U
 from . import checks_extra as X
@@ -22,11 +23,12 @@ from . import world as W
 from .found import Found
 from .found import low as _low
 from .found import pct as _pct
+from .found import year_of
 from .found import years as _years
 from .funds import Switch
 from .judge import LEAST, LEAST_YEARS, NAMES, yearly
 from .picks import Plan
-from .ready import Ready
+from .ready import FUND, NIKKEI, Ready
 from .world import ALL, SMALL, World
 
 PLANS: dict[int, Callable[[World], Plan | Switch]] = {**picks.PLANS, **news.PLANS, **picks_extra.PLANS, **news_extra.PLANS, **funds.PLANS, 39: learn.counted}
@@ -37,6 +39,10 @@ NEED_SHARES = (*range(1, 10), 12, 14, 18, 20, 26, 33, 38, 39)                   
 NEED_DIVIDENDS = tuple(n for n in NAMES if n not in (29, 37))                     # 配当込みで数えるもの
 NEED_SECTORS = (2, 4, 5, 6, 7, 8, 9, 18, 24, 33, 38, 39)                          # 金融を除くもの・業種で分けるもの
 CAP_LEAST, FILL_LEAST, DIVIDEND_LEAST, LOST_MOST = 0.95, 0.90, 0.90, 0.10
+SPLITS = (1.5, 2, 3, 4, 5, 10, 20, 25, 100)                                          # よくある分割の比（配当の額のちがいが、分割の直しのせいかを見分ける）
+UNIT = (0.1, 10)                                                                   # まん中の会社の、純資産 ÷ 時価総額。この外なら、どちらかの単位（円か、百万円か）を取り違えている
+FUND_USERS = {FUND: tuple(NAMES), NIKKEI: (37,)}                                      # 1306 は、29 と、全部の番号の参考の列（ふつうの指数との差）が使う
+OTHERS_MOST = 10                                                                  # 業種が「その他」の会社が、1 つの一覧でこれより多ければ、業種が抜けているのかもしれない
 NEAR_CAP, FAR_CAP, NEAR_AMOUNT, NEAR_DAYS = 0.10, 0.30, 0.02, 5
 BY_NOTES = {10: ("3 倍以上の引き上げ（0 円からを除く）", "引き上げの 5% を超える", lambda x: x > 0.05),
             16: ("組を作れた権利の月", "権利の月の半分に届かない", lambda x: x < 0.5),
@@ -47,7 +53,7 @@ TARGETS = {1: (SMALL, {}), 2: (ALL, {"finance": False}), 9: (SMALL, {"finance": 
 FETCH = "./cfd jquants added --fetch"
 FINANCE_NAMES = {"7050": "銀行", "7100": "証券", "7150": "保険", "7200": "その他金融"}
 SECTORS = ("0050", "1050", "2050", "3050", "3100", "3150", "3200", "3250", "3300", "3350", "3400", "3450", "3500", "3550", "3600", "3650", "3700", "3750", "3800", "4050",
-           "5050", "5100", "5150", "5200", "5250", "6050", "6100", *FINANCE_NAMES, "8050", "9050")
+           "5050", "5100", "5150", "5200", "5250", "6050", "6100", *FINANCE_NAMES, "8050", "9050", str(W.OTHERS))      # 33 業種と、「その他」
 
 
 # --------------------------------------------------------------------------- 決算短信の、埋まっている割合
@@ -70,7 +76,7 @@ def filled(w: World) -> pd.DataFrame:
 
 def say_filled(w: World, out: Found) -> None:
     t = filled(w)
-    out.say("- 決算短信の数: " + _years(t["決算短信"]))
+    out.say("- 決算短信の数（訂正も入れて）: " + _years(t["決算短信"]))
     none = t.index[t["決算短信"] == 0]
     if len(none):
         out.stop(NEED_DIVIDENDS, f"決算短信が 1 件も無い年がある: {'・'.join(map(str, none))}")
@@ -96,20 +102,94 @@ def say_targets(w: World, out: Found) -> None:
         out.stop(NEED_DIVIDENDS, f"対象の会社が 1 社もいない年がある: {'・'.join(map(str, t.index[t == 0]))}")
 
 
+# --------------------------------------------------------------------------- 予想と金額の、読み方の確かめ（見るだけ。止めるのは、単位のちがいだけ）
+def _since(w: World) -> int:
+    """日足の始まりの日（1970-01-01 からの日数）。これより前の開示は、見るだけの行で数えない。"""
+    return (w.index[0] - pd.Timestamp(0)).days
+
+
+def say_revisions(w: World, out: Found) -> None:
+    """業績予想の修正に、何が書いてあるか（期の種類ごと・単体の会社の、数字のある欄）と、変化率を出せた数（S-E1 の予行の数と見くらべる）。"""
+    d, e = w.company.docs, w.company.events
+    fix, any_of = (d["kind"] == C.REVISION) & (d["day"] >= _since(w)), lambda cols: np.logical_or.reduce([np.isfinite(d[c]) for c in cols])
+    says = np.select([np.isfinite(d["f_np"]), any_of(C.FULL), any_of(C.HALF)], [0, 1, 2], default=3)
+    kinds = pd.crosstab(d["per_type"][fix], says[fix]).reindex(columns=range(4), fill_value=0)
+    out.say("- 業績予想の修正の中身（期の種類ごと。通期の純利益がある／通期のほかの数字だけ／半年分だけ／利益の予想が無い）: "
+            + ("・".join(f"{k or '空'} " + "／".join(f"{x:,}" for x in row) for k, row in zip(kinds.index, kinds.to_numpy(), strict=True)) or "無い"))
+    own = fix & (d["firm"] == C.SINGLE) & (d["main"] | d["own"])
+    where = pd.crosstab(year_of(d["day"][own]), np.select([d["main"] & d["own"], d["main"]], [2, 0], default=1)[own]).reindex(columns=range(3), fill_value=0)
+    out.say("- 単体の会社の業績予想の修正の、数字のある欄（連結の欄だけ／単体の欄だけ／両方）: "
+            + ("・".join(f"{y} {a:,}／{b:,}／{c:,}" for y, a, b, c in where.itertuples()) or "無い"))
+    rate, kind = e["rev"].where(e["day"] >= _since(w)).to_numpy(dtype=float), e["kind"].to_numpy()
+    out.say("- 純利益の予想の変化率を出せた開示と、そのうち 5% 以上の引き上げ: " + "・".join(
+        f"{name} {(np.isfinite(rate) & on).sum():,}／{((rate >= F.UP) & on).sum():,}"
+        for name, on in (("本決算", kind == C.ANNUAL), ("期の途中の短信", (kind >= 1) & (kind < C.ANNUAL)), ("業績予想の修正", kind == C.REVISION))))
+
+
+def amounts(w: World) -> pd.DataFrame:
+    """毎年 6 月の終わりの、対象の会社（大きい会社も）のまん中の、財産・予想の金額 ÷ 時価総額と、配当の利回り。"""
+    rows = {}
+    for s in w.ends(str(w.index[0])[:7], months=(6,)):
+        on, v = w.target(s + 1, ALL), w.company.as_of(s).v
+        got = {f"{name} ÷ 時価総額": picks.over(v[k], v["cap"]) for name, k in (("純資産", "eq"), ("負債", "debt"), ("予想の純利益", "f_np"))} | {"予想の配当 ÷ 株価": v["div_yield"]}
+        if on.any():
+            rows[w.index[s].year] = {k: pd.Series(x[on]).median() for k, x in got.items()}
+    return pd.DataFrame(rows).T
+
+
+def say_amounts(w: World, out: Found) -> None:
+    t = amounts(w)
+    if not len(t):
+        return
+    out.say(f"- 6 月の終わりの、まん中の会社の数字（単位の確かめ。{'／'.join(t.columns)}）: " + "・".join(f"{y} " + "／".join(f"{x:.3g}" for x in row) for y, row in zip(t.index, t.to_numpy(), strict=True)))
+    bad = t.index[~t.iloc[:, 0].between(*UNIT)]
+    if len(bad):
+        out.stop(NEED_CAP, f"まん中の会社の{t.columns[0]}が、{UNIT[0]}〜{UNIT[1]} の外にある年がある（金額の単位のちがい？）: {'・'.join(map(str, bad))}")
+
+
+# --------------------------------------------------------------------------- 値幅の上限・下限の印（見るだけ）
+def say_limits(r: Ready, out: Found) -> None:
+    """年ごとの、上限・下限に当たった印の数と、計算が「買えなかった・売れなかった」とみなす数・高値か安値の無い割合。印が無ければ、張り付いた日も買えたことになる。"""
+    p, x, year = r.w.prices, r.extra, r.w.index.year
+    here = p.priced
+    count = lambda on: pd.Series(on.sum(axis=1)).groupby(year).sum()
+    t = pd.DataFrame({"up": count(x.up & here), "no_buy": count(here & ~p.can_buy), "down": count(x.down & here), "no_sell": count(here & (p.sell_at != np.arange(len(here))[:, None])),
+                      "blank": count(here & ~(np.isfinite(x.high) & np.isfinite(x.low))), "all": count(here)})
+    out.say("- 値幅の上限の印（そのうち、朝から引けまで張り付いていて、買えなかったとみなす）／下限の印（同じく、売れなかったとみなす）／始値のある日のうち、高値か安値の無い割合: "
+            + "・".join(f"{y} {a:,}（{b:,}）／{c:,}（{d:,}）／{e / max(n, 1):.2%}".replace("0.00%", "0%") for y, a, b, c, d, e, n in t.itertuples()))
+    none = t.index[t["up"] + t["down"] == 0]
+    if len(none):
+        out.say(f"- 値幅の印が 1 つも無い年（張り付いていた日も、買えた・売れたことになる）: {'・'.join(map(str, none))}")
+
+
 # --------------------------------------------------------------------------- 時価総額
-def _compared(rows: list[tuple[int, np.ndarray, np.ndarray, np.ndarray]]) -> pd.DataFrame:
-    """（年・対象の会社・自分で作った時価総額・くらべる時価総額）の並び → 年ごとの数。ratio ＝ 自分で作ったもの ÷ くらべるもの の、まん中（1 社だけのけた違いに、動かされない）。"""
-    parts = [pd.DataFrame({"year": year, "given": given[on] > 0, "ratio": np.where((ours > 0) & (given > 0), ours / given, np.nan)[on]}) for year, on, ours, given in rows]
-    x = pd.concat(parts) if parts else pd.DataFrame({"year": [], "given": [], "ratio": []})
-    off = (x["ratio"] - 1).abs()
-    by = x.assign(near=off <= NEAR_CAP, far=off > FAR_CAP).groupby("year")
-    return pd.DataFrame({"target": by.size(), "given": by["given"].sum(), "both": by["ratio"].count(), "near": by["near"].sum(), "far": by["far"].sum(), "ratio": by["ratio"].median()})
+def _compared(rows: list[tuple[int, np.ndarray, np.ndarray, np.ndarray, np.ndarray]]) -> pd.DataFrame:
+    """（年・対象の会社・自分で作った時価総額・くらべる時価総額・前の 1 年に分割・併合のあった会社）の並び → 年ごとの数。
+
+    ratio ＝ 自分で作ったもの ÷ くらべるもの の、まん中（1 社だけのけた違いに、動かされない）。more・less・firms ＝ 合わない分のうち、自分で作ったほうが大きい数・小さい数・会社の数。
+    cut_both・cut_near ＝ 分割・併合のあった会社だけで見た、くらべた数と、合う数（全体の割合では、分割の直しの誤りに気づけないため）。
+    """
+    parts = [pd.DataFrame({"year": year, "j": np.flatnonzero(on), "given": given[on] > 0, "cut": cut[on], "ratio": np.where((ours > 0) & (given > 0), ours / given, np.nan)[on]})
+             for year, on, ours, given, cut in rows]
+    x = pd.concat(parts) if parts else pd.DataFrame({"year": [], "j": [], "given": [], "cut": np.zeros(0, dtype=bool), "ratio": []})
+    off = x["ratio"] - 1
+    near = off.abs() <= NEAR_CAP
+    by = x.assign(near=near, far=off.abs() > FAR_CAP, more=off > NEAR_CAP, less=off < -NEAR_CAP, firm=x["j"].where(off.abs() > NEAR_CAP),
+                  cut_both=x["cut"] & off.notna(), cut_near=x["cut"] & near).groupby("year")
+    return pd.DataFrame({"target": by.size(), "given": by["given"].sum(), "both": by["ratio"].count(), "ratio": by["ratio"].median(), "firms": by["firm"].nunique()}
+                        | {k: by[k].sum() for k in ("near", "far", "more", "less", "cut_both", "cut_near")})
+
+
+def _cut(w: World, s: int) -> np.ndarray:
+    """s までの 1 年（245 営業日）に、分割・併合のあった会社。"""
+    row = lambda x: np.full(len(w.codes), x)
+    return w.company.splits.between(np.arange(len(w.codes)), row(s - W.YEAR), row(s))[1] > 0
 
 
 def caps(r: Ready) -> pd.DataFrame:
     """月の終わりごとに、自分で作った時価総額（自分の株を引かない数）と、日足に付いているものをくらべた、年ごとの数。"""
     w = r.w
-    return _compared([(w.index[s].year, w.target(s + 1, ALL), w.company.as_of(s).v["cap_all"], r.extra.cap[s]) for s in w.ends(str(w.index[0])[:7])])
+    return _compared([(w.index[s].year, w.target(s + 1, ALL), w.company.as_of(s).v["cap_all"], r.extra.cap[s], _cut(w, s)) for s in w.ends(str(w.index[0])[:7])])
 
 
 def valued(r: Ready) -> pd.DataFrame:
@@ -117,11 +197,13 @@ def valued(r: Ready) -> pd.DataFrame:
     w, rows = r.w, []
     t = w.whole("valuation", "Date", "Code", "MktCap")
     at, j, cap = picks_extra.row_of(w, t["Date"]), w.codes.get_indexer(t["Code"]), picks_extra.numbers(t["MktCap"]) * 1e6
+    many: dict[int, int] = {}
     for s in w.ends(str(w.index[0])[:7], months=(6, 12)):
         given, here = np.full(len(w.codes), np.nan), (at == s) & (j >= 0)
         given[j[here]] = cap[here]
-        rows.append((w.index[s].year, w.target(s + 1, ALL), w.company.as_of(s).v["cap"], given))
-    return _compared(rows)
+        rows.append((w.index[s].year, w.target(s + 1, ALL), w.company.as_of(s).v["cap"], given, _cut(w, s)))
+        many[w.index[s].year] = many.get(w.index[s].year, 0) + int(here.sum())
+    return _compared(rows).assign(rows=lambda t: [many[y] for y in t.index])      # rows ＝ 取ってある行の数（値が空のものも）
 
 
 def _near(t: pd.DataFrame) -> pd.Series:
@@ -133,52 +215,114 @@ def _agree(t: pd.DataFrame) -> str:
     return "・".join(f"{y} {_pct(x)}（まん中の比 {say(t.loc[y, 'ratio'])}）" for y, x in _near(t).items())
 
 
+def _say_near(head: str, t: pd.DataFrame, out: Found) -> None:
+    out.say(head + _agree(t))
+    cut = t[t["cut_both"] > 0]
+    if len(cut):
+        out.say("- そのうち、前の 1 年に分割・併合のあった会社だけで見た、1 割の内で合う割合／数: "
+                + "・".join(f"{y} {_pct(n / of)}／{of:,}" for y, n, of in cut[["cut_near", "cut_both"]].itertuples()))
+
+
 def say_caps(r: Ready, out: Found) -> None:
     t, v = caps(r), valued(r)
     seen = t[t["given"] * 2 >= t["target"]]                                       # 日足に、時価総額のある年
     share = _near(seen)
     if len(seen):
-        out.say("- 時価総額（自分で作ったもの）が、日足のものと 1 割の内で合う割合: " + _agree(seen))
+        _say_near("- 時価総額（自分で作ったもの）が、日足のものと 1 割の内で合う割合: ", seen, out)
         out.say("- 3 割より大きくちがう数（会社 × 月）: " + _years(seen["far"], lambda x: f"{x:,}"))
+        out.say("- 合わない分の内わけ（自分で作ったほうが、大きい／小さい／会社の数）: " + "・".join(f"{y} {a:,}／{b:,}／{c:,}" for y, a, b, c in seen[["more", "less", "firms"]].itertuples()))
     if (share < CAP_LEAST).any():
         out.stop(NEED_CAP, f"時価総額が 1 割の内で合う割合が {CAP_LEAST:.0%} に届かない年がある: {_low(share, CAP_LEAST)}")
     rest = t.index.difference(seen.index)
     extra = v[v.index.isin(seen.index) & (v["both"] > 0)]                         # 検証が使うのは、自分の株を引いた数なので、こちらも見くらべる（1.4）
     if len(extra):
-        out.say("- 日足に時価総額のある年の、割安さの指標の時価総額（自分の株を引いた数。6 月と 12 月の終わり）と、1 割の内で合う割合（見るだけで、止める線は無い）: " + _agree(extra))
-    v = v[v.index.isin(rest) & (v["given"] * 2 >= v["target"])]
+        _say_near("- 日足に時価総額のある年の、割安さの指標の時価総額（自分の株を引いた数。6 月と 12 月の終わり）と、1 割の内で合う割合（見るだけで、止める線は無い）: ", extra, out)
+    later = rest.difference(v.index)
+    if len(later):
+        out.say(f"- 時価総額を見くらべる日（6 月と 12 月の終わり）が、データにまだ来ていない年: {'・'.join(map(str, later))}")
+    rest, there = rest.difference(later), v.index[v["rows"] > 0]
+    v = v[v.index.isin(rest)]
+    full = v["given"] * 2 >= v["target"]
+    thin, v = v[~full & (v["both"] > 0)], v[full]
     share = _near(v)
     if len(v):
-        out.say("- 日足に時価総額の無い年の、割安さの指標の時価総額（自分の株を引いた数。6 月と 12 月の終わり）と、1 割の内で合う割合: " + _agree(v))
+        _say_near("- 日足に時価総額の無い年の、割安さの指標の時価総額（自分の株を引いた数。6 月と 12 月の終わり）と、1 割の内で合う割合: ", v, out)
+    if len(thin):
+        out.say("- 割安さの指標の時価総額が、対象の会社の半分に付いていない年（付いている数／対象の数・付いている分の、1 割の内で合う割合）: "
+                + "・".join(f"{y} {thin.loc[y, 'given']:,}／{thin.loc[y, 'target']:,}・{_agree(thin.loc[[y]]).split(' ', 1)[1]}" for y in thin.index))
     if (share < CAP_LEAST).any():
         out.stop(NEED_CAP, f"時価総額が、割安さの指標と 1 割の内で合う割合が {CAP_LEAST:.0%} に届かない年がある: {_low(share, CAP_LEAST)}")
-    if len(rest.difference(v.index)):
-        out.stop(NEED_CAP, f"日足にも割安さの指標にも時価総額が無くて、見くらべられない年がある: {'・'.join(map(str, rest.difference(v.index)))}（割安さの指標は {FETCH} で取る）")
+    lost = rest.difference(v.index)
+    for those, why in ((lost.difference(there), f"割安さの指標を、まだ取っていない。{FETCH} で取る"),
+                       (lost.intersection(there), "割安さの指標は、もう取ってあるが、時価総額の付いている会社が、対象の会社の半分に届かない。取り直しても増えない")):
+        if len(those):
+            out.stop(NEED_CAP, f"日足にも割安さの指標にも時価総額が足りなくて、見くらべられない年がある: {'・'.join(map(str, those))}（{why}）")
 
 
 # --------------------------------------------------------------------------- 配当
-def matched(r: Ready) -> pd.DataFrame:
-    """2013-02 からの、対象の会社の配当を、自分で作った表と、配当金の表とでくらべた、年ごとの数。片方にしか無い分は「合わない」。"""
-    w, n = r.w, len(r.w.index)
+def _pairs(w: World, own: pd.DataFrame, other: pd.DataFrame, since: pd.Timestamp) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """since からの、対象の会社の配当。1 つ目 ＝ own の行に、近い日の other の額（paid。無ければ欠け）を付けたもの、2 つ目 ＝ other にしか無い行。year ＝ 権利落ちの年。"""
+    n = len(w.index)
 
     def rows(t: pd.DataFrame) -> pd.DataFrame:
         j, i = w.codes.get_indexer(t["code"]), w.index.searchsorted(t["ex_date"])
         x = pd.DataFrame({"j": j, "row": i.astype(np.int64), "amount": t["amount"].to_numpy(dtype=float)})
-        x = x[(j >= 0) & (i >= 1) & (i < n) & (t["ex_date"] >= A.PAID_FROM).to_numpy() & (x["amount"] > 0)]
+        x = x[(j >= 0) & (i >= 1) & (i < n) & (t["ex_date"] >= since).to_numpy() & (x["amount"] > 0)]
         on = np.zeros(len(x), dtype=bool)
         for b, at in x.groupby("row").indices.items():
             on[at] = w.target(int(b), ALL)[x["j"].to_numpy()[at]]
         return x[on].sort_values("row", kind="stable").reset_index(drop=True)
-    ours, given = rows(r.own), rows(r.paid)
+    ours, given = rows(own), rows(other)
     given["at"] = given.index
     t = pd.merge_asof(ours, given.rename(columns={"row": "there", "amount": "paid"}), left_on="row", right_on="there", by="j", direction="nearest", tolerance=NEAR_DAYS)
-    near = (t["amount"] / t["paid"] - 1).abs() <= NEAR_AMOUNT + W.TINY
     alone = given[~given["at"].isin(t["at"])]
-    year = lambda x: w.index[x["row"]].year
-    parts = {"both": t["paid"].notna().groupby(year(t)).sum(), "same": near.groupby(year(t)).sum(), "ours": t["paid"].isna().groupby(year(t)).sum(),
-             "given": alone.groupby(year(alone)).size()}
-    out = pd.DataFrame(parts).fillna(0).astype(int)
+    year = lambda x: x.assign(year=w.index[x["row"]].year)
+    return year(t), year(alone)
+
+
+def _same(t: pd.DataFrame, alone: pd.DataFrame) -> pd.DataFrame:
+    """年ごとの数: both ＝ 両方にある・same ＝ 額も合う・clean ＝ 額のちがいが、ちょうど分割の比・ours／given ＝ 片方にしか無い。"""
+    ratio = t["amount"] / t["paid"]
+    off = lambda x: (ratio / x - 1).abs() <= NEAR_AMOUNT + W.TINY
+    clean = np.logical_or.reduce([off(x) | off(1 / x) for x in SPLITS])
+    by = t.assign(both=t["paid"].notna(), same=off(1.0), clean=clean, ours=t["paid"].isna()).groupby("year")[["both", "same", "clean", "ours"]].sum()
+    out = by.join(alone.groupby("year").size().rename("given"), how="outer").fillna(0).astype(int)
     return out.assign(all=out["both"] + out["ours"] + out["given"])
+
+
+def matched(r: Ready) -> pd.DataFrame:
+    """2013-02 からの、対象の会社の配当を、自分で作った表と、配当金の表とでくらべた、年ごとの数。片方にしか無い分は「合わない」。"""
+    return _same(*_pairs(r.w, r.own, r.paid, A.PAID_FROM))
+
+
+def say_yahoo(r: Ready, out: Found) -> None:
+    """見るだけ: 自分で作った配当の表を、手元の Yahoo の表（今の大きい会社だけ）と見くらべる。配当金の表の無いとき（無料のデータ・2013-02 より前）も、別の出所で確かめるため。"""
+    w, last = r.w, len(r.w.index) - 1
+    t = None if r.yahoo is None else r.yahoo[r.yahoo["code"].isin(w.codes)]
+    if t is None or t.empty:
+        out.say("- 手元の Yahoo の配当の表（data/stocks/jp_div.csv）が無いか、くらべられる会社が無いので、そちらとの見くらべは、していない")
+        return
+    own = r.own[r.own["code"].isin(t["code"]) & (r.own["ex_date"] <= t["ex_date"].max())]
+    j, row = w.codes.get_indexer(t["code"]), w.index.searchsorted(t["ex_date"])
+    t = t.assign(amount=t["amount"] * w.company.splits.between(j, row - 1, np.full(len(t), last))[0])      # Yahoo の額は、後の分割で直してあるので、その日の 1 株の額に戻す
+    x = _same(*_pairs(w, own, t, t["ex_date"].min()))
+    out.say(f"- 手元の Yahoo の配当（大きい会社 {t['code'].nunique():,} 社。後の分割を戻した額）と、2% の内で合う割合／くらべた数（見るだけで、止める線は無い）: "
+            + "・".join(f"{y} {_pct(a / b)}／{b:,}" for y, a, b in x[["same", "all"]].itertuples()))
+    out.say("- そのうち、合わない理由（金額がちがう（うち、ちょうど分割の比。データの終わりより後の分割かもしれない）／自分の表だけ／Yahoo だけ）: "
+            + "・".join(f"{y} {both - same:,}（{clean:,}）／{ours:,}／{given:,}" for y, both, same, clean, ours, given, _ in x.itertuples()))
+
+
+def say_quarters(w: World, out: Found) -> None:
+    """配当の表は、四半期ごとの欄（Div1Q〜DivFY）だけから作るので、その合計を、年間の配当（DivAnn）と見くらべる（2013-02 より前は、配当金の表が無いため）。"""
+    d = w.company.docs
+    on = np.flatnonzero((d["kind"] == C.ANNUAL) & (d["div"] > 0) & (d["day"] >= _since(w)))
+    row = lambda k, shift=0: C.rows_of(w.index, d[k][on] + shift)
+    on = on[w.company.splits.between(d["j"][on], row("fy_start", -1), row("fy_end"))[1] == 0]
+    parts = np.array([d[f"div{k}"][on] for k in (1, 2, 3, 4)])
+    some = np.isfinite(parts).any(axis=0)
+    by = pd.DataFrame({"some": some, "near": some & (np.abs(np.nansum(parts, axis=0) / d["div"][on] - 1) <= NEAR_AMOUNT + W.TINY)}).groupby(year_of(d["day"][on])).agg(["sum", "size"])
+    out.say("- 本決算の、年間の配当と、四半期ごとの配当の合計が 2% の内で合う割合／くらべた数／四半期ごとの欄が全部空の数（その期に分割・併合のあった会社を除く）: "
+            + ("・".join(f"{y} {_pct(near / max(have, 1))}／{have:,}／{of - have:,}" for y, have, of, near, _ in by.itertuples()) or "無い"))
 
 
 def say_dividends(r: Ready, out: Found) -> None:
@@ -201,16 +345,40 @@ def say_dividends(r: Ready, out: Found) -> None:
 # --------------------------------------------------------------------------- 業種・理由ごとの数
 def say_sectors(frames: dict[str, pd.DataFrame], out: Found) -> None:
     names: dict[str, set[str]] = {}
+    others, left = 0, []
     for day in sorted(frames):
         on = frames[day][W.S.market_code(frames[day]["market"]).isin(W.S.STOCK_MARKETS)]
+        plain = W.ordinary(on["code"])
+        left.append(int((~plain).sum()))
+        on = on[plain]
         many = on["sector"].astype(str).str.zfill(4).value_counts()                # 終わりに残るのは、最後の一覧の数
+        others = max(others, int(many.get(str(W.OTHERS), 0)))
         for code, name in on[["sector", "sector_name"]].drop_duplicates().itertuples(index=False):
             names.setdefault(str(code).zfill(4), set()).add(name)
-    out.say("- 業種のコードと名前（最後の一覧での、株の市場の会社の数）: " + "・".join(f"{c} {'か'.join(sorted(names[c]))} {many.get(c, 0):,} 社" for c in sorted(names)))
+    out.say("- 業種のコードと名前（最後の一覧での、株の市場の会社の数）: " + "・".join(f"{c} {'か'.join(sorted(names[c]))} {many.get(c, 0):,} 社" for c in sorted(names))
+            + (f"（いちばん多い一覧で {others:,} 社）" if others else ""))
+    out.say(f"- 株の市場の一覧にあるが、会社のふつうの株ではないので、対象にしないもの（優先株など・日本銀行・信金中央金庫）: 最後の一覧で {left[-1]:,}（いちばん多い一覧で {max(left):,}）")
     wrong = [f"{c} {'か'.join(sorted(names[c]))}" for c, word in FINANCE_NAMES.items() if any(word not in x for x in names.get(c, ()))]
     wrong += [f"知らないコード {c} {'か'.join(sorted(names[c]))}" for c in sorted(set(names) - set(SECTORS))]
+    wrong += [f"{W.OTHERS} の会社が、いちばん多い一覧で {others:,} 社いる（{OTHERS_MOST} 社までのはず）"] if others > OTHERS_MOST else []
     if wrong:
         out.stop(NEED_SECTORS, f"業種のコードと名前が、見込みとちがう: {'・'.join(wrong)}")
+
+
+def say_funds(r: Ready, out: Found) -> None:
+    """投資信託の日足の始まり・分割・分配金の数と、値段の誤りの印（ready.fund）。"""
+    out.say("- ふつうの指数の投資信託（J-Quants の日足。分割は係数で直し、分配金は、運用会社の公表した額を足す）")
+    for name, those in FUND_USERS.items():
+        x = r.funds.get(name)
+        if x is None:
+            out.say(f"  {name}: 日足が無い")
+            out.stop(those, f"{name} の日足が、J-Quants の日足の中に無い")
+            continue
+        paid = f"（{x.paid[0]:%Y-%m-%d}〜{x.paid[-1]:%Y-%m-%d}）" if len(x.paid) else ""
+        out.say(f"  {name}: 値段は {r.w.index[np.isfinite(x.evening).argmax()]:%Y-%m-%d} から（終値の無い日 {x.blank}）・分割か併合の日 {x.splits}・分配金 {len(x.paid)} 回{paid}"
+                f"・昼か夜のうちに ±30% を超えて動いた所 {x.over}")
+        if x.over:
+            out.stop(those, f"{name} の値段が、昼か夜のうちに ±30% を超えて動いた所が {x.over} ある（指数では起きない。分割か単位の誤りのおそれ）")
 
 
 def _lost(w: World, s: int) -> np.ndarray:
@@ -361,15 +529,18 @@ def say_number(w: World, number: int, plan: Plan | Switch, out: Found) -> None:
         out.say(head + f"組は 0（見た日 {len(t):,}）")
     else:
         out.say(head + f"組 {len(b):,}・{when}・組を作らなかった日 {len(t) - len(b):,}")
-        out.say("  " + "・".join(f"{k} {v:,}" for k, v in B.run(w.prices, plan.groups, plan.form).counts.items()))
+        same = () if plan.form.slots else (B.GONE_N, B.NO_BUY_POOL) if plan.form.cash else (B.GONE_N,)      # いつも 0 の数・選んだ側と同じになる数は、出さない
+        out.say("  " + "・".join(f"{k} {v:,}" for k, v in B.run(w.prices, plan.groups, plan.form).counts.items() if k not in same))
     if len(t):
-        year = w.index[t["s"]].year
-        if not plan.form.slots:                                                   # 発表のたびに買う形（1.6）
+        year = w.index[t["s"] if plan.form.slots else t["s"] + 1].year             # 発表の形は、買う日の年
+        if plan.form.cash:                                                        # 34: くらべる相手が現金なので、対象の会社は数えていない
+            out.say("  年ごとの、選んだ件数（くらべる相手は現金なので、対象の会社は数えない）: " + _years(t.groupby(year)["pick"].sum(), lambda x: f"{x:,}") + _held(w, plan))
+        elif not plan.form.slots:                                                 # 発表のたびに買う形（1.6）
             by = t.groupby(year).agg({"target": "mean", "pool": "sum", "pick": "sum"})
-            out.say("  年ごとの、対象の会社（1 日の平均）／同じ種類の発表／選んだ件数: " + "・".join(f"{y} {a:,.0f}／{b:,}／{c:,}" for y, a, b, c in by.itertuples()) + _held(w, plan))
+            out.say("  年ごとの、対象の会社（選んだ会社のいた日の平均）／その日の、同じ種類の発表／選んだ件数: " + "・".join(f"{y} {a:,.0f}／{b:,}／{c:,}" for y, a, b, c in by.itertuples()) + _held(w, plan))
         else:
             mean = t.groupby(year)[["target", "pool", "pick"]].mean()
-            out.say("  年ごとの、対象／仲間／選んだ数（1 回の平均）: " + "・".join(f"{y} {a:,.0f}／{b:,.0f}／{c:,.0f}" for y, a, b, c in mean.itertuples()))
+            out.say("  年ごとの、対象／仲間／選んだ数（組を作らなかった日も入れた、1 回の平均）: " + "・".join(f"{y} {a:,.0f}／{b:,.0f}／{c:,.0f}" for y, a, b, c in mean.itertuples()))
     for line in _notes(plan):
         out.say(line)
 
@@ -385,7 +556,7 @@ def _held(w: World, plan: Plan) -> str:
         return ""
     m = B.counted(w.index, plan.groups, plan.form)
     held = np.cumsum(many[:n])[m.first:m.end]
-    return f"。同時に持つ件数: 平均 {held.mean():,.1f}・まん中 {np.median(held):,.0f}・いちばん多い日 {held.max():,.0f}"
+    return f"。同時に持つ件数（買えなかった分も入れて）: 平均 {held.mean():,.1f}・まん中 {np.median(held):,.0f}・いちばん多い日 {held.max():,.0f}"
 
 
 def overlap(a: Plan, b: Plan) -> dict[int, float]:
@@ -458,8 +629,10 @@ def check(r: Ready, numbers: Iterable[int] | None = None, log: Callable[[str], N
         those = [n for n in numbers if X.NEEDS.get(n) == name]
         if gap:
             out.stop(those, gap + ("" if name == "filings" else f"（{FETCH}）"))
-    general = [("決算短信", NEED_DIVIDENDS, lambda: say_filled(w, out)), ("対象の会社", NEED_DIVIDENDS, lambda: say_targets(w, out)), ("時価総額", NEED_CAP, lambda: say_caps(r, out)),
-               ("配当", NEED_DIVIDENDS, lambda: say_dividends(r, out)), ("業種", NEED_SECTORS, lambda: say_sectors(r.frames, out)), ("数字が無い理由", every, lambda: _say_reasons(w, out))]
+    general = [("決算短信", NEED_DIVIDENDS, lambda: say_filled(w, out)), ("予想の修正", every, lambda: say_revisions(w, out)), ("対象の会社", NEED_DIVIDENDS, lambda: say_targets(w, out)),
+               ("時価総額", NEED_CAP, lambda: say_caps(r, out)), ("金額の単位", NEED_CAP, lambda: say_amounts(w, out)), ("配当", NEED_DIVIDENDS, lambda: say_dividends(r, out)),
+               ("四半期ごとの配当", NEED_DIVIDENDS, lambda: say_quarters(w, out)), ("業種", NEED_SECTORS, lambda: say_sectors(r.frames, out)), ("数字が無い理由", every, lambda: _say_reasons(w, out)),
+               ("投資信託", every, lambda: say_funds(r, out)), ("値幅の印", every, lambda: say_limits(r, out)), ("Yahoo の配当", NEED_DIVIDENDS, lambda: say_yahoo(r, out))]
     for label, those, fn in general:
         _safely(out, those, label, fn)
     for n in numbers:

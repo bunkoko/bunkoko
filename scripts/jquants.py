@@ -6,7 +6,7 @@
     python scripts/jquants.py fetch --from 2008-05-07 --to 2026-10-30 --plan premium   # 有料の 1 か月の間に（契約は利用者がはっきり頼んだときだけ）
     python scripts/jquants.py status         # 何を何日分・何行取ったか（ネットにはつながない）
     python scripts/jquants.py recheck --check   # 確かめ直しの計算の前の点検と、道具の 2 つ目の予行（数と名前だけ。ネットにはつながない。docs/survivorship.md 8.7）
-    python scripts/jquants.py days           # 別の出所の営業日の表（Yahoo の 1306 の日足の日付だけ）を data/jquants_days.csv に書く（status・recheck の --trading-days に渡す）
+    python scripts/jquants.py days           # 別の出所の営業日の表（Yahoo。日付だけ）を data/jquants_days.csv に書く（status・recheck の --trading-days に渡す）
     python scripts/jquants.py added --check  # 足す検証（docs/jquants_added.md）の、計算の前の点検（数と名前だけ。何度でもよい。ネットにはつながない）
 
 キーは J-Quants のダッシュボードの設定（Settings → API Key）で発行する（登録は利用者が行う）。
@@ -176,7 +176,6 @@ def _added_fetch(args, getter, sleep, now: pd.Timestamp) -> Path:
     --check ＝ はじめの確かめ（種類ごとに 2 日分ずつ取って、項目の名前と数だけを出す）・--dry-run ＝ 様子だけ（つながない）。
     """
     from cfdbot.added import extra as E
-    from cfdbot.added import ready as A
 
     main = Path(args.dir)
     root, lock = E.beside(main), None
@@ -184,7 +183,7 @@ def _added_fetch(args, getter, sleep, now: pd.Timestamp) -> Path:
     try:
         plan = S.only_plan(J.load_state(main))                                     # 取る期間とプランは、もとのデータに合わせる
         if args.dry_run:
-            say("\n".join(E.status_lines(main, root, now, A.fund_lines(main, take=False))))
+            say("\n".join(E.status_lines(main, root, now)))
             return root
         getter = getter or _getter()
         lock = _lock()
@@ -203,7 +202,7 @@ def _added_fetch(args, getter, sleep, now: pd.Timestamp) -> Path:
         if lock:
             lock.unlink(missing_ok=True)
     say(f"呼び出し {res['calls']:,} 回。" + (f"止めた: {res['stopped']}" if res["stopped"] else "頼まれた分は終わった"))
-    say("\n".join(E.status_lines(main, root, now, A.fund_lines(main, take=True))))    # 投資信託の日足 2 つは、Yahoo から（1 回ずつ）
+    say("\n".join(E.status_lines(main, root, now)))
     return root
 
 
@@ -219,7 +218,8 @@ def _strangers(args) -> list[str]:
 
 
 def _added(args) -> Path:
-    """足す検証（docs/jquants_added.md）。--check は点検だけ（何度でもよい）。付けなければ、もう一度点検してから、指令役の合図のある番号を、1 回だけ計算する。"""
+    """足す検証（docs/jquants_added.md）。--check は点検（と、でたらめな値段での通しの予行）だけ（何度でもよい）。付けなければ、もう一度点検してから、指令役の合図のある番号を、1 回だけ計算する。"""
+    from cfdbot.added import drill
     from cfdbot.added import study as T
 
     root, made, lock = Path(args.dir), f"{pd.Timestamp.now(tz='Asia/Tokyo'):%Y%m%d-%H%M}", None
@@ -232,7 +232,9 @@ def _added(args) -> Path:
         td = J.read_trading_days(Path(args.trading_days)) if args.trading_days else None
         if not args.check:
             T.gate(root, td)
-        r, found, plans = T.look(root, td, log=say, fetch=not args.check)
+        r, found, plans = T.look(root, td, log=say)
+        if args.check:
+            drill.run(r, found, plans, log=say)
         lines = found.lines + found.warns
         if args.check:
             f = Path(args.out) / made / "added_check.txt"
@@ -252,29 +254,32 @@ def _added(args) -> Path:
     return f
 
 
-DAYS_FILE = Path("data") / "jquants_days.csv"       # 別の出所の営業日の表（Yahoo の 1306 の日足の日付だけ。J-Quants のデータではない。コミットしない）
+DAYS_FILE = Path("data") / "jquants_days.csv"       # 別の出所の営業日の表（Yahoo。日付だけ。J-Quants のデータではない。コミットしない）
 PLAN, WHAT = "free", "bars,fins,master"             # fetch の、プランと種類の既定
 DAYS_FROM, PERIOD_START = "2008-01-01", "2008-05-07"   # 表を取り始める日・確かめ直しの始まり（docs/survivorship.md 2 章）
 
 
 def _days(args) -> Path:
-    """別の出所の営業日の表を書く（docs/survivorship.md 8.2 の 8 の突き合わせ用）。Yahoo の 1306 の日足の日付だけで、値段は書かない。J-Quants にはつながない。"""
-    from cfdbot import overnight as O
-
+    """別の出所の営業日の表を書く（docs/survivorship.md 8.2 の 8 の突き合わせ用）。Yahoo の日付だけで、値段は書かない。J-Quants にはつながない。"""
+    since = args.start or DAYS_FROM
     try:
-        got = O.fetch_adjusted(O.TICKER, since=args.start or DAYS_FROM)
+        days = J.trading_days(since)
     except Exception as e:  # noqa: BLE001  Yahoo の誤りは種類が多い。止めた理由を 1 行で出す（前の表は残す）
         raise SystemExit(f"止めた: 営業日の表を取れなかった（{type(e).__name__}: {str(e)[:120]}）。時間をおいて、同じコマンドで")
-    days = sorted({str(d)[:10] for d in got["date"]})
     if len(days) < 20:
         raise SystemExit(f"止めた: 営業日の表に 20 日分も無い（{len(days)} 日）。時間をおいて、同じコマンドで")
     out = Path(args.days_file)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text("Date\n" + "\n".join(days) + "\n", encoding="utf-8")
-    print(f"営業日の表: {out}（Yahoo の 1306 の日足の日付。{days[0]}〜{days[-1]}・{len(days):,} 日）")
+    print(f"営業日の表: {out}（Yahoo の日経平均か 1306 に、出来高のある日。{days[0]}〜{days[-1]}・{len(days):,} 日）")
+    n, odd = J.holidays(days, since)
+    print("平日のうち、表に無い日（休みの日）の数: " + "・".join(f"{y} {k}" for y, k in n.items()))
     if days[0] > PERIOD_START:
         print(f"⚠ 表の始まり（{days[0]}）が、確かめ直しの始まり（{PERIOD_START}）より後。それより前の「行なしの平日」は突き合わせられない"
               "（この行をそのまま利用者に伝えて、指令役へ）")
+    if odd:
+        print(f"⚠ 休みの日の数が見当（年 {J.EMPTY_PER_YEAR[0]}〜{J.EMPTY_PER_YEAR[1]} 日）から外れた年がある: " + "・".join(f"{y}（{n[y]}）" for y in odd)
+              + "。表が正しくないおそれ（この行をそのまま利用者に伝えて、指令役へ）")
     return out
 
 
@@ -300,7 +305,7 @@ def main(argv: list[str] | None = None, getter=None, sleep=None) -> Path | None:
     p.add_argument("--interval", type=float, default=None,
                    help="呼び出しの間隔（秒）。遅くする方にだけ効く（プランごとの値より速い数は使わない。Free は 13）")
     p.add_argument("--trading-days", default=None, metavar="CSV",
-                   help="status: 別の出所の営業日（1 列目か Date の列が日付の CSV。Yahoo の 1306 の日足など）。行なしの平日と突き合わせる")
+                   help="status: 別の出所の営業日（1 列目か Date の列が日付の CSV。days が書く表など）。行なしの平日と突き合わせる")
     p.add_argument("--days-file", default=str(DAYS_FILE), help="days: 営業日の表を書く場所（既定 data/jquants_days.csv。コミットしない）")
     p.add_argument("--out", default="output/jquants")
     p.add_argument("--from", dest="start", help="fetch: 始まりの日（YYYY-MM-DD）。days: 表を取り始める日（既定 2008-01-01）")

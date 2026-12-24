@@ -99,10 +99,12 @@ def test_a_year_with_too_few_current_assets_stops_the_three_numbers():
 # --------------------------------------------------------------------------- 決算の予定日（15）
 def test_the_time_from_the_first_schedule_to_the_result_is_counted_in_business_days():
     docs, tables = E.early({0: E.plan_of(0, "2015-01-20", "2015-02-05"), 1: None, 3: E.plan_of(3, "2015-01-20", "2015-02-19")}, {0: "2015-02-05", 2: ""})
-    tables["earnings"] = pd.concat([tables["earnings"], pd.DataFrame([E.plan_of(9, "2014-09-30", "2014-11-12", "2Q")])])      # 使う始まりの日より前の公表は、数えない
+    tables["earnings"] = pd.concat([tables["earnings"], pd.DataFrame([E.plan_of(9, "2014-09-30", "2014-11-12", "2Q"),      # 使う始まりの日より前の公表は、数えない
+                                                                      E.plan_of(9, "2015-01-21", ""), E.plan_of(9, "2015-01-21", "2015-02-12") | {"FYE": "月末"}])])
     out, text = run(K.schedules, E.world(docs, tables=tables), 15)
     assert not out.stops and "最初の予定の数: 2015 29" in text and "実際の発表と結べた割合: 2015 96.6%" in text and "去年の同じ四半期の発表と結べた割合: 2015 100%" in text
     assert "公表から予定の日まで（営業日）: 1 割目 17・まん中 17・9 割目 17" in text and "公表から実際の発表まで（営業日）: 1 割目 17・まん中 17・9 割目 17" in text
+    assert f"  取った行 {len(tables['earnings'])}・予定の日が空の行 {(tables['earnings']['SchDate'] == '').sum()}・四半期の終わりを読めない行 1\n" in text and (tables["earnings"]["SchDate"] == "").sum() > 0
     assert "早さ（同じ四半期の会社のまん中との差）: 7 日以上早い 1・1〜6 日早い 0・同じ 27・1〜6 日遅い 0・7 日以上遅い 1・決められない 0" in text
 
 
@@ -227,10 +229,11 @@ def test_the_weeks_without_a_foreign_purchase_are_counted_by_year():
 
 def test_a_fund_without_its_distribution_or_its_price_stops_its_number():
     w = F.world(LONG, investors=pd.DataFrame(F.weeks("2008-04-07", [10] * 116)))
-    for prices, words in (({A.FUND: fund_of(LONG, ["2008-07-10"])}, "分配金の記録が 1 回も無い年がある: 2009"), ({}, "1306.T の日足がまだ無くて"),
+    for prices, words in (({A.FUND: fund_of(LONG, ["2008-07-10"])}, "分配金の記録が 1 回も無い年がある: 2009"),
                           ({A.FUND: fund_of(LONG, ["2008-07-10", "2009-07-09"], start=40)}, "数え始める日（2008-06-02）に、まだ 1306.T の値段が無い")):
         out, _ = run(K.investors, w, 29, prices=prices)
         assert stops(out) == [(29,)] and words in out.stops[0][1]
+    assert not run(K.investors, w, 29, prices={})[0].stops                            # 日足そのものが無いことは、投資信託の行（checks.say_funds）が言う
 
 
 @pytest.mark.parametrize(("first", "last", "since", "words"), [

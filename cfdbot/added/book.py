@@ -20,8 +20,8 @@ SIDE = 0.0005                               # 売り買いした額にかかる�
 FEW = 10                                    # 最初と最後の月の営業日がこれに満たなければ、となりの月に足す（1.6）
 NO_BUY, NO_BUY_POOL = "買えなかった（選んだ側）", "買えなかった（くらべる側）"
 GONE_N = "もう値段が付かず、続けて持つ会社に数えなかった"
-NO_PRICE_N, STUCK_N = "売る日に値段が無かった", "売る日に、値幅の下限に張り付いていた"
-COUNTS = (NO_BUY, NO_BUY_POOL, GONE_N, NO_PRICE_N, STUCK_N)
+NO_PRICE_N, LEFT_N, STUCK_N = "売る日に値段が無かった", "そのうち、上場をやめた会社", "売る日に、値幅の下限に張り付いていた"
+COUNTS = (NO_BUY, NO_BUY_POOL, GONE_N, NO_PRICE_N, LEFT_N, STUCK_N)
 
 
 @dataclass(frozen=True)
@@ -151,6 +151,13 @@ def _marks(p: Prices, b: int, e: int, rows: np.ndarray, cols: np.ndarray) -> tup
     return v, sold
 
 
+def _count_sales(p: Prices, e: int, cols: np.ndarray, counts: dict[str, int]) -> None:
+    """e の朝に売ろうとした会社のうち、その朝に売れなかった数（わけごと）。"""
+    counts[NO_PRICE_N] += int((~p.priced[e, cols]).sum())
+    counts[LEFT_N] += int((~p.lives[e, cols]).sum())                              # この先 60 営業日、値段が付かない
+    counts[STUCK_N] += int((p.priced[e, cols] & (p.sell_at[e, cols] != e)).sum())
+
+
 # --------------------------------------------------------------------------- 枠の形
 def _slots(p: Prices, groups: list[Group], form: Form, mon: Months, rng, bench) -> Result:
     n, m, draws = len(p.index), len(p.codes), 0 if rng is None else DRAWS
@@ -184,8 +191,7 @@ def _slots(p: Prices, groups: list[Group], form: Form, mon: Months, rng, bench) 
         if e == n:
             return                                                                # データの終わりで途中の組は、まだ売っていない
         out = cols[(side[0] > 0) & (stay[0] == 0)]
-        counts[NO_PRICE_N] += int((~p.priced[e, out]).sum())
-        counts[STUCK_N] += int((p.priced[e, out] & (p.sell_at[e, out] != e)).sum())
+        _count_sales(p, e, out, counts)
         before, after = np.zeros(m), np.zeros(m)
         before[cols] = end * side[0] / many[0]
         if new is not None:
@@ -260,8 +266,7 @@ def _events(p: Prices, groups: list[Group], form: Form, mon: Months, rng, bench)
             if e < n:
                 out = cols[who][mine]
                 turn[mon.at(e)] += v[-1, who][mine].sum()
-                counts[NO_PRICE_N] += int((~p.priced[e, out]).sum())
-                counts[STUCK_N] += int((p.priced[e, out] & (p.sell_at[e, out] != e)).sum())
+                _count_sales(p, e, out, counts)
     many = held[mon.first:mon.end].mean()                                         # 数え始めてからの全部の日の、同時に持つ件数の平均
     unit = 1 / many if many > 0 else 0.0
     each = _items(items)

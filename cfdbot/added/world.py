@@ -19,11 +19,13 @@ from . import company as C
 from . import prices as P
 
 FINANCE = (7050, 7100, 7150, 7200)          # 銀行・証券と商品先物・保険・その他金融（1.2 の (b)）
+OTHERS = 9999                               # 業種「その他」。33 業種の 1 つではないので、業種どうしをくらべる所（18・24）では、業種とみなさない
 WINDOW, TRADED, MEDIAN = 60, 55, 30e6       # 売買しやすさ: 60 営業日のうち 55 日以上に売買・1 日の売買代金のまん中が 3,000 万円以上（1.2 の (c)）
 YEAR, YEAR_LEAST = 245, 200                 # 1 年の値動きの散らばり（9・22・38・39）: 直近 245 営業日のうち 200 日以上
 SMALL, ALL = "small", "all"                 # 大きさ（1.2 の (a)）
 ROUND, TINY = 0.02, 1e-6                    # 株の数え方を戻した配当の、丸めの違い（1.4）・小数の誤差
 UNKNOWN, OUTSIDE = 0, 4                     # 規模の番号: 1〜3 ＝ Core30・Large70・Mid400、4 ＝ TOPIX500 の外、0 ＝ 一覧に無い・知らない名前
+NOT_COMPANIES = ("83010", "84210")          # 株の市場の一覧に入っているが、会社の株ではないもの（日本銀行の出資証券・信金中央金庫の優先出資証券）
 LISTED = {"code": ("Code", "LocalCode"), "scale": ("ScaleCat", "ScaleCategory"), "market": ("Mkt", "MarketCode"),
           "sector": ("S33", "Sector33Code"), "sector_name": ("S33Nm", "Sector33CodeName"), "name": ("CoName", "CompanyName")}
 
@@ -47,6 +49,12 @@ def read_lists(root: Path, plan: str) -> tuple[dict[str, pd.DataFrame], list[str
     return out, skipped
 
 
+def ordinary(codes) -> np.ndarray:
+    """会社の、ふつうの株か。コードの 5 桁目が 0 でないものは、同じ会社の別の証券（優先株などの種類株・新株）。"""
+    s = pd.Series(codes, dtype=object).astype(str)
+    return ((s.str.slice(4) == "0") & ~s.isin(NOT_COMPANIES)).to_numpy()
+
+
 def _by_value(s: pd.Series, fn: Callable[[pd.Series], pd.Series]) -> np.ndarray:
     """同じ文字の行をまとめて、fn を 1 回だけ当てる（区分やコードは、種類が少ない）。"""
     at, kinds = pd.factorize(s)
@@ -62,6 +70,7 @@ class Lists:
         shape = (len(self.days), len(codes))
         self.size, self.market, self.sector = np.zeros(shape, np.int8), np.zeros(shape, np.int16), np.zeros(shape, np.int16)
         self.name, self.listed = np.full(shape, "", dtype=object), np.zeros(shape, dtype=bool)
+        self.sized = np.zeros(shape, dtype=bool)                                  # 規模の区分が付いている（TOPIX に入っている）
         if self.days:
             rows = pd.concat([frames[day].assign(k=k) for k, day in enumerate(self.days)], ignore_index=True)
             at = codes.get_indexer(rows["code"])
@@ -72,7 +81,8 @@ class Lists:
             self.size[k, j] = _by_value(rows["scale"], lambda s: s.map(place).fillna(0).where(~S.small_scale(s), OUTSIDE))
             self.market[k, j], self.sector[k, j] = _by_value(rows["market"], number), _by_value(rows["sector"], number)
             self.name[k, j], self.listed[k, j] = rows["name"].to_numpy(dtype=object), True
-        self.stock = np.isin(self.market, [int(c) for c in S.STOCK_MARKETS])
+            self.sized[k, j] = rows["scale"].str.startswith("TOPIX").to_numpy()
+        self.stock = np.isin(self.market, [int(c) for c in S.STOCK_MARKETS]) & ordinary(codes)
         per = index.to_period("M").asi8
         self.use = np.searchsorted(self.months, per, side="left") - 1             # 買う日 b に使う一覧 ＝ b の月より前の、いちばん新しいもの
 
