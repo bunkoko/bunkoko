@@ -174,6 +174,11 @@ def _work(main: Path, now: pd.Timestamp) -> tuple[str, str, dict[str, list[str]]
     return plan, days[-1], out
 
 
+def _soon(e: dict | None, day: str) -> bool:
+    """頼んだのが早すぎて、行がまだ無かっただけかもしれない日。1 週間たった後にもう一度頼んで、それでも無ければ、行の無い日とみなす。"""
+    return bool(e) and not e.get("rows") and "message" not in e and pd.Timestamp(e["at"]) < pd.Timestamp(day) + pd.Timedelta(days=J.EMPTY_RECHECK_DAYS)
+
+
 def left(main: Path, root: Path, now: pd.Timestamp) -> dict[str, tuple[int, list[str]]]:
     """種類ごとの、頼む日の数と、まだ取っていない日。"""
     plan, last, work = _work(main, now)
@@ -181,7 +186,7 @@ def left(main: Path, root: Path, now: pd.Timestamp) -> dict[str, tuple[int, list
 
     def done(name: str, day: str) -> bool:                                        # 期間で頼んだものは、データの終わりが延びたら、もう一度
         e = items.get(name, {}).get(day)
-        return J.item_done(e, root, name, day, plan, now) and e.get("to") == params(KINDS[name], day, last).get("to")
+        return not _soon(e, day) and J.item_done(e, root, name, day, plan, now) and e.get("to") == params(KINDS[name], day, last).get("to")
     return {name: (len(days), [d for d in days if not done(name, d)]) for name, days in work.items()}
 
 
@@ -196,15 +201,21 @@ def status_lines(main: Path, root: Path, now: pd.Timestamp | None = None, more: 
     now = _now(now)
     (plan, _, work), items = _work(main, now), J.load_state(Path(root))["items"]
     show = lambda days, name: "、".join(f"{d}（{items[name][d]['message']}）" for d in days[:3]) + (f" ほか {len(days) - 3}" if len(days) > 3 else "")
-    L, hours, rest = [f"別に取るデータ（{root}。コミットしない。プラン {plan}）"], 0.0, 0
+    L, hours, rest, soon = [f"別に取るデータ（{root}。コミットしない。プラン {plan}）"], 0.0, 0, []
     for name, (many, days) in left(main, root, now).items():
         got = [items[name][d] for d in sorted(set(work[name]) - set(days))]
         rows = [e["rows"] for e in got if e["rows"]]
         L.append(f"- {_title(name)}: 頼む日 {many:,}・行のあった日 {len(rows):,}（残した行 {sum(rows):,}）・行の無かった日 {len(got) - len(rows):,}・残り {len(days):,}")
         bad = [d for d in days if "message" in items.get(name, {}).get(d, {})]
         L += [f"  - ⚠ 取れなかった日 {len(bad):,}: {show(bad, name)}"] if bad else []
+        new = [d for d in days if _soon(items.get(name, {}).get(d), d)]
+        L += [f"  - 新しい日で、行がまだ無い日 {len(new):,}（{new[0]}〜{new[-1]}）"] if new else []
+        soon += new
         rest, hours = rest + len(days), hours + len(days) * J.call_interval(J.PLAN_INTERVAL[plan], KINDS[name].path) / 3600
     L += more
+    if rest and rest == len(soon) and not any("⚠" in x for x in more):
+        until = max(pd.Timestamp(d) for d in soon) + pd.Timedelta(days=J.EMPTY_RECHECK_DAYS)
+        return [*L, f"残りは、新しい日で、行がまだ無い日だけ（{rest:,} 日）。{until:%Y-%m-%d} から後に、同じコマンドをもう一度で済む（それまで待つ）"]
     if rest:
         return [*L, f"⚠ まだ取っていない分がある: 残り {rest:,} 日（少なくとも {hours:.1f} 時間。同じコマンドで続きから）"]
     return [*L, "⚠ まだ取っていない分がある（上の ⚠ の行）。時間をおいて、同じコマンドで続きから" if any("⚠" in x for x in more) else "⚠ は無い。頼む日は、全部取れている"]

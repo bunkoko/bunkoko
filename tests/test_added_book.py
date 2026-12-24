@@ -36,7 +36,7 @@ def group(b: str, e: str | None, pick: str, pool: str = "abcdef", slot: int = 0,
     return B.Group(b=row(b), e=len(INDEX) if e is None else row(e), pool=cols, pick=on(pick), draw=None if draw is None else on(draw), slot=slot, **kw)
 
 
-ONE = B.Form(slots=1)
+ONE, EVENT = B.Form(slots=1), B.Form(slots=0)
 
 
 # --------------------------------------------------------------------------- 1 つの組
@@ -139,6 +139,19 @@ def test_a_group_still_open_at_the_end_of_the_data_pays_no_selling_cost():
     assert r.turn.sum() == 1 and r.gross.sum() == pytest.approx(0.05)               # 最後の日は、昼の分だけ
 
 
+def test_the_row_where_each_item_was_really_sold_is_kept():
+    gone = {"b": ("2020-04-01", "2020-04-02"), "c": ("2020-03-10", "2020-07-31"), "d": ("2020-03-02", "2020-03-02")}      # c は、60 営業日より長い空き・d は買えない
+    p, ends = world(gone=gone), lambda items: dict(zip((NAMES[c] for c in items["company"]), items["until"], strict=True))
+    r = B.run(p, [group("2020-03-02", "2020-04-01", "abcd"), group("2020-04-01", None, "a")], ONE)
+    first, last = (r.items[r.items["b"] == b] for b in (row("2020-03-02"), row("2020-04-01")))
+    limit = row("2020-04-01") + 60                                                   # c は、売る日から 60 営業日、値段が付かなかった
+    assert ends(first) == {"a": row("2020-04-01"), "b": row("2020-04-03"), "c": limit} and ends(last) == {"a": len(INDEX)}
+    late = B.run(p, [group("2020-03-02", "2020-12-01", "ac")], ONE).items
+    assert ends(late) == {"a": row("2020-12-01"), "c": row("2020-08-03")}             # 同じコードを別の会社が使い始めたら、そこまで
+    one = group("2020-03-02", None, "abcd", exits=np.array([row("2020-03-16"), row("2020-04-01"), len(INDEX), row("2020-04-01"), 0, 0]))
+    assert ends(B.run(p, [one], EVENT).items) == {"a": row("2020-03-16"), "b": row("2020-04-03"), "c": row("2020-08-03")}
+
+
 # --------------------------------------------------------------------------- 枠
 def test_missing_slots_at_the_start_are_left_out_of_the_division():
     p = world({("a", "2020-03-10"): 0.10, ("a", "2020-04-10"): 0.10, ("a", "2020-05-11"): 0.10, ("a", "2020-06-10"): 0.10})
@@ -154,9 +167,6 @@ def test_missing_slots_at_the_start_are_left_out_of_the_division():
 
 
 # --------------------------------------------------------------------------- 発表のたびに買う（1 件に同じ額）
-EVENT = B.Form(slots=0)
-
-
 def test_every_item_gets_the_same_money_and_the_unit_is_the_mean_number_held():
     p = world({("a", "2020-03-03"): 0.10, ("b", "2020-04-03"): -0.10, ("c", "2020-04-03"): 0.20})
     many = [group("2020-03-02", "2020-04-01", "a", "abcd"), group("2020-04-01", "2020-05-01", "bc", "abcd")]
@@ -225,6 +235,16 @@ def test_the_count_can_stop_at_a_given_month_with_the_last_cost_inside():
     assert [str(m) for m in r.months] == ["2020-03"] and r.turn[0] == pytest.approx(r.unit * 2.1) and r.unit == 1
 
 
+def test_the_count_can_start_before_the_first_group():
+    p = world({("a", "2020-05-11"): 0.10})
+    one = [group("2020-05-01", "2020-06-01", "a", "ab")]
+    r = B.run(p, one, B.Form(slots=0, first=pd.Period("2020-03", "M"), last=pd.Period("2020-06", "M")))
+    assert [str(m) for m in r.months] == ["2020-03", "2020-04", "2020-05", "2020-06"] and r.gross[:2].tolist() == [0, 0]
+    assert r.unit == pytest.approx((row("2020-07-01") - row("2020-03-02")) / (row("2020-06-01") - row("2020-05-01")))       # 1 件ぶんの平均も、この間で
+    assert str(B.run(p, one, B.Form(slots=0, first=pd.Period("2019-08", "M"))).months[0]) == "2020-01"                       # データの始まりより前は、数えない
+    assert str(B.run(p, one, B.Form(slots=0, first=pd.Period("2020-06", "M"))).months[0]) == "2020-05"                       # 組のある月は、必ず入る
+
+
 # --------------------------------------------------------------------------- 1306 とくらべる
 def test_the_pool_can_be_replaced_by_an_index_fund():
     p = world({("a", "2020-03-10"): 0.10, ("b", "2020-03-10"): 0.30})
@@ -255,6 +275,19 @@ def test_random_picks_have_the_same_number_and_keep_as_many_as_the_real_ones():
     assert (B.draw(rng, 200, pool, 40, 10, most).sum(1) == 40).all()                 # 前にいなかった仲間が足りない分は、前の組から
     free = B.draw(rng, 4000, pool, 20, 0, None)
     assert free[:, :50].mean(0) == pytest.approx(np.full(50, 0.4), abs=0.04)
+
+
+def test_random_picks_avoid_the_last_random_group_when_the_real_one_kept_nobody():
+    rng, all33, last = np.random.default_rng(0), np.ones(33, dtype=bool), np.zeros((300, 33), dtype=bool)
+    last[:, :7] = True
+    assert not (B.draw(rng, 300, all33, 7, 0, last) & last).any()
+    last[:, :30] = True
+    assert ((B.draw(rng, 300, all33, 7, 0, last) & last).sum(1) == 4).all()          # 前にいなかった仲間が 3 つしか無ければ、足りない 4 つだけ、前の組から
+    moves = {(c, d): x for c, x in zip(BIG[:24], rng.normal(0, 0.03, 24), strict=True) for d in ("2020-03-10", "2020-04-10")}
+    pool = np.arange(24)
+    two = [B.Group(b=row("2020-03-02"), e=row("2020-04-01"), pool=pool, pick=pool < 12), B.Group(b=row("2020-04-01"), e=row("2020-05-01"), pool=pool, pick=pool >= 12)]
+    r = B.run(world(moves, names=BIG), two, B.Form(slots=1, keep=True), seed=1).rand
+    assert np.allclose(r[:, 0] + r[:, 1], 0) and r[:, 0].std() > 0                   # 本物が 12 社を全部入れ替えたので、でたらめな版も、残りの 12 社に替わる
 
 
 def test_random_groups_are_counted_the_same_way_as_the_real_one():

@@ -325,6 +325,14 @@ def test_check_goes_on_when_only_the_oldest_ones_are_gone(tmp_path):
     assert "見られない 1" in lines[0] and lines[-1].startswith("確かめ: ")
 
 
+def test_check_after_everything_was_fetched_says_there_is_nothing_left(tmp_path):
+    _list_files(tmp_path, DOCS)
+    fake = Fake({(d, 5): (200, csv_zip(LVH)) for d in ("D1", "D2", "D3", "D4")})
+    H.fetch(tmp_path, client=_client(fake), today=TODAY, log=lambda s: None)
+    lines = H.check(tmp_path, client=_client(Fake({})), today=TODAY, log=lambda s: None)
+    assert lines == ["確かめ: もう全部取れている（取った届出 4 件・残り 0 件）。続きは要らない"]
+
+
 # --------------------------------------------------------------------------- コマンド（./cfd edinet holdings）
 def _command():
     spec = importlib.util.spec_from_file_location("edinet_cli_holdings", Path(__file__).resolve().parents[1] / "scripts" / "edinet.py")

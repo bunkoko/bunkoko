@@ -66,10 +66,18 @@ def test_the_detailed_accounts_are_counted_by_year_and_by_accounting_rule():
     assert "流動資産 ← Current assets 263・Current assets (IFRS) 50" in text and "使わなかった名前: Other securities 263・Item 0 1・" in text
     assert "Item 38 1・ほか 6 種類" in text                                            # 40 種類まで
     assert "投資有価証券の科目のある会社の割合: 2009 84.1%・2010 84.0%・2011 84.0% → 足す" in text
+    assert "JM-4 仲間に入れない会社の数（流動資産が空か、書類が無い／流動資産が総資産より多い）: 2009 62／0・2010 0／0・2011 0／0" in text
     assert "比が 1 を超えた会社の数: 2009 24・2010 48・2011 48（20 社まで足した年: 無い）" in text       # 比 ＝ 0.013 × 番号
     assert "数えられた項目の数（7 つに満たなければ、選ばない）: 6 が 42・8 が 8" in text                # 安い 25 社 ＝ 始めの 25 社: 20 社は国際会計基準・2 社は 2009 年の分が無い
     assert "比が 1 を超えた会社の数: 2009 20・" in (text := run(K.books, books(most=116), 5)[1]) and "足した年: 無い" in text
     assert "比が 1 を超えた会社の数: 2009 19・" in (text := run(K.books, books(most=115), 5)[1]) and "足した年: 2009）" in text
+
+
+def test_companies_with_more_current_assets_than_total_assets_are_counted():
+    docs = [X.annual(i, 2010, TA=4e9 if i % 5 else 1e9, Eq=5e8) for i in range(X.N)]
+    details = [X.book(i, 2010, **({} if i < 3 else {"Current_assets": 1e9 + (i == 4 or i % 5 == 0)})) for i in range(X.N)]
+    w = X.world(X.YEARS, docs=docs, tables={"details": pd.DataFrame(details)})
+    assert "（流動資産が空か、書類が無い／流動資産が総資産より多い）: 2009 125／0・2010 3／24・" in run(K.books, w, 4)[1]      # 総資産 10 億円の 25 社のうち、始めの 1 社は空
 
 
 def test_a_year_with_too_few_current_assets_stops_the_three_numbers():
@@ -162,6 +170,24 @@ def test_the_short_reports_must_come_every_month_and_be_written_in_a_known_way()
         assert stops(out) == [(27,)] and f"1 件も無い月がある: {month}" in out.stops[0][1]
 
 
+def test_reports_without_a_readable_share_are_counted():
+    t = pd.concat(short_world().pieces("shorts"))
+    blank = pd.DataFrame([X.short(1, "2014-03-08", "2014-03-12", "", notes=n) for n in ("取消", "", "義務消失")])
+    out, text = run(K.shorts, X.world(tables={"shorts": pd.concat([t, blank], ignore_index=True)}), 27)
+    assert not out.stops and "割合が読めない報告 3（うち、取り消す記録 1）" in text and "まん中 0.007・いちばん小さい値 0.006" in text
+    out, _ = run(K.shorts, X.world(tables={"shorts": blank}), 27)
+    assert stops(out) == [(27,)] and "読める割合が 1 件も無い" in out.stops[0][1]
+
+
+def test_the_share_of_companies_with_a_recent_short_report_is_shown_by_year():
+    rows = [X.short(i, "2013-12-10", "2013-12-12", 0.006) for i in range(25)] + [X.short(i, "2014-06-10", "2014-07-01", 0.006) for i in range(50)]
+    value = np.full((len(X.INDEX), X.N), 1e9)
+    value[:, 100:] = 0                                                                # 対象は 100 社
+    out, text = run(K.shorts, X.world(tables={"shorts": pd.DataFrame([*rows, X.short(110, "2014-06-10", "2014-07-01", 0.006)])}, value=value), 27)
+    months = [25] * 6 + [50] * 4 + [50]                                               # 2014 年の 1〜11 月の終わり（7 月からは、50 社）
+    assert f"対象の会社のうち、この 1 年に報告のある会社の割合: 2013 25.0%・2014 {sum(months) / len(months):.1f}%" in text
+
+
 def test_only_the_notes_that_many_reporters_share_are_shown():
     said = [(k, f"2014/0{k + 1}/05 提出分を訂正") for k in range(5)] + [(k, "義務消失") for k in range(5)] + [(k, "4 人だけの書き込み") for k in range(4)] + [(0, "1 人だけの書き込み")] * 9
     rows = [X.short(1, "2014-03-08", "2014-03-12", 0.006, who=f"売り手{k}", notes=text) for k, text in said]
@@ -240,7 +266,7 @@ def test_too_few_listed_parents_stop_the_number(matched, stopped):
     value[:, 0] = 0                                                                   # 売り買いの無い会社も、数に入れる（売買代金の線を当てる前）
     out, text = run(K.holders, X.world(X.AGES, tables={"holders": pd.DataFrame(rows)}, lists=lists, value=value), 30)
     assert "大株主の表がある会社: 2016 120・2017 119・2018 119" in text and f"半分以上を持つ株主がいる会社: 2016 {matched + 10}" in text
-    assert f"そのうち、上場会社の名前と合った会社: 2016 {matched}（" in text
+    assert f"そのうち、上場会社の名前と合った会社: 2016 {matched}（" in text and "20 時より後なので、次の日に回した報告書: 無い" in text
     assert stops(out) == ([(30,)] if stopped else []) and (not stopped or "2016 49" in out.stops[0][1])
     out, _ = run(K.holders, X.world(X.AGES[X.AGES < "2016-07-01"], tables={"holders": pd.DataFrame(rows)}), 30)
     assert stops(out) == [(30,)] and "見る年が無い" in out.stops[0][1]
@@ -260,6 +286,9 @@ def test_the_filings_are_counted_by_month_with_their_marks():
     rows = [E.told(0, "2021-07-05", status="gone")] * 3 + reports(lambda i, d: E.told(i, d, proposal=[H.SIGN, H.DENIED, H.NONE][min(i, 2)], purpose=[H.NONE, H.SIGN, H.DENIED, H.NONE][min(i, 3)]), many)
     out, text = run(K.texts, E.world(index=SHORT, tables={"filings": pd.DataFrame(rows)}), 31)
     assert not out.stops and "新しい報告書の数: 2021-07 3・2021-08 40" in text and "読めなかった数: 2021-07 3" in text and "数え始める月: 2021-08" in text
+    assert "20 時より後なので、次の日に回した報告書: 無い" in text
+    late = pd.DataFrame([r | {"SubTime": "20:30" if k % 4 == 0 else "20:00"} for k, r in enumerate(rows)])
+    assert f"20 時より後なので、次の日に回した報告書: {(len(rows) + 3) // 4}" in run(K.texts, E.world(index=SHORT, tables={"filings": late}), 31)[1]
     assert "重要提案行為等の欄: 印 21・打ち消し 21・書き込みなし 363" in text and "保有目的の欄: 印 21・打ち消し 21・書き込みなし 363" in text and "どちらかに印のある報告書: 2021 20・2022 22" in text
     lost = lambda n: pd.DataFrame(reports(lambda i, d: E.told(i, d), many | {"2022-03": 38}) + [E.told(3, "2022-03-07", status="bad")] * n)
     assert not run(K.texts, E.world(index=SHORT, tables={"filings": lost(2)}), 31)[0].stops        # ちょうど 95%
@@ -276,7 +305,9 @@ def test_the_large_holdings_are_counted_by_month_with_the_named_owners():
     who = lambda i, d: E.large(i, d, "エフィッシモ" if i == 0 else "だれか") | {"DocId": f"{d}{i}"}
     many = dict.fromkeys(MONTHS, 30) | {"2021-07": 2, "2022-06": 5}
     out, text = run(K.large, E.world(index=SHORT, tables={"large": pd.DataFrame(reports(who, many))}), 32)
-    assert not out.stops and "新しい報告書の数: 2021-07 2・2021-08 30" in text and "一覧の名前の株主の報告書: 2021 6・2022 6" in text
+    assert not out.stops and "新しい報告書の数: 2021-07 2・2021-08 30" in text and "一覧の名前の株主の報告書: 2021 6・2022 6" in text and "次の日に回した報告書: 無い" in text
+    late = pd.DataFrame(reports(who, many)).assign(SubTime="21:00")
+    assert f"次の日に回した報告書: {len(late)}" in run(K.large, E.world(index=SHORT, tables={"large": late}), 32)[1]
     for month in ("2021-08", "2021-12"):
         out, _ = run(K.large, E.world(index=SHORT, tables={"large": pd.DataFrame(reports(who, many | {month: 29}))}), 32)
         assert stops(out) == [(32,)] and f"{month} 29" in out.stops[0][1]
@@ -296,3 +327,11 @@ def test_too_few_companies_with_two_years_of_cross_holdings_stop_the_number(read
     out, text = run(K.cross, w, 33)
     assert f"報告書の数: 2020 {ready + 5}・2021 {ready + 5}" in text and f"2 年つづけて表のある会社: 2021 {ready + 5}" in text and "片方の年だけ空の欄がある会社: 2021 5" in text
     assert (stops(out) == [(33,)] and "2021 29.2%" in out.stops[0][1]) if stopped else not out.stops
+
+
+def test_companies_without_a_figure_of_their_own_are_counted_among_the_pairs():
+    rows = {i: [X.crossed(i, 2020, ("", ""), (3, 1)), X.crossed(i, 2021, ("", ""), (2, 1))] for i in range(30)}                # 2 年とも、会社自身の欄が空
+    rows |= {i: [X.crossed(i, 2020, (10, 5), (3, 1)), X.crossed(i, 2021, (9, 100), time="20:30")] for i in range(30, 35)}
+    out, text = run(K.cross, X.cross_world(rows, index=X.NEW[X.NEW < "2022-07-01"]), 33)
+    assert "2 年つづけて表のある会社: 2021 125・そのうち、片方の年だけ空の欄がある会社: 2021 5・会社自身の欄が空の会社: 2021 30・同じ欄に数字のある割合: 2021 72.0%" in text
+    assert "20 時より後なので、次の日に回した報告書: 5" in text and not out.stops

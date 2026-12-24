@@ -10,11 +10,14 @@ from collections.abc import Iterable
 import numpy as np
 import pandas as pd
 
+from ..stats import expected_max_z
 from ..wide import core as K
 from ..wide.core import T_MIN, t_value
 
-LINE = 2.681                                # 参考の線（計画した最後の番号 155 で 1 つ。1.8）
+LAST = 155                                  # 計画した最後の番号（番号がずれたら、計算の前に、ここと 1.8 の文を直す）
+LINE = round(expected_max_z(LAST), 3)       # 参考の線（LAST で 1 つ。2.681。1.8）
 LEAST, LEAST_YEARS = 60, 15                 # 判定に要る月の数（1.8）・21 だけは、回の数（JM-21）
+ROUNDS = (2009, 2025)                       # JM-21 で買う、最初と最後の年の終わり（17 回）
 PASS = 0.95                                 # でたらめに選ぶ 300 回の、これだけより良い
 GOOD, UNSURE, BAD, SHORT = "使えそう", "まだ判断できない", "使えない", K.SHORT
 EIGHT = (1, 2, 3, 10, 16, 20, 38, 40)       # はじめからのおすすめ（値動きを見る前に決めた。後から変えない。1.8）
@@ -66,9 +69,14 @@ def judge(months: pd.PeriodIndex, net: np.ndarray, gross: np.ndarray, rand: np.n
 
 
 def yearly(months: pd.PeriodIndex, *rows: np.ndarray) -> tuple[pd.PeriodIndex, list[np.ndarray]]:
-    """JM-21: 12 月に買って 2 月に売る 1 回分（12 月〜次の 11 月）を足して、その 1 月の数字にする。rows ＝ 月の並び（行 × 月でもよい）。"""
+    """JM-21: 12 月に買って 2 月に売る 1 回分（12 月〜次の 11 月）を足して、その 1 月の数字にする。rows ＝ 月の並び（行 × 月でもよい）。
+
+    最後の回の次の 12 月からは、もう組が無いので、除く（残すと、0 の回が 1 つ増えて、17 回が 18 回になる）。
+    """
     year = (months.asi8 + 1) // 12                                                # 12 月は、次の年の分
-    cuts = np.flatnonzero(np.append(True, year[1:] != year[:-1]))
+    on = year <= ROUNDS[1] + 1 - 1970
+    year, rows = year[on], [x[..., on] for x in rows]
+    cuts = np.flatnonzero(np.append(True, year[1:] != year[:-1])[:len(year)])
     return pd.PeriodIndex.from_ordinals(year[cuts] * 12, freq="M"), [np.add.reduceat(x, cuts, axis=-1) for x in rows]
 
 

@@ -72,12 +72,14 @@ def counted(number: int, net: pd.Series) -> pd.Series:
     return pd.Series(x, index=months)
 
 
-def stat(number: int, net: pd.Series | None) -> dict | None:
-    """月ごとの差の並びの、1 年の平均と t 値。1 か月も無ければ None。"""
-    if net is None:
-        return None
-    x = counted(number, net)
+def _stat(number: int, x: pd.Series) -> dict | None:
+    """判定で数える形（counted）にした並びの、1 年の平均と t 値。1 つも無ければ None。"""
     return {"year": float(x.mean() * (1 if number == 21 else 12)), "t": t_value(x.to_numpy()), "n": len(x), "start": str(x.index[0])} if len(x) else None
+
+
+def stat(number: int, net: pd.Series | None) -> dict | None:
+    """月ごとの差の並びの、1 年の平均と t 値。"""
+    return None if net is None else _stat(number, counted(number, net))
 
 
 def judged(number: int, x: B.Result) -> dict:
@@ -90,14 +92,15 @@ def judged(number: int, x: B.Result) -> dict:
 
 def references(number: int, x: B.Result, lines: dict[str, pd.Series | None]) -> dict[str, dict | None]:
     """どの番号にも付ける、参考の列（1.9 の 1・2・4・5・6・7・9）。lines ＝ 数え直した版の、月ごとの d。"""
-    net = pd.Series(x.net(side(number)), index=x.months)
+    net = counted(number, pd.Series(x.net(side(number)), index=x.months))         # 前と後は、1 回にまとめてから分ける（21 は、12 月〜次の 11 月が 1 回。途中で切らない）
     return {COSTLY: stat(number, pd.Series(x.net(wide(number)), index=x.months)), INDEX: stat(number, lines[INDEX]),
-            BEFORE: stat(number, net[net.index < LATER]), AFTER: stat(number, net[net.index >= LATER]), **{words: stat(number, lines[words]) for words in VARIANTS.values()}}
+            BEFORE: _stat(number, net[net.index < LATER]), AFTER: _stat(number, net[net.index >= LATER]), **{words: stat(number, lines[words]) for words in VARIANTS.values()}}
 
 
 def years(got: Got) -> pd.Series:
-    """年ごとの差の合計（1.9 の 8）。"""
-    return got.net.groupby(got.net.index.year).sum()
+    """年ごとの差の合計（1.9 の 8）。21 は、1 回（12 月〜次の 11 月）を、その 1 月の年に。"""
+    x = counted(got.number, got.net)
+    return x.groupby(x.index.year).sum()
 
 
 def big(x: np.ndarray, draws: int = 200) -> dict:
@@ -113,15 +116,11 @@ def big(x: np.ndarray, draws: int = 200) -> dict:
     return {"n": n, "k": k, "top": float(line[n - k:].sum() / total), "low": float(line[:k].sum() / total), "ruler": float(fake / total)}
 
 
-def overs(p: Prices, plan: Plan) -> int:
-    """選んだ会社を持っている間に、昼か夜の分が ±30% を超えた数。"""
-    many = 0
-    for g in plan.groups:
-        cols = g.pool[g.pick]
-        ends = np.minimum(np.full(len(cols), g.e) if g.exits is None else g.exits[g.pick], len(p.index)) - g.b
-        part = p.over[g.b:g.b + int(ends.max(initial=0)), cols]
-        many += int(part[np.arange(len(part))[:, None] < ends].sum())
-    return many
+def overs(p: Prices, items: pd.DataFrame) -> int:
+    """本当に持った会社を、買った朝から売れた朝まで持っている間に、昼か夜の分が ±30% を超えた数。"""
+    total = np.vstack([np.zeros((1, p.over.shape[1]), dtype=np.int32), np.cumsum(p.over, axis=0, dtype=np.int32)])
+    b, j, until = (items[k].to_numpy(dtype=np.int64) for k in ("b", "company", "until"))
+    return int((total[until, j] - total[b, j]).sum())
 
 
 # --------------------------------------------------------------------------- 番号ごとの、ほかの数字
@@ -201,7 +200,7 @@ def measure(r: Ready, plans: dict[int, Plan | Switch], funds: dict[str, Fund], b
         got.lines[INDEX] = None if n in NO_INDEX else redo(n, plan, w.prices, bench=funds[FUND].morning)
         if fund:
             continue
-        got.overs = overs(w.prices, plan)
+        got.overs = overs(w.prices, x.items)
         part = next((m for m in (picks, picks_extra, news, news_extra) if n in m.REFS), None)
         got.own = {label: stat(n, redo(n, changed, w.prices)) for label, changed in part.refs(w, n, plan).items()} if part else {}
         if not plan.form.slots or n == 16:                                        # 発表のたびに買う形の全部と 16（1.9 の 10）

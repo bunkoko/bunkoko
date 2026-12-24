@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import replace
 
 import numpy as np
@@ -37,6 +38,7 @@ def yahoo(monkeypatch, index) -> list:
 
 def tool(monkeypatch, root, tmp_path, index):
     m = _script("jq_added")
+    monkeypatch.setattr(J, "LOCK_FILE", tmp_path / "home" / "jquants.lock")
     monkeypatch.setattr(m, "_getter", lambda: (_ for _ in ()).throw(AssertionError("J-Quants につなごうとした")))
     days = tmp_path / "days.csv"
     days.write_text("Date\n" + "\n".join(index.strftime("%Y-%m-%d")) + "\n", encoding="utf-8")
@@ -88,16 +90,27 @@ def test_the_last_line_of_the_check_says_what_may_be_done_next(monkeypatch, tmp_
     assert line.startswith("⚠ が 1 行ある（当たった番号: 16・22）") and "直そうとしない" in line and str(path) in line
     monkeypatch.setattr(T, "GO", T.Go("2027-01-10", (10, 16), before=116))
     assert "計算は ./cfd jquants added --trading-days data/jquants_days.csv（1 回だけ）" in T.next_step(clean, tmp_path, path) and "10・16" in T.next_step(clean, tmp_path, path)
-    assert "計算は" not in T.next_step(bad, tmp_path, path)                            # 合図にある番号が、止める線に当たっている間は、先に指令役へ
-    monkeypatch.setattr(T, "GO", T.Go("2027-01-10", (10, 16), before=116, seen=(16,)))
-    assert "計算は ./cfd jquants added --trading-days data/jquants_days.csv（1 回だけ）" in T.next_step(bad, tmp_path, path)  # 指令役が見て「進めてよい」とした番号だけなら、進める
+    line = T.next_step(bad, tmp_path, path)                                           # 合図にある番号が、止める線に当たっている間は、先に指令役へ
+    assert "計算は" not in line and "直そうとしない" in line and "合図のある番号のうち、指令役がまだ見ていない ⚠ のあるもの: 16。" in line
+    monkeypatch.setattr(T, "GO", T.Go("2027-01-10", (10, 16), before=116, seen={"作った理由": (16,)}))
+    line = T.next_step(bad, tmp_path, path)
+    assert "計算は ./cfd jquants added --trading-days data/jquants_days.csv（1 回だけ）" in line      # 指令役が見て「進めてよい」とした番号だけなら、進める
+    assert "指令役が、もう見て「進めてよい」とした番号: 16。" in line and "今回は計算しない番号: 22。" in line and "指令役に見せる" not in line
+    bad.stop((16,), "合図の後に出た理由")
+    line = T.next_step(bad, tmp_path, path)
+    assert "計算は" not in line and "指令役がまだ見ていない ⚠ のあるもの: 16。" in line and "指令役に見せる" in line
     lost = K.Found(absent={16: "まだ取っていない", 26: "まだ取っていない"})             # 合図にある番号の、使うデータが無い間も、先に指令役へ
     assert "合図のある番号のうち、使うデータがまだ無いもの: 16。" in T.next_step(lost, tmp_path, path) and "計算は" not in T.next_step(lost, tmp_path, path)
     (tmp_path / T.MARKER).write_text(json.dumps({"10": {}, "16": {}}), encoding="utf-8")
     assert "もう済んでいる" in T.next_step(clean, tmp_path, path)
+    (tmp_path / T.MARKER).write_text("{こわれた", encoding="utf-8")
+    assert "まだ計算しない" in T.next_step(clean, tmp_path, path) and "読めない" in T.next_step(clean, tmp_path, path)
     (tmp_path / T.MARKER).unlink()
+    monkeypatch.setattr(T, "GO", T.Go("2027-01-10", (10, 16), before=100))
+    assert "まだ計算しない" in T.next_step(clean, tmp_path, path) and "最後の番号が 139" in T.next_step(clean, tmp_path, path)      # 止まる理由が、合図の書き誤りなら、それを言う
     (tmp_path / recheck.MARKER).unlink()                                              # 登録済みの 6 つが、まだ済んでいない間は、合図があっても「計算は…」と言わない
-    assert "まだ計算しない" in T.next_step(clean, tmp_path, path) and "計算は ./cfd" not in T.next_step(clean, tmp_path, path)
+    line = T.next_step(clean, tmp_path, path)
+    assert "まだ計算しない" in line and "6 つの計算が、まだ済んでいない" in line and "計算は ./cfd" not in line
 
 
 def test_the_check_says_why_when_there_is_nothing_to_read(tmp_path, monkeypatch):
@@ -107,6 +120,33 @@ def test_the_check_says_why_when_there_is_nothing_to_read(tmp_path, monkeypatch)
 
 
 # --------------------------------------------------------------------------- 計算
+@pytest.mark.parametrize(("more", "word"), [(["--dry-run"], "--dry-run"), (["--max-calls", "5"], "--max-calls"), (["--from", "2008-05-07"], "--from"), (["--retry-empty"], "--retry-empty"),
+                                            (["--check", "--dry-run"], "--dry-run"), (["--before", "116"], "--before"), (["--warnings-seen"], "--warnings-seen")])
+def test_an_argument_of_another_command_never_starts_the_only_computation(long, tmp_path, monkeypatch, more, word):
+    m, args = tool(monkeypatch, long, tmp_path, LONG)
+    monkeypatch.setattr(T, "GO", T.Go("2027-01-10", (22,), before=116))
+    monkeypatch.setattr(T, "look", lambda *a, **k: (_ for _ in ()).throw(AssertionError("読み始めた")))
+    with pytest.raises(SystemExit, match=f"止めた: {word} は、足す検証の点検と計算には使わない.*--fetch"):
+        m.main([*args, *more])
+
+
+def test_two_computations_never_run_at_the_same_time(long, tmp_path, monkeypatch):
+    m, args = tool(monkeypatch, long, tmp_path, LONG)
+    yahoo(monkeypatch, LONG)
+    monkeypatch.setattr(T, "GO", T.Go("2027-01-10", (22,), before=116))
+    held = []
+    monkeypatch.setattr(T, "look", lambda *a, **k: held.append(J.LOCK_FILE.exists()) or (_ for _ in ()).throw(J.Stop("ここまで")))
+    with pytest.raises(SystemExit, match="ここまで"):
+        m.main(args)
+    assert held == [True] and not J.LOCK_FILE.exists()                                # 計算の間だけ、印を置く（終わったら、止まっても消す）
+    J.LOCK_FILE.write_text(str(os.getpid()), encoding="utf-8")                        # もう 1 本が動いている
+    with pytest.raises(SystemExit, match="もう 1 本"):
+        m.main(args)
+    with pytest.raises(SystemExit, match="ここまで"):                                   # 点検だけなら、取得や計算と重なってもよい
+        m.main([*args, "--check"])
+    assert len(held) == 2 and J.LOCK_FILE.exists()
+
+
 def test_nothing_is_computed_without_the_signal(files, tmp_path, monkeypatch, capsys):
     index, root = files
     m, args = tool(monkeypatch, root, tmp_path, index)
@@ -129,7 +169,8 @@ def test_nothing_is_computed_without_the_signal(files, tmp_path, monkeypatch, ca
 def test_the_command_checks_again_computes_once_and_says_where_the_report_is(long, tmp_path, monkeypatch, capsys):
     m, args = tool(monkeypatch, long, tmp_path, LONG)
     calls = yahoo(monkeypatch, LONG)
-    monkeypatch.setattr(T, "GO", T.Go("2027-01-10", (10, 22), before=116, seen=(10, 22)))
+    monkeypatch.setattr(T, "GO", T.Go("2027-01-10", (10, 22), before=116))
+    monkeypatch.setattr(T, "unseen", lambda found, n: [])                             # 作った市場は短いので、止める線には、いくつも当たる
     f = m.main(args)
     shown = capsys.readouterr().out
     assert f.name == "added.md" and f"報告: {f}" in shown and "1 回だけの計算は済んだ" in shown and str(long / T.MARKER) in shown
@@ -142,7 +183,8 @@ def test_the_command_checks_again_computes_once_and_says_where_the_report_is(lon
 
 def test_a_failed_fetch_of_the_fund_stops_before_any_number_is_computed(long, tmp_path, monkeypatch):
     m, args = tool(monkeypatch, long, tmp_path, LONG)
-    monkeypatch.setattr(T, "GO", T.Go("2027-01-10", (10,), before=116, seen=(10,)))
+    monkeypatch.setattr(T, "GO", T.Go("2027-01-10", (10,), before=116))
+    monkeypatch.setattr(T, "unseen", lambda found, n: [])
     monkeypatch.setattr(A, "yahoo", lambda *a: (_ for _ in ()).throw(OSError("回線")))
     monkeypatch.setattr(T, "run", lambda *a, **k: (_ for _ in ()).throw(AssertionError("計算を始めた")))
     with pytest.raises(SystemExit, match="止めた: 1306.T の日足を取れなかった"):
@@ -165,7 +207,8 @@ def test_when_every_number_is_stopped_nothing_is_written(long, tmp_path, monkeyp
 def test_the_words_on_the_screen_never_carry_a_result_before_the_report_is_written(long, tmp_path, monkeypatch, capsys):
     m, args = tool(monkeypatch, long, tmp_path, LONG)
     yahoo(monkeypatch, LONG)
-    monkeypatch.setattr(T, "GO", T.Go("2027-01-10", (22,), before=116, seen=(22,)))
+    monkeypatch.setattr(T, "GO", T.Go("2027-01-10", (22,), before=116))
+    monkeypatch.setattr(T, "unseen", lambda found, n: [])
     monkeypatch.setattr(T.P, "report", lambda *a, **k: (_ for _ in ()).throw(J.Stop("書けなかった")))
     with pytest.raises(SystemExit, match="止めた: 書けなかった"):
         m.main(args)
@@ -195,6 +238,14 @@ def test_the_extra_data_goes_beside_the_main_data_one_process_at_a_time(tmp_path
     many = len(site.calls)
     run()
     assert len(site.calls) == many                                                    # もう 1 度動かしても、取った分は頼まない
+
+
+def test_an_argument_that_the_extra_fetch_would_ignore_is_refused(tmp_path, monkeypatch):
+    run, site, _ = fetcher(monkeypatch, tmp_path)
+    for more, word in ((("--from", "2026-12-01"), "--from"), (("--plan", "premium"), "--plan"), (("--retry-empty",), "--retry-empty")):
+        with pytest.raises(SystemExit, match=f"止めた: {word} は、足す検証の、別のデータの取得には使わない"):
+            run(*more)
+    assert not site.calls
 
 
 def test_the_funds_are_fetched_with_the_extra_data_and_a_failure_is_only_a_line(tmp_path, monkeypatch, capsys):

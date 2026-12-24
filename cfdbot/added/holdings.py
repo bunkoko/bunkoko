@@ -315,7 +315,9 @@ def fetch(data, client: ED.Client, today, limit: int | None = None, log: Callabl
 def check(data, client: ED.Client, today, log: Callable[[str], None] = print) -> list[str]:
     """はじめの確かめ: 古い・まん中・新しい届出を 2 件ずつ取って、項目の名前と、欄が見つかった数だけを出す（文は出さない）。取った分は残る。"""
     with _alone_with_new_lists(data, client, today, log):
-        docs = todo(data, today)
+        docs, before = todo(data, today), len(load(data))
+        if before and not len(docs):
+            return [f"確かめ: もう全部取れている（取った届出 {before:,} 件・残り 0 件）。続きは要らない"]
         pick = sorted({i for i in (0, 1, len(docs) // 2, len(docs) // 2 + 1, len(docs) - 2, len(docs) - 1) if 0 <= i < len(docs)})
         got, out = _run(data, client, docs.iloc[pick], log)
     L = [f"見た届出 {len(out)} 件: 読めた {got['ok']}・欄が無い {got['empty']}・見られない {got['gone']}・取れなかった {got['bad']}（文は出さない。名前と数だけ）",

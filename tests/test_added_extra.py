@@ -218,6 +218,28 @@ def test_a_day_with_nothing_to_keep_is_remembered(tmp_path):
     assert again.calls == [] and len(E.load("details", tmp_path / "more", "premium")) == 0
 
 
+def test_a_new_day_without_rows_is_asked_once_more_a_week_later(tmp_path):
+    main, more, soon = basis(tmp_path / "main"), tmp_path / "more", ("2026-06-04", "2026-06-05")
+    none = lambda path, p: (200, b'{"data": []}') if path == "/fins/details" and p["date"] in soon else None
+    run = lambda site, now: E.fetch(client(site), main, more, now=pd.Timestamp(now), log=lambda x: None)
+    run(Site(none), "2026-06-08 21:00")                                               # データの終わりから、まだ 3 日
+    lines = E.status_lines(main, more, pd.Timestamp("2026-06-08 21:30"))
+    assert "残り 2" in next(x for x in lines if x.startswith("- くわしい決算")) and any("新しい日で、行がまだ無い日 2" in x for x in lines)
+    assert "まだ取っていない分がある" not in lines[-1] and "2026-06-12 から後に、同じコマンドをもう一度" in lines[-1] and "待つ" in lines[-1]
+    late = Site()                                                                     # 1 週間たった。前に空だった日に、行が出ていた
+    run(late, "2026-06-12 09:00")
+    assert late.of("details") == [{"date": d} for d in soon]
+    lines = E.status_lines(main, more, pd.Timestamp("2026-06-12 09:30"))
+    assert "⚠ は無い" in lines[-1] and set(soon) <= set(E.load("details", more, "premium")["DiscDate"])
+
+
+def test_a_refused_day_is_not_called_a_new_day(tmp_path):
+    main, more = basis(tmp_path / "main"), tmp_path / "more"
+    refuse = lambda path, p: (403, b"{}") if path == "/fins/details" and p["date"] == "2026-06-05" else (200, b'{"data": []}') if path == "/fins/details" and p["date"] == "2026-06-04" else None
+    E.fetch(client(Site(refuse)), main, more, now=pd.Timestamp("2026-06-08"), log=lambda x: None)
+    assert "まだ取っていない分がある: 残り 2 日" in E.status_lines(main, more, pd.Timestamp("2026-06-08"))[-1]      # 断られた日があれば、待つだけでは済まない
+
+
 def test_an_old_file_does_not_stay_when_the_day_is_asked_again(tmp_path):
     fetch(Site(), tmp_path)
     more = [f"{d:%Y-%m-%d}" for d in pd.bdate_range("2026-06-08", "2026-07-03")]

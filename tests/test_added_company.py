@@ -242,6 +242,27 @@ def test_a_late_statement_that_already_counts_the_split_does_not_double_the_next
     assert at(c, "2013-04-30")["cap"] == 250 * 2000 and at(c, "2013-06-28")["cap"] == 250 * 2000
 
 
+@pytest.mark.parametrize(("k", "printed"), [(2, 1000), (2, 2000), (0.1, 1000), (0.1, 100)])
+def test_a_price_older_than_the_statement_is_multiplied_by_the_shares_of_its_own_day(k, printed):
+    docs = [doc("2013-02-08", "3Q", "2013-03-31"), FY13 | {"DiscDate": "2013-05-13", "ShOutFY": printed}]      # 値段の無い間に、分割・併合と本決算の両方がある
+    c = company(docs, splits={"a": [("2013-05-10", k)]}, gaps={"a": ("2013-05-09", "2013-05-15")})
+    for day in ("2013-05-10", "2013-05-14"):
+        assert at(c, day)["cap"] == at(c, day)["cap_all"] == pytest.approx(500 * 1000)                       # 最後の値段（5/8）の日の、株の数え方で
+    assert at(c, "2013-05-16")["cap"] == pytest.approx(500 / k * 1000 * k)
+
+
+@pytest.mark.parametrize("told", [1 / 3, 0.333333, 0.3333])
+def test_a_split_alone_does_not_change_the_number_of_shares(told):
+    docs = [doc("2013-08-09", "1Q", "2014-03-31"), doc("2014-08-08", "1Q", "2015-03-31", ShOutFY=3000)]
+    raw, factor = market(["a"], splits={"a": [("2013-10-01", 3)]})
+    factor.loc["2013-10-01", "a"] = np.float32(told)                                 # 係数は、桁を丸めて届く
+    assert at(C.build(frame(docs), raw, factor), "2014-08-29")["g_shares"] == 0
+    few = [doc("2013-08-09", "1Q", "2014-03-31", ShOutFY=1_000_000), doc("2014-08-08", "1Q", "2015-03-31", ShOutFY=1_000_005)]
+    assert at(company(few), "2014-08-29")["g_shares"] == pytest.approx(5e-6)          # 分割が無ければ、小さな違いも、違い
+    more = [docs[0], docs[1] | {"ShOutFY": 3003}]
+    assert at(C.build(frame(more), raw, factor), "2014-08-29")["g_shares"] == pytest.approx(0.001, abs=2e-4)
+
+
 def test_a_day_without_a_price_uses_the_last_one_of_ten_days_with_the_splits_up_to_then():
     c = company([FY13], gaps={"a": ("2013-06-17", "2013-07-31")}, splits={"a": [("2013-06-20", 2)]})
     assert at(c, "2013-06-27")["cap"] == 500 * 1000                                 # 最後の値段は 6/14。その日までの株の数で
@@ -298,6 +319,25 @@ def test_the_result_is_counted_in_the_new_shares_when_the_count_changed_at_the_y
 
 
 # --------------------------------------------------------------------------- 項目の名前・読み込み
+@pytest.mark.parametrize("ends", [("2026-12-30", "2027-01-29", "2027-02-26", "2027-03-03"), ("2028-12-27", "2028-12-29", "2029-01-31")])
+def test_days_after_the_data_are_counted_as_the_calendar_will_be(ends):
+    days = pd.date_range("2026-10-01", "2029-06-30")
+    index = days[(days.dayofweek < 5) & ~days.strftime("%m-%d").isin(["12-31", "01-01", "01-02", "01-03"])]
+    number = lambda t: (t - pd.Timestamp(0)).days
+    for end in ends:
+        look = np.arange(number(pd.Timestamp(end)) - 30, number(pd.Timestamp(end)) + 75)
+        assert (C.rows_of(index[index <= end], look) == C.rows_of(index, look)).all()     # 休みに当たる月の終わり（土日・大みそか）でも、ずれない
+
+
+def test_revisions_of_the_single_company_figures_only_are_counted():
+    alone = {"FNP": "", "FNCNP": 60}
+    docs = [doc("2013-08-09", "1Q", "2014-03-31", FNP=110, FNCNP=70), doc("2013-09-10", "earn", "2014-03-31", **alone),      # 連結の予想を出している会社の、単体だけの修正
+            doc("2013-10-10", "earn", "2014-03-31", FNP=120, FNCNP=80), doc("2013-11-08", "2Q", "2014-03-31", FNP=112),
+            doc("2013-08-09", "1Q", "2014-03-31", code="b", **alone), doc("2013-09-10", "earn", "2014-03-31", code="b", **alone | {"FNCNP": 50})]
+    c = company(docs)
+    assert c.counts[C.SOLO_N] == 1 and at(c, "2013-09-30")["f_np"] == 60 and at(c, "2013-09-30", "b")["f_np"] == 50
+
+
 def test_a_missing_column_stops_with_its_name():
     with pytest.raises(J.Stop, match="NxFNp"):
         C.table(pd.DataFrame([{c: "" for c in C.WANTED if c != "NxFNp"}]))

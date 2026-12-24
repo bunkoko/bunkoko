@@ -31,7 +31,8 @@ class Form:
     keep: bool = False                      # でたらめな版でも、前の回の組から残す数をそろえる（毎月か 3 か月ごとに選ぶ形）
     side: float = SIDE
     cash: bool = False                      # くらべる相手が現金（34）
-    last: pd.Period | None = None           # 数え終える月（36）
+    first: pd.Period | None = None          # 数え始める月と、数え終える月（36。無ければ、最初の組の月から、データの終わりまで）
+    last: pd.Period | None = None
 
 
 @dataclass
@@ -57,7 +58,7 @@ class Result:
     rand: np.ndarray                        # でたらめな版の、月ごとの d（回 × 月。コストの前）
     sides: np.ndarray                       # 選んだ側・くらべる側の、月ごとの値打ちの変化（枠の形だけ）
     unit: float                             # 1 件ぶん（発表の形だけ）
-    items: pd.DataFrame                     # 1 件ごと: 買った行・会社・入れたお金・終わりの差
+    items: pd.DataFrame                     # 1 件ごと: 買った行・会社・入れたお金・終わりの差・本当に売れた行（同じ枠の次の組でも持つなら、その組の行）
     counts: dict[str, int] = field(default_factory=dict)
 
     def net(self, side: float = SIDE) -> np.ndarray:
@@ -87,6 +88,14 @@ class Months:
         return np.concatenate([[b], mid[(mid > b) & (mid < e)], [e]]).astype(np.int64)
 
 
+def counted(index: pd.DatetimeIndex, groups: list[Group], form: Form) -> Months:
+    """その形で数える月の並び。"""
+    b = min(g.b for g in groups)
+    if form.first is not None:
+        b = min(b, int(np.searchsorted(index.to_period("M").asi8, form.first.ordinal)))
+    return Months(index, b, form.last)
+
+
 def holding(p: Prices, b: int, picks: np.ndarray, held: np.ndarray | None) -> np.ndarray:
     """b の朝に、本当に持つ会社。新しく買う会社は、買えなければ外す。前の組から続けて持つ会社は、もう値段の付かないものだけを外す（1.2）。"""
     return picks & (p.can_buy[b] if held is None else np.where(held, p.lives[b], p.can_buy[b]))
@@ -99,7 +108,7 @@ def draw(rng: np.random.Generator, draws: int, pool: np.ndarray, number: int, ke
     if number >= len(cols):
         out[:, cols] = True
         return out
-    here = before[:, cols] if before is not None and kept else np.zeros((draws, len(cols)), dtype=bool)
+    here = before[:, cols] if before is not None else np.zeros((draws, len(cols)), dtype=bool)
     have = here.sum(1)
     stay = np.maximum(np.minimum(kept, have), number - (len(cols) - have))        # 足りなければいる分だけ。前にいなかった仲間が足りなければ、前の組から
     order = np.argsort(rng.random(here.shape, dtype=np.float32) + ~here, axis=1)  # 前の組にいた会社が先。それぞれの中は、でたらめな順
@@ -117,23 +126,28 @@ def run(p: Prices, groups: list[Group], form: Form, seed: int | None = None, ben
     groups = sorted(groups, key=lambda g: (g.b, g.slot))
     if not groups:
         return Result(pd.PeriodIndex([], freq="M"), *(np.zeros(0),) * 2, np.zeros((0, 0)), np.zeros((2, 0)), np.nan, _items([]), dict.fromkeys(COUNTS, 0))
-    mon = Months(p.index, groups[0].b, form.last)
+    mon = counted(p.index, groups, form)
     rng = None if seed is None else np.random.default_rng(seed)
     return (_slots if form.slots else _events)(p, groups, form, mon, rng, bench)
 
 
 def _items(rows: list[tuple]) -> pd.DataFrame:
-    cols = ["b", "company", "money", "excess"]
+    cols = ["b", "company", "money", "excess", "until"]
     if not rows:
-        return pd.DataFrame(columns=cols).astype({"b": int, "company": int, "money": float, "excess": float})
+        return pd.DataFrame(columns=cols).astype({"b": int, "company": int, "money": float, "excess": float, "until": int})
     return pd.DataFrame({c: np.concatenate(v) for c, v in zip(cols, zip(*rows, strict=True), strict=True)})
+
+
+def _until(p: Prices, b: int, e: int, cols: np.ndarray) -> np.ndarray:
+    """b の朝に買った会社を、e の朝に売ろうとして、本当に売れた行（値段が無ければ、次に付いた行。データの終わりなら、行の数）。"""
+    return np.minimum(p.sell_at[e, cols] if e < len(p.index) else e, p.stop[b, cols])
 
 
 def _marks(p: Prices, b: int, e: int, rows: np.ndarray, cols: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """b の朝に買った会社の、rows の朝の値打ち（買った朝 ＝ 1）と、e の朝に売ったときの値打ち（1.5「売れなかった株」）。"""
     stop, base = p.stop[b, cols], p.grow[b, cols]                                 # stop ＝ 同じコードを、別の会社が使い始める行
     v = p.grow[np.minimum(rows[:, None], stop), cols] / base
-    sold = p.grow[np.minimum(p.sell_at[e, cols], stop), cols] / base if e < len(p.index) else v[-1]
+    sold = p.grow[_until(p, b, e, cols), cols] / base if e < len(p.index) else v[-1]
     return v, sold
 
 
@@ -165,7 +179,8 @@ def _slots(p: Prices, groups: list[Group], form: Form, mon: Months, rng, bench) 
         np.add.at(acc.T, mon.at(rows[:-1]), (np.diff(mean, axis=1) * weight(rows[:-1])).T)
         end = np.where(stay[0] > 0, v[-1], sold)                                  # 選んだ側の会社の、終わりの値打ち
         mine = np.flatnonzero(side[0])
-        items.append((np.full(len(mine), g.b), cols[mine], np.full(len(mine), weight(g.b) / many[0]), end[mine] - mean[1, -1]))
+        until = np.where(stay[0] > 0, e, _until(p, g.b, e, cols))
+        items.append((np.full(len(mine), g.b), cols[mine], np.full(len(mine), weight(g.b) / many[0]), end[mine] - mean[1, -1], until[mine]))
         if e == n:
             return                                                                # データの終わりで途中の組は、まだ売っていない
         out = cols[(side[0] > 0) & (stay[0] == 0)]
@@ -240,7 +255,7 @@ def _events(p: Prices, groups: list[Group], form: Form, mon: Months, rng, bench)
             if not len(mine):
                 continue
             held[g.b:e] += len(mine)
-            items.append((np.full(len(mine), g.b), cols[who][mine], np.ones(len(mine)), over[-1, mine]))
+            items.append((np.full(len(mine), g.b), cols[who][mine], np.ones(len(mine)), over[-1, mine], _until(p, g.b, e, cols[who][mine])))
             turn[mon.at(g.b)] += len(mine)
             if e < n:
                 out = cols[who][mine]

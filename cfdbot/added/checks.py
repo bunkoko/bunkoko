@@ -24,7 +24,7 @@ from .found import low as _low
 from .found import pct as _pct
 from .found import years as _years
 from .funds import Switch
-from .judge import NAMES
+from .judge import LEAST, LEAST_YEARS, NAMES, yearly
 from .picks import Plan
 from .ready import Ready
 from .world import ALL, SMALL, World
@@ -64,67 +64,92 @@ def filled(w: World) -> pd.DataFrame:
     out = {"決算短信": pd.Series(on).groupby(year).sum()}
     for name, (x, among) in items.items():
         out[name] = pd.Series(np.where(among, np.isfinite(x), np.nan)).groupby(year).mean()
-    t = pd.DataFrame(out)
-    return t[(t["決算短信"] > 0) & (t.index >= w.index[0].year)]                     # 日足の始まる年から
+    t = pd.DataFrame(out).reindex(range(w.index[0].year, w.index[-1].year + 1))    # 日足のある年だけ
+    return t.assign(決算短信=t["決算短信"].fillna(0).astype(int))                      # 1 件も無い年は 0
 
 
 def say_filled(w: World, out: Found) -> None:
     t = filled(w)
-    out.say("- 決算短信の数: " + _years(t["決算短信"], lambda x: f"{x:,.0f}"))
+    out.say("- 決算短信の数: " + _years(t["決算短信"]))
+    none = t.index[t["決算短信"] == 0]
+    if len(none):
+        out.stop(NEED_DIVIDENDS, f"決算短信が 1 件も無い年がある: {'・'.join(map(str, none))}")
     for name in t.columns[1:]:
-        out.say(f"- {name}の、埋まっている割合: " + _years(t[name].dropna(), _pct))
+        out.say(f"- {name}の、埋まっている割合: " + (_years(t[name].dropna(), _pct) or "決算短信が無い"))
     low = [f"{name}（{_low(t[name], FILL_LEAST)}）" for name in ("純資産", "株の数") if (t[name] < FILL_LEAST).any()]
     if low:
         out.stop(NEED_SHARES, f"決算短信の、埋まっている割合が {FILL_LEAST:.0%} に届かない年がある: {'・'.join(low)}")
 
 
+# --------------------------------------------------------------------------- 対象の会社
+def targets(w: World) -> pd.Series:
+    """年ごとの、対象の会社（大きい会社も）の数。月の終わりの平均（60 営業日に足りない、始めの月は見ない）。"""
+    ends = [s for s in w.ends(str(w.index[0])[:7]) if s + 1 >= W.WINDOW]
+    return pd.Series([int(w.target(s + 1, ALL).sum()) for s in ends], index=[w.index[s].year for s in ends], dtype=float).groupby(level=0).mean()
+
+
+def say_targets(w: World, out: Found) -> None:
+    t = targets(w)
+    if len(t):
+        out.say("- 対象の会社（大きい会社も）の数（月の終わりの平均）: " + _years(t))
+    if (t == 0).any():
+        out.stop(NEED_DIVIDENDS, f"対象の会社が 1 社もいない年がある: {'・'.join(map(str, t.index[t == 0]))}")
+
+
 # --------------------------------------------------------------------------- 時価総額
+def _compared(rows: list[tuple[int, np.ndarray, np.ndarray, np.ndarray]]) -> pd.DataFrame:
+    """（年・対象の会社・自分で作った時価総額・くらべる時価総額）の並び → 年ごとの数。ratio ＝ 自分で作ったもの ÷ くらべるもの の、まん中（1 社だけのけた違いに、動かされない）。"""
+    parts = [pd.DataFrame({"year": year, "given": given[on] > 0, "ratio": np.where((ours > 0) & (given > 0), ours / given, np.nan)[on]}) for year, on, ours, given in rows]
+    x = pd.concat(parts) if parts else pd.DataFrame({"year": [], "given": [], "ratio": []})
+    off = (x["ratio"] - 1).abs()
+    by = x.assign(near=off <= NEAR_CAP, far=off > FAR_CAP).groupby("year")
+    return pd.DataFrame({"target": by.size(), "given": by["given"].sum(), "both": by["ratio"].count(), "near": by["near"].sum(), "far": by["far"].sum(), "ratio": by["ratio"].median()})
+
+
 def caps(r: Ready) -> pd.DataFrame:
     """月の終わりごとに、自分で作った時価総額（自分の株を引かない数）と、日足に付いているものをくらべた、年ごとの数。"""
+    w = r.w
+    return _compared([(w.index[s].year, w.target(s + 1, ALL), w.company.as_of(s).v["cap_all"], r.extra.cap[s]) for s in w.ends(str(w.index[0])[:7])])
+
+
+def valued(r: Ready) -> pd.DataFrame:
+    """6 月と 12 月の終わりに、時価総額（自分の株を引いた数）を、割安さの指標のもの（百万円）とくらべた、年ごとの数。"""
     w, rows = r.w, []
-    for s in w.ends(str(w.index[0])[:7]):
-        on, ours, given = w.target(s + 1, ALL), w.company.as_of(s).v["cap_all"], r.extra.cap[s]
-        both = on & (ours > 0) & (given > 0)
-        off = np.abs(ours[both] / given[both] - 1)
-        rows.append((w.index[s].year, on.sum(), both.sum(), (off <= NEAR_CAP).sum(), (off > FAR_CAP).sum(), (on & (given > 0)).sum()))
-    t = pd.DataFrame(rows, columns=["year", "target", "both", "near", "far", "given"]).groupby("year").sum()
-    return t[t["target"] > 0]
-
-
-def valued(r: Ready, years: Iterable[int]) -> pd.DataFrame:
-    """日足に時価総額の無い年の、6 月と 12 月の終わりに、時価総額（自分の株を引いた数）を、割安さの指標のもの（百万円）とくらべた、年ごとの数。ratio ＝ 自分で作ったもの ÷ 指標 の、まん中。"""
-    w, years, rows = r.w, set(years), []
     t = w.whole("valuation", "Date", "Code", "MktCap")
     at, j, cap = picks_extra.row_of(w, t["Date"]), w.codes.get_indexer(t["Code"]), picks_extra.numbers(t["MktCap"]) * 1e6
     for s in w.ends(str(w.index[0])[:7], months=(6, 12)):
-        if w.index[s].year in years:
-            given, here = np.full(len(w.codes), np.nan), (at == s) & (j >= 0)
-            given[j[here]] = cap[here]
-            on, ours = w.target(s + 1, ALL), w.company.as_of(s).v["cap"]
-            both = on & (ours > 0) & (given > 0)
-            rows.append(pd.DataFrame({"year": w.index[s].year, "given": given[on] > 0, "ratio": np.where(both, ours / given, np.nan)[on]}))
-    x = pd.concat(rows) if rows else pd.DataFrame({"year": [], "given": [], "ratio": []})
-    x["near"] = (x["ratio"] - 1).abs() <= NEAR_CAP
-    by = x.groupby("year")
-    return pd.DataFrame({"target": by.size(), "given": by["given"].sum(), "both": by["ratio"].count(), "near": by["near"].sum(), "ratio": by["ratio"].median()})
+        given, here = np.full(len(w.codes), np.nan), (at == s) & (j >= 0)
+        given[j[here]] = cap[here]
+        rows.append((w.index[s].year, w.target(s + 1, ALL), w.company.as_of(s).v["cap"], given))
+    return _compared(rows)
+
+
+def _near(t: pd.DataFrame) -> pd.Series:
+    return t["near"] / t["both"].clip(lower=1)
+
+
+def _agree(t: pd.DataFrame) -> str:
+    say = lambda x: f"{x:,.0f}" if x >= 1000 else f"{x:.3g}"                      # 単位がちがうと、100 万倍などになる
+    return "・".join(f"{y} {_pct(x)}（まん中の比 {say(t.loc[y, 'ratio'])}）" for y, x in _near(t).items())
 
 
 def say_caps(r: Ready, out: Found) -> None:
-    t = caps(r)
+    t, v = caps(r), valued(r)
     seen = t[t["given"] * 2 >= t["target"]]                                       # 日足に、時価総額のある年
-    share = seen["near"] / seen["both"].clip(lower=1)
+    share = _near(seen)
     if len(seen):
-        out.say("- 時価総額（自分で作ったもの）が、日足のものと 1 割の内で合う割合: " + _years(share, _pct))
+        out.say("- 時価総額（自分で作ったもの）が、日足のものと 1 割の内で合う割合: " + _agree(seen))
         out.say("- 3 割より大きくちがう数（会社 × 月）: " + _years(seen["far"], lambda x: f"{x:,}"))
     if (share < CAP_LEAST).any():
         out.stop(NEED_CAP, f"時価総額が 1 割の内で合う割合が {CAP_LEAST:.0%} に届かない年がある: {_low(share, CAP_LEAST)}")
     rest = t.index.difference(seen.index)
-    v = valued(r, rest)
-    v = v[v["given"] * 2 >= v["target"]]
-    share = v["near"] / v["both"].clip(lower=1)
+    extra = v[v.index.isin(seen.index) & (v["both"] > 0)]                         # 検証が使うのは、自分の株を引いた数なので、こちらも見くらべる（1.4）
+    if len(extra):
+        out.say("- 日足に時価総額のある年の、割安さの指標の時価総額（自分の株を引いた数。6 月と 12 月の終わり）と、1 割の内で合う割合（見るだけで、止める線は無い）: " + _agree(extra))
+    v = v[v.index.isin(rest) & (v["given"] * 2 >= v["target"])]
+    share = _near(v)
     if len(v):
-        out.say("- 日足に時価総額の無い年の、割安さの指標の時価総額（自分の株を引いた数。6 月と 12 月の終わり）と、1 割の内で合う割合: "
-                + "・".join(f"{y} {_pct(x)}（まん中の比 {v.loc[y, 'ratio']:.3g}）" for y, x in share.items()))
+        out.say("- 日足に時価総額の無い年の、割安さの指標の時価総額（自分の株を引いた数。6 月と 12 月の終わり）と、1 割の内で合う割合: " + _agree(v))
     if (share < CAP_LEAST).any():
         out.stop(NEED_CAP, f"時価総額が、割安さの指標と 1 割の内で合う割合が {CAP_LEAST:.0%} に届かない年がある: {_low(share, CAP_LEAST)}")
     if len(rest.difference(v.index)):
@@ -194,23 +219,32 @@ def _lost(w: World, s: int) -> np.ndarray:
     return np.isfinite(d["sh"][at]) & np.isnan(d["sh_at"][at])
 
 
-def undecided(w: World, number: int) -> pd.Series:
-    """年ごとの、対象の会社のうち、株の数が決められずに外れた割合（月の終わりごとに見た合計）。"""
-    size, more = TARGETS[number]
-    rows = []
-    for s in w.ends(str(w.index[0])[:7]):
-        on = w.target(s + 1, size, **more)
-        rows.append((w.index[s].year, on.sum(), (on & _lost(w, s)).sum()))
-    t = pd.DataFrame(rows, columns=["year", "target", "lost"]).groupby("year").sum()
-    t = t[t["target"] > 0]
-    return t["lost"] / t["target"]
+def undecided(w: World, plans: dict[int, Plan]) -> dict[int, pd.Series]:
+    """番号ごと・年ごとの、対象の会社のうち、株の数が決められずに外れた割合。
+
+    見るのは、その番号の選ぶ日だけ（年に 1 回の形を、毎月の終わりの平均で見ると、選ぶ日だけ悪い年が隠れる）。発表の後に買う形は、最初の 1 件の月からの、月の終わりごと。
+    """
+    lost, out = {}, {}
+    for number in sorted(set(TARGETS) & set(plans)):
+        plan, (size, more) = plans[number], TARGETS[number]
+        days = plan.sizes["s"].tolist() if plan.form.slots else w.ends(int(w.month[min(g.b for g in plan.groups)])) if plan.groups else []
+        rows = []
+        for s in days:
+            if s not in lost:
+                lost[s] = _lost(w, s)
+            on = w.target(s + 1, size, **more)
+            rows.append((w.index[s].year, on.sum(), (on & lost[s]).sum()))
+        t = pd.DataFrame(rows, columns=["year", "target", "lost"]).groupby("year").sum()
+        t = t[t["target"] > 0]
+        if len(t):
+            out[number] = t["lost"] / t["target"]
+    return out
 
 
-def say_undecided(w: World, numbers: Iterable[int], out: Found) -> None:
+def say_undecided(w: World, plans: dict[int, Plan], out: Found) -> None:
     over = {}
-    for number in sorted(set(TARGETS) & set(numbers)):
-        share = undecided(w, number)
-        out.say(f"- JM-{number} の対象のうち、株の数が決められない会社の割合: " + _years(share, _pct))
+    for number, share in undecided(w, plans).items():
+        out.say(f"- JM-{number} の対象のうち、株の数が決められない会社の割合（選ぶ日だけで見て）: " + _years(share, _pct))
         if (share > LOST_MOST).any():
             over[number] = _years(share[share > LOST_MOST], _pct)
     if over:
@@ -240,6 +274,64 @@ def stop_by_notes(number: int, plan: Plan, out: Found) -> None:
         out.stop((number,), f"JM-{number}: {label}が、{words}（{n:,}／{of:,}）")
 
 
+def _able(w: World, number: int, plan: Plan) -> tuple[list[int], list[int]]:
+    """選ぶ日の次の日 b の並びと、そのうち組を作れた日。39 は、点検では学ばせないので、選び始める月からの、仲間のそろう日。"""
+    t = plan.sizes
+    if number == 39 and not plan.groups:
+        t = t[w.month[t["s"].to_numpy(dtype=np.int64)] >= W._month(learn.PICK)]
+        return (t["s"] + 1).tolist(), (t.loc[t["pool"] >= picks.POOL, "s"] + 1).tolist()
+    return (t["s"] + 1).tolist(), [g.b for g in plan.groups]
+
+
+def empty_years(w: World, number: int, plan: Plan) -> list[int]:
+    """組が 1 つも無い年。暦のとおりに選ぶ形は、選ぶ日のある年で見る（35 だけは、10 社そろうまで始まらない決まりなので、最初の組の後で）。
+
+    発表の後に買う形は、まるごとデータに入っている年で見る（別に取るデータの番号は、データの始まりが番号ごとにちがうので、最初の 1 件の次の年から）。
+    """
+    looked, made = _able(w, number, plan)
+    have = {w.index[b].year for b in made}
+    if plan.form.slots:
+        return sorted({w.index[b].year for b in looked if number != 35 or b >= min(made, default=len(w.index))} - have)
+    first = w.index[0] if number in news.PLANS else pd.Timestamp(min(have) + 1, 1, 1) if have else w.index[-1]
+    months = X.whole_months(w, str(first)[:7])
+    if plan.form.last is not None:
+        months = months[months <= plan.form.last]
+    whole = pd.Series(months.month, index=months.year).groupby(level=0).size()
+    return sorted(set(whole.index[whole == 12]) - have)
+
+
+def say_empty(w: World, number: int, plan: Plan | Switch, out: Found) -> None:
+    if isinstance(plan, Switch):
+        return
+    if not _able(w, number, plan)[1]:
+        out.stop((number,), f"JM-{number}: 組が 1 つも作れない")
+    elif lost := empty_years(w, number, plan):
+        out.stop((number,), f"JM-{number}: 組が 1 つも無い年がある: {'・'.join(map(str, lost))}")
+
+
+def span(w: World, number: int, plan: Plan | Switch) -> B.Months | None:
+    """その番号で数える月の並び。数えられなければ None。"""
+    if isinstance(plan, Switch):
+        return B.Months(w.index, plan.first) if plan.first < len(w.index) else None
+    made = _able(w, number, plan)[1]
+    if not made:
+        return None
+    return B.counted(w.index, plan.groups, plan.form) if plan.groups else B.Months(w.index, min(made), plan.form.last)
+
+
+def few(w: World, plans: dict[int, Plan | Switch]) -> list[int]:
+    """今の期間のままだと、「数が足りない（判定しない）」になる番号（組の無い番号は、別に ⚠ になる）。"""
+    spans = {n: m for n, plan in plans.items() if (m := span(w, n, plan)) is not None}
+    return [n for n, m in spans.items() if (len(yearly(m.names)[0]) < LEAST_YEARS if n == 21 else len(m.names) < LEAST)]
+
+
+def _length(number: int, m: B.Months) -> str:
+    """数える月の数（21 だけは、回の数）と、後半の始まり。"""
+    names = yearly(m.names)[0] if number == 21 else m.names
+    half = names[len(names) // 2]
+    return f"回 {len(names)}（1 回は、12 月〜次の 11 月。後半は {half} の回から）" if number == 21 else f"月 {len(names)}（後半は {half} から）"
+
+
 def _notes(plan: Plan) -> list[str]:
     show = lambda cell: f"{cell[0]:,}" if not cell[1] else f"{cell[0]:,}／{cell[1]:,}（{_pct(cell[0] / cell[1])}）"
     return [f"  {label}: " + "・".join(f"{y} {show(cell)}" for y, cell in sorted(years.items())) for label, years in plan.notes.got.items()]
@@ -250,9 +342,9 @@ def _say_switch(w: World, head: str, plan: Switch, out: Found) -> None:
     if plan.first >= len(w.index):
         out.say(head + "数え始められない（決めるための数字が、始めから足りない）")
         return
-    days, hold, m = w.index[plan.first:], plan.hold[plan.first:], B.Months(w.index, plan.first)
+    days, hold = w.index[plan.first:], plan.hold[plan.first:]
     flips = pd.Series(np.append(not hold[0], hold[1:] != hold[:-1])).groupby(days.year).sum()
-    out.say(head + f"数える日 {days[0]:%Y-%m-%d}〜{days[-1]:%Y-%m-%d}・月 {len(m.names)}（後半は {m.names[len(m.names) // 2]} から）・持っている日の割合 {_pct(hold.mean())}")
+    out.say(head + f"数える日 {days[0]:%Y-%m-%d}〜{days[-1]:%Y-%m-%d}・{_length(0, B.Months(w.index, plan.first))}・持っている日の割合 {_pct(hold.mean())}")
     out.say(f"  持つと待つの、入れ替えの回数: {_years(flips)}")
 
 
@@ -261,22 +353,20 @@ def say_number(w: World, number: int, plan: Plan | Switch, out: Found) -> None:
     if isinstance(plan, Switch):
         _say_switch(w, head, plan, out)
         return
-    t = plan.sizes
-    months = lambda b: (lambda m: f"月 {len(m.names)}（後半は {m.names[len(m.names) // 2]} から）")(B.Months(w.index, b, plan.form.last))
+    t, b = plan.sizes, _able(w, number, plan)[1]
+    when = f"買う日 {w.index[min(b)]:%Y-%m-%d}〜{w.index[max(b)]:%Y-%m-%d}・{_length(number, span(w, number, plan))}" if b else ""
     if number == 39 and not plan.groups:                                          # 点検では学ばせないので、組が無い。始まりは、仲間のそろう最初の月
-        on = t[(w.month[t["s"]] >= W._month(learn.PICK)) & (t["pool"] >= picks.POOL)]["s"].tolist()
-        out.say(head + "学ばせるのは、計算のときだけ（点検では、仲間と入力だけを数える）"
-                + (f"。買う日 {w.index[on[0] + 1]:%Y-%m-%d}〜{w.index[on[-1] + 1]:%Y-%m-%d}・{months(on[0] + 1)}" if on else ""))
+        out.say(head + "学ばせるのは、計算のときだけ（点検では、仲間と入力だけを数える）" + (f"。{when}" if when else ""))
     elif not plan.groups:
         out.say(head + f"組は 0（見た日 {len(t):,}）")
     else:
-        b = [g.b for g in plan.groups]
-        out.say(head + f"組 {len(b):,}・買う日 {w.index[min(b)]:%Y-%m-%d}〜{w.index[max(b)]:%Y-%m-%d}・{months(min(b))}・組を作らなかった日 {len(t) - len(b):,}")
+        out.say(head + f"組 {len(b):,}・{when}・組を作らなかった日 {len(t) - len(b):,}")
         out.say("  " + "・".join(f"{k} {v:,}" for k, v in B.run(w.prices, plan.groups, plan.form).counts.items()))
     if len(t):
         year = w.index[t["s"]].year
         if not plan.form.slots:                                                   # 発表のたびに買う形（1.6）
-            out.say("  年ごとの、選んだ件数: " + _years(t.groupby(year)["pick"].sum(), lambda x: f"{x:,}") + _held(w, plan))
+            by = t.groupby(year).agg({"target": "mean", "pool": "sum", "pick": "sum"})
+            out.say("  年ごとの、対象の会社（1 日の平均）／同じ種類の発表／選んだ件数: " + "・".join(f"{y} {a:,.0f}／{b:,}／{c:,}" for y, a, b, c in by.itertuples()) + _held(w, plan))
         else:
             mean = t.groupby(year)[["target", "pool", "pick"]].mean()
             out.say("  年ごとの、対象／仲間／選んだ数（1 回の平均）: " + "・".join(f"{y} {a:,.0f}／{b:,.0f}／{c:,.0f}" for y, a, b, c in mean.itertuples()))
@@ -285,7 +375,7 @@ def say_number(w: World, number: int, plan: Plan | Switch, out: Found) -> None:
 
 
 def _held(w: World, plan: Plan) -> str:
-    """同時に持つ件数の、平均・まん中・いちばん多い日。"""
+    """同時に持つ件数の、平均・まん中・いちばん多い日（数える期間の中だけ）。"""
     n, many = len(w.index), np.zeros(len(w.index) + 1)
     for g in plan.groups:
         ends = np.full(int(g.pick.sum()), min(g.e, n)) if g.exits is None else np.minimum(g.exits[g.pick], n)
@@ -293,7 +383,8 @@ def _held(w: World, plan: Plan) -> str:
         np.subtract.at(many, ends, 1)
     if not plan.groups:
         return ""
-    held = np.cumsum(many[:n])[min(g.b for g in plan.groups):]
+    m = B.counted(w.index, plan.groups, plan.form)
+    held = np.cumsum(many[:n])[m.first:m.end]
     return f"。同時に持つ件数: 平均 {held.mean():,.1f}・まん中 {np.median(held):,.0f}・いちばん多い日 {held.max():,.0f}"
 
 
@@ -367,8 +458,8 @@ def check(r: Ready, numbers: Iterable[int] | None = None, log: Callable[[str], N
         those = [n for n in numbers if X.NEEDS.get(n) == name]
         if gap:
             out.stop(those, gap + ("" if name == "filings" else f"（{FETCH}）"))
-    general = [("決算短信", NEED_SHARES, lambda: say_filled(w, out)), ("時価総額", NEED_CAP, lambda: say_caps(r, out)), ("配当", NEED_DIVIDENDS, lambda: say_dividends(r, out)),
-               ("業種", NEED_SECTORS, lambda: say_sectors(r.frames, out)), ("株の数", TARGETS, lambda: say_undecided(w, numbers, out)), ("数字が無い理由", every, lambda: _say_reasons(w, out))]
+    general = [("決算短信", NEED_DIVIDENDS, lambda: say_filled(w, out)), ("対象の会社", NEED_DIVIDENDS, lambda: say_targets(w, out)), ("時価総額", NEED_CAP, lambda: say_caps(r, out)),
+               ("配当", NEED_DIVIDENDS, lambda: say_dividends(r, out)), ("業種", NEED_SECTORS, lambda: say_sectors(r.frames, out)), ("数字が無い理由", every, lambda: _say_reasons(w, out))]
     for label, those, fn in general:
         _safely(out, those, label, fn)
     for n in numbers:
@@ -377,11 +468,13 @@ def check(r: Ready, numbers: Iterable[int] | None = None, log: Callable[[str], N
         plan = _safely(out, (n,), f"JM-{n} ", lambda n=n: PLANS[n](w))
         if plan is not None:
             plans[n] = plan
-            _safely(out, (n,), f"JM-{n} ", lambda n=n, plan=plan: (say_number(w, n, plan, out), stop_by_notes(n, plan, out)))
+            _safely(out, (n,), f"JM-{n} ", lambda n=n, plan=plan: (say_number(w, n, plan, out), stop_by_notes(n, plan, out), say_empty(w, n, plan, out)))
     for name, fn in X.ABOUT.items():
         those = [n for n in plans if X.NEEDS.get(n) == name]
         if those:
             _safely(out, those, X.label(name), lambda fn=fn: fn(r, plans, out))
+    _safely(out, TARGETS, "株の数", lambda: say_undecided(w, plans, out))
+    _safely(out, every, "月の数", lambda: out.say("- 今の期間のままだと、「数が足りない（判定しない）」になる番号: " + ("・".join(map(str, few(w, plans))) or "無い")))
     if set(U.MEMBERS) & set(plans):
         _safely(out, every, "束ねる形", lambda: out.say(U.foresee(w, plans)))
     _safely(out, every, "重なり", lambda: say_overlaps(w, plans, out))

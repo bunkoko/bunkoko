@@ -23,6 +23,9 @@ DATA = {1: 1_650, 2: 1_650, 3: 1_650, 4: 16_500, 5: 16_500, 6: 16_500, **dict.fr
         26: 39_600, 27: 39_600, 30: 3_300, 33: 3_300, 31: 0, 32: 0, 34: 0}
 DROPS = Q.KINDS["外すだけ"]
 FEW = "通ったのが 1〜2 種類だけで、まとめてくらべる物差しでも、でたらめな世界のいちばん良いものと見分けられない"
+INDEX = "平均には勝ったが、ふつうの指数の投資信託のほうが良かった。"
+UNSEEN = "この目印では見えなかった（優待の効き目が無い、とは読まない）。"                # JM-16 が通らなかったとき
+QUIET_DAYS = "「何も無い日」に、同じ数え方をした差は、今の 490 社で、5 日で −0.03%・20 日で −0.04%（ほぼ 0。docs/arxiv_calc.md 7.17）"
 NIGHTLY = (10, 11, 12, 13, 14, 15, 31, 32, 34)                                    # 続けるなら、平日の夜に毎日見る形
 CHANCE_PASS = 0.05                          # まとめてくらべる物差しで、「でたらめな世界の、いちばん良いもの」と見分けられたとする線
 
@@ -69,11 +72,12 @@ def words(g: X.Got, best: float | None = None, few: bool = False, joined: bool =
     n, verdict, out = g.number, g.judged["verdict"], []
     if verdict == Q.SHORT:
         return ["数が足りないので、判定しない（試した数にも入れない）。"]
+    miss = [UNSEEN] * (n == 16)
     if verdict == Q.BAD:
-        return ["閉じる。"]
-    if verdict == Q.UNSURE:
-        return ["何もしない（追うなら、形を変えずに、これからの記録だけを、新しく登録してから）。"]
-    market = ["平均には勝ったが、ふつうの指数の投資信託のほうが良かった。"] if g.common[X.INDEX] and g.common[X.INDEX]["year"] < 0 else []
+        return ["閉じる。", *miss]
+    market = [INDEX] if g.common[X.INDEX] and g.common[X.INDEX]["year"] < 0 else []
+    if verdict == Q.UNSURE:                                                       # 平均には勝っている（前半・後半ともプラス）ので、ふつうの指数とのことも並べる
+        return ["何もしない（追うなら、形を変えずに、これからの記録だけを、新しく登録してから）。", *miss, *market]
     against = []
     free = g.common[X.VARIANTS["wide"]]                                            # 29・37 には、この版が無い（投資信託は、±30% にそろえない）
     if free and free["year"] <= 0:
@@ -90,13 +94,17 @@ def words(g: X.Got, best: float | None = None, few: bool = False, joined: bool =
         return ["お金は入れない。" + (f"次の段を勧めない: {'・'.join(against)}。" if against else ""),
                 "持つための形ではない（「この種類の手がかりに、まとめて力があるか」に、1 回で答えるためのもの）。",
                 *(["まとめれば力があるかもしれないが、どれかは分からない。1 つを選んで進めない。"] if alone else []), *market]
-    out.append("お金は入れない。" + (f"次の段を勧めない: {'・'.join(against)}。" if against else "次の段は、これからの記録（紙の上の売買）だけ。新しく登録するかは、利用者が決める。"))
+    later = "全部の計算が済んで、まぐれと見分けられるか（1.3）を見た後に、" if best is None else ""      # 途中の回では、通った種類の数を、まだ読めない
+    out.append("お金は入れない。" + (f"次の段を勧めない: {'・'.join(against)}。" if against
+                                      else f"次の段は、これからの記録（紙の上の売買）だけ。新しく登録するかは、{later}利用者が決める。"))
     if Q.kind(n, joined) == Q.CHEAP:
         out.append("安い会社の仲間（1〜6・38・39）は、いくつ通っても、証拠は 1 つ分（「安い会社が良かった時代だった」だけかもしれない）。")
     if n in DROPS:
         out.append("持つための形ではない。「外す条件」として、ほかの形に足すかを、新しく登録してから確かめる。")
     out += market
-    if n == 39 and not (g.more.get(X.MIXED) and g.more[X.MIXED]["year"] > 0):
+    if n == 39 and not g.more.get(X.MIXED):
+        out.append("JM-38 とくらべられなかったので、機械に学ばせる意味があったかは、言えない。")
+    elif n == 39 and g.more[X.MIXED]["year"] <= 0:
         out.append("機械に学ばせる意味は無かった（JM-38 より良くない）。")
     cost = DATA.get(n)
     out.append(f"50 万円なら、くらべる相手との差は 1 年に {g.judged['year'] * MONEY:+,.0f} 円（過去の数字のまま続いたら、の話）・続けるときのデータ代は、"
@@ -152,7 +160,8 @@ def _own(got: dict[int, X.Got]) -> list[str]:
         if g.big:
             b = g.big
             out.append(f"- JM-{n}: 上位 1%（{b['n']:,} 件のうち {b['k']:,} 件）が、儲けの合計に占める割合: {part(b['top'])}（かたよりの無い散らばり方なら {part(b['ruler'])}）"
-                       + (f"・下位 1%: {part(b['low'])}" if n == 34 else "") + ("" if np.isfinite(b["top"]) else "（合計が 0 以下なので、出さない）"))
+                       + (f"・下位 1%: {part(b['low'])}" if n == 34 else "") + ("" if np.isfinite(b["top"]) else "（合計が 0 以下なので、出さない）")
+                       + f"。{QUIET_DAYS}")
     return out or ["- 無い"]
 
 
@@ -160,7 +169,9 @@ def _years(got: dict[int, X.Got]) -> list[str]:
     out = []
     for n, g in got.items():
         t = X.years(g)
-        out.append(f"- JM-{n}: {len(t)} 年のうち、プラス {(t > 0).sum()} 年: " + "・".join(f"{y} {pct(x)}" for y, x in t.items()))
+        head = (f"{len(t)} 回のうち、プラス {(t > 0).sum()} 回（1 回は、12 月〜次の 11 月。書いてあるのは、その 1 月の年）" if n == 21
+                else f"{len(t)} 年のうち、プラス {(t > 0).sum()} 年")
+        out.append(f"- JM-{n}: {head}: " + "・".join(f"{y} {pct(x)}" for y, x in t.items()))
     return out or ["- 無い"]
 
 
@@ -186,7 +197,9 @@ def report(go: Go, got: dict[int, X.Got], now: dict[int, dict], held: dict[int, 
          "どれも「初めて試した 1 つ目」として読んだ判定。右はしは、試した数で線を上げたときの参考。", "",
          *_verdicts(got, now), "### 1.1 判定の後のことば", "",
          *(f"- JM-{n}: {' '.join(words(g, last['best'][2] if last else None, few, (now[n].get('joined') or 0) > 0.5, alone))}" for n, g in got.items()), "",
-         "### 1.2 計算しなかった番号", "", *([f"- JM-{n} {NAMES[n]}: {'／'.join(why)}" for n, why in held.items()] or ["- 無い"]), "",
+         "### 1.2 計算しなかった番号", "",
+         *([f"- JM-{n} {NAMES[n]}: {'／'.join(why)}" for n, why in held.items()]
+           + [f"- 計算できないと決めた番号（理由は docs/jquants_added.md 11 章）: {'・'.join(map(str, sorted(go.without)))}"] * bool(go.without) or ["- 無い"]), "",
          "### 1.3 偶然でもいくつ通るか", "", *_chance(last), *_earlier(before or {}, last, few),
          "## 2. 参考の列（判定しない・ここから良いものを選んで作り直さない）", "", "どれも、くらべる相手との差の 1 年の平均（かっこの中は t 値）。", "",
          *_common(shown), "### 2.1 番号ごとの、参考の列", "", *_own(shown), "",

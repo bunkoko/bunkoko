@@ -18,10 +18,12 @@ from . import book as B
 from . import company as C
 from . import payouts as D
 from . import world as W
+from .judge import ROUNDS
 from .world import ALL, SMALL, World
 
 POOL, LEAST = 100, 20                       # 仲間・選ばれる会社がこれに満たない日は、組を作らない（2 章の頭。16 と 35 の選ばれる会社は 10 社）
 SLOW = dict(slots=3, ramp=True, keep=True)  # 毎月始めて、3 か月持つ形
+NEAR_N = "数え方を戻した予想が、実績より少ないが、丸めの違い（2% 以内）とみなした"            # JM-3（1.4）
 
 
 class Notes:
@@ -149,8 +151,11 @@ def jm2(w: World) -> Plan:
     return calendar(w, june(w, 2009), 12, pick)
 
 
-def cut(w: World, s: int) -> np.ndarray:
-    """配当を減らした会社（JM-3）: 今期の予想・この 3 期の実績のどれかが、その前の期の実績より少ない。くらべられない期は、数えない。"""
+def cut(w: World, s: int) -> tuple[np.ndarray, np.ndarray]:
+    """配当を減らした会社（JM-3）: 今期の予想・この 3 期の実績のどれかが、その前の期の実績より少ない。くらべられない期は、数えない。
+
+    2 つ目は、数え方を戻した予想が実績より少ないが、丸めの違い（2% 以内）とみなした会社（1.4）。
+    """
     k, d, cols = w.company.as_of(s), w.company.docs, np.arange(len(w.codes), dtype=np.int64)
     row = lambda days: C.rows_of(w.index, days)
     split = lambda start, end: w.company.splits.between(cols, row(start - 1), end)[1] > 0
@@ -158,19 +163,27 @@ def cut(w: World, s: int) -> np.ndarray:
     paid, mixed = [d["div"][i] for i in year], [split(d["fy_start"][i], row(d["fy_end"][i])) for i in year]
     start = np.nan_to_num(k.v["fy_start"], nan=C.NEVER).astype(np.int64)
     now, back = k.v["div_now"], k.v["div_note"] == 2                              # 2 ＝ これからの分割・併合を、割って戻した予想
-    out = (now < paid[0] * np.where(back, 1 - W.ROUND - W.TINY, 1)) & ~mixed[0] & ~split(start, np.full(len(cols), s))
+    less = (now < paid[0]) & ~mixed[0] & ~split(start, np.full(len(cols), s))
+    out = less & (now < paid[0] * np.where(back, 1 - W.ROUND - W.TINY, 1))
+    near = less & ~out
     for a, b in ((0, 1), (1, 2), (2, 3)):
         out |= (paid[a] < paid[b]) & ~mixed[a] & ~mixed[b]
-    return out
+    return out, near
 
 
 def jm3(w: World) -> Plan:
+    notes = Notes()
+
     def pick(s, held):
         x = w.company.as_of(s).v["div_yield"]
         on = w.target(s + 1, ALL, median=1e8)
         pool = on & (x < D.TOO_BIG)
-        return on, pool, W.top(x, pool, W.share(pool.sum(), 20)) & ~cut(w, s)
-    return calendar(w, june(w, 2009), 12, pick)
+        high, (less, near) = W.top(x, pool, W.share(pool.sum(), 20)), cut(w, s)
+        notes.add(NEAR_N, w.index[s].year, (high & near).sum())
+        return on, pool, high & ~less
+    plan = calendar(w, june(w, 2009), 12, pick)
+    plan.notes = notes
+    return plan
 
 
 def jm7(w: World) -> Plan:
@@ -287,7 +300,7 @@ def jm20(w: World) -> Plan:
 
 
 def jm21(w: World) -> Plan:
-    ends = [w.last(f"{y}-12") - (2 if y >= 2019 else 3) for y in range(2009, 2026) if w.last(f"{y - 1}-12") >= 0 and w.first(f"{y + 1}-01") < len(w.index)]
+    ends = [w.last(f"{y}-12") - (2 if y >= 2019 else 3) for y in range(ROUNDS[0], ROUNDS[1] + 1) if w.last(f"{y - 1}-12") >= 0 and w.first(f"{y + 1}-01") < len(w.index)]
 
     def score(s):
         a = w.last(f"{w.index[s].year - 1}-12")
@@ -309,6 +322,8 @@ def jm23(w: World) -> Plan:
 
     def score(s):
         m = int(w.month[s + 1])
+        if m - 12 < w.month[0]:                                                   # 1 年前の同じ月が、データの始まりより前
+            return np.full(len(w.codes), np.nan)
         a, z = w.first(m - 12), w.first(m - 11)
         ok = p.priced[a] & p.priced[z] & (w.spell[s] >= 0) & (w.spell[s] <= a)
         return np.where(ok, p.grow[z] / p.grow[a] - 1, np.nan)

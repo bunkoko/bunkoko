@@ -73,6 +73,13 @@ def test_the_forecast_of_a_year_that_was_replaced_is_not_paid():
     assert {k: v for k, v in got.items() if k > "2013-06-01"} == {"2013-09-26": 8, "2013-12-27": 9}
 
 
+@pytest.mark.parametrize(("half", "amount"), [(10, 10), (7, 7), ("", 9)])
+def test_a_half_year_told_under_both_the_old_and_the_new_fiscal_year_is_paid_once(half, amount):
+    changed = doc("2014-02-14", "FY", "2013-12-31", CurFYSt="2013-04-01", Div2Q=9, DivFY=8)    # 第 2 四半期の短信（3 月決算）の後で、12 月決算に変えた
+    got, counts, t = paid([Q2 | {"Div2Q": half}, changed], until="2014-05-30")
+    assert got == {"2013-09-26": amount, "2013-12-27": 8} and len(t) == 2 and counts[D.EMPTY_N] == 0      # はじめに「実績」として出た金額だけ
+
+
 @pytest.mark.parametrize("day", ["2013-09-10", "2013-09-26"])
 def test_a_forecast_with_a_split_before_the_ex_rights_day_is_not_paid(day):
     first = doc("2013-08-09", "1Q", "2014-03-31", FDiv2Q=10, FDivAnn=22)
@@ -98,6 +105,15 @@ def test_a_clear_split_between_the_two_years_is_taken_into_account():
     docs = [FY13 | {"DivFY": 12}, FY14 | {"Div2Q": "", "DivFY": 3}]
     got, _, _ = paid(docs, until="2014-05-30", splits={"a": [("2013-10-01", 2), ("2014-04-02", 2)]})
     assert got["2014-03-27"] == 6                                                    # 去年の 12 円は、今の数え方で 6 円
+
+
+def test_the_year_before_is_known_even_when_its_rights_day_is_before_the_first_price():
+    first = doc("2012-05-10", "FY", "2012-03-31", Div2Q=10, DivFY=12)                 # 日足は 2012-01-02 から。去年の 9 月の分は、書類だけにある
+    half = doc("2012-11-08", "2Q", "2013-03-31", Div2Q=5)
+    got, counts, t = paid([first, half], until="2012-12-28", splits={"a": [("2012-09-26", 2)]})
+    assert got == {"2012-03-28": 12, "2012-09-26": 10} and len(t) == 2 and counts[D.UNKNOWN_N] == 0 and counts[D.RESTORED_N] == 1
+    _, counts, t = paid([first | {"Div2Q": ""}, half], until="2012-12-28", splits={"a": [("2012-09-26", 2)]})
+    assert len(t) == 1 and counts[D.UNKNOWN_N] == 1                                   # 数えるのは、日足の中の権利落ちの分だけ
 
 
 @pytest.mark.parametrize("before", ["", 0])

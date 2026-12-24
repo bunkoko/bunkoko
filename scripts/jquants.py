@@ -61,7 +61,7 @@ def _lock() -> Path:
                 except OSError:
                     alive = False
             if alive:
-                raise SystemExit(f"もう 1 本の J-Quants の呼び出し（fetch か check）が動いている（{f}、番号 {pid or '?'}）。終わるのを待つ")
+                raise SystemExit(f"もう 1 本の J-Quants の作業（取得・確認・足す検証の計算）が動いている（{f}、番号 {pid or '?'}）。終わるのを待つ")
             f.unlink(missing_ok=True)
             continue
         with os.fdopen(fd, "w") as h:
@@ -207,16 +207,26 @@ def _added_fetch(args, getter, sleep, now: pd.Timestamp) -> Path:
     return root
 
 
+def _strangers(args) -> list[str]:
+    """足す検証（added）では使わない引数のうち、付いているもの。黙って捨てると、試すつもりで、1 回だけの計算や、長い取得が始まってしまう。"""
+    given = {"--from": args.start, "--to": args.end, "--what": args.what != WHAT, "--also": args.also, "--plan": args.plan != PLAN, "--retry-empty": args.retry_empty,
+             "--before": args.before is not None, "--warnings-seen": args.warnings_seen}
+    if not args.fetch:
+        given |= {"--dry-run": args.dry_run, "--max-calls": args.max_calls is not None, "--interval": args.interval is not None}
+    return [name for name, on in given.items() if on]
+
+
 def _added(args) -> Path:
     """足す検証（docs/jquants_added.md）。--check は点検だけ（何度でもよい）。付けなければ、もう一度点検してから、指令役の合図のある番号を、1 回だけ計算する。"""
     from cfdbot.added import study as T
 
-    root, made = Path(args.dir), f"{pd.Timestamp.now(tz='Asia/Tokyo'):%Y%m%d-%H%M}"
+    root, made, lock = Path(args.dir), f"{pd.Timestamp.now(tz='Asia/Tokyo'):%Y%m%d-%H%M}", None
     say = lambda x: print(x, file=sys.stderr, flush=True)                          # 進み具合は、書き写す行と混ぜない
     try:
         why = None if args.check else T.refuse(root)
         if why:                                                                    # 計算してはいけない理由は、営業日の表を読む前に言う
             raise J.Stop(why)
+        lock = None if args.check else _lock()                                     # 1 回だけの計算は、同時に 2 つ動かさない・取得の間は始めない
         td = J.read_trading_days(Path(args.trading_days)) if args.trading_days else None
         if not args.check:
             T.gate(root, td)
@@ -233,11 +243,15 @@ def _added(args) -> Path:
         f = T.run(r, found, plans, out=Path(args.out), made=made, log=say)
     except J.Stop as e:
         raise SystemExit(f"止めた: {e}")
+    finally:
+        if lock:
+            lock.unlink(missing_ok=True)
     print(f"\n報告: {f}（判定は 1 章。2 章からは参考で、判定しない）。1 回だけの計算は済んだ（印 {root / T.MARKER}。消さない・動かし直さない）", flush=True)
     return f
 
 
 DAYS_FILE = Path("data") / "jquants_days.csv"       # 別の出所の営業日の表（Yahoo の 1306 の日足の日付だけ。J-Quants のデータではない。コミットしない）
+PLAN, WHAT = "free", "bars,fins,master"             # fetch の、プランと種類の既定
 DAYS_FROM, PERIOD_START = "2008-01-01", "2008-05-07"   # 表を取り始める日・確かめ直しの始まり（docs/survivorship.md 2 章）
 
 
@@ -289,8 +303,8 @@ def main(argv: list[str] | None = None, getter=None, sleep=None) -> Path | None:
     p.add_argument("--out", default="output/jquants")
     p.add_argument("--from", dest="start", help="fetch: 始まりの日（YYYY-MM-DD）。days: 表を取り始める日（既定 2008-01-01）")
     p.add_argument("--to", dest="end", help="fetch: 終わりの日（YYYY-MM-DD）")
-    p.add_argument("--plan", choices=sorted(J.PLAN_INTERVAL), default="free", help="fetch: 契約しているプラン（間隔が決まる。既定は free）")
-    p.add_argument("--what", default="bars,fins,master", help="fetch: 取る種類（bars 日足・fins 財務・master 月末の一覧。カンマ区切り）")
+    p.add_argument("--plan", choices=sorted(J.PLAN_INTERVAL), default=PLAN, help="fetch: 契約しているプラン（間隔が決まる。既定は free）")
+    p.add_argument("--what", default=WHAT, help="fetch: 取る種類（bars 日足・fins 財務・master 月末の一覧。カンマ区切り）")
     p.add_argument("--also", action="append", default=[], metavar="名前=/入口",
                    help="fetch: 日付 1 つで呼べるほかの入口を足す（入口の名前を公式の文書で確かめた後だけ。配当金など）")
     p.add_argument("--dir", default=str(J.DATA_DIR), help="fetch・status: 置き場所（既定 data/jquants。コミットしない）")
@@ -321,6 +335,10 @@ def main(argv: list[str] | None = None, getter=None, sleep=None) -> Path | None:
     if args.command == "days":
         return _days(args)
     if args.command == "added":
+        odd = _strangers(args)
+        if odd:
+            raise SystemExit(f"止めた: {'・'.join(odd)} は、足す検証の" + ("、別のデータの取得には使わない（取る期間とプランは、もとのデータに合わせて、道具が決める）" if args.fetch else
+                             "点検と計算には使わない（別のデータの取得の様子なら ./cfd jquants added --fetch --dry-run）"))
         return _added_fetch(args, getter, sleep, today) if args.fetch else _added(args)
 
     if getter is None:

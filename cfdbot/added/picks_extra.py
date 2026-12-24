@@ -22,7 +22,6 @@ from . import world as W
 from .picks import LEAST, SLOW, Plan, calendar, june, over, ranked, without
 from .world import ALL, SMALL, World, once
 
-YEAR_DAYS = 365                             # 「1 年」の、暦の日数
 ACCOUNTS = {"current assets": "ca", "current liabilities": "cl", "noncurrent liabilities": "ncl", "gross profit": "gp", "investment securities": "inv", "liabilities": "debt"}
 HELD, REPORTED = 0.7, 0.6                   # 4: 投資有価証券のうち、数える割合・入れるのに要る、書いてある会社の割合（どの年も）
 ENOUGH, ITEMS = 7, 9                        # 6: 数えられる項目がこれに満たない会社は、選ばない・全部の項目の数（9 分の 7 以上）
@@ -74,7 +73,7 @@ def accounts(fs: dict[str, str]) -> dict[str, float]:
     for name, text in fs.items():
         key = account(name)
         if key:
-            out[key] = max(_amount(text), out[key]) if out[key] == out[key] else _amount(text)
+            out[key] = float(np.fmax(_amount(text), out[key]))                    # 片方が空なら、数字のあるほう
     if out["ncl"] != out["ncl"]:
         out["ncl"] = out["debt"] - out["cl"]
     return out
@@ -233,18 +232,15 @@ def jm26(w: World) -> Plan:
         left, seen = remaining(w, s)
         ok = (seen >= 0) & (w.company.splits.between(cols, seen, np.full(len(cols), s))[1] == 0)
         on, mark = w.target(s + 1, ALL), np.where(ok, over(left, w.company.as_of(s).v["shares"]), np.nan)
-        size, spot = SIZES[w.lists.size[w.lists.use[s + 1]]], np.full(len(cols), np.nan)
-        for k in (1, 2, 3):
-            spot = np.where(size == k, W.place(mark, on & (size == k)), spot)     # 同じ大きさの会社の中の順位
-        pool = on & np.isfinite(spot)
-        return on, pool, W.sell_line(-spot, pool, held)
+        size, pool = SIZES[w.lists.size[w.lists.use[s + 1]]], on & np.isfinite(mark)
+        return on, pool, np.logical_or.reduce([W.sell_line(-mark, pool & (size == k), held) for k in (1, 2, 3)])      # 20% も、売る線 40% も、同じ大きさの会社の中で
     return calendar(w, w.ends("2012-02"), 1, pick, line=True, keep=True)
 
 
 # --------------------------------------------------------------------------- JM-27
 @once
 def shorts(w: World) -> dict[str, np.ndarray | dict]:
-    """空売りの報告の 1 行ずつ: who（会社と、報告した人）・calc（計算の日）・disc（公表の日）・share（割合）・gone（取り消しの記録か）。
+    """空売りの報告の 1 行ずつ: who（会社と、報告した人）・calc（計算の日）・disc（公表の日）・share（割合。読めなければ欠け）・gone（取り消しの記録か）。
 
     notes ＝ 書き込み（数字は 0 にそろえる）→ 報告の数と、書いた人の番号（点検に出す）。
     """
@@ -256,25 +252,30 @@ def shorts(w: World) -> dict[str, np.ndarray | dict]:
         ids = np.array([names.setdefault(k, len(names)) for k in kinds], dtype=np.int64)
         j, x = w.codes.get_indexer(t["Code"]), numbers(t["ShrtPosToSO"])
         got = np.column_stack([j, ids[who], day_of(t["CalcDate"]), day_of(t["DiscDate"]), t["Notes"].str.contains(CANCELLED)]).astype(np.int64)
-        parts.append((got[(j >= 0) & np.isfinite(x)], x[(j >= 0) & np.isfinite(x)]))
+        parts.append((got[j >= 0], x[j >= 0]))
         said = np.flatnonzero(t["Notes"] != "")
         for text, i in zip(t["Notes"].to_numpy()[said], ids[who][said], strict=True):
             n, people = notes.setdefault(re.sub(r"\d", "0", unicodedata.normalize("NFKC", text).strip()), (0, set()))
             notes[re.sub(r"\d", "0", unicodedata.normalize("NFKC", text).strip())] = (n + 1, people | {int(i)})
     a, x = (np.concatenate(p) for p in zip(*parts, strict=True)) if parts else (np.zeros((0, 5), dtype=np.int64), np.zeros(0))
-    order = np.lexsort((x, a[:, 3], a[:, 2], a[:, 1], a[:, 0]))                   # 会社 → 報告した人 → 計算の日 → 公表の日 → 割合
+    order = np.lexsort((np.nan_to_num(x, nan=-1), a[:, 3], a[:, 2], a[:, 1], a[:, 0]))      # 会社 → 報告した人 → 計算の日 → 公表の日 → 割合（読めないものが先）
     a, x = a[order], x[order]
     return {"j": a[:, 0], "who": a[:, 1], "calc": a[:, 2], "disc": a[:, 3], "gone": a[:, 4] == 1, "share": x, "notes": notes}
 
 
 def short_line(share: np.ndarray) -> float:
     """「0.5% 以上」の線を、割合の書き方（0.005 か、0.5 か）に合わせる。どちらとも言えないときは、点検で止まる（5 章）。"""
+    share = share[np.isfinite(share)]
     return LARGE_SHORT if not len(share) or np.median(share) < 0.05 else LARGE_SHORT * 100
 
 
-def shorted(t: dict[str, np.ndarray], today: int, line: float) -> np.ndarray:
-    """today の夜に、大口の空売りが入っている会社の番号。"""
-    on = (t["disc"] <= today) & (t["calc"] >= today - YEAR_DAYS)
+def lately(w: World, t: dict[str, np.ndarray], s: int) -> np.ndarray:
+    """s の夜までに公表されていて、計算の日が（暦の）1 年より前ではない報告。"""
+    return (t["disc"] <= today(w, s)) & (t["calc"] >= (w.index[s] - pd.DateOffset(years=1) - pd.Timestamp(0)).days)
+
+
+def shorted(t: dict[str, np.ndarray], on: np.ndarray, line: float) -> np.ndarray:
+    """on の報告を見て、大口の空売りが入っている会社の番号。いちばん新しい報告の割合が読めなければ、入っていないとみる。"""
     j, who, calc, disc, gone, share = (t[k][on] for k in ("j", "who", "calc", "disc", "gone", "share"))
     if not len(j):
         return np.zeros(0, dtype=np.int64)
@@ -294,7 +295,7 @@ def jm27(w: World) -> Plan:
 
     def pick(s, held):
         on = w.target(s + 1, ALL)
-        return on, on, on & ~W.mask(shorted(t, (w.index[s] - pd.Timestamp(0)).days, line), len(on))
+        return on, on, on & ~W.mask(shorted(t, lately(w, t, s), line), len(on))
     return calendar(w, w.ends("2013-12"), 1, pick, keep=True)
 
 
@@ -335,10 +336,10 @@ def told_on(days: pd.Series, times: pd.Series) -> tuple[np.ndarray, np.ndarray]:
 
 
 def filings(w: World, name: str, *cols: str) -> pd.DataFrame:
-    """年の報告書の表。j ＝ 会社・day ＝ 出た日・per ＝ 決算期の終わりの月。会社ごとに、出た順に並べる。"""
+    """年の報告書の表。j ＝ 会社・day ＝ 出た日（late ＝ 20 時より後で、次の日に回した）・per ＝ 決算期の終わりの月。会社ごとに、出た順に並べる。"""
     t = w.whole(name, "DocId", "Code", "SubDate", "SubTime", "PerEn", *cols)
     day, sec = told_on(t["SubDate"], t["SubTime"])
-    t = t[["DocId", *cols]].assign(j=w.codes.get_indexer(t["Code"]), day=day, sec=sec, per=C._month(day_of(t["PerEn"])))
+    t = t[["DocId", *cols]].assign(j=w.codes.get_indexer(t["Code"]), day=day, sec=sec, late=day != day_of(t["SubDate"]), per=C._month(day_of(t["PerEn"])))
     return t[(t["j"] >= 0) & (t["day"] > C.NEVER)].sort_values(["j", "day", "sec", "DocId"], kind="stable").reset_index(drop=True)
 
 
@@ -355,9 +356,8 @@ def newest(w: World, t: pd.DataFrame, s: int) -> tuple[pd.DataFrame, pd.DataFram
 
 @lru_cache(maxsize=None)
 def plain(name: str) -> str:
-    """会社の名前を、くらべる形にする（文字の幅をそろえ、空白・株式会社・（株）・（常任代理人 …）を取る）。"""
-    x = re.sub(r"\(常任代理人.*", "", unicodedata.normalize("NFKC", str(name)), flags=re.DOTALL)
-    return re.sub(r"\s|\(株\)|株式会社", "", x)
+    """会社の名前を、くらべる形にする（文字の幅をそろえ、空白・株式会社・（株）・（常任代理人 …）を取る。言葉の中に空白や改行があることがあるので、空白を先に）。"""
+    return re.sub(r"\(常任代理人.*|\(株\)|株式会社", "", re.sub(r"\s", "", unicodedata.normalize("NFKC", str(name))))
 
 
 def children(w: World, t: pd.DataFrame, s: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -401,11 +401,12 @@ def crossed(w: World) -> pd.DataFrame:
         n, v, have = n + np.where(on, many, 0), v + np.where(on, worth, 0), have + (on << i)
     d = w.company.docs
     docs = pd.DataFrame({"j": d["j"], "per": C._month(d["fy_end"]), "eq": d["eq"], "eq_day": d["day"]})[d["kind"] == C.ANNUAL].drop_duplicates(["j", "per"])
-    return t[["DocId", "j", "day", "per"]].assign(n=n, v=v, have=have).merge(docs, on=["j", "per"], how="left")
+    return t[["DocId", "j", "day", "late", "per"]].assign(n=n, v=v, have=have).merge(docs, on=["j", "per"], how="left")
 
 
-def holdings(w: World, t: pd.DataFrame, s: int) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """会社ごとの、持ち合いの額 ÷ 純資産（2 年で同じ欄に数字のある会社だけ。ほかは欠け）・銘柄の数を減らしたか・2 年で同じ欄に数字があるか・片方の年だけ空の欄があるか。"""
+def holdings(w: World, t: pd.DataFrame, s: int) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """会社ごとの、持ち合いの額 ÷ 純資産（2 年で同じ欄に数字のある会社だけ。ほかは欠け）・銘柄の数を減らしたか・2 年で同じ欄に数字があるか・片方の年だけ空の欄があるか・
+    会社自身の欄が、2 年とも空か。"""
     known, last = newest(w, t, s)
     before = known.drop_duplicates(["j", "per"], keep="last")[["j", "per", "n", "have"]].rename(columns={"n": "n0", "have": "have0"})
     x = last.assign(per=last["per"] - 12).merge(before, on=["j", "per"], how="inner")
@@ -413,7 +414,7 @@ def holdings(w: World, t: pd.DataFrame, s: int) -> tuple[np.ndarray, np.ndarray,
     j, m = x["j"].to_numpy(), len(w.codes)
     ratio = np.full(m, np.nan)
     ratio[j] = np.where(same & (x["eq_day"] <= today(w, s)).to_numpy(), over(x["v"].to_numpy(), x["eq"].to_numpy()), np.nan)
-    return ratio, *(W.mask(j[np.asarray(on)], m) for on in (x["n"] < x["n0"], same, x["have"] != x["have0"]))
+    return ratio, *(W.mask(j[np.asarray(on)], m) for on in (x["n"] < x["n0"], same, x["have"] != x["have0"], (x["have"] == x["have0"]) & (x["have"] % 2 == 0)))
 
 
 def jm33(w: World) -> Plan:

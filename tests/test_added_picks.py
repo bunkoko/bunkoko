@@ -151,7 +151,9 @@ def test_jm3_does_not_call_a_split_or_a_rounding_a_cut():
             paid(122, 2013, 20.3, NxFDivAnn=100), paid(123, 2013, 20.5, NxFDivAnn=100)]   # 5 株を 1 株に: 100 ÷ 5 ＝ 20（1.5% 少ない・2.4% 少ない）
     w = world(raw_open=raw, raw=raw, factor=factor, docs=docs, lists=M.lists_of(INDEX, CODES))
     M.known(w, june(w, 2013), div_yield=UP / 1e4)
-    assert picked(only(K.plan(w, 3), "2013-07-01")) == [*range(100, 123), 124]
+    plan = K.plan(w, 3)
+    assert picked(only(plan, "2013-07-01")) == [*range(100, 123), 124]
+    assert plan.notes.got["数え方を戻した予想が、実績より少ないが、丸めの違い（2% 以内）とみなした"][2013] == [1, 0]      # 点検に、数を出す（122 の 1 社）
 
 
 def test_jm3_ignores_yields_of_a_fifth_and_thinly_traded_companies():
@@ -352,6 +354,15 @@ def test_jm23_buys_what_was_strong_in_the_same_month_a_year_ago_with_its_dividen
     paid_in = [doc("2008-08-08", "FY", "2008-06-30", code=M.code(5), DivAnn=150, DivFY=150)]
     w = world(raw_open=o, raw=raw, docs=paid_in)
     assert len(payouts.table(w.company)[0]) == 1 and 5 in picked(K.plan(w, 23).groups[0])    # 6 月の終わりの配当 15%
+
+
+def test_jm23_needs_the_same_month_a_year_ago_to_be_in_the_data():
+    days = pd.bdate_range("2024-12-02", "2026-06-30")                                 # 無料の試しと同じくらいの、短いデータ
+    codes = [M.code(i) for i in range(N)]
+    raw = M.flat(days, codes)
+    w = M.world_of(raw, raw)
+    plan = K.plan(w, 23)
+    assert f"{w.index[plan.groups[0].b]:%Y-%m-%d}" == "2025-12-01"                    # 2024 年 12 月の始めから、2025 年 1 月の始めまでの値動きで選ぶ組から
 
 
 def industry_world(edit=None, **kw):

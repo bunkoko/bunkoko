@@ -58,6 +58,31 @@ def test_the_share_of_filled_figures_is_counted_by_year_and_a_low_year_stops(r):
     assert set(K.NEED_SHARES) == {*range(1, 10), 12, 14, 18, 20, 26, 33, 38, 39}
 
 
+def test_a_year_without_any_result_document_waits_for_the_commander():
+    parts = market()
+    docs = parts["docs"].copy()
+    docs.loc[docs["DiscDate"].str.startswith("2013"), "DocType"] = "知らない書類"
+    w, out = M.world_of(**{k: v for k, v in parts.items() if k != "cap"} | {"docs": docs}), K.Found()
+    K.say_filled(w, out)
+    assert K.filled(w)["決算短信"].loc[2013] == 0 and any(x.startswith("- 決算短信の数: 2012 ") and "・2013 0・2014 " in x for x in out.lines)
+    assert [n for n, _ in out.stops] == [K.NEED_DIVIDENDS] and "1 件も無い年がある: 2013" in out.stops[0][1]      # 配当の表も、決算短信から作る
+
+
+def test_a_year_without_any_target_company_waits_for_the_commander():
+    parts = {k: v for k, v in market().items() if k != "cap"}
+    w, out = M.world_of(**parts), K.Found()
+    K.say_targets(w, out)
+    assert not out.stops and out.lines[0].startswith("- 対象の会社（大きい会社も）の数（月の終わりの平均）: 2012 ")      # 始めの 60 営業日は、まだ選べないので、数えない
+    value = parts["value"].copy()
+    value.loc["2012-10-01":"2014-03-31"] = 0
+    w, out = M.world_of(**parts | {"value": value}), K.Found()
+    K.say_targets(w, out)
+    assert [n for n, _ in out.stops] == [K.NEED_DIVIDENDS] and "1 社もいない年がある: 2013" in out.stops[0][1] and "・2013 0・" in out.lines[0]
+    short, out = M.world_of(**{k: v[:40] if k != "docs" and k != "lists" else v for k, v in parts.items()}), K.Found()
+    K.say_targets(short, out)
+    assert not out.stops                                                              # 60 営業日に満たないデータでは、見る月が無い
+
+
 # --------------------------------------------------------------------------- 時価総額の見くらべ
 def test_our_market_value_is_compared_with_the_given_one_every_month_end(r):
     t = K.caps(r)
@@ -79,6 +104,16 @@ def test_a_year_with_too_many_different_market_values_stops_the_numbers_that_use
     assert set(K.NEED_CAP) == {1, 2, 4, 5, 6, 9, 12, 14, 18, 20, 38, 39}
 
 
+def test_the_middle_ratio_shows_the_unit_of_the_given_market_value():
+    parts = market()
+    cap = parts["cap"].copy()
+    cap[year(INDEX, 2013)] /= 1e6                                                     # 2013 年だけ、百万円
+    out = K.Found()
+    K.say_caps(M.ready_of(**parts | {"cap": cap}), out)
+    line, = [x for x in out.lines if "日足のものと 1 割の内で合う割合" in x]
+    assert "・2013 0%（まん中の比 1,000,000）・2014 " in line and line.count("（まん中の比 1）") == 2 and [n for n, _ in out.stops] == [K.NEED_CAP]
+
+
 def test_a_year_without_the_given_market_value_cannot_be_compared():
     parts = market()
     cap = parts["cap"].copy()
@@ -98,16 +133,17 @@ def half_yearly(r, scale: float = 1.0, only=("2014-06", "2014-12")) -> pd.DataFr
     return pd.DataFrame(rows)
 
 
-@pytest.mark.parametrize(("scale", "stopped"), [(1.05, False), (1.2, True), (1e-6, True)])
-def test_a_year_without_the_given_market_value_is_compared_with_the_half_yearly_table(scale, stopped):
+@pytest.mark.parametrize(("scale", "stopped", "middle"), [(1.05, False, "0.952"), (1.2, True, "0.833"), (1e-6, True, "1,000,000")])
+def test_a_year_without_the_given_market_value_is_compared_with_the_half_yearly_table(scale, stopped, middle):
     parts = market()
     cap = parts["cap"].copy()
     cap[year(INDEX, 2014)] = np.nan
     r, out = M.ready_of(**parts | {"cap": cap}), K.Found()
     r.w.more = M.more(valuation=half_yearly(r, scale, ("2013-06", "2013-12", "2014-06", "2014-12")))
     K.say_caps(r, out)
-    line = next(x for x in out.lines if "割安さの指標" in x)                          # 2013 年は、日足に時価総額があるので、見くらべない
-    assert "2014" in line and "2013" not in line and f"まん中の比 {1 / scale:.3g}" in line
+    there, line = [x for x in out.lines if "割安さの指標" in x]                       # 2013 年は、日足に時価総額があるので、止める線は当てない（見くらべた数だけ出す）
+    assert there.startswith("- 日足に時価総額のある年") and "止める線は無い" in there and f"2013 {'100%' if scale == 1.05 else '0%'}（まん中の比 {middle}）" in there and "2014" not in there
+    assert "日足に時価総額の無い年" in line and "2014" in line and "2013" not in line and f"まん中の比 {middle}" in line
     assert [n for n, _ in out.stops] == ([K.NEED_CAP] if stopped else []) and (not stopped or "割安さの指標" in out.stops[0][1])
 
 
@@ -123,7 +159,7 @@ def test_the_half_yearly_table_must_cover_half_of_the_companies_and_an_odd_one_d
         out, r.w.more = K.Found(), M.more(valuation=table.iloc[:kept])
         r.w._made.clear()
         K.say_caps(r, out)
-        assert ["見くらべられない" in why for _, why in out.stops] == [True] * stopped and any("（まん中の比 1）" in x for x in out.lines) != stopped
+        assert ["見くらべられない" in why for _, why in out.stops] == [True] * stopped and any("無い年" in x and "（まん中の比 1）" in x for x in out.lines) != stopped
 
 
 def test_a_year_in_neither_table_still_waits_and_says_what_to_fetch():
@@ -220,20 +256,22 @@ def test_a_year_that_loses_too_many_companies_to_unknown_share_counts_stops_that
         factor.iloc[days.get_loc(pd.Timestamp("2013-04-15")), i] = 0.5
     factor.iloc[days.get_loc(pd.Timestamp("2013-04-15")), 20:] = 0.5
     w = M.world_of(raw, raw, factor=factor, docs=docs, lists=M.lists_of(days, codes, market=places))
-    got = K.undecided(w, 1)
-    assert got.loc[2012] == 0 and got.loc[2013] == pytest.approx(3 / 20 * 6 / 11)      # 5〜10 月の終わりの 6 回（11 月は書類が古くて、もう使わない。12 月は次の営業日が無い）
+    seen = lambda *months, since="2012-06", slots=1: Plan(B.Form(slots), rows=[(s, 20, 0, 0) for s in w.ends(since, months=months or range(1, 13))])
+    first = B.Group(b=w.first("2013-03"), e=len(days), pool=np.arange(3), pick=np.ones(3, dtype=bool))      # 発表の後に買う形は、最初の 1 件の月から、月の終わりごとに見る
+    plans = {n: seen() for n in (18, 20, 26, 38, 39)} | {n: seen(6) for n in (1, 2, 4, 5, 6)} | {9: seen(2, 5, 8, 11), 12: Plan(B.Form(0), [first]), 14: Plan(B.Form(0), [first]), 33: seen(7, since="2021-07")}
+    got = K.undecided(w, plans)
+    assert set(got) == set(plans) - {33} and got[1].to_dict() == {2013: pytest.approx(3 / 20)}      # 33 は、選ぶ日がまだ無い。2012 年の 6 月は、日足が 60 日に足りず、対象の会社がいない
+    assert got[20].loc[2012] == 0 and got[20].loc[2013] == pytest.approx(3 / 20 * 6 / 11)      # 5〜10 月の終わりの 6 回（11 月は書類が古くて、もう使わない。12 月は次の営業日が無い）
+    assert got[9].loc[2013] == pytest.approx(3 / 20 * 2 / 4) and got[12].to_dict() == {2013: pytest.approx(3 / 20 * 6 / 9)}
     out = K.Found()
-    K.say_undecided(w, K.PLANS, out)
-    assert not out.stops
+    K.say_undecided(w, plans, out)
+    assert [n for n, _ in out.stops] == [(1, 2, 4, 5, 6)] and "JM-1 は 2013 15.0%" in out.stops[0][1]
     for i in range(3, 6):
         factor.iloc[days.get_loc(pd.Timestamp("2013-04-15")), i] = 0.5
     out = K.Found()
     w = M.world_of(raw, raw, factor=factor, docs=docs, lists=M.lists_of(days, codes, market=places))
-    K.say_undecided(w, K.PLANS, out)
-    assert [n for n, _ in out.stops] == [(1, 2, 4, 5, 6, 9, 12, 14, 18, 20, 26, 33, 38, 39)] and "2013" in out.stops[0][1]
-    out = K.Found()
-    K.say_undecided(w, (3, 9, 26), out)                                               # 点検する番号だけ
-    assert [n for n, _ in out.stops] == [(9, 26)] and len(out.lines) == 2
+    K.say_undecided(w, plans | {3: seen()}, out)                                      # 3 は、株の数を使わない
+    assert [n for n, _ in out.stops] == [(1, 2, 4, 5, 6, 9, 12, 14, 18, 20, 26, 38, 39)] and "2013" in out.stops[0][1] and len(out.lines) == 13
 
 
 def test_the_reasons_for_missing_figures_are_counted_at_the_end_of_june(r):
@@ -272,12 +310,56 @@ def test_the_overlap_is_the_share_of_the_quiet_picks_that_are_also_cheap():
     assert K.overlap(one, quiet) == {100: 1.0, 300: 1.0}
 
 
+def test_a_number_without_any_group_in_a_year_waits_for_the_commander(r):
+    w, pool = r.w, np.arange(30)
+    group = lambda b: B.Group(b=b, e=b + 5, pool=pool, pick=pool < 20)
+    ends = w.ends("2012-10")
+    every = Plan(B.Form(1), [group(s + 1) for s in ends], [(s, 30, 30, 20) for s in ends])
+    assert K.empty_years(w, 7, every) == []
+    assert K.empty_years(w, 7, Plan(B.Form(1), [g for g in every.groups if w.index[g.b].year != 2013], every.rows)) == [2013]
+    late = Plan(B.Form(1), every.groups[-1:], every.rows)
+    assert K.empty_years(w, 7, late) == [2012, 2013] and K.empty_years(w, 35, late) == []      # 35 は、10 社そろった月から始まる
+    less = lambda y: Plan(B.Form(1), [], [(s, 100, 100 if w.index[s + 1].year != y else 99, 0) for s in ends])
+    assert K.empty_years(w, 39, less(2014)) == [2014] and K.empty_years(w, 39, less(2013)) == []      # 39 は、点検では学ばせないので、仲間のそろう月で（選び始める 2014-01 より前は、見ない）
+    news = lambda *days: Plan(B.Form(0), [group(w.index.searchsorted(pd.Timestamp(d))) for d in days])
+    assert K.empty_years(w, 10, news("2012-09-03", "2013-02-01", "2014-02-03")) == [] and K.empty_years(w, 10, news("2012-09-03", "2014-02-03")) == [2013]
+    assert K.empty_years(w, 10, news("2012-09-03", "2013-02-01")) == [2014]           # 終わりの年も、まるごと入っていれば見る（12-30 まで）
+    assert K.empty_years(w, 36, Plan(B.Form(0, last=pd.Period("2013-12", "M")), news("2012-09-03", "2013-02-01").groups)) == []      # 数え終えた後の年は、見ない
+    for plan, words in ((Plan(B.Form(1), [], every.rows), "組が 1 つも作れない"), (Plan(B.Form(1), every.groups[-1:], every.rows), "組が 1 つも無い年がある: 2012・2013")):
+        out = K.Found()
+        K.say_empty(w, 7, plan, out)
+        assert [n for n, _ in out.stops] == [(7,)] and out.stops[0][1].startswith(f"JM-7: {words}")
+    out = K.Found()
+    K.say_empty(w, 7, every, out)
+    assert not out.stops
+
+
+def test_the_year_end_test_shows_rounds_instead_of_months():
+    index = pd.bdate_range("2020-06-01", "2027-01-29")
+    w = M.ready_of(**M.lively(index, n=130, seed=2)).w
+    plan, out = K.PLANS[21](w), K.Found()
+    assert [w.index[g.b].year for g in plan.groups] == [2021, 2022, 2023, 2024, 2025]
+    K.say_number(w, 21, plan, out)
+    assert "・回 5（1 回は、12 月〜次の 11 月。後半は 2024-01 の回から）・" in out.lines[0] and "月 " not in out.lines[0].split("回 5")[0]
+    assert K.few(w, {21: plan}) == [21] and K.few(w, {20: Plan(B.Form(1), [B.Group(b=len(index) - k, e=len(index), pool=np.arange(3), pick=np.arange(3) < 1)]) for k in (1,)}) == [20]
+
+
+def test_the_numbers_with_too_few_months_are_named_in_one_line(r):
+    n = len(r.w.index)                                                                # 2012-06〜2014-12 の 31 か月
+    one = Plan(B.Form(1), [B.Group(b=0, e=n, pool=np.arange(3), pick=np.arange(3) < 1)])
+    assert K.few(r.w, {7: one, 29: F.Switch(A.FUND, np.ones(n, dtype=bool), np.zeros(0, dtype=int), 0)}) == [7, 29]
+
+
 def test_the_number_of_companies_held_at_the_same_time_is_counted_day_by_day(r):
     n, pool = len(r.w.index), np.arange(5)
     one = lambda b, e, k: B.Group(b=b, e=e, pool=pool, pick=pool < k)
     text = K._held(r.w, Plan(B.Form(0), [one(n - 20, n - 10, 2), one(n - 15, n - 5, 1), one(n - 5, n + 30, 1)]))
     held = [2] * 5 + [3] * 5 + [1] * 5 + [1] * 5                                      # データの終わりで途中のものは、終わりまで
     assert text == f"。同時に持つ件数: 平均 {np.mean(held):.1f}・まん中 {np.median(held):.0f}・いちばん多い日 3"
+    last, b = pd.Period("2013-06", "M"), r.w.first("2013-06") - 5                     # 数え終える月があれば、その後の日は入れない（36）
+    days = r.w.first("2013-07") - b
+    text = K._held(r.w, Plan(B.Form(0, last=last), [one(b, b + 10, 4)]))
+    assert text == f"。同時に持つ件数: 平均 {40 / days:.1f}・まん中 {0 if days > 20 else 4}・いちばん多い日 4"
 
 
 # --------------------------------------------------------------------------- 全部
@@ -306,6 +388,13 @@ def test_the_whole_check_runs_on_a_short_data_set_and_lists_every_number(whole):
     assert not any(line.rstrip().endswith(":") for line in out.lines)                                             # 中身の無い行は、出さない
     assert any("権利の月の半分" in why for why in out.of(16)) and not any("権利の月の半分" in why for why in out.of(1))
     assert by_event(out.lines) == {10}                                                                            # 36 も発表の形だが、この期間には、移った会社がいない
+    sizes = plans[10].sizes.groupby(r.w.index[plans[10].sizes["s"]].year)
+    line, = [x for x in out.lines if "同じ種類の発表／選んだ件数" in x]
+    assert all(f"{y} {t['target'].mean():,.0f}／{t['pool'].sum():,}／{t['pick'].sum():,}" in line for y, t in sizes)
+    few, = [x for x in out.lines if "「数が足りない（判定しない）」になる番号" in x]
+    none = [n for n in plans if not plans[n].groups]
+    assert {36} <= set(none) != set(plans) and few.endswith(": " + "・".join(str(n) for n in plans if n not in none))      # 2 年分しか無いので、組のある番号は、どれも
+    assert [those for those, why in out.stops if "組が 1 つも作れない" in why] == [(n,) for n in none]
     assert "- 材料を作るときの行の見本" in out.lines
     marked = {int(j) for g in plans[16].groups for j in g.pool[g.pick]}
     line = next(x for x in out.lines if x.startswith("- JM-16 印の付いた会社の"))

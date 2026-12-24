@@ -85,6 +85,12 @@ def test_the_year_end_test_is_counted_once_a_year_with_its_selling_cost():
     assert rows[0].tolist() == [11, 222, 333, 444] and rows[1].shape == (2, 4) and rows[1][1].tolist() == [11, 222, 333, 444]
 
 
+def test_the_months_after_the_last_round_do_not_make_another_round():
+    m = pd.period_range("2009-12", "2027-03", freq="M")                                # 組は 2025 年の終わりまで。データは、その後もある
+    at, (one, many) = G.yearly(m, np.ones(len(m)), np.ones((2, len(m))))
+    assert len(at) == len(one) == 17 and [str(at[0]), str(at[-1])] == ["2010-01", "2026-01"] and set(one) == {12} and many.shape == (2, 17)
+
+
 def test_the_year_end_test_needs_fifteen_years_and_is_shown_per_year():
     d = np.where(np.arange(17) % 2, 0.03, 0.01)
     at = pd.PeriodIndex([f"{y}-01" for y in range(2010, 2027)], freq="M")

@@ -67,6 +67,8 @@ def test_the_reasons_not_to_compute_come_in_order(tmp_path, monkeypatch):
     assert T.refuse(tmp_path) is None and T.left(tmp_path) == [10]                    # 済んでいない番号だけが、残る
     monkeypatch.setattr(T, "RESULT", {10: "2027-01-10 使えない"})
     assert "もう 1 回計算した" in T.refuse(tmp_path)
+    go(monkeypatch, (*NUMBERS, 7))                                                    # 道具には結果があるのに、印に無い ＝ 印のファイルが消えたか、古い
+    assert "印に無い番号がある: 10（" in T.refuse(tmp_path)
     monkeypatch.setattr(T, "RESULT", {})
     (tmp_path / T.MARKER).write_text("{こわれた", encoding="utf-8")
     assert "読めない" in T.refuse(tmp_path)                                           # 印がこわれていたら、済んだ番号が分からないので、動かさない
@@ -93,9 +95,34 @@ def test_the_last_signal_must_say_what_happens_to_every_number(root, monkeypatch
     assert T.refuse(root) is None
     monkeypatch.setattr(T, "RESULT", {rest[0]: "2027-01-10 使えない"})
     last(monkeypatch, (39, 40), 146, without=tuple(n for n in rest[1:] if n < 39))
+    assert f"印に無い番号がある: {rest[0]}（" in T.refuse(root)                         # 月ごとの数字が無いまま、束ねる 40 とまとめを作らない
+    (root / T.MARKER).write_text(json.dumps(done | {rest[0]: {"trial": 146}}), encoding="utf-8")
     assert T.refuse(root) is None
     last(monkeypatch, (rest[1], 39, 40), 146, without=tuple(rest[1:-2]))
     assert f"計算する番号と、計算できないと決めた番号の、両方に書いてある: {rest[1]}" in T.refuse(root)
+
+
+def test_the_first_trial_number_follows_the_six_tests_and_ends_where_the_line_was_drawn(root, monkeypatch):
+    six = lambda before, done: (root / recheck.MARKER).write_text(json.dumps({"before": before, "done": done}), encoding="utf-8")
+    six(110, ["S-E1", "S-F1", "S-J7", "S-M2b", "S-C3", "S-E1s"])
+    go(monkeypatch)                                                                   # 116 ＋ 39 個 ＝ 155（参考の線 2.681 を引いた数）
+    assert T.refuse(root) is None
+    monkeypatch.setattr(T, "GO", replace(T.GO, before=115))                           # 登録済みの 6 つが、116 まで使った
+    assert "もう使った通し番号（116）より小さい" in T.refuse(root)
+    six(109, ["S-E1", "S-F1"])
+    assert "最後の番号が 154" in T.refuse(root) and "judge.py" in T.refuse(root)        # 線を引いた数と、ちがう
+    monkeypatch.setattr(Q, "LAST", 154)
+    assert T.refuse(root) is None
+    monkeypatch.setattr(Q, "LAST", 155)
+    (root / T.MARKER).write_text(json.dumps({"1": {"trial": 115}}), encoding="utf-8")  # 始めの回を計算した後は、線を動かさない
+    assert T.refuse(root) is None
+    (root / recheck.MARKER).write_text("{こわれた", encoding="utf-8")
+    assert "登録済みの 6 つの印" in T.refuse(root) and "読めない" in T.refuse(root)
+
+
+def test_the_reference_line_is_the_one_of_the_last_planned_number():
+    from cfdbot.stats import expected_max_z
+    assert round(expected_max_z(Q.LAST), 3) == Q.LINE and len(Q.NAMES) == 39
 
 
 def test_the_gate_needs_the_paid_plan_the_calendar_and_a_clean_record(tmp_path, monkeypatch):
@@ -161,16 +188,25 @@ def test_a_number_with_too_few_months_shows_no_result_at_all(parts, root, monkey
 def test_a_stopped_number_waits_and_is_not_marked(parts, root, monkeypatch):
     found = K.Found()
     found.stop((16, 22), "作った止める理由")
-    go(monkeypatch, (10, 16, 22), seen=(22,))
+    go(monkeypatch, (10, 16, 22), seen={"作った止める理由": (22,)})
     text = compute(parts, root, found).read_text(encoding="utf-8")
     marks = json.loads((root / T.MARKER).read_text(encoding="utf-8"))
     assert set(marks) == {"10", "22"} and "JM-16" in text.split("### 1.2")[1].split("###")[0] and "作った止める理由" in text
     assert T.left(root) == [16]                                                       # 後で、合図を書き直せば、計算できる
-    go(monkeypatch, (16,), seen=(16,))
+    go(monkeypatch, (16,), seen={"作った止める理由": (16,)})
     monkeypatch.setattr(T, "GO", replace(T.GO, before=118))
     compute(parts, root, found, made="20270112-2100")
     marks = json.loads((root / T.MARKER).read_text(encoding="utf-8"))
     assert set(marks) == {"10", "16", "22"} and marks["16"]["trial"] == 119 and marks["10"]["trial"] == 117
+
+
+def test_a_warning_that_came_after_the_signal_makes_the_number_wait_again(parts, root, monkeypatch):
+    found = K.Found()
+    found.stop((16, 22), "指令役が見た理由")
+    found.stop((16,), "その後に出た理由")
+    go(monkeypatch, (10, 16, 22), seen={"指令役が見た": (16, 22), "": (16,)})              # ⚠ の始めの言葉 → 進めてよい番号（空の言葉は、数えない）
+    text = compute(parts, root, found).read_text(encoding="utf-8")
+    assert T.left(root) == [16] and "- JM-16 優待・配当の権利の日の前に持つ: 指令役が見た理由／その後に出た理由" in text.split("### 1.2")[1]
 
 
 def test_the_next_trial_number_must_follow_the_marked_ones(parts, root, monkeypatch):
@@ -287,6 +323,25 @@ def test_the_learning_test_is_compared_with_the_mixed_test_of_an_earlier_run(par
     assert "- JM-39: JM-38 との差（同じ月だけ）: " in text
 
 
+def test_the_learning_test_waits_until_the_mixed_test_can_be_compared(parts, root, monkeypatch):
+    r, plans, fund = parts
+    monkeypatch.setattr(T.learn, "jm39", lambda w, log: replace(plans[38], groups=plans[38].groups[10:]))
+    both, found = (r, {10: plans[10], 38: plans[38], 39: plans[38]}, fund), K.Found()
+    go(monkeypatch, (10, 39))                                                         # 38 が、まだ計算されていない・この回にも無い
+    text = compute(both, root).read_text(encoding="utf-8")
+    assert f"- JM-39 {Q.NAMES[39]}: くらべる相手の JM-38 が、まだ計算できていない\n" in text and T.left(root) == [39]
+    found.stop((38,), "作った止める理由")
+    monkeypatch.setattr(T, "GO", T.Go("2027-01-12", (38, 39), before=117))
+    with pytest.raises(J.Stop, match="どれも、止める線に当たっている"):                   # 38 が止まれば、39 も待つ
+        compute(both, root, found, made="20270112-2100")
+    monkeypatch.setattr(T, "GO", T.Go("2027-01-12", (39,), before=117, without=(38,)))      # 38 は計算できないと決めたなら、くらべずに計算する
+    text = compute(both, root, found, made="20270113-2100").read_text(encoding="utf-8")
+    assert "| JM-39 " in text and "- JM-39: JM-38 との差" not in text and "計算できないと決めた番号（理由は docs/jquants_added.md 11 章）: 38\n" in text
+    (root / T.MARKER).unlink()
+    go(monkeypatch, (38, 39))                                                         # 同じ回なら、番号の順に計算するので、くらべられる
+    assert "- JM-39: JM-38 との差（同じ月だけ）: " in compute(both, root, made="20270114-2100").read_text(encoding="utf-8")
+
+
 def test_the_series_of_the_earlier_run_must_still_be_there(parts, root, monkeypatch):
     go(monkeypatch, (10,))
     compute(parts, root)
@@ -356,7 +411,7 @@ def test_the_bundle_waits_while_any_other_number_is_stopped(parts, root, monkeyp
     assert set(marks) == {"10", "38"} and T.left(root) == [16, 22, 40]
     assert f"- JM-40 {Q.NAMES[40]}: ほかの番号（16・22）が、まだ計算できていない\n" in text.split("### 1.2")[1]
     assert "全部の計算が済んだ後に、まとめて出す" in text and "数えた番号" not in text       # 待っている番号があれば、まとめも、次の回
-    last(monkeypatch, (22, 40), 118, seen=(22,))                                       # 16 は、計算できないと決めた
+    last(monkeypatch, (22, 40), 118, seen={"作った止める理由": (22,)})                   # 16 は、計算できないと決めた
     assert "数えた番号: 10・22・38・40" in compute(parts, root, found, made="20270113-2100").read_text(encoding="utf-8")
     assert set(json.loads((root / T.MARKER).read_text(encoding="utf-8"))) == {"10", "22", "38", "40"}
 
@@ -370,7 +425,7 @@ def test_the_bundle_itself_can_be_stopped_by_the_check(parts, root, monkeypatch)
     with pytest.raises(J.Stop, match="どれも、止める線に当たっている.*配当の金額が合わない"):
         compute(parts, root, found, made="20270112-2100")
     assert "計算は" not in T.next_step(found, root, Path("x"))
-    last(monkeypatch, (40,), 118, seen=(40,))
+    last(monkeypatch, (40,), 118, seen={"配当の金額が合わない": (40,)})
     assert "計算は ./cfd jquants added --trading-days data/jquants_days.csv（1 回だけ）" in T.next_step(found, root, Path("x"))
     compute(parts, root, found, made="20270112-2100")
     assert "40" in json.loads((root / T.MARKER).read_text(encoding="utf-8"))

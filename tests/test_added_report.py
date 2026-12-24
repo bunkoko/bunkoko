@@ -42,7 +42,14 @@ def test_only_the_next_step_on_paper_is_offered_when_a_number_passes():
     text = said(got(16))
     assert text.startswith("お金は入れない。") and NEXT in text and "勧めない" not in text
     assert "1 年に +12,000 円" in text and "1 年に 0 円の見当" in text and "平日の夜" not in text       # 50 万円の 2.4%・値段だけで選ぶ形は 0 円
-    assert said(got(16, Q.BAD)) == "閉じる。" and "何もしない" in said(got(16, Q.UNSURE)) and "試した数にも入れない" in said(got(16, Q.SHORT))
+    wait = "全部の計算が済んで、まぐれと見分けられるか（1.3）を見た後に、利用者が決める"
+    assert wait in text and wait not in said(got(16), best=0.03) and "登録するかは、利用者が決める" in said(got(16), best=0.03)
+    assert said(got(17, Q.BAD)) == "閉じる。" and "何もしない" in said(got(17, Q.UNSURE)) and "試した数にも入れない" in said(got(16, Q.SHORT))
+
+
+def test_the_rights_day_form_that_fails_says_only_that_the_mark_did_not_show_it():
+    words = "この目印では見えなかった（優待の効き目が無い、とは読まない）。"
+    assert said(got(16, Q.BAD)) == f"閉じる。 {words}" and said(got(16, Q.UNSURE)).endswith(words) and words not in said(got(16)) + said(got(16, Q.SHORT))
 
 
 @pytest.mark.parametrize(("number", "kw", "words"), [
@@ -70,6 +77,7 @@ def test_the_buyout_form_needs_what_is_left_without_the_market():
 
 def test_the_words_each_kind_of_number_must_carry():
     assert "ふつうの指数の投資信託のほうが良かった" in said(got(16, index=-0.0001)) and "投資信託のほうが" not in said(got(16, index=0.0001))
+    assert "ふつうの指数の投資信託のほうが良かった" in said(got(17, Q.UNSURE, index=-0.0001)) and "投資信託のほうが" not in said(got(17, Q.UNSURE)) + said(got(17, Q.BAD, index=-0.0001))
     for n in (7, 8, 9, 27):
         assert "「外す条件」として" in said(got(n)) and "一覧に無い" in said(got(n)) or n == 27
     for n in (1, 2, 3, 4, 5, 6, 38):
@@ -97,9 +105,10 @@ def test_the_bundle_is_never_a_form_to_hold():
 
 
 def test_the_learning_form_must_beat_the_mixed_form():
-    words = "機械に学ばせる意味は無かった"
-    assert words in said(got(39)) and words in said(got(39, more={X.MIXED: ok(0.0)})) and words in said(got(39, more={X.MIXED: None}))
-    assert words not in said(got(39, more={X.MIXED: ok(0.001)}))
+    words, unknown = "機械に学ばせる意味は無かった", "JM-38 とくらべられなかったので、機械に学ばせる意味があったかは、言えない"
+    assert words in said(got(39, more={X.MIXED: ok(0.0)})) and words not in said(got(39, more={X.MIXED: ok(0.001)}))
+    for more in (None, {X.MIXED: None}):                                              # 相手が計算できなかった・重なる月が足りない
+        assert unknown in said(got(39, more=more)) and words not in said(got(39, more=more))
 
 
 # --------------------------------------------------------------------------- 報告の全部
@@ -150,8 +159,23 @@ def test_only_the_passes_of_an_earlier_run_get_the_words_of_the_last_run():
 
 
 def test_the_yearly_table_counts_the_years_that_gained():
-    text = written(whole(16, net=[0.01] * 24 + [-0.02] * 12))
+    text = written(whole(16, net=[0.01] * 24 + [-0.02] * 12), whole(21, net=[0.01] * 24 + [-0.02] * 12))
     assert "- JM-16: 3 年のうち、プラス 2 年: 2010 +12.0%・2011 +12.0%・2012 -24.0%" in text
+    assert "- JM-21: 4 回のうち、プラス 2 回（1 回は、12 月〜次の 11 月。書いてあるのは、その 1 月の年）: 2010 +11.0%・2011 +12.0%・2012 -21.0%・2013 -2.0%" in text
+
+
+def test_the_numbers_that_will_never_be_computed_are_named():
+    r = M.ready_of(*[M.flat(pd.bdate_range("2024-01-04", periods=30), ["10000", "10010"])] * 2)
+    of = lambda **kw: P.report(T.Go("2027-01-10", (16,), before=116, **kw), {16: whole(16)}, {16: {"trial": 117}}, {}, K.Found(), r, "20270110-2100").split("### 1.2")[1].split("### 1.3")[0]
+    assert "計算できないと決めた番号（理由は docs/jquants_added.md 11 章）: 5・31\n" in of(without=(5, 31)) and "- 無い" not in of(without=(5, 31)) and "- 無い" in of()
+
+
+def test_the_ruler_of_the_quiet_days_is_shown_beside_the_forms_of_events():
+    line = "「何も無い日」に、同じ数え方をした差は、今の 490 社で、5 日で −0.03%・20 日で −0.04%（ほぼ 0。docs/arxiv_calc.md 7.17）"
+    event, monthly = whole(10), whole(22)
+    event.big = {"n": 1200, "k": 12, "top": 0.4, "low": -0.3, "ruler": 0.05}
+    text = written(event, monthly).split("### 2.1")[1].split("## 3.")[0].splitlines()
+    assert [x.split(":")[0] for x in text if line in x] == ["- JM-10"]
 
 
 def test_the_lines_of_the_check_and_the_reasons_not_to_compute_are_copied():

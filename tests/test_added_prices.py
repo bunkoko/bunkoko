@@ -144,6 +144,14 @@ def test_the_same_days_can_be_counted_from_close_to_close():
     assert worth(paid, 1, 2) == pytest.approx(1.05) and worth(paid, 2, 3) == pytest.approx(1.0)
 
 
+def test_another_company_that_takes_over_the_code_is_left_out_from_close_to_close_too():
+    gone = [NAN] * (S.GAP + 1)
+    for at in ("open", "close"):
+        p = make({"a": [100, 100, *gone, 500, 650]}, {"a": [100, 90, *gone, 600, 700]}, at=at)      # 500 円 → 600 円は、別の会社の、最初の日の昼
+        assert [worth(p, 0, t) for t in (2, len(gone) + 2, len(gone) + 3)] == pytest.approx([0.9] * 3), at
+        assert worth(p, len(gone) + 2, len(gone) + 3) > 1
+
+
 def test_the_last_days_before_a_company_leaves_can_be_left_out():
     p = make({"a": [100, 100, 100, 90, 80, 70, 60, 50, NAN, NAN]}, drop_last=5)
     assert worth(p, 0, 10) == pytest.approx(0.9 * 1.0)               # 最後の 5 営業日（90 円の次の日から）の動きを数えない

@@ -181,7 +181,8 @@ def build(open_: pd.DataFrame, close: pd.DataFrame, *, raw: pd.DataFrame, divide
     limit = np.minimum(np.minimum(rows + GAP, stop), n)                           # 60 営業日・別の会社になる行・データの終わり、の早いほう
     ordinary, any_price = _next(price & ~stuck(down), 10 * n + GAP), _next(np.isfinite(c) | np.isfinite(o), 10 * n + GAP)
     in_time = (ordinary <= rows + GAP) & (ordinary < stop)
-    return Prices(index=close.index, codes=close.columns, grow=grow, stop=stop, sell_at=np.where(in_time, ordinary, limit),
+    last = stop - (at != "open")                                                  # 引けの値打ちには、その行の昼の分がもう入っているので、別の会社になる 1 行前まで
+    return Prices(index=close.index, codes=close.columns, grow=grow, stop=last, sell_at=np.where(in_time, ordinary, limit),
                   priced=price, can_buy=price & ~stuck(up), lives=(any_price <= rows + GAP) & (any_price < stop), over=over, unplaced=unplaced)
 
 

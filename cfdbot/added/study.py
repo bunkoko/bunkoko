@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
@@ -42,7 +42,7 @@ class Go:
     date: str                               # 「計算してよい」と書いた日（YYYY-MM-DD）
     numbers: tuple[int, ...]                # 計算してよい番号
     before: int                             # 計算の前の、試した数（docs/review.md の数）
-    seen: tuple[int, ...] = ()              # 止める線に当たったが、指令役が見て「進めてよい」とした番号
+    seen: dict[str, tuple[int, ...]] = field(default_factory=dict)   # 指令役が見て「進めてよい」とした ⚠: その始めの言葉（「⚠ 」の後ろから）→ 進めてよい番号
     last: bool = False                      # これで全部終わるか（「偶然でもいくつ通るか」の表を出す。40 を計算できるのは、この回だけ）
     without: tuple[int, ...] = ()           # 計算できないと決めた番号（理由は 11 章。last のときは、残りの番号を全部、numbers かここに書く）
 
@@ -67,6 +67,20 @@ def left(root: Path) -> list[int]:
     return sorted(set(GO.numbers) - set(marks(root)) - set(RESULT)) if GO else []
 
 
+def unseen(found: Found, n: int) -> list[str]:
+    """番号 n の当たった止める線のうち、指令役が、まだ「進めてよい」としていないもの。"""
+    return [why for why in found.of(n) if not any(word and why.startswith(word) and n in those for word, those in GO.seen.items())]
+
+
+def _six(root: Path) -> int:
+    """登録済みの 6 つの計算が、使った通し番号の終わり。"""
+    try:
+        x = json.loads((root / R.MARKER).read_text(encoding="utf-8"))
+        return (x.get("before") or 0) + len(x.get("done") or ())
+    except (ValueError, AttributeError, TypeError):
+        raise J.Stop(f"登録済みの 6 つの印 {root / R.MARKER} を読めない（こわれている）。通し番号を決められないので、計算しない。消さずに、指令役へ") from None
+
+
 def refuse(root: Path) -> str | None:
     """計算してはいけない理由（無ければ None）。"""
     root = Path(root)
@@ -88,7 +102,7 @@ def refuse(root: Path) -> str | None:
     if both:
         return f"計算する番号と、計算できないと決めた番号の、両方に書いてある: {'・'.join(map(str, both))}"
     try:
-        done = marks(root)
+        done, six = marks(root), _six(root)
     except J.Stop as e:
         return str(e)
     rest = sorted(set(Q.NAMES) - set(done) - set(RESULT) - set(GO.numbers) - set(GO.without)) if GO.last else []
@@ -97,9 +111,15 @@ def refuse(root: Path) -> str | None:
     if not left(root):
         return (f"合図のある番号は、どれも、もう 1 回計算した（印 {root / MARKER}・道具の RESULT）。動かし直さない。"
                 "結果は、docs/jquants_added.md と、印に書いてある報告を見る")
-    used = max((v["trial"] for v in done.values() if v.get("trial")), default=0)
+    gone = sorted(set(RESULT) - set(done))
+    if gone:                                                                      # 通し番号・束ねる 40・まとめが、済んだ番号を抜いたまま作られないように
+        return f"道具には結果があるのに、印に無い番号がある: {'・'.join(map(str, gone))}（印 {root / MARKER} が消えたか、古い）。印を元に戻してから。指令役へ"
+    used = max(six, *(v["trial"] for v in done.values() if v.get("trial")), 0)
     if used > GO.before:
         return f"合図にある、計算の前の試した数（{GO.before}）が、もう使った通し番号（{used}）より小さい。指令役が、数を直してから"
+    if not done and GO.before + len(Q.NAMES) != Q.LAST:                           # 計算できない番号があっても、線は下げない（1.8）
+        return (f"この合図だと、足す検証の最後の番号が {GO.before + len(Q.NAMES)} になり、参考の線を引いた数（{Q.LAST}）と、ちがう。"
+                "指令役が、線（cfdbot/added/judge.py の LAST）と、docs/jquants_added.md 1.8 の文を直してから")
     lost = [v["file"] for n, v in done.items() if v.get("file") and (GO.last or (n == 38 and 39 in left(root))) and not Path(v["file"]).exists()]
     if lost:                                                                      # まとめ・39 と 38 の比べに要る。計算の後で気づくと、やり直せないので、先に見る
         return f"前の回に計算した、月ごとの数字のファイルが無い（{'・'.join(lost)}）。元の場所に戻してから"
@@ -155,18 +175,28 @@ def look(root: Path, trading_days: set[str] | None, log: Log | None = None, fetc
 
 def next_step(found: Found, root: Path, path: Path) -> str:
     """点検の最後の行: 次にしてよいこと（Mac の Claude が、この行だけで決められるように書く）。"""
-    where = f"点検の行は、全部 {path} にも書いた"
-    hit = sorted({n for n in (*K.PLANS, U.NUMBER) if found.of(n)})
-    todo = left(root) if refuse(root) is None else []
-    if GO is not None and set(GO.numbers) <= set(marks(root)) | set(RESULT):
-        return f"計算は、もう済んでいる（合図のある番号: {'・'.join(map(str, GO.numbers))}）。動かし直さない。{where}"
-    head = (f"⚠ が {len(found.warns)} 行ある（当たった番号: {'・'.join(map(str, hit))}）。直そうとしない。点検の行を全部、指令役に見せる" if found.warns else "⚠ は無い")
-    lost = [n for n in todo if n in found.absent]
-    if lost:
-        head += f"。合図のある番号のうち、使うデータがまだ無いもの: {'・'.join(map(str, lost))}"
-    if todo and not lost and not [n for n in hit if n in todo and n not in GO.seen]:
-        return f"{head}。指令役の合図は入っている（番号: {'・'.join(map(str, todo))}）。計算は ./cfd jquants added --trading-days data/jquants_days.csv（1 回だけ）。{where}"
-    return f"{head}。まだ計算しない（指令役が、点検の行を見て、合図を書くまで待つ）。{where}"
+    where, many = f"点検の行は、全部 {path} にも書いた", lambda x: "・".join(map(str, x))
+    hit, why = [n for n in (*K.PLANS, U.NUMBER) if found.of(n)], refuse(root)
+    try:
+        over = GO is not None and set(GO.numbers) <= set(marks(root)) | set(RESULT)
+    except J.Stop:
+        over = False                                                              # 印がこわれている（why に、そう書いてある）
+    if over:
+        return f"計算は、もう済んでいる（合図のある番号: {many(GO.numbers)}）。動かし直さない。{where}"
+    todo = [] if why else left(root)
+    new, lost = [n for n in todo if unseen(found, n)], [n for n in todo if n in found.absent]
+    ready = todo and not new and not lost
+    head = [f"⚠ が {len(found.warns)} 行ある（当たった番号: {many(sorted(hit))}）" if found.warns else "⚠ は無い"]
+    if found.warns and not ready:
+        head.append("直そうとしない。点検の行を全部、指令役に見せる")
+    for label, those in (("合図のある番号のうち、指令役がまだ見ていない ⚠ のあるもの", new), ("合図のある番号のうち、使うデータがまだ無いもの", lost),
+                         ("指令役が、もう見て「進めてよい」とした番号", [n for n in todo if n in hit and n not in new]),
+                         ("⚠ に当たっているので、今回は計算しない番号", [n for n in sorted(hit) if n not in todo] if ready else [])):
+        head += [f"{label}: {many(those)}"] * bool(those)
+    if ready:
+        return "。".join([*head, f"指令役の合図は入っている（番号: {many(todo)}）", "計算は ./cfd jquants added --trading-days data/jquants_days.csv（1 回だけ）", where])
+    wait = "指令役が、点検の行を見て、合図を書くまで待つ" if GO is None or todo else f"理由: {why}"
+    return "。".join([*head, f"まだ計算しない（{wait}）", where])
 
 
 # --------------------------------------------------------------------------- まとめ（全部の計算が済んだ後だけ）
@@ -188,14 +218,16 @@ def summary(done: dict[int, dict]) -> dict:
 def run(r: Ready, found: Found, plans: dict[int, Plan | Switch], out: Path = Path("output") / "jquants", made: str | None = None, log: Log | None = print) -> Path:
     """合図のある番号を、1 回だけ計算する。返り値は報告のファイル。found・plans ＝ 点検（checks.check）の答え。
 
-    止める線に当たった番号は、合図の seen に無ければ計算しない（印も付けない。理由は報告に書く）。印を置くのは、報告を書いた後。
+    止める線に当たった番号は、その ⚠ が合図の seen に無ければ計算しない（印も付けない。理由は報告に書く）。印を置くのは、報告を書いた後。
     """
     why = refuse(r.root)
     if why:
         raise J.Stop(why)
     done, todo = marks(r.root), left(r.root)
     why = lambda n: [found.absent[n]] if n in found.absent else found.of(n) or ["点検で、組を作れなかった"]
-    held = {n: why(n) for n in todo if (found.of(n) and n not in GO.seen) or (n not in plans and n != U.NUMBER)}
+    held = {n: why(n) for n in todo if unseen(found, n) or (n not in plans and n != U.NUMBER)}
+    if 39 in todo and 39 not in held and 38 not in {*done, *GO.without} and (38 in held or 38 not in todo):
+        held[39] = ["くらべる相手の JM-38 が、まだ計算できていない"]                      # 1 回だけなので、くらべられないまま計算しない（2 章の JM-39）
     waits = [n for n in held if n != U.NUMBER]
     if U.NUMBER in todo and waits:                                                # 40 は、後から足せないので、ほかの全部がかたづくまで待つ
         held[U.NUMBER] = [f"ほかの番号（{'・'.join(map(str, waits))}）が、まだ計算できていない"]

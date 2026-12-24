@@ -54,11 +54,14 @@ FULL, HALF = ("f_np", "f_op", "f_od", "f_sales", "f_eps"), ("h_np", "h_op", "h_o
 PAID = ("f_div", "f_div1", "f_div2", "f_div3", "f_div4")
 DAY = np.timedelta64(1, "D")
 NEVER = -10 ** 7                            # 読めない日・無い日（日付は、1970-01-01 からの日数で持つ）
+CLEAN = 2e-4                                # 分割の倍率が、小数 2 けたの数にこれだけ近ければ、その数とみなす（日足の係数は、1/3 が 0.333333 のように丸めてある）
+NEW_YEAR = ("12-31", "01-01", "01-02", "01-03")   # 取引所の、年末年始の休み
 
 # 数えるもの（点検に出す）
 LATE_N, AGAIN_N, NO_FY_N = "次の日に回した開示", "訂正とみなした決算短信", "決算期の終わりが読めない開示"
 ODD_N, NO_OWN_N = "変則決算・12 か月でない期の開示", "自分の株の数が空（0 とみなした）"
 FIXED_N, LOST_N = "分割をはさんで株の数を直した決算短信", "株の数が決められない決算短信"
+SOLO_N = "連結の予想を出している会社が、単体の数字だけを直した業績予想の修正（予想が、単体の数字に置きかわる）"
 NOTES = {1: "今期の途中に分割・併合があり、予想の配当を空にした", 2: "これからの分割・併合を織り込んだ予想の配当を、割って戻した",
          3: "これから併合する会社で、決められず、予想の配当を空にした", 4: "これから分割する会社で、決められず、予想の配当をそのまま使った"}
 
@@ -99,6 +102,8 @@ def table(raw: pd.DataFrame) -> pd.DataFrame:
         v = pd.to_numeric(raw[NAMES[k]], errors="coerce")
         out[k] = v.where(v.notna(), pd.to_numeric(raw[ALONE[k]], errors="coerce")) if k in ALONE else v
     out["kind"] = out["doc"].map(kind_of).astype(int)
+    told = lambda names: np.logical_or.reduce([pd.to_numeric(raw[names[k]], errors="coerce").notna() for k in ALONE if k[:2] in ("f_", "h_", "n_")])
+    out["solo"] = np.select([told(NAMES), told(ALONE)], [0, 1], default=-1)       # 予想の欄: 0 ＝ 連結がある・1 ＝ 単体だけ・−1 ＝ どちらも空
     return out
 
 
@@ -125,6 +130,10 @@ class Splits:
         on = np.isfinite(f) & (f > 0) & (np.abs(f - 1) > 1e-9)
         j, i = np.nonzero(on.T)
         k = 1 / f[i, j] if way == "f" else f[i, j]
+        big = np.maximum(k, 1 / k)
+        near = np.round(big, 2)
+        big = np.where((near > 1) & (np.abs(big / near - 1) <= CLEAN), near, big)
+        k = np.where(k >= 1, big, 1 / big)
         self.rows = len(f)
         self.key = j.astype(np.int64) * (self.rows + 1) + i
         self.sum = np.concatenate([[0.0], np.cumsum(np.log(k))])
@@ -139,13 +148,16 @@ class Splits:
 
 
 def rows_of(index: pd.DatetimeIndex, days: np.ndarray) -> np.ndarray:
-    """その日（1970-01-01 からの日数）か、その前の、最後の営業日の行。データの始まりより前は −1。終わりより後の日は、平日を数えて延ばす。"""
+    """その日（1970-01-01 からの日数）か、その前の、最後の営業日の行。データの始まりより前は −1。終わりより後の日は、平日を数えて延ばす（年末年始の休みは除く）。"""
     days = np.asarray(days, dtype=np.int64)
     idx = index.to_numpy().astype("datetime64[D]")
     out = np.searchsorted(idx.astype(np.int64), days, side="right") - 1
     late = days > idx[-1].astype(np.int64)
     if late.any():
-        out[late] = len(idx) - 1 + np.busday_count(idx[-1], days[late].astype("datetime64[D]"))
+        there = days[late].astype("datetime64[D]")
+        years = range(int(index[-1].year), int(there.max().astype("datetime64[Y]").astype(np.int64)) + 1971)
+        rest = np.array([f"{y}-{d}" for y in years for d in NEW_YEAR], dtype="datetime64[D]")
+        out[late] = len(idx) - 1 + np.busday_count(idx[-1] + DAY, there + DAY, holidays=rest)      # 最後の日の次の日から、その日まで
     return out
 
 
@@ -196,6 +208,8 @@ def build(t: pd.DataFrame, raw: pd.DataFrame, factor: pd.DataFrame, way: str = "
              "no": np.append(t["no"].to_numpy(dtype=object), "")}
     state, events, counts = _read(docs)
     counts[LATE_N] = int(t["late"].sum())
+    usual = t["solo"].where(t["kind"].between(1, ANNUAL) & (t["solo"] >= 0)).groupby(t["j"]).ffill()        # その会社の、いちばん新しい決算短信の予想が、連結か
+    counts[SOLO_N] = int(((t["kind"] == REVISION) & (t["solo"] == 1) & (usual == 0)).sum())
     splits = Splits(factor.to_numpy(dtype=float), way)
     _shares(docs, state, splits, index, counts)
     return Company(index=index, codes=codes, raw=raw.to_numpy(dtype=float), splits=splits, docs=docs, state=state, events=events, counts=counts)
@@ -393,7 +407,10 @@ def _known(c: Company, s: int) -> Known:
     near = np.isfinite(c.raw[max(s - PRICE_DAYS + 1, 0):s + 1])                   # s に値段が無ければ、10 営業日の中の、最後の終値
     r = np.where(near.any(axis=0), s - np.argmax(near[::-1], axis=0), s)
     v["price"] = c.raw[r, cols]
-    times = lambda k, upto: c.splits.between(cols, d["row"][ptr[k]], upto)[0]
+
+    def times(k: str, day: np.ndarray) -> np.ndarray:                             # 開示の日の数え方 → day の日の数え方（day のほうが前なら、割って戻す）
+        told = d["row"][ptr[k]]
+        return c.splits.between(cols, told, day)[0] / c.splits.between(cols, day, told)[0]
     every, own, here = get("sh_at", "stmt"), get("tr_at", "stmt"), np.full(m, s)
     v["cap"], v["cap_all"] = (v["price"] * x * times("stmt", r) for x in (every - own, every))     # 分割は、その値段の日までの分だけ
     v["shares"] = (every - own) * times("stmt", here)
@@ -401,6 +418,7 @@ def _known(c: Company, s: int) -> Known:
     with np.errstate(divide="ignore", invalid="ignore"):
         for k, now in (("g_ta", "ta"), ("g_shares", "shares")):
             v[k] = np.where(old[k] > 0, v[now] / old[k] - 1, np.nan)
+        v["g_shares"] = np.where(np.abs(v["g_shares"]) < 1e-9, 0, v["g_shares"])   # 分割の倍率を掛けた後の、小数の端数を落とす（同じ値は、同じ順位に）
         v["div_now"], v["div_note"] = _dividend(c, s, ptr, v, start, end)
         v["div_yield"] = np.where(v["price"] > 0, v["div_now"] / v["price"], np.nan)
     return Known(v=v, at=ptr)

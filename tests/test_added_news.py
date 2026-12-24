@@ -66,6 +66,7 @@ def test_jm10_compares_with_the_last_forecast_that_had_a_number():
     plan = E.plan(world(docs + before), 10)
     assert bought(plan) == {"2009-05-11": [4], "2009-08-10": [0], "2009-10-02": [1]}
     assert total(plan, "0 円からの引き上げ") == [1, 0]
+    assert total(plan, "3 倍以上の引き上げ（0 円からを除く）") == [0, 3]               # 引き上げの全部のうちの割合（0 円からの 1 件も、分母には入る）
 
 
 def test_jm10_counts_one_company_once_a_day():
@@ -290,4 +291,4 @@ def test_jm36_holds_the_companies_that_moved_up_for_one_month():
     assert bought(plan) == {"2009-07-01": [0, 1]}                                    # 2008-06 の終わりは、数え始める前
     g, = plan.groups
     assert INDEX[g.e] == pd.Timestamp("2009-08-03") and g.pool.tolist() == list(range(N)) and g.pool[g.draw].tolist() == [4, 5]
-    assert str(plan.form.last) == "2022-03"
+    assert (str(plan.form.first), str(plan.form.last)) == ("2008-08", "2022-03")     # 最初に移った会社が後の月でも、数えるのは 2008-08 から

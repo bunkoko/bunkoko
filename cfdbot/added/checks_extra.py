@@ -55,6 +55,11 @@ def _by_year(w: World, rows: list[tuple]) -> pd.DataFrame:
     return t.drop(columns=0).groupby(w.index[t[0].to_numpy(dtype=np.int64)].year).sum() if len(t) else pd.DataFrame(columns=[1, 2, 3], dtype=float)
 
 
+def _late(on) -> str:
+    """20 時より後に出たので、次の日に知ったことにした報告書の数（1.3）。"""
+    return f"  20 時より後なので、次の日に回した報告書: {np.sum(on) or '無い'}"
+
+
 def _share(t: pd.DataFrame, k: int) -> pd.Series:
     """年ごとの、対象の会社（1 番目の数）のうちの、k 番目の数の割合。対象の会社が無い年は、出さない。"""
     return (t[k] / t[1]).dropna()
@@ -102,6 +107,12 @@ def books(r: Ready, plans: dict, out: Found) -> None:
     a = b.rows
     if 4 in plans:
         out.say(f"  JM-4 投資有価証券の科目のある会社の割合: {years(pd.Series(X.reported(w, a)), pct)} → " + ("足す" if X.with_shares(w) else f"{X.REPORTED:.0%} に届かない年があるので、足さない"))
+        lost = {}
+        for s in june(w, 2009):
+            on_, k = w.target(s + 1, SMALL, **TARGETS[4][1]), w.company.as_of(s)
+            near = a["ca"][k.at["year0"]]
+            lost[w.index[s].year] = f"{(on_ & np.isnan(near)).sum():,}／{(on_ & (near > k.v['year_ta'])).sum():,}"
+        out.say(f"  JM-4 仲間に入れない会社の数（流動資産が空か、書類が無い／流動資産が総資産より多い）: {years(pd.Series(lost), str)}")
     if 5 in plans:
         many = {}
         for s in june(w, 2009):
@@ -183,10 +194,16 @@ def shorts(r: Ready, plans: dict, out: Found) -> None:
     if not len(t["share"]):
         out.stop((27,), "空売りの報告が 1 件も無い")
         return
-    middle = float(np.median(t["share"]))
+    share = t["share"][np.isfinite(t["share"])]
+    if not len(share):
+        out.stop((27,), "空売りの報告に、読める割合が 1 件も無い")
+        return
+    middle = float(np.median(share))
     known = middle < FRACTION or middle >= PERCENT
     out.say("- 空売りの報告（番号 27）: 報告の数: " + years(pd.Series(year_of(t["disc"])).value_counts().sort_index()))
-    out.say(f"  割合のまん中 {middle:g}・いちばん小さい値 {t['share'].min():g} → " + (f"0.5% は {X.short_line(t['share']):g} と書いてあるとみる" if known else "どちらの書き方とも言えない"))
+    blank = np.isnan(t["share"])
+    out.say(f"  割合のまん中 {middle:g}・いちばん小さい値 {share.min():g} → " + (f"0.5% は {X.short_line(share):g} と書いてあるとみる" if known else "どちらの書き方とも言えない")
+            + f"。割合が読めない報告 {blank.sum():,}（うち、取り消す記録 {(blank & t['gone']).sum():,}）")
     notes = t["notes"]
     words = {k: sum(n for text, (n, _) in notes.items() if k in text) for k in X.NOTE_WORDS}
     none = sum(n for text, (n, _) in notes.items() if not any(k in text for k in X.NOTE_WORDS))
@@ -194,6 +211,12 @@ def shorts(r: Ready, plans: dict, out: Found) -> None:
     shared = sorted(((n, text) for text, (n, who) in notes.items() if len(who) >= SHARED), reverse=True)[:20]
     out.say(f"  {SHARED} 人以上に共通する書き込み（数字は 0 にそろえた）: " + ("・".join(f"「{text}」 {n:,}" for n, text in shared) or "無い"))
     out.say(f"  前の報告を取り消す記録とみなした数: {int(t['gone'].sum()):,}")
+    rows = []
+    for s in w.ends("2013-12"):                                                   # 上の会社の割合。減れば、外す会社が減るだけで、検証は止まらないので、数を見る
+        on = w.target(s + 1, ALL)
+        rows.append((s, on.sum(), (on & np.isin(np.arange(len(on)), t["j"][X.lately(w, t, s)])).sum()))
+    if told := years(_share(_by_year(w, rows), 2), pct):
+        out.say(f"  対象の会社のうち、この 1 年に報告のある会社の割合: {told}")
     if not known:
         out.stop((27,), f"空売りの割合のまん中が {middle:g} で、0.005 と 0.5 の、どちらの書き方とも言えない")
     month = pd.Series(pd.PeriodIndex(t["disc"].astype("datetime64[D]"), freq="M").astype(str)).value_counts()
@@ -267,6 +290,7 @@ def holders(r: Ready, plans: dict, out: Found) -> None:
         rows.append((s, *((stock & on).sum() for on in X.children(w, t, s))))
     n = _by_year(w, rows)
     out.say(f"- 大株主（番号 30）: 報告書の数: {years(pd.Series(year_of(t['day'])).value_counts().sort_index())}")
+    out.say(_late(t.drop_duplicates("DocId")["late"]))
     out.say(f"  7 月の終わりに、大株主の表がある会社: {years(n[1], _count)}・半分以上を持つ株主がいる会社: {years(n[2], _count)}")
     out.say("  そのうち、上場会社の名前と合った会社: " + "・".join(f"{y} {c:,.0f}（{pct(c / max(b, 1))}）" for y, b, c in zip(n.index, n[2], n[3], strict=True)))
     if (n[3] < PARENTS_LEAST).any() or n.empty:
@@ -277,15 +301,17 @@ def cross(r: Ready, plans: dict, out: Found) -> None:
     w, t, rows = r.w, X.crossed(r.w), []
     for s in w.ends("2021-07", months=(7,)):
         on = w.target(s + 1, ALL, finance=False)
-        _, _, same, differ = X.holdings(w, t, s)
-        rows.append((s, on.sum(), (on & (same | differ)).sum(), (on & differ).sum(), (on & same).sum()))
+        _, _, same, differ, blank = X.holdings(w, t, s)
+        rows.append((s, *((on & x).sum() for x in (on, same | differ | blank, differ, same, blank))))
     n = _by_year(w, rows)
     out.say(f"- 持ち合い（番号 33）: 報告書の数: {years(pd.Series(year_of(t['day'])).value_counts().sort_index())}")
+    out.say(_late(t.drop_duplicates("DocId")["late"]))
     if n.empty:
         out.stop((33,), "持ち合いの表をくらべる年が無い")
         return
     share = _share(n, 4)
-    out.say(f"  対象の会社のうち、2 年つづけて表のある会社: {years(n[2], _count)}・そのうち、片方の年だけ空の欄がある会社: {years(n[3], _count)}・同じ欄に数字のある割合: {years(share, pct)}")
+    out.say(f"  対象の会社のうち、2 年つづけて表のある会社: {years(n[2], _count)}・そのうち、片方の年だけ空の欄がある会社: {years(n[3], _count)}・会社自身の欄が空の会社: {years(n[5], _count)}"
+            f"・同じ欄に数字のある割合: {years(share, pct)}")
     if (share < PAIRS_LEAST).any():
         out.stop((33,), f"2 年つづけて、同じ欄に数字のある会社が、対象の {PAIRS_LEAST:.0%} に届かない年がある: {low(share, PAIRS_LEAST)}")
 
@@ -304,6 +330,7 @@ def texts(r: Ready, plans: dict, out: Found) -> None:
     out.say(f"  重要提案行為等の欄: {kinds('Proposal')}／保有目的の欄: {kinds('Purpose')}（書き込みなし ＝ 該当事項なしの類・重要提案の言葉が無い）")
     mark = t["SubDate"][(t["Proposal"] == H.SIGN) | (t["Purpose"] == H.SIGN)].str.slice(0, 4)
     out.say(f"  どちらかに印のある報告書: {years(mark.value_counts().sort_index())}")
+    out.say(_late(N.late(t)))
     few = _few_months(w, many, str(since), REPORTS_LEAST)
     if few:
         out.stop((31,), f"新しい大量保有報告書が {REPORTS_LEAST} 件に届かない月がある: {few}")
@@ -318,6 +345,7 @@ def large(r: Ready, plans: dict, out: Found) -> None:
     many = _monthly(t["SubDate"])
     out.say(f"- 大量保有（番号 32）: 新しい報告書の数: {years(many) or '無い'}")
     out.say(f"  一覧の名前の株主の報告書: {years(t['SubDate'][t['active'].astype(bool)].str.slice(0, 4).value_counts().sort_index()) or '無い'}")
+    out.say(_late(N.late(t)))
     few = _few_months(w, many, N.ACTIVE_SINCE, REPORTS_LEAST)
     if few:
         out.stop((32,), f"新しい大量保有報告書が {REPORTS_LEAST} 件に届かない月がある: {few}")

@@ -75,7 +75,7 @@ def make(parts: dict[int, dict[str, np.ndarray]], joined: bool) -> Got | None:
 
 def foresee(w: World, plans: dict[int, Plan | Switch]) -> str:
     """点検の行: 点検で組を作れた番号だけで束ねるときの、始まりと月の数（39 は、計算のときに入る。始まりは変わらない）。"""
-    there = {n: B.Months(w.index, min(g.b for g in plans[n].groups)) for n in MEMBERS if n in plans and plans[n].groups}
+    there = {n: B.counted(w.index, plans[n].groups, plans[n].form) for n in MEMBERS if n in plans and plans[n].groups}
     head, none = f"- JM-40 {NAMES[NUMBER]}: ", [n for n in MEMBERS if n != LATE and n not in there]
     if there:
         lo, hi = max(m.lo for m in there.values()), min(m.hi for m in there.values())

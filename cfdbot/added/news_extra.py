@@ -108,6 +108,11 @@ def filed(w: World, t: pd.DataFrame) -> Marks:
     return following(w, told_on(t["SubDate"], t["SubTime"])[0]), w.codes.get_indexer(t["Code"])
 
 
+def late(t: pd.DataFrame) -> np.ndarray:
+    """20 時より後に出たので、次の日に回した届出か（点検に、数を出す）。"""
+    return told_on(t["SubDate"], t["SubTime"])[0] != day_of(t["SubDate"])
+
+
 def _known(marks: Marks, on: np.ndarray) -> Marks:
     on = on & (marks[1] >= 0)
     return marks[0][on], marks[1][on]

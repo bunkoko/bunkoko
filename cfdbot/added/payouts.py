@@ -107,20 +107,38 @@ def _price_before(c: C.Company, j: np.ndarray, ex: np.ndarray) -> np.ndarray:
     return out
 
 
+def _once(s: dict[str, np.ndarray], day: np.ndarray) -> np.ndarray:
+    """同じ会社の、同じ四半期の終わりは、1 回だけ（行の番号を返す）。決算期を途中で変えた会社では、変える前と後の、両方の決算期に出る。
+
+    「実績」を先に・同じなら、もとの書類の早いほう（最初に「実績」として出た金額）。予想は、どの書類にも実績が無いときだけ。
+    """
+    order = np.lexsort((s["doc"], np.array([0, 2, 1])[s["how"]], day, s["j"]))
+    j, day = s["j"][order], day[order]
+    first = np.ones(len(order), dtype=bool)
+    first[1:] = (j[1:] != j[:-1]) | (day[1:] != day[:-1])
+    return np.sort(order[first])
+
+
 def table(c: C.Company, until: int | None = None) -> tuple[pd.DataFrame, dict[str, int]]:
     """配当の表（code・ex_date・amount・how）と、扱いごとの数。until を付けると、その日（行）の夜までに出た開示だけから、その日までの分を作る。"""
     s = _slots(c, until)
     counts = dict.fromkeys(COUNTS, 0)
     limit = len(c.index) - 1 if until is None else until
-    ex = ex_rows(c.index, _quarter_end(s["start"], s["end"], s["q"])) if len(s["j"]) else np.zeros(0, dtype=np.int64)
-    ok = (ex >= 1) & (ex <= limit) & ((s["q"] == 4) | (_quarter_end(s["start"], s["end"], s["q"]) < s["end"]) if len(s["j"]) else True)
-    s, ex = {k: v[ok] for k, v in s.items()}, ex[ok]
+    if len(s["j"]):
+        day = _quarter_end(s["start"], s["end"], s["q"])
+        ex = ex_rows(c.index, day)
+        ok = np.flatnonzero((ex <= limit) & ((s["q"] == 4) | (day < s["end"])))
+        ok = ok[_once({k: v[ok] for k, v in s.items()}, day[ok])]
+        s, ex = {k: v[ok] for k, v in s.items()}, ex[ok]
+    else:
+        ex = np.zeros(0, dtype=np.int64)
+    inside = ex >= 1                                                              # 日足の始まりより前の分は、「前の年の配当」としてだけ見る
     j, how, final = s["j"], s["how"], s["amount"].copy()
-    counts[EMPTY_N] = int((how == 2).sum())
+    counts[EMPTY_N] = int((inside & (how == 2)).sum())
     told = c.docs["row"][s["doc"]]
     k, many = c.splits.between(j, np.where(how == 1, np.minimum(told, ex - 1), ex - 1), np.maximum(told, ex))
     lost = (how == 1) & (many > 0)                                                # 予想と権利落ちの間（どちらが先でも）に分割・併合
-    counts[SPLIT_FORECAST_N], final[lost] = int(lost.sum()), np.nan
+    counts[SPLIT_FORECAST_N], final[lost] = int((inside & lost).sum()), np.nan
     base = _price_before(c, j, ex)
 
     def big(i) -> np.ndarray:
@@ -136,7 +154,7 @@ def table(c: C.Company, until: int | None = None) -> tuple[pd.DataFrame, dict[st
         if amount == 0:
             continue
         if last is None or not final[last] > 0:
-            counts[UNKNOWN_N], final[i] = counts[UNKNOWN_N] + 1, np.nan
+            counts[UNKNOWN_N], final[i] = counts[UNKNOWN_N] + int(inside[i]), np.nan
             continue
         old = final[last] / c.splits.between(j[[i]], ex[[last]] - 1, ex[[i]] - 1)[0][0]   # 前の年との間の分割を、掛けてそろえる
         back = amount * k[i]                                                      # もう新しい数え方なら、元の 1 株では k 倍
@@ -144,8 +162,8 @@ def table(c: C.Company, until: int | None = None) -> tuple[pd.DataFrame, dict[st
         if big(i):
             counts[HUGE_N], final[i] = counts[HUGE_N] + 1, np.nan
         elif final[i] != amount:
-            counts[RESTORED_N] += 1
-    on = final > 0
+            counts[RESTORED_N] += int(inside[i])
+    on = inside & (final > 0)
     counts[FORECAST_N] = int((on & (how == 1)).sum())
     out = pd.DataFrame({"code": c.codes[j[on]], "ex_date": c.index[ex[on]], "amount": final[on], "how": np.where(how[on] == 1, FORECAST, ACTUAL)})
     return out.sort_values(["ex_date", "code"], kind="stable", ignore_index=True), counts

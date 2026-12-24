@@ -119,8 +119,7 @@ def jm10(w: World, size: str = SMALL, less: np.ndarray | float = 0.0, skip: set 
     for key in items(plan):
         big = first[key]
         plan.notes.add("0 円からの引き上げ", year(key[0]), big == np.inf)
-        if big < np.inf:
-            plan.notes.add("3 倍以上の引き上げ（0 円からを除く）", year(key[0]), big >= 3, 1)
+        plan.notes.add("3 倍以上の引き上げ（0 円からを除く）", year(key[0]), 3 <= big < np.inf, 1)
         plan.notes.add("同じ日に、利益の予想も 5% 以上引き上げた", year(key[0]), key in profit, 1)
     return plan
 
@@ -298,7 +297,7 @@ FIRST, LOWER = 101, (102, 104, 106, 107)    # 東証一部・東証の、一部�
 
 
 def jm36(w: World) -> Plan:
-    plan = Plan(B.Form(0, last=pd.Period("2022-03", "M")))
+    plan = Plan(B.Form(0, first=pd.Period("2008-08", "M"), last=pd.Period("2022-03", "M")))
     for s in w.ends("2008-07", "2022-02"):
         now, before = w.lists.of(int(w.month[s])), w.lists.of(int(w.month[s]) - 1)
         if now < 0 or before < 0:

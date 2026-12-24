@@ -127,6 +127,17 @@ def test_jm26_keeps_whoever_is_still_inside_forty_percent():
     assert picked(got["2012-04-02"]) == [*range(20), *range(95, 100)]
 
 
+def test_jm26_keeps_the_sell_line_inside_each_size():
+    turn = pd.Timestamp("2012-03-05")
+    first = UP + 1                                                                    # 2 月: どの大きさも、番号の若いほうから 20%（大 4・中 6・小 15）
+    later = np.concatenate([np.roll(np.arange(20), -4), np.roll(np.arange(30), -6), np.roll(np.arange(75), -40)]).astype(float) + 1     # 3 月: 前の 4・6 社は上位 40% の中。小の 15 社は、41〜55 番目
+    w = world(tables={"margin": margin(lambda d: first if d < turn else later)}, lists=M.lists_of(INDEX, CODES, size=SIZES))
+    shares(w)
+    got = by_day(K.plan(w, 26), w)
+    assert picked(got["2012-03-01"]) == [*range(4), *range(20, 26), *range(50, 65)]
+    assert picked(got["2012-04-02"]) == [*range(4), *range(20, 26), *range(85, 100)]        # 大・中は残り、小だけが、小の中で入れ替わる
+
+
 # --------------------------------------------------------------------------- JM-27
 def short(i: int, calc: str, disc: str, ratio: float, who: str = "甲", notes: str = "") -> dict:
     return {"DiscDate": disc, "CalcDate": calc, "Code": M.code(i), "SSName": who, "DICName": "", "FundName": "", "ShrtPosToSO": ratio, "Notes": notes}
@@ -161,6 +172,26 @@ def test_jm27_drops_companies_with_a_large_short_position_still_in_place():
     assert dropped(got["2014-01-01"]) == [0, 4, 6, 8, 9, 10, 11, 12, 13, 14, 15, 16]
     assert dropped(got["2014-02-03"]) == [0, 2, 4, 6, 8, 9, 11, 12, 13, 14, 16]
     assert (plan.form.slots, plan.form.keep) == (1, True) and got["2014-01-01"].e == row("2014-02-03")
+
+
+def test_jm27_uses_a_report_without_a_readable_share():
+    rows = [*REPORTS,
+            short(20, "2013-12-10", "2013-12-12", 0.009), short(20, "2013-12-10", "2013-12-16", "", notes="12/12 公表分の取消し"),      # 割合が空の取り消しも、取り消し
+            short(21, "2013-12-10", "2013-12-12", 0.009), short(21, "2013-12-16", "2013-12-18", "－", notes="報告義務の消失"),          # いちばん新しい報告は、0.5% 以上ではない
+            short(22, "2013-12-10", "2013-12-12", 0.009), short(22, "2013-12-10", "2013-12-12", "")]                                    # 同じ計算の日・同じ公表の日なら、数字のあるほう
+    w = world(tables={"shorts": pd.DataFrame(rows)})
+    g = by_day(K.plan(w, 27), w)["2014-01-01"]
+    assert sorted(set(g.pool.tolist()) - set(picked(g))) == [0, 4, 6, 8, 9, 10, 11, 12, 13, 14, 15, 16, 22]
+
+
+def test_jm27_counts_one_year_by_the_calendar():
+    days = pd.bdate_range("2014-06-02", "2017-06-30")
+    rows = [short(0, "2015-03-31", "2015-04-02", 0.009), short(1, "2015-03-30", "2015-04-02", 0.009), short(2, "2016-03-31", "2016-04-04", 0.009)]
+    w = world(days, tables={"shorts": pd.DataFrame(rows)})
+    got = by_day(K.plan(w, 27), w)
+    dropped = lambda day: sorted(set(got[day].pool.tolist()) - set(picked(got[day])))
+    assert dropped("2016-04-01") == [0]                                               # s は 2016-03-31。ちょうど 1 年前（うるう日をはさんで 366 日）は見る・それより 1 日前は見ない
+    assert dropped("2017-04-03") == [2]                                               # s は 2017-03-31（365 日）
 
 
 def test_jm27_reads_the_share_written_as_a_percentage_too():
@@ -241,6 +272,7 @@ def test_account_names_are_matched_whatever_the_accounting_rules():
     assert got["ca"] == 6 and got["debt"] == 8 and got["gp"] == 2 and np.isnan(got["inv"])       # 同じ科目に 2 つ以上あれば、大きいほう
     assert got["ncl"] == 5                                                            # 固定負債の科目が無ければ、負債 − 流動負債
     assert all(np.isnan(x) for x in read(**{"Current assets": "", "Liabilities": "－"}).values())
+    assert read(**{"Current assets": 5, "Total current assets": ""})["ca"] == read(**{"Total current assets": "", "Current assets": 5})["ca"] == 5      # 片方が空なら、数字のあるほう
 
 
 def test_jm4_takes_the_small_companies_richest_in_money_after_paying_every_debt():
@@ -383,6 +415,8 @@ AGES = pd.bdate_range("2015-05-01", "2018-12-28")
 def test_company_names_are_compared_without_their_forms():
     same = ["株式会社親ホールディングス", "（株）親　ホールディングス", "親ホールディングス㈱", "親ホールディングス 株式会社（常任代理人　株式会社みずほ銀行（決済営業部））"]
     assert {K.plain(x) for x in same} == {"親ホールディングス"} and K.plain("ＡＢＣ商事") == "ABC商事"
+    apart = ["株　式　会　社　親ホールディングス", "親ホール\nディングス株式\n会社", "( 株 ) 親ホールディングス", "親ホールディングス ( 常任 代理人 みずほ銀行 )"]      # 言葉の中に、空白や改行がある
+    assert {K.plain(x) for x in apart} == {"親ホールディングス"}
 
 
 def test_jm30_holds_every_company_more_than_half_owned_by_a_listed_one():
@@ -417,10 +451,10 @@ def test_jm30_holds_every_company_more_than_half_owned_by_a_listed_one():
 
 
 # --------------------------------------------------------------------------- JM-33
-def crossed(i: int, year: int, own: tuple, first: tuple = ("", ""), second: tuple = ("", ""), sub: str | None = None, per: str | None = None) -> dict:
+def crossed(i: int, year: int, own: tuple, first: tuple = ("", ""), second: tuple = ("", ""), sub: str | None = None, per: str | None = None, **values) -> dict:
     """year 年 3 月期の報告書。own・first・second ＝ 会社自身・1 番目・2 番目の子会社の、（銘柄の数, 帳簿の額）。"""
     parts = {f"{p}_{k}": x for p, pair in (("Report", own), ("Largest", first), ("SecondLargest", second)) for k, x in zip("nv", pair, strict=True)}
-    return filed(i, sub or f"{year}-06-25", per or f"{year}-03-31", **parts)
+    return filed(i, sub or f"{year}-06-25", per or f"{year}-03-31", **parts, **values)
 
 
 NEW = pd.bdate_range("2019-04-01", "2022-12-30")

@@ -115,9 +115,10 @@ def test_the_common_references(r, plans, got, fund):
         for name, words in A.VARIANTS.items():
             if (n, name) != (34, "last"):
                 same(common[words], n, net_of(r.variant(name), plan))
-        s = got[n].net
+        s = X.counted(n, got[n].net)                                                  # 21 は、1 回（12 月〜次の 11 月）を、途中で切らない
         same(common[X.BEFORE], n, s[s.index <= pd.Period("2024-10", "M")])
         same(common[X.AFTER], n, s[s.index >= pd.Period("2024-11", "M")])
+    assert [got[21].common[k]["n"] for k in (X.BEFORE, X.AFTER)] == [6, 1]
     assert got[10].common[X.INDEX]["start"] > got[10].common[X.COSTLY]["start"]                             # 投資信託の記録が始まるまでの月は、数えない
 
 
@@ -158,20 +159,18 @@ def test_without_the_paid_dividends_that_column_is_empty(r, plans, fund):
     assert got[22].common[A.VARIANTS["paid"]] is None and got[22].common[A.VARIANTS["plain"]] is not None
 
 
-def test_moves_beyond_thirty_percent_are_counted_only_while_the_chosen_companies_are_held(r, plans):
-    p, plan = r.w.prices, plans[22]
-    many = sum(int(p.over[g.b:g.e, j].sum()) for g in plan.groups for j in g.pool[g.pick])
-    assert X.overs(p, plan) == many
-    exits = plans[34]
-    many = sum(int(p.over[g.b:min(e, len(INDEX)), j].sum()) for g in exits.groups for j, e in zip(g.pool[g.pick], g.exits[g.pick], strict=True))
-    assert X.overs(p, exits) == many
+def test_moves_beyond_thirty_percent_are_counted_only_while_the_chosen_companies_are_held(r, got):
+    p = r.w.prices
+    for n in (10, 22, 34):
+        items = got[n].result.items
+        assert got[n].overs == sum(int(p.over[b:until, c].sum()) for b, c, until in zip(items["b"], items["company"], items["until"], strict=True))
     kept, p.over = p.over, np.zeros_like(p.over)
     try:
         p.over[99:121, :3] = 1                                                        # 99〜120 行目の、始めの 3 社に印
-        pool, pick = np.arange(3), np.array([True, True, False])
-        one = lambda **kw: X.overs(p, picks.Plan(B.Form(1), [B.Group(b=100, e=110, pool=pool, pick=pick, **kw)]))
-        assert one() == 2 * 10                                                        # 買った朝から、売る朝の前まで。選ばなかった会社は、数えない
-        assert one(exits=np.array([105, 118, 120])) == 5 + 18                         # 売る日が、会社ごとに違う形
+        items = lambda *rows: pd.DataFrame(rows, columns=["b", "company", "until"])
+        assert X.overs(p, items((100, 0, 110), (100, 1, 118))) == 10 + 18             # 買った朝から、本当に売れた朝の前まで
+        assert X.overs(p, items((100, 0, 110), (105, 0, len(INDEX)))) == 10 + 16      # 重ねて買った分は、別に数える。データの終わりまで持つ分も
+        assert X.overs(p, items()) == 0
     finally:
         p.over = kept
 
@@ -180,6 +179,11 @@ def test_the_year_table_adds_the_months_of_each_calendar_year(got):
     t = X.years(got[10])
     s = got[10].net
     assert t.loc[2022] == pytest.approx(s[s.index.year == 2022].sum()) and t.index.tolist() == sorted(set(s.index.year))
+
+
+def test_the_year_table_of_the_year_end_test_shows_one_round_a_year(got):
+    s, t = got[21].net, X.years(got[21])                                              # 1 回 ＝ 12 月〜次の 11 月。年は、その 1 月の年
+    assert t.index.tolist() == list(range(2019, 2026)) and t.loc[2024] == pytest.approx(s["2023-12":"2024-11"].sum())
 
 
 # --------------------------------------------------------------------------- 少数の大当たり
