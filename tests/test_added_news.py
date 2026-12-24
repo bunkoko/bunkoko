@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
-import pytest
 
 from cfdbot.added import news as E
 from tests import added_market as M
@@ -75,15 +74,14 @@ def test_jm10_counts_one_company_once_a_day():
 
 
 def test_jm10_does_not_take_a_split_for_a_raise():
-    merge = [(i, "2009-09-28", 0.2) for i in (1, 2, 3)]                              # 5 株を 1 株に
+    merge = [(i, "2009-09-28", 0.2) for i in (1, 2, 3, 5)]                           # 5 株を 1 株に（5 の予想は、まだ前の数え方のまま）
     late = [(4, "2010-03-26", 0.2)]                                                  # 決算期の終わりの 3 営業日前（今期の配当の数え方は変わらない）
-    docs = [year(i) for i in range(5)] + [told(0, "2009-08-07", FDivAnn=22), told(1, "2009-08-07", FDivAnn=100), told(2, "2009-08-07", FDivAnn=102),
-                                          told(3, "2009-08-07", FDivAnn=110), told(4, "2009-08-07", FDivAnn=100)]
+    docs = [year(i) for i in range(6)] + [told(i, "2009-08-07", FDivAnn=x) for i, x in enumerate((22, 100, 102, 110, 100, 22))]
     plan = E.plan(world(docs, splits=[(0, "2009-07-01", 2), *merge, *late]), 10)
-    assert bought(plan) == {"2009-08-10": [3, 4]}                                    # 0 は期の途中で分割・1 は同じ・2 は 2% ちょうど（丸め）
+    assert bought(plan) == {"2009-08-10": [3, 4, 5]}                                 # 0 は期の途中で分割・1 は同じ・2 は 2% ちょうど（丸め）
     assert total(plan, "期の途中に分割・併合があり、数えなかった") == [1, 0]
     assert total(plan, "分割・併合を織り込んだ予想とみて、割ってくらべた") == [3, 0]
-    assert total(plan, "丸めの違い（2% 以内）とみなした") == [2, 0] and total(plan, "3 倍以上の引き上げ（0 円からを除く）") == [1, 2]
+    assert total(plan, "丸めの違い（2% 以内）とみなした") == [2, 0] and total(plan, "3 倍以上の引き上げ（0 円からを除く）") == [1, 3]
 
 
 def test_jm10_looks_only_at_small_companies_and_its_references_do_not():
@@ -153,6 +151,14 @@ def test_jm12_ranks_a_surprise_among_those_of_the_past_year():
     assert E.plan(w, 12).groups == []                                                # 199 件
 
 
+def test_jm12_does_not_rank_against_companies_that_were_not_eligible():
+    n = 170                                                                          # 110〜169 は大きい会社で、上ぶれも大きい
+    w = world(surprises(n), n=n, lists=M.lists_of(INDEX, [M.code(i) for i in range(n)], size=["TOPIX Small 1"] * 110 + ["TOPIX Mid400"] * 60))
+    for s in w.ends("2008-07"):
+        M.known(w, s, cap=1e6)
+    assert bought(E.plan(w, 12)) == {"2009-11-11": list(range(88, 110))}
+
+
 def test_jm12_uses_the_half_year_forecast_for_the_half_year_result():
     n = 110
     more = [told(5, "2009-10-01", "earn", FNP2Q=-200), told(109, "2009-10-01", "earn", FNP=500),       # 半年分だけ・通期だけの直し
@@ -199,6 +205,15 @@ def test_jm14_wants_the_raise_from_a_company_that_was_cheap_last_month():
     assert "安さの上位 30%" in label and other.groups[0].pool.tolist() == [8, 9, 10]
 
 
+def test_news_on_the_last_evening_of_the_data_buys_nothing():
+    index = INDEX[INDEX <= "2009-09-30"]                                             # 20 時より後の開示は、10 月 1 日のもの。その営業日は、データに無い
+    docs = [year(i, NxFNp=100) for i in range(N)] + [told(i, "2009-09-30", "earn", FNP=110, FDivAnn=30, time="21:00:00") for i in range(N)]
+    docs += [doc("2009-09-30", "FY", "2009-07-31", code=M.code(i), NP=10, NxFNp=5, time="21:00:00") for i in range(3)]
+    raw = M.flat(index, CODES)
+    w = M.world_of(raw, raw, docs=docs)
+    assert all(E.plan(w, n).groups == [] for n in (10, 11, 12, 13, 14))
+
+
 # --------------------------------------------------------------------------- JM-34
 def offer(n: int = N, start: int = 300, level: float = 1100.0):
     """0 番に買い取りが出て、start の日から level の近くに張り付く。"""
@@ -214,7 +229,9 @@ def test_jm34_finds_the_first_day_a_stock_is_stuck_ten_percent_higher():
     plan = E.plan(w, 34)
     g, = plan.groups
     assert (g.b, g.e) == (305, 335) and g.pool.tolist() == [0] and plan.form.cash and plan.form.slots == 0
-    wide = low.copy()
+    raw.iloc[281:300, 0] = 1060.0                                                    # くらべるのは、5 日の始まりの日の 20 営業日前（280）の値段
+    assert [g.b for g in E.plan(world(raw=raw, high=high, low=low), 34).groups] == [305]
+    raw, wide = offer(), low.copy()
     wide[302, 0] = 1100 * 1.005 / 1.0101                                             # 5 日の幅が 1% を超える間は、待つ
     g, = E.plan(world(raw=raw, high=high, low=wide), 34).groups
     assert g.b == 308
@@ -228,6 +245,14 @@ def test_jm34_does_not_count_the_same_offer_twice():
     again.iloc[330, 0], again.iloc[345:400, 0], again.iloc[400:, 0] = 1000.0, 1000.0, 1200.0
     assert [g.b for g in E.plan(world(raw=raw), 34).groups] == [305]                 # 途中で 1 日動いても、60 営業日のうちは 1 回
     assert [g.b for g in E.plan(world(raw=again), 34).groups] == [305, 405]
+
+
+def test_jm34_waits_sixty_days_after_the_last_mark():
+    def second(start):                                                               # 1 つ目の印の条件を満たすのは、304〜323
+        raw = offer()
+        raw.iloc[start:, 0] = 1300.0
+        return [g.b for g in E.plan(world(raw=raw), 34).groups]
+    assert second(379) == [305] and second(380) == [305, 385]                        # 383 の前の 60 営業日には 323 が入る・384 の前には入らない
 
 
 def test_jm34_needs_trading_every_day_and_enough_of_it():

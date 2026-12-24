@@ -48,34 +48,25 @@
 
 ```python
 # prices.py
-@dataclass
-class Prices:
-    index: pd.DatetimeIndex; codes: pd.Index       # 日 × 会社（S.Panel と同じ並び）
-    grow: np.ndarray        # grow[t, j] = 朝いちばんの値段の積み上げ（1 日目 = 1）。会社 j を b の朝に買って t の朝まで持った値打ち = grow[t, j] / grow[b, j]
-    spell: np.ndarray       # その日の「続きの始まり」の行（S.spell_starts）。別の会社との取り違えを防ぐ
-    can_buy: np.ndarray     # その日の朝に買える（始値があり、上限に張り付いていない）
-    sell_at: np.ndarray     # その日の朝に売ると、いつの朝の値段で売れるか（行の番号。60 営業日のうちに無ければ、その日のまま）
-    lives: np.ndarray       # その日から 60 営業日のうちに、値段が付く（続けて持つ会社に数えてよい）
-def build(panel, bars, dividends, clip=0.30, at="open") -> Prices      # clip=None・at="close" は参考の列のため
+Prices(index, codes, grow, stop, sell_at, priced, can_buy, lives, over, unplaced)   # grow は、行が 1 つ多い。b に買った会社の t の朝の値打ち = grow[t] / grow[b]
+load_extra(root, panel) -> Extra;  narrow(panel, extra, codes);  of(panel, extra, dividends, adjusted, clip=0.30, at="open", drop_last=0) -> Prices
 
 # company.py
-@dataclass
-class Company: ...          # 開示ごとの、直した後の状態の表（1 行 = 会社 × 効く日）と、分割の表
-def read(root, plan, index, factor) -> Company
-def as_of(c: Company, s: int) -> pd.DataFrame     # 行 = 会社。列 = 時価総額・純資産・総資産・予想（純利益・営業利益・売上・配当）・実績・1 年の伸び など
+load(root, plan) -> DataFrame;  build(t, raw, factor, way) -> Company   # Company.as_of(s).v["cap" など]・.events（発表の表）・.counts（点検の数）
+
+# payouts.py
+table(company, until=None) -> (DataFrame[code, ex_date, amount, how], 数)
+
+# world.py
+read_lists(root, plan) -> (一覧, 使わなかった日);  build(panel, extra, lists, company, prices, adjusted) -> World
+World.target(b, size, finance, median, traded);  .ends(since, until, months);  .change(a, t);  .spread(s)
+
+# picks.py・news.py・learn.py
+plan(w, 番号) -> Plan(form, groups, rows, notes);  refs(w, 番号, plan) -> {参考の列の名前: Plan};  learn.jm39(w) -> Plan
 
 # book.py
-@dataclass
-class Group:
-    b: int; e: int          # 買う朝・売る朝の行（データの終わりを超えたら、終わりまで）
-    sel: np.ndarray         # 選んだ会社の列の番号
-    pool: np.ndarray        # くらべる組（仲間の全部）
-    draw: np.ndarray        # でたらめに選ぶ母集団（発表の形だけ、pool と違う）
-    slot: int | None        # 枠の番号（発表の形は None）
-def run(p: Prices, groups: list[Group], form: Form, seed: int) -> Result   # Result: 日ごとの d・月ごとの d・コスト・件数・でたらめな 300 回の月の平均
-
-# picks.py
-def groups(no: int, ctx: Context) -> tuple[list[Group], dict]              # 2 つ目は、点検に出す数
+Form(slots, ramp, keep, side, cash, last);  Group(b, e, pool, pick, draw, slot, exits, kind, base)
+run(p, groups, form, seed, bench) -> Result(months, gross, turn, rand, sides, unit, items, counts);  Result.net(side)
 ```
 
 `Context` は、`Prices`・`Company`・対象の会社・一覧・別データをまとめたもの。番号の関数は、これだけを見る。
@@ -87,7 +78,7 @@ def groups(no: int, ctx: Context) -> tuple[list[Group], dict]              # 2 �
 - [x] **3. 会社の数字**（`company.py`。試験 31 個）。試験: 決まり 1.3 と 1.4 の文を 1 つずつ（同じ日の順番・予想を決算期ごとに覚える・半年分と通期を別に・空の予想は空・400 日と 200 日・分割の 4 つの場合・これからの併合と分割・無配は 0 円のまま）
 - [x] **4. 配当の表**（`payouts.py`。試験 29 個）。試験: 四半期と期末・空なら足さない・出る前に消えた会社は予想で・権利落ちの日の 3 つの時代・分割をまたぐ金額・株価の 20% 以上は足さない
 - [x] **5. 持ち方**（`book.py`。試験 41 個。決まりの文を 1 日ずつなぞった別の数え方とも、くらべた）。試験: 組の d の合計 ＝ 終わりの差 − コスト／続けて持つ会社の売り買いは差の分だけ／はじめの枠のそろわない間／1 件に同じ額／でたらめな側が、残す数をそろえる／最初と最後の、10 日に満たない月
-- [ ] **6. 25 個の選び方**（`picks.py`）。試験: 効き目を入れた会社だけが選ばれる・先を見ていない（番号の全部）・仲間が足りない日は組を作らない・番号ごとの細かい決まり（決まりの 10 章の一覧）
+- [x] **6. 25 個の選び方**（`world.py`・`picks.py`・`news.py`・`learn.py`。試験 14・27・19・10 個と、25 個ぜんぶを通す `test_added_ahead.py` 2 個）。試験: 効き目を入れた会社だけが選ばれる・先を見ていない（番号の全部）・仲間が足りない日は組を作らない・番号ごとの細かい決まり（決まりの 10 章の一覧）
 - [ ] **7. 点検・判定・報告・1 回だけの止め**（`study.py`）と、`./cfd jquants added --check`・`added`。試験: 止める線で、その番号だけが止まる／番号の印／`RECHECK_DONE.json` が無ければ動かない／指令役が書いた番号のほかは動かない／点検に成績が出ない
 - [ ] **8. 別データの取得**（`extra.py`・`added --fetch`）。試験: 番号ごとの入口と引数・使う項目だけが残る・続きから・同時に 1 本
 - [ ] **9. 13 個の選び方**（`picks_extra.py`）と、その点検

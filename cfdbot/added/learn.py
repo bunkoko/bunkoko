@@ -34,7 +34,7 @@ WAVES = ("1 年のふれ", "60 営業日のふれ", "60 営業日の売買代金
 INPUTS = CHEAP + STRONG + CHANGED + MOVED + WAVES
 
 
-def _news(w: World) -> pd.DataFrame:
+def _news(w: World) -> np.ndarray:
     """発表の表の行ごとの、配当の予想の変化率（JM-10 と同じ前の予想・同じ分割の見方。0 円から上がれば ＋100%）。"""
     t = E.dividend_change(w)
     new, old = t["new"].to_numpy(), t["old"].to_numpy()
@@ -133,7 +133,8 @@ def scores(w: World, notes: K.Notes, log: Callable[[str], None] | None = None) -
                 log(f"  {w.index[s].year} 年: {len(past)} か月・{sum(map(len, y)):,} 件で学んだ")
         pool, x = ready[s]
         guess = np.full((len(models), len(w.codes)), np.nan)
-        guess[:, pool] = [m.predict(x) for m in models]
+        if pool.any():
+            guess[:, pool] = [m.predict(x) for m in models]
         out[s] = pool, W.mean_place(guess, pool)
     return out
 

@@ -339,7 +339,7 @@ def status_lines(data, today) -> list[str]:
     t = months(data)
     if len(t):
         m = first_month(t)
-        L.append(f"月ごとの割合（新しい大量保有報告書のうち、欄を読めた分）: いちばん古い 3 か月は "
+        L.append("月ごとの割合（新しい大量保有報告書のうち、欄を読めた分）: いちばん古い 3 か月は "
                  + "、".join(f"{i} {r.read}/{r.new}" for i, r in zip(t.index[:3], t.head(3).itertuples())))
         L.append("本文がそろっている最初の月: " + (f"{m}（そこから今月まで {(pd.Period(today, 'M') - m).n + 1} か月）" if m is not None else "まだ無い")
                  + ("。取得が終わると変わる" if len(left) else ""))

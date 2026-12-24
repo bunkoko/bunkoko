@@ -157,7 +157,7 @@ def jm11(w: World) -> Plan:
 def surprise(w: World) -> np.ndarray:
     """上ぶれ（JM-12）: （純利益の実績 − その前の日までの、いちばん新しい予想）÷ 開示の前の月の最後の営業日の時価総額。本決算と第 2 四半期だけ。"""
     e = w.company.events
-    kind, j = e["kind"].to_numpy(), e["j"].to_numpy()
+    kind = e["kind"].to_numpy()
     last = np.select([kind == C.ANNUAL, kind == QUARTER2], [e["ago_np"], e["ago_half"]], default=np.nan)
     cap = value_before(w, lambda s: w.company.as_of(s).v["cap"], np.isfinite(last))
     return over(e["act"].to_numpy(dtype=float) - last, cap)
@@ -218,6 +218,7 @@ def cheap_line(w: World, s: int) -> np.ndarray:
 
 def jm14(w: World, among: bool = False) -> Plan:
     up, told = profit_raise(w), every(w)
+    up &= told[0] < len(w.index)
     lines: dict[int, np.ndarray] = {}
 
     def line(s: int) -> np.ndarray:

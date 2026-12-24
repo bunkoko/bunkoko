@@ -14,7 +14,6 @@ from dataclasses import dataclass, field, replace
 import numpy as np
 import pandas as pd
 
-from .. import survivorship as S
 from . import book as B
 from . import company as C
 from . import payouts as D
@@ -433,4 +432,4 @@ def refs(w: World, number: int, of: Plan | None = None) -> dict[str, Plan]:
     return REFS[number](w, of or plan(w, number)) if number in REFS else {}
 
 
-__all__ = ["Notes", "Plan", "calendar", "plan", "ranked", "refs", "S"]
+__all__ = ["Notes", "Plan", "calendar", "plan", "ranked", "refs"]

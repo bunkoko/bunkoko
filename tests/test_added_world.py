@@ -59,6 +59,8 @@ def test_a_change_in_the_list_counts_from_the_first_day_of_the_next_month():
     assert w.target(row("2008-09-30"), W.SMALL)[0] and not w.target(row("2008-10-01"), W.SMALL)[0]
     assert w.lists.use[row("2008-12-01")] == w.lists.use[row("2008-11-04")]          # その月の一覧が無ければ、1 つ前のもの
     assert w.lists.use[row("2008-05-30")] == -1 and not w.target(row("2008-05-30"), W.ALL).any()
+    month = lambda b: int(w.month[row(b)])
+    assert w.lists.of(month("2008-10-31")) == w.lists.use[row("2008-11-04")] and w.lists.of(month("2008-11-28")) == -1      # その月ちょうどの一覧
 
 
 def test_the_trading_line_uses_the_sixty_days_before_the_purchase_only():
@@ -96,10 +98,13 @@ def test_a_change_is_the_ratio_of_adjusted_closes_and_waits_for_the_next_price()
     raw.iloc[110, 1] = np.nan
     raw.iloc[90:152, 2] = np.nan                                                     # 60 営業日を超えて、値段が無い（別の会社）
     raw.iloc[90:150, 3] = np.nan
+    raw.iloc[152:, 2], raw.iloc[150:, 3] = 5000.0, 1100.0
     w = plain(raw_open=raw, raw=raw, factor=factor)
     assert w.change(90, 110)[:2] == pytest.approx([0.0, 0.1])                        # 値段の無い日は、最後の終値のまま
     assert np.isnan(w.change(90, 110, exact=True)[1]) and w.change(90, 111, exact=True)[1] == pytest.approx(0.1)
-    assert np.isnan(w.change(80, 160)[2]) and w.change(80, 160)[3] == pytest.approx(0.0)
+    assert np.isnan(w.change(80, 160)[2]) and w.change(80, 160)[3] == pytest.approx(0.1)
+    day = w.moves(160, 20)                                                           # 141〜160 の、1 日の値動き
+    assert np.isnan(day[:12, 2]).all() and (day[12:, 2] == 0).all() and day[9, 3] == pytest.approx(0.1)     # 前の会社の値段とは、くらべない
     assert np.isnan(w.change(-1, 50)).all()
 
 

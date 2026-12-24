@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -95,6 +97,34 @@ def test_the_peers_have_twenty_of_the_thirty():
     assert x[0][L.INPUTS.index("予想の売上 ÷ 時価総額")] == 0.5 and 0 < x.min() and x.max() < 1       # 空は、まん中
 
 
+def test_a_rounding_after_a_merger_of_shares_is_no_change_and_changes_stop_at_double():
+    raw_open, raw = M.flat(INDEX, CODES), M.flat(INDEX, CODES)
+    factor = M.flat(INDEX, CODES, 1.0)
+    for i in (0, 1):                                                                 # 5 株を 1 株に
+        factor.loc["2009-09-28", M.code(i)] = 5.0
+    docs = [doc("2009-05-08", "FY", "2009-03-31", code=M.code(i), NxFDivAnn=20.4, NxFDivFY=20.4) for i in range(5)]
+    docs += [doc("2009-08-07", "div", "2010-03-31", code=M.code(i), FDivAnn=x, FDivFY=x) for i, x in enumerate((100, 90, 20, 100, 0))]
+    w = M.world_of(raw_open, raw, factor=factor, docs=docs)
+    s = w.last("2009-08")
+    M.known(w, s, **NUMBERS)
+    got = named(w, s)["3 か月の、配当の予想の変化率"]
+    assert got[:6] == pytest.approx([0, 18 / 20.4 - 1, 20 / 20.4 - 1, 1.0, -1.0, 0])      # 100 ÷ 5 ＝ 20 は、丸めの違い（数え方を戻したときだけ）
+
+
+def test_the_short_windows_need_most_of_their_days():
+    raw_open, raw = walk()
+    s = INDEX.get_loc("2010-06-30")
+    raw_open.iloc[s - 19:s - 14, 1] = np.nan                                         # 夜の分が 15 日ぶん
+    raw_open.iloc[s - 19:s - 13, 2] = np.nan                                         # 14 日ぶん
+    for i, gap in ((3, 10), (4, 11)):                                                # 値段の無い日が 10・11 日 → ふれに使う値動きは 50・49 個
+        raw.iloc[s - 40:s - 40 + gap, i] = raw_open.iloc[s - 40:s - 40 + gap, i] = np.nan
+    w = M.world_of(raw_open, raw)
+    M.known(w, s, **NUMBERS)
+    x = named(w, s)
+    assert np.isfinite(x["20 営業日の、夜の間の分"][:3]).tolist() == [True, True, False]
+    assert np.isfinite(x["60 営業日のふれ"][:5]).tolist() == [True, True, True, True, False]
+
+
 # --------------------------------------------------------------------------- 学ぶ月と答え
 def test_each_january_learns_from_picks_up_to_the_november_before():
     w = M.world_of(*walk())
@@ -118,6 +148,22 @@ def test_the_answers_know_only_the_dividends_told_by_that_january():
 
 
 # --------------------------------------------------------------------------- 選び方
+def test_a_new_lesson_is_used_from_each_january(monkeypatch):
+    w, rows = M.world_of(*walk()), []
+    for s in w.ends("2009-06"):
+        M.known(w, s, **NUMBERS | {"eq": 1e9 + UP * 1e7})
+
+    def fake(x, y):
+        rows.append(len(x))
+        sign = 1 if len(rows) == 1 else -1                                           # 2 回目に学んだ後は、反対の向き
+        return [SimpleNamespace(predict=lambda x: sign * x[:, 0])] * 2
+    monkeypatch.setattr(L, "fit", fake)
+    plan = L.jm39(w)
+    names = {f"{INDEX[g.b]:%Y-%m}": g.pool[g.pick].tolist() for g in plan.groups}
+    assert rows == [54 * N, 66 * N]
+    assert names["2014-02"] == names["2015-01"] == list(range(100, 125)) and names["2015-02"] == list(range(25))
+
+
 def test_the_machine_finds_a_mark_that_worked_and_keeps_companies_above_the_line():
     raw_open, raw = walk(drift=(UP - 62) / 62 * 0.0008)                              # 番号の大きい会社ほど、よく上がる
     w = M.world_of(raw_open, raw)

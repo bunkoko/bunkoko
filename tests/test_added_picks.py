@@ -139,7 +139,7 @@ def test_jm3_drops_whoever_cut_the_dividend_in_the_last_three_years():
 
 
 def test_jm3_does_not_call_a_split_or_a_rounding_a_cut():
-    k = {c: [("2012-10-01", 2)] for c in (120, 121)} | {122: [("2013-09-26", 0.2)], 123: [("2013-09-26", 0.2)]}
+    k = {c: [("2012-10-01", 2)] for c in (120, 121)} | {122: [("2013-09-26", 0.2)], 123: [("2013-09-26", 0.2)], 119: [("2011-10-03", 2)]}
     raw, factor = M.flat(INDEX, CODES), M.flat(INDEX, CODES, 1.0)
     for c, items in k.items():
         for when, times in items:
@@ -147,6 +147,7 @@ def test_jm3_does_not_call_a_split_or_a_rounding_a_cut():
             factor.loc[when, M.code(c)] = 1 / times
     docs = [paid(120, 2012, 20), paid(120, 2013, 11, NxFDivAnn=11),                  # 期の途中で 1 株を 2 株に: 20 → 11 は、減らしたと数えない
             paid(121, 2012, 20), paid(121, 2013, 11, NxFDivAnn=10),                  # 今期の予想（11 → 10）も、その期の実績とは、くらべない
+            paid(119, 2012, 20), paid(119, 2013, 11, NxFDivAnn=11),                  # くらべる前の期の途中で分割: 20 → 11 は、数えない
             paid(122, 2013, 20.3, NxFDivAnn=100), paid(123, 2013, 20.5, NxFDivAnn=100)]   # 5 株を 1 株に: 100 ÷ 5 ＝ 20（1.5% 少ない・2.4% 少ない）
     w = world(raw_open=raw, raw=raw, factor=factor, docs=docs, lists=M.lists_of(INDEX, CODES))
     M.known(w, june(w, 2013), div_yield=UP / 1e4)
@@ -236,9 +237,12 @@ def test_jm17_adds_up_what_happened_between_the_open_and_the_close():
     c.iloc[s - 19:s + 1] = 1000 - (N - UP) / 10                                      # 昼に売られる（0 番がいちばん）
     o.iloc[s - 3, 1:7] = np.nan                                                      # 19 日ぶんでもよい
     c.iloc[s - 20, 124] = 500.0                                                      # 21 日前のことは、見ない
+    o.iloc[s - 4:s + 1, 123] = np.nan                                                # 15 日ぶんなら数える・14 日ぶんは仲間に入れない
+    o.iloc[s - 5:s + 1, 122] = np.nan
     w = world(raw_open=o, raw=c)
     plan = K.plan(w, 17)
     g = only(plan, "2008-09-01")
+    assert 123 in g.pool and 122 not in g.pool
     assert picked(g) == list(range(25)) and day(w, g.e) == "2008-12-01" and (plan.form.slots, plan.form.ramp, plan.form.keep) == (3, True, True)
     assert [only(plan, d).slot for d in ("2008-09-01", "2008-10-01", "2008-11-03", "2008-12-01")] == [g.slot, (g.slot + 1) % 3, (g.slot + 2) % 3, g.slot]
     month, = K.refs(w, 17).values()
@@ -266,7 +270,7 @@ def test_jm18_compares_with_the_same_industry_among_the_quiet_half():
 
 def test_jm19_looks_at_two_years_and_skips_the_last_one():
     raw = M.flat(INDEX, CODES)
-    a, t, s = row("2008-05-30"), row("2010-05-31"), row("2011-05-31")
+    a, t = row("2008-05-30"), row("2010-05-31")
     raw.iloc[a + 1:t + 1] = 1000 * (0.5 + UP / 100)
     raw.iloc[t + 1:] = 1000 * (0.5 + UP / 100) * (2 - UP / 100)                      # この 1 年は、反対向き
     raw.iloc[t, 0] = np.nan                                                          # その日に値段が無い
@@ -308,6 +312,8 @@ def test_jm21_buys_after_the_last_day_for_this_years_tax():
     g = plan.groups[0]
     assert [day(w, x) for x in (g.b - 1, g.b, g.e)] == ["2009-12-28", "2009-12-29", "2010-02-01"]    # 31 日の 3 営業日前
     assert 7 not in g.pool and picked(g) == [*range(7), *range(8, 26)]
+    before = [x for x in plan.groups if w.index[x.b].year == 2018][0]
+    assert [day(w, x) for x in (before.b - 1, before.b)] == ["2018-12-26", "2018-12-27"]
     late = [x for x in plan.groups if w.index[x.b].year == 2019][0]
     assert [day(w, x) for x in (late.b - 1, late.b, late.e)] == ["2019-12-27", "2019-12-30", "2020-02-03"]    # 2 営業日前
     assert picked(late) == list(range(100, 125)) and w.index[plan.groups[-1].b].year == 2025
@@ -319,8 +325,12 @@ def test_jm22_leaves_out_stocks_stuck_at_an_offer_price_and_keeps_what_is_still_
         w._spread[(s, 245)] = np.where(UP == 2, np.nan, 0.01 + UP / 1e4)
     second = w.last("2009-06")
     w._spread[(second, 245)] = np.where(UP == 3, 0.01 + 40 / 1e4, np.where(UP == 4, 0.5, 0.01 + UP / 1e4))    # 3 は上位 40% の中・4 は外へ
+    third, fourth = w.last("2009-07"), w.last("2009-08")
+    w._spread[(third, 245)] = np.where(UP < 50, 0.02, np.nan)                        # 仲間が足りず、組の無い月
+    w._spread[(fourth, 245)] = np.where(UP == 3, 0.01 + 40 / 1e4, 0.01 + UP / 1e4)
     plan = K.plan(w, 22)
-    a, b = plan.groups[:2]
+    a, b, c = plan.groups[:3]
+    assert day(w, c.b) == "2009-09-01" and 3 not in picked(c)                        # 間があいたら、前から持っている会社は無い
     assert day(w, a.b) == "2009-06-01" and 1 not in a.pool and 2 not in a.pool and picked(a) == [0, *range(3, 28)][:len(picked(a))]
     assert len(picked(a)) == 25 and plan.form.keep and plan.form.slots == 1
     assert 3 in picked(b) and 4 not in picked(b)
@@ -423,10 +433,11 @@ def test_jm35_counts_from_the_first_list_even_if_it_was_another_market_and_never
 def test_jm38_adds_up_the_raised_forecasts_of_three_calendar_months():
     docs = [doc("2009-04-01", "earn", "2010-03-31", code=M.code(0), FNP=100), doc("2009-04-02", "earn", "2010-03-31", code=M.code(0), FNP=200),
             doc("2009-03-31", "earn", "2010-03-31", code=M.code(1), FNP=100), doc("2009-03-31", "earn", "2010-03-31", code=M.code(1), FNP=200, time="16:00:00"),
-            doc("2009-05-08", "earn", "2010-03-31", code=M.code(2), FNP=100), doc("2009-06-30", "earn", "2010-03-31", code=M.code(2), FNP=150)]
+            doc("2009-05-08", "earn", "2010-03-31", code=M.code(2), FNP=100), doc("2009-06-30", "earn", "2010-03-31", code=M.code(2), FNP=150),
+            doc("2009-05-08", "earn", "2010-03-31", code=M.code(3), FNP=100), doc("2009-06-01", "earn", "2010-03-31", code=M.code(3), FNP=120)]
     w = world(docs=docs)
-    assert K.raised(w, june(w))[:4] == pytest.approx([1.0, 0.0, 0.5, 0.0])           # 4 月 1 日から s まで
-    assert K.raised(w, w.last("2009-05"))[:3] == pytest.approx([1.0, 1.0, 0.0])      # 1 日前の夜に、先の開示は無い
+    assert K.raised(w, june(w))[:5] == pytest.approx([1.0, 0.0, 0.5, 0.2, 0.0])      # 4 月 1 日から s まで
+    assert K.raised(w, w.last("2009-05"))[:4] == pytest.approx([1.0, 1.0, 0.0, 0.0])      # 3 月 1 日から 5 月 29 日まで（次の営業日の分は見ない）
 
 
 def test_jm38_scores_by_the_mean_of_three_places_and_keeps_down_to_forty_percent():
