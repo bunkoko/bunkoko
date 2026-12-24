@@ -33,6 +33,7 @@ WHOLE = 0.95                                        # 「本文がそろって�
 OFTEN, SHORT_TEXT, AROUND = 5, 24, 12               # 言い方の表に出すのは、5 回以上の言い方だけ。24 字より長い文は、言葉の前後と終わりの 12 字ずつ
 DONE = ("ok", "empty", "gone")
 KEY_WORD = "重要提案行為"
+SIGN, DENIED, NONE = "印", "打ち消し", "書き込みなし"      # 検証（JM-31）が使う表での、2 つの欄の読み
 
 # --------------------------------------------------------------------------- 言葉の決まり（2.4 の JM-31。固定する前に、EDINET の文を 1 回だけ見て直す）
 DENIAL = ("ない", "無い", "ません", "なし", "無し", "行わず", "行なわず", "予定はなく", "予定なく", "目的とせず", "おらず")
@@ -53,12 +54,17 @@ def denied(sentence: str) -> bool:
     return any(w in sentence for w in DENIAL)
 
 
-def is_blank(sentence: str) -> bool:
-    """「重要提案行為等」の欄の文が、書き込みなしと同じか（（ア）「該当事項なし」の類・（イ）行わない、予定は無い、という文）。"""
+def _nothing(sentence: str) -> bool:
+    """（ア）「該当事項なし」の類。"""
     rest = _MARKS.sub("", sentence)
     for w in FILLER:
         rest = rest.replace(w, "")
-    return rest in NOTHING or ((KEY_WORD in sentence or "予定" in sentence) and denied(sentence))
+    return rest in NOTHING
+
+
+def is_blank(sentence: str) -> bool:
+    """「重要提案行為等」の欄の文が、書き込みなしと同じか（（ア）「該当事項なし」の類・（イ）行わない、予定は無い、という文）。"""
+    return _nothing(sentence) or ((KEY_WORD in sentence or "予定" in sentence) and denied(sentence))
 
 
 def has_proposal(text) -> bool:
@@ -69,6 +75,18 @@ def has_proposal(text) -> bool:
 def has_purpose(text) -> bool:
     """② 「保有目的」の欄に、「重要提案行為」の言葉があって、打ち消しではない文がある。"""
     return any(KEY_WORD in x and not denied(x) for x in sentences(text))
+
+
+def proposal_kind(texts: list[str]) -> str:
+    """1 つの届出の「重要提案行為等」の欄（持っている人ごとに 1 つ）の読み: 印 ①・打ち消しの文があるだけ・書き込みなし。"""
+    said = [x for t in texts for x in sentences(t)]
+    return NONE if all(map(_nothing, said)) else DENIED if all(map(is_blank, said)) else SIGN
+
+
+def purpose_kind(texts: list[str]) -> str:
+    """1 つの届出の「保有目的」の欄の読み: 印 ②・「重要提案行為」の言葉は打ち消しの文にだけある・言葉が無い。"""
+    said = [x for t in texts for x in sentences(t) if KEY_WORD in x]
+    return NONE if not said else DENIED if all(map(denied, said)) else SIGN
 
 
 # --------------------------------------------------------------------------- 書類の読み方
@@ -335,17 +353,28 @@ def first_month(t: pd.DataFrame) -> pd.Period | None:
 
 
 def filings(data) -> pd.DataFrame:
-    """検証（JM-31）が使う表。新しい大量保有報告書ごとの、出した日と時刻・相手の会社・欄を読めたか・印 ①（Proposal）と ②（Purpose）。文は入れない。"""
+    """検証（JM-31）が使う表。新しい大量保有報告書ごとの、出した日と時刻・相手の会社・欄を読めたか・2 つの欄の読み（読めなければ空）。文は入れない。"""
     cols, recs = ["SubDate", "SubTime", "Code", "Status", "Proposal", "Purpose"], {r["docID"]: r for r in load(data)}
     if not recs or not (Path(data) / W.F350).exists():
         return pd.DataFrame(columns=cols, dtype=str)
     codes, rows = _codes(data), []
     for d in new_reports(data).itertuples(index=False):
         r = recs.get(d.docID, {"status": "", "code": "", "rows": []})
-        text = {k: [x["value"] for x in r["rows"] if x["kind"] == k] for k in NAMES}
-        rows.append((f"{d.when:%Y-%m-%d}", f"{d.when:%H:%M}", r["code"] or codes.get(d.issuerEdinetCode.strip(), ""), r["status"],
-                     "1" * any(map(has_proposal, text["proposal"])), "1" * any(map(has_purpose, text["purpose"]))))
+        read = [kind([x["value"] for x in r["rows"] if x["kind"] == k]) if r["status"] == "ok" else "" for k, kind in (("proposal", proposal_kind), ("purpose", purpose_kind))]
+        rows.append((f"{d.when:%Y-%m-%d}", f"{d.when:%H:%M}", r["code"] or codes.get(d.issuerEdinetCode.strip(), ""), r["status"], *read))
     return pd.DataFrame(rows, columns=cols, dtype=str)
+
+
+def gap(data, end: pd.Timestamp, today=None) -> str | None:
+    """足りない分のことば（全部そろっていれば ""。まだ 1 件も取っていなければ None）。end ＝ 日足の最後の日。"""
+    if not load(data) or not (Path(data) / W.F350).exists():
+        return None
+    many = len(todo(data, today if today is not None else pd.Timestamp.now(tz="Asia/Tokyo").tz_localize(None)))
+    if many:
+        return f"まだ取っていない届出が {many:,} 件ある（./cfd edinet holdings）"
+    seen = W._table(Path(data) / W.FLISTED, W.COLS_LISTED, need=False)["date"].max()
+    short = pd.isna(seen) or pd.Timestamp(seen) < pd.Timestamp(end)
+    return f"届出の一覧が {seen} までしか無くて、日足の終わりに足りない（./cfd edinet holdings）" if short else ""
 
 
 def status_lines(data, today) -> list[str]:

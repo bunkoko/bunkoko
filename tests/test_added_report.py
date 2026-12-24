@@ -8,6 +8,7 @@ import pytest
 
 from cfdbot.added import book as B
 from cfdbot.added import checks as K
+from cfdbot.added import funds as W
 from cfdbot.added import judge as Q
 from cfdbot.added import measure as X
 from cfdbot.added import report as P
@@ -28,6 +29,8 @@ def got(number: int, verdict: str = Q.GOOD, more: dict | None = None, **common) 
     line[VARIANTS["wide"]] = ok(common.get("wide", 0.02))
     if number in X.NO_INDEX:
         line[X.INDEX] = None
+    if number in (29, 37):                                                            # 投資信託を持つ・待つ形には、引けの値段の版だけがある
+        line |= {v: None for k, v in VARIANTS.items() if k != "close"}
     return X.Got(number, None, None, {"verdict": verdict, "year": 0.024, "t": 2.1}, common=line, more=more or {})
 
 
@@ -77,6 +80,12 @@ def test_the_words_each_kind_of_number_must_carry():
         assert "平日の夜" not in said(got(n)) and "証拠は 1 つ分" not in said(got(n))
     assert "証拠は 1 つ分" in said(got(20), joined=True)                                # 20 と 1 の重なりが 50% を超えたら、20 も、安い会社の仲間（1.8）
     assert "1,650 円" in said(got(1)) and "19,800 円" in said(got(10)) and "3,300 円" in said(got(30)) and "39,600 円" in said(got(27))
+
+
+def test_the_forms_that_hold_a_fund_have_words_without_the_columns_they_lack():
+    text = said(got(37))
+    assert NEXT in text and "一覧に無い" in text and "平日の夜" not in text and "投資信託のほうが" not in text
+    assert "コストを往復 0.5% にした版の平均が 0 以下" in said(got(29, costly=-0.001))
 
 
 def test_the_learning_form_must_beat_the_mixed_form():
@@ -157,6 +166,15 @@ def test_the_share_of_the_best_and_worst_items():
     assert "1,200 件のうち 12 件" in of[10] and "40.0%（かたよりの無い散らばり方なら 5.0%）" in of[10] and "下位 1%" not in of[10]
     assert "下位 1%: -30.0%" in of[34] and "（合計が 0 以下なので、出さない）" in of[12]
     assert "- JM-34: 市場の動きを除いた残り: +2.0%（2.00）。市場が 1 動いたときの動き 0.30" in lines
+
+
+def test_the_forms_that_hold_a_fund_show_how_often_they_changed():
+    g = whole(37)
+    g.plan, g.result.turn = W.Switch("1321.T", np.zeros(0, dtype=bool), np.zeros(0, dtype=int), 0), np.repeat([1.0, 0.0], 12)
+    text = written(g, whole(16))
+    assert "- JM-37: 持つと待つを入れ替えた回数 12\n" in text and f"- JM-16: {B.NO_BUY} 7" in text
+    row = {n: next(x for x in text.split("## 2.")[1].splitlines() if x.startswith(f"| JM-{n} |")).strip("|").split("|") for n in (16, 37)}
+    assert row[37][-1].strip() == "–" and row[16][-1].strip() == "0" and sum(x.strip() == "–" for x in row[37]) == 6      # 1306 との差・4 つの版・±30% の数
 
 
 def test_numbers_that_cannot_be_shown_become_a_dash():

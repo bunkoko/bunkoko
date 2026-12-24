@@ -381,10 +381,32 @@ def test_the_table_for_the_test_has_signs_but_no_sentences(tmp_path):
                      _rec("D3", "2024-03-05 15:00", purpose=write, code=""), _rec("D4", "2026-06-01 15:00", code="99840"), _rec("CHG", "2024-03-05 15:00", purpose=write)])
     t = H.filings(tmp_path)
     assert list(t.columns) == ["SubDate", "SubTime", "Code", "Status", "Proposal", "Purpose"] and (t.map(type) == str).all(axis=None)
-    assert t.to_numpy().tolist() == [["2021-12-20", "10:00", "72030", "", "", ""], ["2021-12-27", "09:00", "72030", "gone", "", ""], ["2022-01-05", "10:00", "72030", "ok", "1", ""],
-                                     ["2024-03-05", "15:00", "72030", "ok", "", "1"], ["2026-06-01", "15:00", "99840", "ok", "", ""], ["2026-06-02", "20:30", "99840", "", "", ""],
-                                     ["2026-06-03", "09:00", "", "", "", ""]]
+    assert t.to_numpy().tolist() == [["2021-12-20", "10:00", "72030", "", "", ""], ["2021-12-27", "09:00", "72030", "gone", "", ""],
+                                     ["2022-01-05", "10:00", "72030", "ok", H.SIGN, H.NONE], ["2024-03-05", "15:00", "72030", "ok", H.NONE, H.SIGN],
+                                     ["2026-06-01", "15:00", "99840", "ok", H.NONE, H.NONE], ["2026-06-02", "20:30", "99840", "", "", ""], ["2026-06-03", "09:00", "", "", "", ""]]
     assert "提案" not in t.to_csv() and "投資" not in t.to_csv()
+
+
+def test_each_column_is_read_as_a_sign_a_denial_or_nothing_written():
+    plan, no_plan, nothing = "株主提案を行う。", "重要提案行為等を行う予定はありません。", "該当事項なし"
+    assert [H.proposal_kind(x) for x in ([plan], [nothing, no_plan + plan], [no_plan], [nothing, no_plan], [nothing], [""], [])] == [
+        H.SIGN, H.SIGN, H.DENIED, H.DENIED, H.NONE, H.NONE, H.NONE]
+    may = "状況に応じて重要提案行為等を行う。"
+    assert [H.purpose_kind(x) for x in ([may], ["純投資", no_plan + may], [no_plan], ["純投資", no_plan], ["純投資"], [])] == [H.SIGN, H.SIGN, H.DENIED, H.DENIED, H.NONE, H.NONE]
+
+
+def test_what_is_missing_is_told_in_words(tmp_path):
+    end = pd.Timestamp("2026-06-03")
+    assert H.gap(tmp_path, end, TODAY) is None                                       # まだ何も取っていない
+    _list_files(tmp_path, DOCS)
+    assert H.gap(tmp_path, end, TODAY) is None
+    recs = [_rec(i, "2024-01-05 10:00") for i in H.new_reports(tmp_path)["docID"]]
+    _save(tmp_path, recs[:-2])
+    assert H.gap(tmp_path, end, TODAY) == "まだ取っていない届出が 2 件ある（./cfd edinet holdings）"
+    _save(tmp_path, recs)
+    seen = pd.read_csv(tmp_path / W.FLISTED, dtype=str)["date"].max()
+    assert H.gap(tmp_path, pd.Timestamp(seen), TODAY) == ""
+    assert H.gap(tmp_path, pd.Timestamp(seen) + pd.Timedelta(days=1), TODAY) == f"届出の一覧が {seen} までしか無くて、日足の終わりに足りない（./cfd edinet holdings）"
 
 
 def test_the_table_is_empty_before_anything_was_fetched(tmp_path):

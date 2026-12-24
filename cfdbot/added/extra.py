@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import re
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -185,8 +185,14 @@ def left(main: Path, root: Path, now: pd.Timestamp) -> dict[str, tuple[int, list
     return {name: (len(days), [d for d in days if not done(name, d)]) for name, days in work.items()}
 
 
-def status_lines(main: Path, root: Path, now: pd.Timestamp | None = None) -> list[str]:
-    """取った分の様子（数だけ。つながない）。"""
+def gaps(main: Path, now: pd.Timestamp | None = None) -> dict[str, str]:
+    """取り始めた種類 → 足りない分のことば（全部そろっていれば ""）。まだ 1 日も取っていない種類は、入れない（つながない）。"""
+    return {name: f"{_title(name)}の、まだ取っていない日が {len(days):,} ある" if days else ""
+            for name, (many, days) in left(main, beside(main), _now(now)).items() if len(days) < many}
+
+
+def status_lines(main: Path, root: Path, now: pd.Timestamp | None = None, more: Iterable[str] = ()) -> list[str]:
+    """取った分の様子（数だけ。つながない）。more ＝ 一緒に出す行（投資信託の日足の様子）。"""
     now = _now(now)
     (plan, _, work), items = _work(main, now), J.load_state(Path(root))["items"]
     show = lambda days, name: "、".join(f"{d}（{items[name][d]['message']}）" for d in days[:3]) + (f" ほか {len(days) - 3}" if len(days) > 3 else "")
@@ -198,7 +204,10 @@ def status_lines(main: Path, root: Path, now: pd.Timestamp | None = None) -> lis
         bad = [d for d in days if "message" in items.get(name, {}).get(d, {})]
         L += [f"  - ⚠ 取れなかった日 {len(bad):,}: {show(bad, name)}"] if bad else []
         rest, hours = rest + len(days), hours + len(days) * J.call_interval(J.PLAN_INTERVAL[plan], KINDS[name].path) / 3600
-    return [*L, f"⚠ まだ取っていない分がある: 残り {rest:,} 日（少なくとも {hours:.1f} 時間。同じコマンドで続きから）" if rest else "⚠ は無い。頼む日は、全部取れている"]
+    L += more
+    if rest:
+        return [*L, f"⚠ まだ取っていない分がある: 残り {rest:,} 日（少なくとも {hours:.1f} 時間。同じコマンドで続きから）"]
+    return [*L, "⚠ まだ取っていない分がある（上の ⚠ の行）。時間をおいて、同じコマンドで続きから" if any("⚠" in x for x in more) else "⚠ は無い。頼む日は、全部取れている"]
 
 
 def _now(now) -> pd.Timestamp:
@@ -368,8 +377,13 @@ def sample(client: J.Client, main: Path, root: Path, now: pd.Timestamp | None = 
 
 
 # --------------------------------------------------------------------------- 読み込み
-def load(name: str, root: Path, plan: str) -> pd.DataFrame:
-    """取った分の全部（文字のまま。列は、残した項目だけ）。"""
+def parts(name: str, root: Path, plan: str) -> Iterator[pd.DataFrame]:
+    """取った分を、頼んだ日ごとに 1 つずつ（文字のまま。列は、残した項目だけ）。大きい表を、いちどに持たないため。"""
     root = Path(root)
-    parts = [J.read_day(root, name, d) for d in S.plan_days(J.load_state(root), name, plan)]
-    return pd.concat(parts, ignore_index=True) if parts else pd.DataFrame()
+    return (J.read_day(root, name, d) for d in S.plan_days(J.load_state(root), name, plan))
+
+
+def load(name: str, root: Path, plan: str) -> pd.DataFrame:
+    """取った分の全部。"""
+    got = list(parts(name, root, plan))
+    return pd.concat(got, ignore_index=True) if got else pd.DataFrame()

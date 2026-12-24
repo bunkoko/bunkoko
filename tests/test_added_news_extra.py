@@ -7,6 +7,7 @@ import json
 import numpy as np
 import pandas as pd
 
+from cfdbot.added import holdings as H
 from cfdbot.added import news_extra as K
 from tests import added_market as M
 from tests.test_added_company import doc
@@ -143,10 +144,10 @@ LATE = pd.bdate_range("2021-03-01", "2026-09-30")
 
 
 def test_jm31_buys_after_a_filing_that_speaks_of_important_proposals():
-    rows = [told(0, "2021-12-28", proposal="1"), *(told(9, "2021-12-29", status="") for _ in range(3)),                      # 12 月は、まだ文がそろっていない
-            told(1, "2022-01-05", proposal="1"), told(2, "2022-01-05", purpose="1"), told(3, "2022-01-05"), told(4, "2022-01-05", status="gone"),
-            told(5, "2022-01-05", proposal="1", time="20:30"), told(6, "2022-01-08", purpose="1"), told(6, "2022-01-08"),     # 20 時より後・土曜。同じ会社に 2 つ
-            *(told(7, "2022-01-11") for _ in range(20)), told(8, "2026-05-01", proposal="1"), told(8, "2026-04-30", proposal="1")]
+    rows = [told(0, "2021-12-28", proposal=H.SIGN), *(told(9, "2021-12-29", status="") for _ in range(3)),                      # 12 月は、まだ文がそろっていない
+            told(1, "2022-01-05", proposal=H.SIGN), told(2, "2022-01-05", purpose=H.SIGN), told(3, "2022-01-05", proposal=H.DENIED, purpose=H.DENIED), told(4, "2022-01-05", status="gone"),
+            told(5, "2022-01-05", proposal=H.SIGN, time="20:30"), told(6, "2022-01-08", purpose=H.SIGN), told(6, "2022-01-08"),     # 20 時より後・土曜。同じ会社に 2 つ
+            *(told(7, "2022-01-11") for _ in range(20)), told(8, "2026-05-01", proposal=H.SIGN), told(8, "2026-04-30", proposal=H.SIGN)]
     w = world(index=LATE, tables={"filings": pd.DataFrame(rows)})
     plan = K.plan(w, 31)
     assert bought(plan, w) == {"2022-01-06": [1, 2], "2022-01-07": [5], "2022-01-10": [6], "2026-05-01": [8], "2026-05-04": [8]}

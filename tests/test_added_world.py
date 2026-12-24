@@ -196,3 +196,22 @@ def test_a_list_without_the_industry_stops_with_the_names(tmp_path):
     state(tmp_path, ["2008-05-30"])
     with pytest.raises(J.Stop, match="S33"):
         W.read_lists(tmp_path, "premium")
+
+
+# --------------------------------------------------------------------------- 別に取るデータ
+def test_a_heavy_table_is_made_once_for_each_world():
+    index = pd.bdate_range("2024-01-04", periods=5)
+    x = M.flat(index, "a")
+    one, two, made = M.world_of(x, x), M.world_of(x, x), []
+
+    @W.once
+    def table(w):
+        """重い表"""
+        made.append(w)
+        return pd.DataFrame({"n": [len(made)]})
+    assert table(one) is table(one) and table(two)["n"].tolist() == [2] and len(made) == 2 and table.__doc__ == "重い表"
+
+    @W.once
+    def other(w):
+        return "別の表"
+    assert other(one) == "別の表" and table(one)["n"].tolist() == [1]

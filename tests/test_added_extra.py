@@ -136,6 +136,26 @@ def test_only_the_items_in_use_are_kept(tmp_path):
     assert set(got["options"]) == {"Date", "Code", "Strike", "EmMrgnTrgDiv", "PCDiv", "LTD", "IV", "UnderPx"}
 
 
+def test_the_big_tables_can_be_read_one_asked_day_at_a_time(tmp_path):
+    fetch(Site(), tmp_path)
+    root = tmp_path / "more"
+    days = list(E.parts("breakdown", root, "premium"))
+    assert len(days) > 5 and all(t["Date"].nunique() == 1 for t in days) and pd.concat(days, ignore_index=True).equals(E.load("breakdown", root, "premium"))
+    assert list(E.parts("breakdown", root, "free")) == [] and list(E.parts("breakdown", tmp_path / "none", "premium")) == []
+
+
+def test_what_is_not_there_yet_is_told_for_each_kind(tmp_path):
+    main = basis(tmp_path / "jq")
+    assert E.gaps(main, NOW) == {}                                                    # まだ 1 日も取っていない種類は、出さない
+    J.save_state(E.beside(main), {"version": 1, "items": {}})
+    E.fetch(client(Site()), main, E.beside(main), NOW, log=lambda x: None)
+    assert E.gaps(main, NOW) == {name: "" for name in E.KINDS if name != "valuation"}   # この 1 か月に、6 月・12 月の終わりは無いので、頼む日も無い
+    day = E.traded(main)[3]
+    J.day_file(E.beside(main), "breakdown", day).unlink()
+    got = E.gaps(main, NOW)
+    assert got["margin"] == "" and got["breakdown"] == "売り買いの内わけ（番号 28）の、まだ取っていない日が 1 ある"
+
+
 def test_the_rank_of_the_holder_may_be_written_as_a_number_with_a_point(tmp_path):
     def pointed(path, p):
         if path != "/edinet/major-shareholders":

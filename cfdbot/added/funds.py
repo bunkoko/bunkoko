@@ -15,7 +15,7 @@ from . import company as C
 from .news import following
 from .picks import Notes
 from .picks_extra import day_of, numbers, row_of
-from .world import World
+from .world import World, once
 
 FIRST_SECTION, PRIME, REFORM = "TSE1st", "TSEPrime", "2022-04-04"                  # 29: 2022-04-04 に、東証一部がプライムに替わった
 NEWEST = 4                                  # 29: 合計する週の数
@@ -44,6 +44,7 @@ def _keep(n: int, at: np.ndarray, on: np.ndarray) -> np.ndarray:
 
 
 # --------------------------------------------------------------------------- JM-29
+@once
 def foreign(w: World) -> pd.DataFrame:
     """東証一部（2022-04 からはプライム）の、海外の投資家の、1 週間の買い越し。end ＝ 週の終わりの日・pub ＝ 公表の日・value。公表の順。"""
     t = w.whole("investors", "PubDate", "EnDate", "Section", "FrgnBal").drop_duplicates()
@@ -73,6 +74,7 @@ def jm29(w: World) -> Switch:
 
 
 # --------------------------------------------------------------------------- JM-37
+@once
 def fear(w: World) -> pd.DataFrame:
     """週の最後の営業日の行ごとの、こわがり（value。IV が空か 0 なら欠け）と、選んだ行使価格の、もとの指数に対する割合（out・at）。"""
     t = w.whole("options", "Date", "Code", "Strike", "EmMrgnTrgDiv", "PCDiv", "LTD", "IV", "UnderPx")

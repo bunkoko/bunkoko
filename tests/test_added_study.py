@@ -13,7 +13,9 @@ import pytest
 from cfdbot import jquants as J
 from cfdbot import recheck
 from cfdbot.added import checks as K
+from cfdbot.added import funds as W
 from cfdbot.added import judge as Q
+from cfdbot.added import ready as A
 from cfdbot.added import study as T
 from tests import added_files as F
 from tests import added_market as M
@@ -26,8 +28,8 @@ NUMBERS = (10, 16, 21, 22, 34, 38)
 def parts():
     r = M.ready_of(**M.lively(INDEX, n=260, seed=5))
     plans = {n: K.PLANS[n](r.w) for n in NUMBERS}
-    fund = 100 * np.cumprod(1 + np.random.default_rng(1).normal(0.0002, 0.01, len(INDEX) + 1))
-    return r, plans, fund
+    line = 100 * np.cumprod(1 + np.random.default_rng(1).normal(0.0002, 0.01, len(INDEX) + 1))
+    return r, plans, {A.FUND: A.Fund(line, line, pd.DatetimeIndex([]))}
 
 
 @pytest.fixture
@@ -44,8 +46,8 @@ def go(monkeypatch, numbers=NUMBERS, **kw) -> T.Go:
 
 
 def compute(parts, root, found=None, made="20270110-2100"):
-    r, plans, fund = parts
-    return T.run(replace(r, root=root), found or K.Found(), plans, fund, out=root.parent / "out", made=made, log=None)
+    r, plans, funds = parts
+    return T.run(replace(r, root=root, funds=funds), found or K.Found(), plans, out=root.parent / "out", made=made, log=None)
 
 
 # --------------------------------------------------------------------------- 止め
@@ -190,6 +192,53 @@ def test_a_number_without_groups_from_the_check_is_not_computed(parts, root, mon
     go(monkeypatch, (10, 22))
     text = compute((r, {10: plans[10]}, fund), root).read_text(encoding="utf-8")
     assert "- JM-22 値動きの静かな株: 点検で、組を作れなかった" in text and T.left(root) == [22]
+
+
+def test_a_number_whose_data_is_not_there_waits_with_its_own_reason(parts, root, monkeypatch):
+    found = K.Found(absent={26: "使うデータ（信用の残り）を、まだ取っていない"})
+    found.stop((26,), "ほかの止める理由")
+    go(monkeypatch, (10, 26))
+    text = compute(parts, root, found).read_text(encoding="utf-8")
+    assert "- JM-26 信用買いの残りが少ない株: 使うデータ（信用の残り）を、まだ取っていない\n" in text and T.left(root) == [26]
+
+
+def switch(ticker: str = A.FUND) -> W.Switch:
+    """2 週ごとに、持つ・待つを替える形。"""
+    starts = np.arange(0, len(INDEX), 5)
+    return W.Switch(ticker, np.repeat(np.arange(len(starts)) // 2 % 2 == 0, 5)[:len(INDEX)], starts, 40)
+
+
+def test_a_form_that_holds_a_fund_is_computed_with_the_others(parts, root, monkeypatch):
+    r, plans, funds = parts
+    go(monkeypatch, (22, 29))
+    text = compute((r, plans | {29: switch()}, funds), root).read_text(encoding="utf-8")
+    mark = json.loads((root / T.MARKER).read_text(encoding="utf-8"))["29"]
+    got = T.saved(mark)
+    changes = got["turn"].sum()
+    assert mark["trial"] == 118 and got["rand"].shape == (300, len(got["net"])) and changes > 100 and f"- JM-29: 持つと待つを入れ替えた回数 {changes:.0f}" in text
+
+
+def test_a_fund_that_is_not_there_stops_before_anything_is_computed(parts, root, monkeypatch):
+    r, plans, funds = parts
+    go(monkeypatch, (22, 37))
+    for have, words in ((funds, "1321.T"), ({}, "1306.T・1321.T")):
+        with pytest.raises(J.Stop, match=f"投資信託の日足が無い（{words}）"):
+            compute((r, plans | {37: switch(A.NIKKEI)}, have), root)
+    assert not (root / T.MARKER).exists() and not (root.parent / "out").exists()
+
+
+@pytest.mark.parametrize(("numbers", "tickers"), [((22,), ["1306.T"]), ((22, 37), ["1306.T", "1321.T"])])
+def test_the_funds_are_fetched_before_the_check_only_when_computing(parts, root, monkeypatch, numbers, tickers):
+    r, asked, seen = parts[0], [], []
+    go(monkeypatch, numbers)
+    monkeypatch.setattr(T, "record", lambda *a: [])
+    monkeypatch.setattr(A, "prepare", lambda *a, **k: replace(r, root=root, funds={}))
+    monkeypatch.setattr(A, "fund", lambda root, index, ticker: asked.append(ticker) or ticker)
+    monkeypatch.setattr(K, "check", lambda r, log=None: seen.append(list(r.funds)) or (K.Found(), {}))
+    T.look(root, None)
+    assert not asked and seen == [[]]
+    T.look(root, None, fetch=True)
+    assert asked == tickers and seen[1] == tickers
 
 
 def test_the_learning_test_is_compared_with_the_mixed_test_of_an_earlier_run(parts, root, monkeypatch):

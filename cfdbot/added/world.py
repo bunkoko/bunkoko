@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
+from functools import wraps
 from pathlib import Path
 
 import numpy as np
@@ -102,6 +103,7 @@ class World:
     special: pd.DataFrame | None = None     # 特別・記念の配当（code・ex_date・amount。配当金の表から。JM-10 の参考の列だけが使う）
     more: Callable[[str], Iterable[pd.DataFrame]] | None = None                   # 別に取るデータの読み方（extra.KINDS の名前 → 頼んだ日ごとの表。文字のまま）
     month: np.ndarray = field(init=False)   # 行 → 月の通し番号
+    _made: dict[Callable, object] = field(default_factory=dict)                   # once で作った表
     _line: dict[int, tuple[np.ndarray, np.ndarray]] = field(default_factory=dict)
     _spread: dict[int, np.ndarray] = field(default_factory=dict)
 
@@ -176,6 +178,16 @@ class World:
         if (s, days) not in self._spread:
             self._spread[(s, days)] = scatter(self.moves(s, days), least)
         return self._spread[(s, days)]
+
+
+def once(make: Callable[[World], object]) -> Callable[[World], object]:
+    """重い表を作る関数に付ける。World ごとに 1 回だけ作って、使い回す（中身は、書き換えない）。"""
+    @wraps(make)
+    def get(w: World):
+        if make not in w._made:
+            w._made[make] = make(w)
+        return w._made[make]
+    return get
 
 
 def _month(m) -> int:

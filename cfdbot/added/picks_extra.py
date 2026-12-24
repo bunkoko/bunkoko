@@ -8,8 +8,9 @@ from __future__ import annotations
 import json
 import re
 import unicodedata
+from collections import Counter
 from collections.abc import Callable
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from functools import lru_cache
 
 import numpy as np
@@ -19,7 +20,7 @@ from .. import fins_events as F
 from . import company as C
 from . import world as W
 from .picks import LEAST, SLOW, Plan, calendar, june, over, ranked, without
-from .world import ALL, SMALL, World
+from .world import ALL, SMALL, World, once
 
 YEAR_DAYS = 365                             # 「1 年」の、暦の日数
 ACCOUNTS = {"current assets": "ca", "current liabilities": "cl", "noncurrent liabilities": "ncl", "gross profit": "gp", "investment securities": "inv", "liabilities": "debt"}
@@ -29,6 +30,9 @@ TOLD, FRESH = 2, 15                         # 26: 残りの日から公表まで
 SIZES = np.array([0, 1, 1, 2, 3])           # 26: 規模の番号 → くらべる大きさの組（Core30 と Large70／Mid400／それより小さい）
 LARGE_SHORT = 0.005                         # 27: 0.5%
 CANCELLED = "取消|取り消|取下|取り下|撤回"      # 27: 前の報告を取り消す記録の、書き込みの言葉
+# 27: 点検で、書き込みに出てくる数を数える言葉（書き込みには会社の名前も入るので、この言葉だけを出す）
+NOTE_WORDS = (*CANCELLED.split("|"), "訂正", "修正", "誤", "再提出", "再報告", "差替", "差し替", "削除", "無効", "重複", "二重", "合算", "合計", "共同", "変更", "遅延", "未満", "該当",
+              "再IN", "義務", "消失", "発生")
 LATELY, USUAL = (20, 15), (120, 90)         # 28: 見る営業日の数と、要る記録の数
 REPORT_OLD = 400                            # 30・33: 年の報告書を使わなくなる日数
 HALF = 0.5                                  # 30: いちばん大きい株主の持ち分
@@ -83,16 +87,29 @@ def _amount(text) -> float:
         return float("nan")
 
 
-def books(w: World) -> dict[str, np.ndarray]:
-    """くわしい決算の科目。company.docs と同じ並び（会社と、開示の番号で結ぶ。無い書類と、いちばん後ろの「書類なし」は欠け）。"""
-    d, t = w.company.docs, w.whole("details", "Code", "DiscNo", "FS")
-    got = dict(zip(zip(w.codes.get_indexer(t["Code"]).tolist(), t["DiscNo"], strict=True), t["FS"], strict=True))
-    out = {k: np.full(len(d["j"]), np.nan) for k in ACCOUNTS.values()}
+@dataclass
+class Books:
+    """くわしい決算の科目。どれも company.docs と同じ並び（会社と、開示の番号で結ぶ。無い書類と、いちばん後ろの「書類なし」は欠け）。"""
+
+    rows: dict[str, np.ndarray]             # 科目 → 金額
+    rule: np.ndarray                        # 会計の決まり（書類の種類の、最後の言葉。JP・IFRS・US など。くわしい決算の無い書類は ""）
+    names: Counter                          # 科目の名前 → 書類の数（点検に出す）
+
+
+@once
+def books(w: World) -> Books:
+    d, t = w.company.docs, w.whole("details", "Code", "DiscNo", "DocType", "FS")
+    at = dict(zip(zip(w.codes.get_indexer(t["Code"]).tolist(), t["DiscNo"], strict=True), range(len(t)), strict=True))
+    out = Books({k: np.full(len(d["j"]), np.nan) for k in ACCOUNTS.values()}, np.full(len(d["j"]), "", dtype=object), Counter())
+    kinds, texts = t["DocType"].to_numpy(dtype=object), t["FS"].to_numpy(dtype=object)
     for i in np.flatnonzero(d["kind"] == C.ANNUAL):
-        fs = got.get((int(d["j"][i]), d["no"][i]))
-        if fs:
-            for k, x in accounts(json.loads(fs)).items():
-                out[k][i] = x
+        k = at.get((int(d["j"][i]), d["no"][i]))
+        if k is None:
+            continue
+        fs, out.rule[i] = json.loads(texts[k] or "{}"), kinds[k].rsplit("_", 1)[-1]
+        out.names.update(fs.keys())
+        for name, x in accounts(fs).items():
+            out.rows[name][i] = x
     return out
 
 
@@ -115,14 +132,18 @@ def reported(w: World, a: dict[str, np.ndarray]) -> dict[int, float]:
     return out
 
 
+def with_shares(w: World) -> bool:
+    """JM-4 に、投資有価証券を足すか。書いてある会社が、1 年でも 6 割に届かなければ、全部の年で入れない。"""
+    return min(reported(w, books(w).rows).values(), default=0.0) >= REPORTED
+
+
 def jm4(w: World) -> Plan:
-    a = books(w)
-    held = min(reported(w, a).values(), default=0.0) >= REPORTED                  # 1 年でも届かなければ、全部の年で入れない
+    a, held = books(w).rows, with_shares(w)
     return calendar(w, june(w, 2009), 12, ranked(w, SMALL, lambda s: spare(w, s, a, held), finance=False))
 
 
 def jm5(w: World) -> Plan:
-    a = books(w)
+    a = books(w).rows
 
     def pick(s, held):
         on, x = w.target(s + 1, SMALL, finance=False, median=3e6, traded=50), spare(w, s, a)
@@ -132,7 +153,7 @@ def jm5(w: World) -> Plan:
 
 
 def jm5_refs(w: World, plan: Plan) -> dict[str, Plan]:
-    a = books(w)
+    a = books(w).rows
     return {"時価総額が、（流動資産 − 負債）の 3 分の 2 より小さい会社だけの版": without(plan, w, lambda s, pool: ~(spare(w, s, a) > 1.5))}
 
 
@@ -162,7 +183,7 @@ def cheap_fifth(w: World, s: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
 
 
 def jm6(w: World) -> Plan:
-    a = books(w)
+    a = books(w).rows
 
     def pick(s, held):
         on, pool, cheap = cheap_fifth(w, s)
@@ -180,6 +201,7 @@ def jm6_refs(w: World, plan: Plan) -> dict[str, Plan]:
 
 
 # --------------------------------------------------------------------------- JM-26
+@once
 def margin(w: World) -> dict[int, np.ndarray]:
     """週の最後の営業日の行 → 会社ごとの、信用買いの残り（記録が無ければ欠け）。"""
     out: dict[int, np.ndarray] = {}
@@ -191,15 +213,21 @@ def margin(w: World) -> dict[int, np.ndarray]:
     return dict(sorted(out.items()))
 
 
+def remaining(w: World, s: int) -> tuple[np.ndarray, np.ndarray]:
+    """s の夜に分かっている、いちばん新しい信用買いの残りと、その日の行（無ければ −1）。"""
+    left, seen = np.full(len(w.codes), np.nan), np.full(len(w.codes), -1)
+    for r, x in margin(w).items():                                                # 古い週から重ねる。次の週の 2 番目の営業日の夕方に公表される
+        if s - FRESH <= r <= s - TOLD:
+            have = np.isfinite(x)
+            left[have], seen[have] = x[have], r
+    return left, seen
+
+
 def jm26(w: World) -> Plan:
-    weeks, cols = margin(w), np.arange(len(w.codes), dtype=np.int64)
+    cols = np.arange(len(w.codes), dtype=np.int64)
 
     def pick(s, held):
-        left, seen = np.full(len(cols), np.nan), np.full(len(cols), -1)
-        for r, x in weeks.items():                                                # 古い週から重ねる。次の週の 2 番目の営業日の夕方に公表される
-            if s - FRESH <= r <= s - TOLD:
-                have = np.isfinite(x)
-                left[have], seen[have] = x[have], r
+        left, seen = remaining(w, s)
         ok = (seen >= 0) & (seen >= w.spell[s]) & (w.company.splits.between(cols, seen, np.full(len(cols), s))[1] == 0)
         on, mark = w.target(s + 1, ALL), np.where(ok, over(left, w.company.as_of(s).v["shares"]), np.nan)
         size, spot = SIZES[w.lists.size[w.lists.use[s + 1]]], np.full(len(cols), np.nan)
@@ -211,10 +239,14 @@ def jm26(w: World) -> Plan:
 
 
 # --------------------------------------------------------------------------- JM-27
-def shorts(w: World) -> dict[str, np.ndarray]:
-    """空売りの報告の 1 行ずつ: who（会社と、報告した人）・calc（計算の日）・disc（公表の日）・share（割合）・gone（取り消しの記録か）。"""
+@once
+def shorts(w: World) -> dict[str, np.ndarray | dict]:
+    """空売りの報告の 1 行ずつ: who（会社と、報告した人）・calc（計算の日）・disc（公表の日）・share（割合）・gone（取り消しの記録か）。
+
+    notes ＝ 書き込み（数字は 0 にそろえる）→ 報告の数と、書いた人の番号（点検に出す）。
+    """
     names: dict[str, int] = {}
-    parts = []
+    parts, notes = [], {}
     for t in w.pieces("shorts"):
         t = t.fillna("")
         who, kinds = pd.factorize(t["SSName"] + "\n" + t["DICName"] + "\n" + t["FundName"])
@@ -222,10 +254,14 @@ def shorts(w: World) -> dict[str, np.ndarray]:
         j, x = w.codes.get_indexer(t["Code"]), numbers(t["ShrtPosToSO"])
         got = np.column_stack([j, ids[who], day_of(t["CalcDate"]), day_of(t["DiscDate"]), t["Notes"].str.contains(CANCELLED)]).astype(np.int64)
         parts.append((got[(j >= 0) & np.isfinite(x)], x[(j >= 0) & np.isfinite(x)]))
+        said = np.flatnonzero(t["Notes"] != "")
+        for text, i in zip(t["Notes"].to_numpy()[said], ids[who][said], strict=True):
+            n, people = notes.setdefault(re.sub(r"\d", "0", unicodedata.normalize("NFKC", text).strip()), (0, set()))
+            notes[re.sub(r"\d", "0", unicodedata.normalize("NFKC", text).strip())] = (n + 1, people | {int(i)})
     a, x = (np.concatenate(p) for p in zip(*parts, strict=True)) if parts else (np.zeros((0, 5), dtype=np.int64), np.zeros(0))
     order = np.lexsort((x, a[:, 3], a[:, 2], a[:, 1], a[:, 0]))                   # 会社 → 報告した人 → 計算の日 → 公表の日 → 割合
     a, x = a[order], x[order]
-    return {"j": a[:, 0], "who": a[:, 1], "calc": a[:, 2], "disc": a[:, 3], "gone": a[:, 4] == 1, "share": x}
+    return {"j": a[:, 0], "who": a[:, 1], "calc": a[:, 2], "disc": a[:, 3], "gone": a[:, 4] == 1, "share": x, "notes": notes}
 
 
 def short_line(share: np.ndarray) -> float:
@@ -260,6 +296,7 @@ def jm27(w: World) -> Plan:
 
 
 # --------------------------------------------------------------------------- JM-28
+@once
 def buying(w: World) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """日 × 会社の、信用の新しい買いの代金・買いの代金の合計・記録の有る無し。"""
     shape = (len(w.index), len(w.codes))
@@ -278,9 +315,9 @@ def jm28(w: World) -> Plan:
 
     def part(s: int, z: int, days: int, least: int) -> np.ndarray:
         """z の行までの days 営業日の、信用の新しい買いの割合（合計どうし。記録が least 日以上ある会社だけ）。"""
-        a = max(z - days + 1, 0)
-        on = have[a:z + 1] & (np.arange(a, z + 1)[:, None] >= w.spell[s])
-        total = lambda x: np.where(on, x[a:z + 1], 0).sum(axis=0, dtype=float)
+        rows = np.arange(max(z - days + 1, 0), z + 1)
+        on = have[rows] & (rows[:, None] >= w.spell[s])
+        total = lambda x: np.where(on, x[rows], 0).sum(axis=0, dtype=float)
         return np.where(on.sum(axis=0) >= least, over(total(new), total(every)), np.nan)
     return calendar(w, w.ends("2015-10"), 3, ranked(w, ALL, lambda s: part(s, s, *LATELY) - part(s, s - LATELY[0], *USUAL), low=True), **SLOW)
 
@@ -332,8 +369,13 @@ def children(w: World, t: pd.DataFrame, s: int) -> tuple[np.ndarray, np.ndarray,
     return tuple(W.mask(np.unique(j[on]), len(w.codes)) for on in (np.ones(len(j), dtype=bool), half, half & listed))
 
 
+@once
+def holders(w: World) -> pd.DataFrame:
+    return filings(w, "holders", "HldrName", "ShsRatio")
+
+
 def jm30(w: World) -> Plan:
-    t = filings(w, "holders", "HldrName", "ShsRatio")
+    t = holders(w)
 
     def pick(s, held):
         on = w.target(s + 1, ALL)
@@ -342,6 +384,7 @@ def jm30(w: World) -> Plan:
     return calendar(w, w.ends("2016-07", months=(7,)), 12, pick)
 
 
+@once
 def crossed(w: World) -> pd.DataFrame:
     """持ち合いの表。n・v ＝ 上場している株の、銘柄の数と帳簿の額の合計・have ＝ 数字のある欄の組み合わせ（1 ＝ 会社自身・2・4）・eq ＝ 同じ決算期の本決算の純資産。"""
     t = filings(w, "cross", *(f"{h}_{x}" for h in HOLDERS for x in "nv"))
@@ -356,8 +399,8 @@ def crossed(w: World) -> pd.DataFrame:
     return t[["DocId", "j", "day", "per"]].assign(n=n, v=v, have=have).merge(docs, on=["j", "per"], how="left")
 
 
-def holdings(w: World, t: pd.DataFrame, s: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """会社ごとの、持ち合いの額 ÷ 純資産（2 年で同じ欄に数字のある会社だけ。ほかは欠け）・銘柄の数を減らしたか・片方の年だけ空の欄があるか。"""
+def holdings(w: World, t: pd.DataFrame, s: int) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """会社ごとの、持ち合いの額 ÷ 純資産（2 年で同じ欄に数字のある会社だけ。ほかは欠け）・銘柄の数を減らしたか・2 年で同じ欄に数字があるか・片方の年だけ空の欄があるか。"""
     known, last = newest(w, t, s)
     before = known.drop_duplicates(["j", "per"], keep="last")[["j", "per", "n", "have"]].rename(columns={"n": "n0", "have": "have0"})
     x = last.assign(per=last["per"] - 12).merge(before, on=["j", "per"], how="inner")
@@ -365,14 +408,14 @@ def holdings(w: World, t: pd.DataFrame, s: int) -> tuple[np.ndarray, np.ndarray,
     j, m = x["j"].to_numpy(), len(w.codes)
     ratio = np.full(m, np.nan)
     ratio[j] = np.where(same & (x["eq_day"] <= today(w, s)).to_numpy(), over(x["v"].to_numpy(), x["eq"].to_numpy()), np.nan)
-    return ratio, W.mask(j[(x["n"] < x["n0"]).to_numpy()], m), W.mask(j[(x["have"] != x["have0"]).to_numpy()], m)
+    return ratio, *(W.mask(j[np.asarray(on)], m) for on in (x["n"] < x["n0"], same, x["have"] != x["have0"]))
 
 
 def jm33(w: World) -> Plan:
     t = crossed(w)
 
     def pick(s, held):
-        ratio, less, _ = holdings(w, t, s)
+        ratio, less, *_ = holdings(w, t, s)
         on = w.target(s + 1, ALL, finance=False)
         pool = on & np.isfinite(ratio)
         return on, pool, _third(ratio, pool) & less
@@ -386,7 +429,7 @@ def _third(x: np.ndarray, pool: np.ndarray) -> np.ndarray:
 def jm33_refs(w: World, plan: Plan) -> dict[str, Plan]:
     t, out = crossed(w), Plan(plan.form)
     for s in w.ends("2021-07", months=(7,)):
-        ratio, less, _ = holdings(w, t, s)
+        ratio, less, *_ = holdings(w, t, s)
         g = next((g for g in plan.groups if g.b == s + 1), None)
         if g is not None:
             pool = W.mask(g.pool, len(w.codes))

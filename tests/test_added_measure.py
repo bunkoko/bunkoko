@@ -7,6 +7,7 @@ import pandas as pd
 import pytest
 
 from cfdbot.added import book as B
+from cfdbot.added import funds as F
 from cfdbot.added import measure as X
 from cfdbot.added import news, picks
 from cfdbot.added import ready as A
@@ -33,9 +34,11 @@ def plans(r):
 
 @pytest.fixture(scope="module")
 def fund():
-    line = 100 * np.cumprod(1 + np.random.default_rng(1).normal(0.0002, 0.01, len(INDEX) + 1))
+    rng = np.random.default_rng(1)
+    line, other = 100 * np.cumprod(1 + rng.normal(0.0002, 0.01, (2, len(INDEX) + 1)), axis=1)
     line[:400] = np.nan                                                               # 投資信託の記録は、途中から
-    return line
+    none = pd.DatetimeIndex([])
+    return {A.FUND: A.Fund(line, line * 1.01, none), A.NIKKEI: A.Fund(other, other * (1 + rng.normal(0, 0.005, len(other))), none)}
 
 
 @pytest.fixture(scope="module")
@@ -108,7 +111,7 @@ def test_the_common_references(r, plans, got, fund):
         if n == 34:
             assert common[X.INDEX] is None and common[A.VARIANTS["last"]] is None
         else:
-            same(common[X.INDEX], n, net_of(p, plan, bench=fund))
+            same(common[X.INDEX], n, net_of(p, plan, bench=fund[A.FUND].morning))
         for name, words in A.VARIANTS.items():
             if (n, name) != (34, "last"):
                 same(common[words], n, net_of(r.variant(name), plan))
@@ -116,6 +119,25 @@ def test_the_common_references(r, plans, got, fund):
         same(common[X.BEFORE], n, s[s.index <= pd.Period("2024-10", "M")])
         same(common[X.AFTER], n, s[s.index >= pd.Period("2024-11", "M")])
     assert got[10].common[X.INDEX]["start"] > got[10].common[X.COSTLY]["start"]                             # 投資信託の記録が始まるまでの月は、数えない
+
+
+def test_holding_or_waiting_with_a_fund_is_counted_against_always_holding_it(r, fund):
+    rng, first = np.random.default_rng(3), INDEX.get_loc(pd.Timestamp("2018-01-04"))
+    weeks = np.flatnonzero(INDEX.weekday == 0)
+    hold = np.repeat(rng.random(len(INDEX) // 5 + 1) < 0.5, 5)[:len(INDEX)]
+    plan = F.Switch(A.NIKKEI, hold, weeks, first)
+    got = X.measure(r, {37: plan}, fund)[37]
+    want = B.timing(INDEX, fund[A.NIKKEI].morning, hold, first, weeks, seed=X.SEED + 37)
+    net = pd.Series(want.gross - 0.0005 * want.turn, index=want.months)
+    assert np.array_equal(got.result.rand, want.rand) and np.allclose(got.net, net) and got.judged["verdict"] == judge(want.months, net.to_numpy(), want.gross, want.rand)["verdict"]
+    common = got.common
+    assert list(common) == [X.COSTLY, X.INDEX, X.BEFORE, X.AFTER, *A.VARIANTS.values()]
+    same(common[X.COSTLY], 37, pd.Series(want.gross - 0.0025 * want.turn, index=want.months))
+    same(common[X.AFTER], 37, net[net.index >= pd.Period("2024-11", "M")])
+    late = B.timing(INDEX, fund[A.NIKKEI].evening, hold, first)
+    same(common[A.VARIANTS["close"]], 37, pd.Series(late.gross - 0.0005 * late.turn, index=late.months))
+    assert [k for k, v in common.items() if v is None] == [X.INDEX, *(A.VARIANTS[k] for k in ("wide", "last", "plain", "paid"))]
+    assert not (got.own or got.more or got.big or got.overs)
 
 
 def test_without_the_paid_dividends_that_column_is_empty(r, plans, fund):

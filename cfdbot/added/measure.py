@@ -13,11 +13,12 @@ import pandas as pd
 
 from . import book as B
 from . import judge as Q
-from . import news, picks
+from . import news, news_extra, picks, picks_extra
+from .funds import Switch
 from .judge import t_value
 from .picks import Plan
 from .prices import Prices
-from .ready import VARIANTS, Ready
+from .ready import FUND, VARIANTS, Fund, Ready
 from .world import ALL, World
 
 SEED = 20261224                             # でたらめに選ぶ 300 回の、乱数の種（番号を足す。番号ごとに別の並びにするため）
@@ -44,7 +45,7 @@ class Got:
     """1 つの番号の、計算の結果。"""
 
     number: int
-    plan: Plan
+    plan: Plan | Switch
     result: B.Result
     judged: dict
     common: dict[str, dict | None] = field(default_factory=dict)                  # どの番号にも付ける、参考の列（1.9）
@@ -156,28 +157,42 @@ def _more(w: World, got: Got, others: dict[int, pd.Series]) -> dict:
 
 
 # --------------------------------------------------------------------------- 全部
-def measure(r: Ready, plans: dict[int, Plan], fund: np.ndarray, before: dict[int, pd.Series] | None = None, log: Log | None = None) -> dict[int, Got]:
-    """plans の番号の全部を計算する。fund ＝ 1306 の朝の値打ち・before ＝ 前の回に計算した番号の、月ごとの d（39 を、38 とくらべるため）。
+def measure(r: Ready, plans: dict[int, Plan | Switch], funds: dict[str, Fund], before: dict[int, pd.Series] | None = None, log: Log | None = None) -> dict[int, Got]:
+    """plans の番号の全部を計算する。funds ＝ 投資信託の値打ち（1306 は、いつも要る）・before ＝ 前の回に計算した番号の、月ごとの d（39 を、38 とくらべるため）。
 
     値打ちの表は大きいので、参考の列は、表を 1 つずつ作り、全部の番号を数えてから捨てる。
     """
     w, out = r.w, {}
+
+    def timed(plan: Switch, line: np.ndarray, seed: int | None = None) -> B.Result:
+        return B.timing(w.index, line, plan.hold, plan.first, plan.changes, seed)
 
     def ref(number: int, plan: Plan, p: Prices, **kw) -> dict | None:
         if not plan.groups:
             return None
         x = B.run(p, plan.groups, plan.form, **kw)
         return stat(number, pd.Series(x.net(side(number)), index=x.months))
+
+    def other(n: int, name: str, p: Prices | None) -> dict | None:
+        """参考の列（VARIANTS の 1 つ）。投資信託を持つ・待つ形には、引けの値段の版だけがある。"""
+        if isinstance(plans[n], Switch):
+            x = timed(plans[n], funds[plans[n].ticker].evening) if name == "close" else None
+            return x and stat(n, pd.Series(x.net(side(n)), index=x.months))
+        return None if p is None or (name == "last" and n in NO_LAST) else ref(n, plans[n], p)
     for n in sorted(plans):
-        plan = plans[n]
-        x = B.run(w.prices, plan.groups, plan.form, seed=SEED + n)
+        plan, seed = plans[n], SEED + n
+        fund = isinstance(plan, Switch)
+        x = timed(plan, funds[plan.ticker].morning, seed) if fund else B.run(w.prices, plan.groups, plan.form, seed=seed)
         got = out[n] = Got(n, plan, x, judged(n, x))
         if got.judged["verdict"] == Q.SHORT:                                      # 月が足りない番号は、成績を 1 つも出さない（1.8）
             continue
-        net, got.overs = got.net, overs(w.prices, plan)
-        got.common = {COSTLY: stat(n, pd.Series(x.net(wide(n)), index=x.months)), INDEX: None if n in NO_INDEX else ref(n, plan, w.prices, bench=fund),
+        net = got.net
+        got.common = {COSTLY: stat(n, pd.Series(x.net(wide(n)), index=x.months)), INDEX: None if fund or n in NO_INDEX else ref(n, plan, w.prices, bench=funds[FUND].morning),
                       BEFORE: stat(n, net[net.index < LATER]), AFTER: stat(n, net[net.index >= LATER])}
-        part = next((m for m in (picks, news) if n in m.REFS), None)
+        if fund:
+            continue
+        got.overs = overs(w.prices, plan)
+        part = next((m for m in (picks, picks_extra, news, news_extra) if n in m.REFS), None)
         got.own = {label: ref(n, other, w.prices) for label, other in part.refs(w, n, plan).items()} if part else {}
         if not plan.form.slots or n == 16:                                        # 発表のたびに買う形の全部と 16（1.9 の 10）
             got.big = big((x.items["money"] * x.items["excess"]).to_numpy(dtype=float))
@@ -188,7 +203,7 @@ def measure(r: Ready, plans: dict[int, Plan], fund: np.ndarray, before: dict[int
     for name, words in VARIANTS.items():
         p = None if not shown or (name == "paid" and r.paid is None) else r.variant(name)
         for n in shown:
-            out[n].common[words] = None if p is None or (name == "last" and n in NO_LAST) else ref(n, plans[n], p)
+            out[n].common[words] = other(n, name, p)
         if log:
             log(f"  参考の列（{words}）を数えた")
     return out

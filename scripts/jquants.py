@@ -176,6 +176,7 @@ def _added_fetch(args, getter, sleep, now: pd.Timestamp) -> Path:
     --check ＝ はじめの確かめ（種類ごとに 2 日分ずつ取って、項目の名前と数だけを出す）・--dry-run ＝ 様子だけ（つながない）。
     """
     from cfdbot.added import extra as E
+    from cfdbot.added import ready as A
 
     main = Path(args.dir)
     root, lock = E.beside(main), None
@@ -183,7 +184,7 @@ def _added_fetch(args, getter, sleep, now: pd.Timestamp) -> Path:
     try:
         plan = S.only_plan(J.load_state(main))                                     # 取る期間とプランは、もとのデータに合わせる
         if args.dry_run:
-            say("\n".join(E.status_lines(main, root, now)))
+            say("\n".join(E.status_lines(main, root, now, A.fund_lines(main, take=False))))
             return root
         getter = getter or _getter()
         lock = _lock()
@@ -202,13 +203,12 @@ def _added_fetch(args, getter, sleep, now: pd.Timestamp) -> Path:
         if lock:
             lock.unlink(missing_ok=True)
     say(f"呼び出し {res['calls']:,} 回。" + (f"止めた: {res['stopped']}" if res["stopped"] else "頼まれた分は終わった"))
-    say("\n".join(E.status_lines(main, root, now)))
+    say("\n".join(E.status_lines(main, root, now, A.fund_lines(main, take=True))))    # 投資信託の日足 2 つは、Yahoo から（1 回ずつ）
     return root
 
 
 def _added(args) -> Path:
     """足す検証（docs/jquants_added.md）。--check は点検だけ（何度でもよい）。付けなければ、もう一度点検してから、指令役の合図のある番号を、1 回だけ計算する。"""
-    from cfdbot.added import ready as A
     from cfdbot.added import study as T
 
     root, made = Path(args.dir), f"{pd.Timestamp.now(tz='Asia/Tokyo'):%Y%m%d-%H%M}"
@@ -220,7 +220,7 @@ def _added(args) -> Path:
         td = J.read_trading_days(Path(args.trading_days)) if args.trading_days else None
         if not args.check:
             T.gate(root, td)
-        r, found, plans = T.look(root, td, log=say)
+        r, found, plans = T.look(root, td, log=say, fetch=not args.check)
         lines = found.lines + found.warns
         if args.check:
             f = Path(args.out) / made / "added_check.txt"
@@ -229,9 +229,8 @@ def _added(args) -> Path:
             print("\n".join([*lines, T.next_step(found, root, f)]), flush=True)
             return f
         print("\n".join(lines), flush=True)
-        fund = A.fund(root, r.w.index)
         print("\n1 回だけの計算を始める（数分〜数十分。途中で止まっても、印が無ければ、同じコマンドでやり直せる。やり直す前に、指令役に見せる）…", flush=True)
-        f = T.run(r, found, plans, fund, out=Path(args.out), made=made, log=say)
+        f = T.run(r, found, plans, out=Path(args.out), made=made, log=say)
     except J.Stop as e:
         raise SystemExit(f"止めた: {e}")
     print(f"\n報告: {f}（判定は 1 章。2 章からは参考で、判定しない）。1 回だけの計算は済んだ（印 {root / T.MARKER}。消さない・動かし直さない）", flush=True)

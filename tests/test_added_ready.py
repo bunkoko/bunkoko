@@ -7,6 +7,8 @@ import pandas as pd
 import pytest
 
 from cfdbot import jquants as J
+from cfdbot.added import extra as E
+from cfdbot.added import holdings as H
 from cfdbot.added import payouts as D
 from cfdbot.added import ready as A
 from tests import added_files as F
@@ -82,6 +84,35 @@ def test_the_direction_of_the_split_numbers_is_read_from_the_data(tmp_path, mark
     np.testing.assert_allclose(got.w.company.as_of(150).v["cap"], there.company.as_of(150).v["cap"], rtol=1e-5)
 
 
+def test_the_extra_data_beside_the_main_data_can_be_read(tmp_path, market, monkeypatch):
+    root = F.write(tmp_path / "data" / "jq", F.cut(market, 45))
+    got = A.prepare(root)
+    assert got.gaps == {} and list(got.w.pieces("margin")) == [] and got.w.whole("margin", "Date", "LongVol").columns.tolist() == ["Date", "LongVol"]
+    items: dict = {}
+    fridays = [f"{d:%Y-%m-%d}" for d in INDEX[:45] if d.weekday() == 4]
+    for day in fridays[:3]:
+        F.put(E.beside(root), "margin", day, pd.DataFrame({"Date": day, "Code": ["10000", "10010"], "LongVol": ["5", ""]}), items, "premium")
+    J.save_state(E.beside(root), {"version": 1, "items": items})
+    monkeypatch.setattr(H, "filings", lambda data: pd.DataFrame({"Where": [str(data)]}))
+    monkeypatch.setattr(H, "gap", lambda data, end: "まだ取っていない届出が 7 件ある")
+    got = A.prepare(root)
+    assert [t["Date"].tolist() for t in got.w.pieces("margin")] == [[d] * 2 for d in fridays[:3]] and got.w.whole("margin", "LongVol")["LongVol"].tolist() == ["5", ""] * 3
+    assert got.w.whole("filings", "Where")["Where"].tolist() == [str(tmp_path / "data")]                      # 届出の文は、もとのデータの 1 つ上の置き場所から
+    assert got.gaps == {"margin": f"信用の残り（番号 26）の、まだ取っていない日が {len(E.asked(E.KINDS['margin'], [str(d.date()) for d in INDEX[:45]])) - 3} ある",
+                        "filings": "まだ取っていない届出が 7 件ある"}
+
+
+def test_the_funds_already_fetched_come_along_without_connecting(tmp_path, market, monkeypatch):
+    root = F.write(tmp_path, F.cut(market, 45))
+    monkeypatch.setattr(A, "yahoo", lambda *a: (_ for _ in ()).throw(AssertionError("つなごうとした")))
+    assert A.prepare(root).funds == {}
+    days = [f"{d:%Y-%m-%d}" for d in INDEX[:45]]
+    yahoo(days, 100.0, 101.0).to_csv(root / "added_1321.csv", index=False)
+    yahoo(days[:-1], 100.0, 101.0).to_csv(root / "added_1306.csv", index=False)       # 終わりの日が足りないものは、入れない
+    got = A.prepare(root).funds
+    assert list(got) == ["1321.T"] and got["1321.T"].morning.tolist() == [100.0] * 45 + [101.0]
+
+
 def test_a_missing_monthly_list_stops(tmp_path, market):
     F.write(tmp_path, F.cut(market, 5) | {"lists": {}})
     with pytest.raises(J.Stop, match="月末の一覧"):
@@ -108,8 +139,8 @@ def test_the_reference_prices_differ_only_where_they_should(ready):
 
 
 # --------------------------------------------------------------------------- 1306
-def yahoo(days, opens, closes):
-    return pd.DataFrame({"date": days, "open": opens, "close": closes})
+def yahoo(days, opens, closes, paid=0.0):
+    return pd.DataFrame({"date": days, "open": opens, "close": closes, "paid": paid})
 
 
 def test_the_fund_is_read_once_and_lined_up_with_the_market_days(tmp_path):
@@ -117,19 +148,34 @@ def test_the_fund_is_read_once_and_lined_up_with_the_market_days(tmp_path):
 
     def fetch(ticker, since):
         asked.append((ticker, since))
-        return yahoo(["2024-01-04", "2024-01-05", "2024-01-10"], [100.0, np.nan, 110.0], [101.0, 104.0, 111.0])
+        return yahoo(["2024-01-04", "2024-01-05", "2024-01-10"], [100.0, np.nan, 110.0], [101.0, 104.0, 111.0], [0, 0, 2.5])
+    assert A.stored(tmp_path, index) is None                                         # 点検は、つながない
     got = A.fund(tmp_path, index, fetch=fetch)
-    assert got.tolist() == [100, 101, 104, 110, 111]                                 # 朝の値段の無い日は、前の引け。最後は、データの最後の日の引け
-    assert asked == [("1306.T", "2024-01-04")] and A.fund(tmp_path, index, fetch=fetch).tolist() == got.tolist() and len(asked) == 1
+    assert got.morning.tolist() == [100, 101, 104, 110, 111]                         # 朝の値段の無い日は、前の引け。最後は、データの最後の日の引け
+    assert got.evening.tolist() == [101, 104, 104, 111, 111]                         # 引けの値打ち。値段の無い日は、前の引けのまま
+    assert got.paid.tolist() == [pd.Timestamp("2024-01-10")]
+    assert asked == [("1306.T", A.SINCE)] and A.SINCE < "2008-05-07"                 # 始まりは、いつも同じ（短い試しのデータのときに取ったファイルを、後で長いデータに使い回すため）
+    assert A.fund(tmp_path, index, fetch=fetch).morning.tolist() == got.morning.tolist() and len(asked) == 1
+    assert A.stored(tmp_path, index).evening.tolist() == got.evening.tolist() and A.stored(tmp_path, index, "1321.T") is None
     later = index.append(pd.DatetimeIndex(["2024-01-11"]))
-    A.fund(tmp_path, later, fetch=fetch)
-    assert len(asked) == 2                                                           # 新しい日が足りなければ、取り直す
+    assert A.stored(tmp_path, later) is None
+    with pytest.raises(J.Stop, match="2024-01-11"):
+        A.fund(tmp_path, later, fetch=fetch)                                         # 新しい日が足りなければ、取り直す。取り直しても足りなければ、止める
+    assert len(asked) == 2
+    assert A.fund(tmp_path, later, fetch=lambda *a: yahoo(["2024-01-10", "2024-01-11"], [110.0, 112.0], [111.0, 113.0])).morning.tolist()[-3:] == [110, 112, 113]
+
+
+def test_an_old_file_without_the_distributions_is_read_again(tmp_path):
+    index = pd.DatetimeIndex(["2024-01-04", "2024-01-05"])
+    table = yahoo(["2024-01-04", "2024-01-05"], [100.0, 101.0], [101.0, 102.0])
+    table.drop(columns="paid").to_csv(tmp_path / "added_1306.csv", index=False)
+    assert A.stored(tmp_path, index) is None and A.fund(tmp_path, index, fetch=lambda *a: table).paid.empty and A.stored(tmp_path, index) is not None
 
 
 def test_the_fund_is_empty_before_it_starts_and_a_failure_is_explained(tmp_path):
     index = pd.DatetimeIndex(["2024-01-04", "2024-01-05", "2024-01-09"])
     got = A.fund(tmp_path, index, fetch=lambda ticker, since: yahoo(["2024-01-05", "2024-01-09"], [102.0, 103.0], [104.0, 105.0]))
-    assert np.isnan(got[0]) and got[1:].tolist() == [102, 103, 105]
+    assert np.isnan(got.morning[0]) and got.morning[1:].tolist() == [102, 103, 105]
 
     def broken(ticker, since):
         raise RuntimeError("no route")

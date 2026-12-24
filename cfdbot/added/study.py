@@ -24,7 +24,8 @@ from . import learn
 from . import measure as X
 from . import ready as A
 from . import report as P
-from .checks import Found
+from .found import Found
+from .funds import Switch
 from .picks import Plan
 from .ready import Ready
 
@@ -128,10 +129,15 @@ def series(number: int, mark: dict) -> pd.Series:
 
 
 # --------------------------------------------------------------------------- 点検（何度でもよい）
-def look(root: Path, trading_days: set[str] | None, log: Log | None = None) -> tuple[Ready, Found, dict[int, Plan]]:
-    """取ったファイルから材料を作って、点検する。値動きの成績は、出さない。"""
+def look(root: Path, trading_days: set[str] | None, log: Log | None = None, fetch: bool = False) -> tuple[Ready, Found, dict[int, Plan | Switch]]:
+    """取ったファイルから材料を作って、点検する。値動きの成績は、出さない。
+
+    fetch ＝ 計算の前だけ。計算に要る投資信託の日足（1306 はいつも・1321 は 37 を計算するとき）を、無ければ Yahoo から取る（取れなければ、点検の前に止まる）。
+    """
     bad = record(root, trading_days)
     r = A.prepare(root, log=log)
+    if fetch:
+        r.funds |= {t: A.fund(root, r.w.index, t) for t in (A.FUND, *([A.NIKKEI] if 37 in left(root) else []))}
     found, plans = K.check(r, log=log)
     found.lines.insert(0, f"- 取得の記録: {' ／ '.join(bad) if bad else '⚠ は無い'}" + ("" if trading_days else "（別の出所の営業日の表との突き合わせは、していない）"))
     return r, found, plans
@@ -145,7 +151,10 @@ def next_step(found: Found, root: Path, path: Path) -> str:
     if GO is not None and set(GO.numbers) <= set(marks(root)) | set(RESULT):
         return f"計算は、もう済んでいる（合図のある番号: {'・'.join(map(str, GO.numbers))}）。動かし直さない。{where}"
     head = (f"⚠ が {len(found.warns)} 行ある（当たった番号: {'・'.join(map(str, hit))}）。直そうとしない。点検の行を全部、指令役に見せる" if found.warns else "⚠ は無い")
-    if todo and not [n for n in hit if n in todo and n not in GO.seen]:
+    lost = [n for n in todo if n in found.absent]
+    if lost:
+        head += f"。合図のある番号のうち、使うデータがまだ無いもの: {'・'.join(map(str, lost))}"
+    if todo and not lost and not [n for n in hit if n in todo and n not in GO.seen]:
         return f"{head}。指令役の合図は入っている（番号: {'・'.join(map(str, todo))}）。計算は ./cfd jquants added（1 回だけ）。{where}"
     return f"{head}。まだ計算しない（指令役が、点検の行を見て、合図を書くまで待つ）。{where}"
 
@@ -161,8 +170,7 @@ def summary(done: dict[int, dict]) -> dict:
 
 
 # --------------------------------------------------------------------------- 計算
-def run(r: Ready, found: Found, plans: dict[int, Plan], fund: np.ndarray, out: Path = Path("output") / "jquants", made: str | None = None,
-        log: Log | None = print) -> Path:
+def run(r: Ready, found: Found, plans: dict[int, Plan | Switch], out: Path = Path("output") / "jquants", made: str | None = None, log: Log | None = print) -> Path:
     """合図のある番号を、1 回だけ計算する。返り値は報告のファイル。found・plans ＝ 点検（checks.check）の答え。
 
     止める線に当たった番号は、合図の seen に無ければ計算しない（印も付けない。理由は報告に書く）。印を置くのは、報告を書いた後。
@@ -171,13 +179,17 @@ def run(r: Ready, found: Found, plans: dict[int, Plan], fund: np.ndarray, out: P
     if why:
         raise J.Stop(why)
     done, todo = marks(r.root), left(r.root)
-    held = {n: found.of(n) or ["点検で、組を作れなかった"] for n in todo if (found.of(n) and n not in GO.seen) or n not in plans}
+    why = lambda n: [found.absent[n]] if n in found.absent else found.of(n) or ["点検で、組を作れなかった"]
+    held = {n: why(n) for n in todo if (found.of(n) and n not in GO.seen) or n not in plans}
     use = {n: plans[n] for n in todo if n not in held}
     if not use:
         raise J.Stop(f"合図のある番号（{'・'.join(map(str, todo))}）が、どれも、止める線に当たっている。計算しない: " + " ／ ".join(sorted({x for why in held.values() for x in why})))
+    lost = sorted({A.FUND, *(p.ticker for p in use.values() if isinstance(p, Switch))} - set(r.funds))
+    if lost:
+        raise J.Stop(f"投資信託の日足が無い（{'・'.join(lost)}）。計算しない")
     if 39 in use:
         use[39] = learn.jm39(r.w, log)
-    got = X.measure(r, use, fund, before={n: series(n, v) for n, v in done.items() if n == 38 and v["file"]}, log=log)
+    got = X.measure(r, use, r.funds, before={n: series(n, v) for n, v in done.items() if n == 38 and v["file"]}, log=log)
     made = made or f"{pd.Timestamp.now(tz='Asia/Tokyo'):%Y%m%d-%H%M}"
     folder, trial, now = Path(out) / made, GO.before, {}
     folder.mkdir(parents=True, exist_ok=True)

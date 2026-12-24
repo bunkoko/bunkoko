@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 from functools import lru_cache
 
 import numpy as np
@@ -216,7 +217,114 @@ def until(parts: dict, day: pd.Timestamp, told: pd.Timestamp | None = None) -> d
 
 
 # --------------------------------------------------------------------------- 別に取るデータ（JM-4〜6・15・26〜33・37）
+def as_read(t) -> pd.DataFrame:
+    """表を、取ったファイルを読んだときと同じ形（全部が文字。空は欠け）にする。"""
+    return pd.read_csv(io.StringIO(pd.DataFrame(t).to_csv(index=False)), dtype=str)
+
+
 def more(**tables):
-    """World.more に渡す形。表を、取ったファイルを読んだときと同じ形（全部が文字。空は欠け）にして、頼んだ日ごとに分けずに 1 つで返す。"""
-    read = {name: pd.read_csv(io.StringIO(pd.DataFrame(t).to_csv(index=False)), dtype=str) for name, t in tables.items()}
+    """World.more に渡す形（頼んだ日ごとに分けずに、1 つで返す）。"""
+    read = {name: as_read(t) for name, t in tables.items()}
     return lambda name: [read[name]] if name in read else []
+
+
+def extras(parts: dict, seed: int = 11) -> dict[str, pd.DataFrame]:
+    """lively の市場に合わせた、別に取るデータの全部（でたらめ。会社・決算の日・株の数とは、つじつまが合う）。列は、取った後に残す形・中身は、読んだときの形。日足の始まる日から後に出た行だけ。"""
+    rng, index, docs = np.random.default_rng(seed), parts["raw"].index, parts["docs"]
+    codes, there = np.array(parts["raw"].columns), parts["raw"].notna().to_numpy()
+    text = lambda days: pd.DatetimeIndex(days).strftime("%Y-%m-%d")
+    ago = lambda days, lo, hi: pd.to_datetime(days) + pd.to_timedelta(rng.integers(lo, hi, len(days)), unit="D")
+    clock = lambda n: rng.choice(["09:30", "15:00", "16:45", "20:30", ""], n)
+    out = {}
+    # くわしい決算（本決算の短信と、同じ番号）。比は、年がたつほど、だいたい良くなる（JM-6 が 20 社に届くように）
+    fy = docs[docs["DocType"].str.startswith("FY")].reset_index(drop=True)
+    n, u, t = len(fy), rng.random((6, len(fy))), pd.to_datetime(fy["CurFYEn"]).dt.year.to_numpy() - 2010
+    ca, inv = fy["TA"] * rng.uniform(0.3, 0.95, n), fy["TA"] * rng.uniform(0, 0.3, n)
+    cl, ncl, gp = ca / (1.2 + 0.05 * t + rng.normal(0, 0.01, n)), fy["TA"] * (0.4 - 0.02 * t + rng.normal(0, 0.003, n)), fy["Sales"] * (0.2 + 0.01 * t + rng.normal(0, 0.002, n))
+    names = {False: ("Current assets", "Current liabilities", "Noncurrent liabilities", "Gross profit", "Investment securities"),
+             True: ("Current assets (IFRS)", "Current liabilities (IFRS)", "Non-current liabilities (IFRS)", "Gross profit (IFRS)", "Other investments (IFRS)")}
+    ifrs = np.isin(fy["Code"], codes[::9])
+    book = [json.dumps({k: str(round(v)) for k, v, on in zip(names[i], row, u[:, r] > 0.04, strict=False) if on}) for r, (i, *row) in
+            enumerate(zip(ifrs, ca, cl, ncl, gp, inv, strict=True))]
+    out["details"] = pd.DataFrame({"DiscDate": fy["DiscDate"], "DiscTime": fy["DiscTime"], "Code": fy["Code"], "DiscNo": fy["DiscNo"],
+                                   "DocType": np.where(ifrs, "FYFinancialStatements_Consolidated_IFRS", fy["DocType"]), "FS": book})[u[5] > 0.05]
+    # 決算の予定日（2 週間〜2 か月前に出す。ときどき、未定のまま・後で直す）
+    q = docs[docs["DocType"].str.contains("FinancialStatements")]
+    plan = pd.DataFrame({"PubDate": text(ago(q["DiscDate"], -60, -14)), "SchDate": q["DiscDate"], "FQName": q["DocType"].str.slice(0, 2),
+                         "FYE": q["CurFYEn"].str.slice(5).str.replace("-", ""), "Code": q["Code"]})
+    first = plan[rng.random(len(plan)) < 0.15]
+    first = first.assign(PubDate=text(ago(first["PubDate"], -9, -1)), SchDate=np.where(rng.random(len(first)) < 0.5, "", text(ago(first["SchDate"], -9, 9))))
+    out["earnings"] = pd.concat([plan, first]).sort_values("PubDate", kind="stable")
+    # 信用の残り（週の最後の営業日）・売り買いの内わけ（毎日）
+    week = (index - pd.to_timedelta(index.weekday, unit="D")).to_numpy()
+    fridays = np.flatnonzero(np.append(week[1:] != week[:-1], True))
+    level = rng.uniform(0.001, 0.05, len(codes)) * np.exp(np.cumsum(rng.normal(0, 0.15, (len(fridays), len(codes))), axis=0)) * docs.attrs["shares"]
+    i, j = np.nonzero(there[fridays] & (rng.random(level.shape) > 0.05))
+    out["margin"] = pd.DataFrame({"Date": text(index[fridays[i]]), "Code": codes[j], "LongVol": level[i, j].round()})
+    i, j = np.nonzero(there & np.asarray(index >= "2015-04-01")[:, None])
+    every, part = np.nan_to_num(parts["value"].to_numpy())[i, j].round(), rng.beta(2, 8, len(i))
+    fresh, closed = (every * part).round(), (every * rng.uniform(0, 0.1, len(i))).round()
+    out["breakdown"] = pd.DataFrame({"Date": text(index)[i], "Code": codes[j], "LongBuyVa": every - fresh - closed, "MrgnBuyNewVa": fresh, "MrgnBuyCloseVa": closed})
+    # 空売りの報告（1 営業日に 1 件ほど）
+    days = np.sort(rng.integers(2, len(index), len(index)))
+    who, k = rng.integers(0, 12, len(days)), len(days)
+    out["shorts"] = pd.DataFrame({"DiscDate": text(index[days]), "CalcDate": text(index[days - rng.integers(1, 3, k)]), "Code": rng.choice(codes, k), "SSName": [f"売り手{x}" for x in who],
+                                  "DICName": "", "FundName": np.where(who % 4 == 0, "基金", ""), "ShrtPosToSO": rng.uniform(0.002, 0.015, k).round(4),
+                                  "Notes": rng.choice(["", "公表分の取消し", "訂正", "義務消失"], k, p=[0.9, 0.03, 0.03, 0.04])}).sort_values("DiscDate", kind="stable")
+    # 投資家の種類ごとの売り買い（次の週の木曜に出る）
+    monday = pd.DatetimeIndex(np.unique(week))
+    rows = [{"PubDate": f"{m + pd.Timedelta(days=10):%Y-%m-%d}", "StDate": f"{m:%Y-%m-%d}", "EnDate": f"{m + pd.Timedelta(days=4):%Y-%m-%d}", "Section": x, "FrgnBal": round(rng.normal(0, 1e8))}
+            for m in monday for x in (("TSE1st", "TSEMothers") if m < pd.Timestamp("2022-04-04") else ("TSEPrime", "TSEGrowth"))]
+    out["investors"] = pd.DataFrame(rows)
+    # 有価証券報告書: 大株主・持ち合い（本決算の 6〜7 週間後）
+    known = pd.concat(parts["lists"].values())["name"].unique()
+    filed = pd.DataFrame({"DocId": [f"S{x:07d}" for x in range(n)], "Code": fy["Code"], "SubDate": text(ago(fy["DiscDate"], 35, 50)), "SubTime": clock(n), "PerEn": fy["CurFYEn"]})
+    parent = {c: rng.choice(known) if rng.random() < 0.6 else f"だれか{c}" for c in codes}
+    stake = {c: rng.uniform(0.2, 0.9) for c in codes}
+    out["holders"] = filed.assign(HldrName=np.where(u[0] < 0.03, "", fy["Code"].map(parent)), ShsRatio=np.where(u[0] < 0.03, "", (fy["Code"].map(stake) * rng.uniform(0.95, 1.05, n)).round(4)))
+    many, falls = ({c: rng.integers(lo, hi) for c in codes} for lo, hi in ((20, 60), (0, 3)))
+    count = np.maximum(fy["Code"].map(many) - (t - 9) * fy["Code"].map(falls), 0)
+    out["cross"] = filed.assign(Report_n=count, Report_v=(fy["Eq"] * rng.uniform(0, 0.4, n)).round(), Largest_n=np.where(u[1] < 0.1, "3", ""), Largest_v=np.where(u[1] < 0.1, "5000000", ""),
+                                SecondLargest_n="", SecondLargest_v="")
+    # 大量保有の届出（平日に 4 件ほど）: 欄の読み（EDINET）と、名前（J-Quants）
+    late = index[index >= "2021-07-01"]
+    days = np.sort(rng.integers(0, max(len(late), 1), 4 * len(late)))
+    k = len(days)
+    base = pd.DataFrame({"SubDate": text(late[days]), "SubTime": clock(k), "Code": rng.choice(codes, k)})
+    kind = lambda: rng.choice(["印", "打ち消し", "書き込みなし"], k, p=[0.12, 0.08, 0.8])
+    out["filings"] = base.assign(Status=rng.choice(["ok", "bad"], k, p=[0.99, 0.01]), Proposal=kind(), Purpose=kind())
+    title = rng.choice(["大量保有報告書", "変更報告書No.3", "訂正報告書（大量保有報告書）"], k, p=[0.7, 0.2, 0.1])
+    out["large"] = base.assign(DocId=[f"L{x:07d}" for x in range(k)], DocTypeCode=np.where(np.char.startswith(title, "訂正"), "360", "350"), DocTitle=title,
+                               Names=[json.dumps(["エフィッシモ キャピタル" if x < 0.2 else "だれか"], ensure_ascii=False) for x in rng.random(k)])
+    # 日経 225 オプション（週の最後の営業日）
+    rows = []
+    for d in index[fridays][index[fridays] >= "2016-07-20"]:
+        under, fear = 20000 * np.exp(rng.normal(0, 0.05)), rng.uniform(1, 9)
+        for ahead in (9, 16, 44):
+            for strike in range(16000, 23000, 250):
+                iv = 20 + fear * (1 - strike / under) * 10 + rng.normal(0, 0.1)
+                rows += [{"Date": f"{d:%Y-%m-%d}", "Code": f"{ahead}{strike}{side}", "Strike": strike, "EmMrgnTrgDiv": "002", "PCDiv": side, "LTD": f"{d + pd.Timedelta(days=ahead):%Y-%m-%d}",
+                          "IV": round(iv, 3), "UnderPx": round(under, 2)} for side in ("1", "2")]
+    out["options"] = pd.DataFrame(rows, columns=["Date", "Code", "Strike", "EmMrgnTrgDiv", "PCDiv", "LTD", "IV", "UnderPx"])
+    start = f"{index[0]:%Y-%m-%d}"
+    when = lambda t: t[next(c for c in ("PubDate", "SubDate", "DiscDate", "Date") if c in t)]
+    return {name: as_read(t[(when(t) >= start).to_numpy()]) for name, t in out.items()}
+
+
+def told_by(tables: dict[str, pd.DataFrame], index: pd.DatetimeIndex, day: pd.Timestamp) -> dict[str, pd.DataFrame]:
+    """extras のうち、day の夜までに公表されていた行だけ（遅れて公表されるものは、その日で切る）。"""
+    last = f"{day:%Y-%m-%d}"
+    until_ = lambda t, col: t[t[col] <= last]
+
+    def filed(t, col, time):
+        when = pd.to_datetime(t[col]) + pd.to_timedelta((t[time].fillna("").str.slice(0, 5) > "20:00").astype(int), unit="D")
+        return t[(when <= day).to_numpy()]
+    week = pd.Series(np.arange(len(index)), index=index.to_period("W"))
+    second = {f"{index[k.max()]:%Y-%m-%d}": None for _, k in week.groupby(level=0)}   # 週の最後の営業日 → 次の週の 2 番目の営業日
+    ends = [k.to_numpy() for _, k in week.groupby(level=0)]
+    for a, b in zip(ends, ends[1:], strict=False):
+        second[f"{index[a[-1]]:%Y-%m-%d}"] = f"{index[b[min(1, len(b) - 1)]]:%Y-%m-%d}"
+    cut = {"details": lambda t: filed(t, "DiscDate", "DiscTime"), "earnings": lambda t: until_(t, "PubDate"), "margin": lambda t: t[t["Date"].map(second).fillna("9999") <= last],
+           "breakdown": lambda t: until_(t, "Date"), "shorts": lambda t: until_(t, "DiscDate"), "investors": lambda t: until_(t, "PubDate"), "options": lambda t: until_(t, "Date"),
+           **{k: (lambda t: filed(t, "SubDate", "SubTime")) for k in ("holders", "cross", "filings", "large")}}
+    return {name: cut[name](t) for name, t in tables.items()}

@@ -284,7 +284,7 @@ def quality(cases: list[tuple[dict, dict, dict, dict]]):
     docs = [annual(i, y, **{"Eq": 1000} | v) for i, (a, b, _, _) in enumerate(cases) for y, v in ((2009, b), (2010, a))]
     details = [book(i, y, **v) for i, (_, _, a, b) in enumerate(cases) for y, v in ((2009, b), (2010, a))]
     w = world(YEARS, n=max(len(cases), 2), docs=docs, tables={"details": pd.DataFrame(details)})
-    return w, K.nine(w, w.last("2010-06"), K.books(w))
+    return w, K.nine(w, w.last("2010-06"), K.books(w).rows)
 
 
 def test_the_nine_questions_about_the_annual_result():

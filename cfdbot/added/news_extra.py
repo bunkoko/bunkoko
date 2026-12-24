@@ -17,7 +17,7 @@ from . import holdings as H
 from .news import Marks, after, following
 from .picks import Plan
 from .picks_extra import day_of, told_on
-from .world import ALL, World
+from .world import ALL, World, once
 
 QUARTERS = {"1Q": 1, "2Q": 2, "3Q": 3, "FY": C.ANNUAL}                              # 15: 四半期の書き方 → 書類の種類の番号
 SOONER, COMPANIONS, LONGEST = 7, 20, 60     # 15: 印にする早さ（日）・まん中を決めるのに要る会社の数・いちばん長く持つ営業日
@@ -51,6 +51,7 @@ def quarter_ends(t: pd.DataFrame) -> np.ndarray:
     return out
 
 
+@once
 def schedules(w: World) -> pd.DataFrame:
     """同じ会社・同じ四半期の、最初に公表された予定（予定の日が空のものは飛ばす）。
 
@@ -119,13 +120,20 @@ def whole_from(t: pd.DataFrame) -> pd.Period | None:
     return H.first_month(pd.DataFrame({"new": m.value_counts(), "read": m[t["Status"] == "ok"].value_counts()}).fillna(0).sort_index())
 
 
+@once
+def texts(w: World) -> pd.DataFrame:
+    """新しい大量保有報告書と、EDINET から取った 2 つの欄の読み（holdings.filings）。"""
+    return w.whole("filings", "SubDate", "SubTime", "Code", "Status", "Proposal", "Purpose")
+
+
 def jm31(w: World) -> Plan:
-    t = w.whole("filings", "SubDate", "SubTime", "Code", "Status", "Proposal", "Purpose")
+    t = texts(w)
     since, told = whole_from(t), filed(w, t)
-    mark = ((t["Proposal"] == "1") | (t["Purpose"] == "1")).to_numpy(dtype=bool)
+    mark = ((t["Proposal"] == H.SIGN) | (t["Purpose"] == H.SIGN)).to_numpy(dtype=bool)
     return after(w, _known(told, mark & (since is not None)), _known(told, np.ones(len(t), dtype=bool)), HOLD_PROPOSAL, ALL, since=0 if since is None else w.first(since.ordinal))
 
 
+@once
 def new_large(w: World) -> pd.DataFrame:
     """新しい大量保有報告書（変更・訂正は除く。見分け方は W6 と同じ）と、一覧の名前の株主がいるか（active）。"""
     t = w.whole("large", "Code", "SubDate", "SubTime", "DocTypeCode", "DocTitle", "Names")

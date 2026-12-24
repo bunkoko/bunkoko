@@ -8,7 +8,8 @@ import numpy as np
 
 from . import judge as Q
 from . import measure as X
-from .checks import Found
+from .found import Found
+from .funds import Switch
 from .judge import NAMES
 from .ready import Ready
 
@@ -72,8 +73,8 @@ def words(g: X.Got, best: float | None = None, few: bool = False, joined: bool =
     if verdict == Q.UNSURE:
         return ["何もしない（追うなら、形を変えずに、これからの記録だけを、新しく登録してから）。"]
     against = []
-    free = g.common[X.VARIANTS["wide"]]
-    if free["year"] <= 0:
+    free = g.common[X.VARIANTS["wide"]]                                            # 29・37 には、この版が無い（投資信託は、±30% にそろえない）
+    if free and free["year"] <= 0:
         against.append("±30% にそろえない版の平均が 0 以下")
     if g.common[X.COSTLY]["year"] <= 0:
         against.append(f"コストを往復 {'3' if n == 5 else '0.5'}% にした版の平均が 0 以下")
@@ -129,7 +130,7 @@ def _earlier(before: dict[int, dict], last: dict | None, few: bool) -> list[str]
 def _common(got: dict[int, X.Got]) -> list[str]:
     labels = list(next(iter(got.values())).common) if got else []
     return _table(["番号", "本物", *labels, "±30% を超えた数"],
-                  [[f"JM-{n}", cell(X.stat(n, g.net)), *(cell(g.common[k]) for k in labels), f"{g.overs:,}"] for n, g in got.items()])
+                  [[f"JM-{n}", cell(X.stat(n, g.net)), *(cell(g.common[k]) for k in labels), "–" if isinstance(g.plan, Switch) else f"{g.overs:,}"] for n, g in got.items()])
 
 
 def _own(got: dict[int, X.Got]) -> list[str]:
@@ -156,6 +157,12 @@ def _years(got: dict[int, X.Got]) -> list[str]:
     return out or ["- 無い"]
 
 
+def _counts(g: X.Got) -> str:
+    if isinstance(g.plan, Switch):
+        return f"持つと待つを入れ替えた回数 {g.result.turn.sum():,.0f}"
+    return "・".join(f"{k} {v:,}" for k, v in g.result.counts.items())
+
+
 def report(go: Go, got: dict[int, X.Got], now: dict[int, dict], held: dict[int, list[str]], found: Found, r: Ready, made: str,
            before: dict[int, dict] | None = None, last: dict | None = None) -> str:
     shown = {n: g for n, g in got.items() if g.judged["verdict"] != Q.SHORT}
@@ -175,7 +182,7 @@ def report(go: Go, got: dict[int, X.Got], now: dict[int, dict], held: dict[int, 
          "## 2. 参考の列（判定しない・ここから良いものを選んで作り直さない）", "", "どれも、くらべる相手との差の 1 年の平均（かっこの中は t 値）。", "",
          *_common(shown), "### 2.1 番号ごとの、参考の列", "", *_own(shown), "",
          "## 3. 年ごとの差（合計。判定しない）", "", *_years(shown), "",
-         "## 4. 売り買いできなかった数など", "", *(f"- JM-{n}: " + "・".join(f"{k} {v:,}" for k, v in g.result.counts.items()) for n, g in shown.items()), "",
+         "## 4. 売り買いできなかった数など", "", *(f"- JM-{n}: {_counts(g)}" for n, g in shown.items()), "",
          "## 5. 計算の前の点検の行", "", *found.lines, *found.warns, ""]
     return "\n".join(L)
 
