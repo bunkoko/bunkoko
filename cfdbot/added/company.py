@@ -80,11 +80,17 @@ def _dates(text: pd.Series) -> pd.Series:
     return pd.to_datetime(text.fillna("").astype(str).str.replace(r"\D", "", regex=True).str.slice(0, 8), format="%Y%m%d", errors="coerce")
 
 
-def table(raw: pd.DataFrame) -> pd.DataFrame:
-    """取ったままの行（文字）を、使う形にそろえる。要る項目の名前が無ければ J.Stop（名前だけを直して 11 章に書く。5 章）。"""
+def _need(raw: pd.DataFrame, day: str = "") -> pd.DataFrame:
+    """要る項目の名前が無ければ J.Stop（名前だけを直して 11 章に書く。5 章）。"""
     miss = [n for n in WANTED if n not in raw.columns]
     if miss:
-        raise J.Stop(f"財務に、足す検証に要る項目が無い: {'・'.join(miss)}（ある項目: {'、'.join(str(c) for c in raw.columns)}）")
+        raise J.Stop(f"{day}財務に、足す検証に要る項目が無い: {'・'.join(miss)}（ある項目: {'、'.join(str(c) for c in raw.columns)}）")
+    return raw
+
+
+def table(raw: pd.DataFrame) -> pd.DataFrame:
+    """取ったままの行（文字）を、使う形にそろえる。"""
+    _need(raw)
     out = pd.DataFrame({k: raw[NAMES[k]].fillna("").astype(str).str.strip() for k in TEXTS}, index=raw.index)
     out["date"], out["sec"] = _dates(raw[NAMES["date"]]), F.seconds(raw[NAMES["time"]].fillna(""))
     for k in DATES:
@@ -101,16 +107,12 @@ def load(root: Path, plan: str, log: Callable[[str], None] | None = None) -> pd.
     root, parts = Path(root), []
     days = S.plan_days(J.load_state(root), "fins", plan)
     for i, day in enumerate(days):
-        raw = pd.read_csv(J.day_file(root, "fins", day), dtype=str, compression="gzip", usecols=lambda c: c in WANTED)
-        try:
-            parts.append(table(raw))
-        except J.Stop as e:
-            raise J.Stop(f"{day} の{e}") from None
+        parts.append(_need(pd.read_csv(J.day_file(root, "fins", day), dtype=str, compression="gzip", usecols=lambda c: c in WANTED), f"{day} の"))
         if log and (i + 1) % 1000 == 0:
             log(f"  財務を読んでいる… {i + 1:,}/{len(days):,} 日")
     if not parts:
         raise J.Stop("財務のデータがまだ無い（./cfd jquants fetch）")
-    return pd.concat(parts, ignore_index=True)
+    return table(pd.concat(parts, ignore_index=True))                             # 文字のまま 1 つにしてから、1 回で直す（日ごとに直すと、何倍もかかる）
 
 
 # --------------------------------------------------------------------------- 分割・併合

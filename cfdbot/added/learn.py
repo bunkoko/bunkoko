@@ -13,6 +13,7 @@ import pandas as pd
 
 from .. import fins_events as F
 from ..agents.earnings import GBM_PARAMS
+from . import book as B
 from . import news as E
 from . import payouts as D
 from . import picks as K
@@ -137,6 +138,15 @@ def scores(w: World, notes: K.Notes, log: Callable[[str], None] | None = None) -
             guess[:, pool] = [m.predict(x) for m in models]
         out[s] = pool, W.mean_place(guess, pool)
     return out
+
+
+def counted(w: World) -> K.Plan:
+    """点検のためだけ: 学ばずに、入力ごとの埋まり方と、仲間・選ぶ会社の数を数える（値動きの答えは見ない）。"""
+    plan, news = K.Plan(B.Form(1, keep=True)), _news(w)
+    for s in w.ends(LEARN):
+        pool, _ = prepared(w, s, news, plan.notes)
+        plan.rows.append((s, int(w.target(s + 1, ALL, finance=False).sum()), int(pool.sum()), W.share(pool.sum(), 20)))
+    return plan
 
 
 def jm39(w: World, log: Callable[[str], None] | None = None) -> K.Plan:

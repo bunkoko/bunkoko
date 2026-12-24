@@ -11,10 +11,12 @@ from cfdbot import survivorship as S
 from cfdbot.added import company as C
 from cfdbot.added import payouts
 from cfdbot.added import prices as P
+from cfdbot.added import ready as A
 from cfdbot.added import world as W
 
 SECTORS = ("0050", "2050", "3200", "3650", "5250", "6050", "6100", "7050", "8050", "9050")
-NAMES = {"7050": "銀行業"}
+SECTOR_NAMES = {"0050": "水産・農林業", "2050": "建設業", "3200": "化学", "3650": "電気機器", "5250": "情報・通信業", "6050": "卸売業", "6100": "小売業", "7050": "銀行業",
+                "8050": "不動産業", "9050": "サービス業"}
 
 
 def code(i: int) -> str:
@@ -32,6 +34,7 @@ def lists_of(index, codes, size="TOPIX Small 1", market="0101", sector="3650", n
     for day in month_ends(index):
         df = pd.DataFrame({"code": list(codes), "scale": size, "market": market, "sector": sector,
                            "name": [f"会社{c}" for c in codes] if name is None else name})
+        df["sector_name"] = df["sector"].map(SECTOR_NAMES)
         df = edit(day, df) if edit else df
         if df is not None:
             out[f"{day:%Y-%m-%d}"] = df.reset_index(drop=True)
@@ -48,16 +51,24 @@ def panel_of(raw_open: pd.DataFrame, raw: pd.DataFrame, factor: pd.DataFrame | N
                    volume=full(volume, 1e6), value=full(value, 1e9))
 
 
-def world_of(raw_open, raw, *, factor=None, value=None, volume=None, high=None, low=None, up=None, down=None, lists=None, docs=None, **kw) -> W.World:
+def world_of(raw_open, raw, **kw) -> W.World:
+    return ready_of(raw_open, raw, **kw).w
+
+
+def ready_of(raw_open, raw, *, factor=None, value=None, volume=None, high=None, low=None, up=None, down=None, cap=None, lists=None, docs=None, paid=None, **kw) -> A.Ready:
+    """ファイルを通さずに、そのまま作った材料（ファイルを通す道は test_added_ready.py が試す）。"""
     panel = panel_of(raw_open, raw, factor, value, volume)
     fill = lambda x, d: d if x is None else np.asarray(x, dtype=float)
     top, bottom = np.fmax(raw_open, raw).to_numpy(), np.fmin(raw_open, raw).to_numpy()
     flag = lambda x: np.zeros(raw.shape, dtype=bool) if x is None else np.asarray(x, dtype=bool)
-    extra = P.Extra(high=fill(high, top), low=fill(low, bottom), up=flag(up), down=flag(down), cap=np.full(raw.shape, np.nan), names={})
+    extra = P.Extra(high=fill(high, top), low=fill(low, bottom), up=flag(up), down=flag(down), cap=fill(cap, np.full(raw.shape, np.nan)), names={})
     t = C.table(blank(docs))
     com = C.build(t, panel.raw, panel.factor)
-    div, _ = payouts.table(com)
-    return W.build(panel, extra, lists or lists_of(raw.index, raw.columns), com, P.of(panel, extra, div, adjusted=(panel.open, panel.close)), **kw)
+    div, counts = payouts.table(com)
+    adjusted, frames = (panel.open, panel.close), lists or lists_of(raw.index, raw.columns)
+    w = W.build(panel, extra, frames, com, P.of(panel, extra, div, adjusted=adjusted), **kw)
+    return A.Ready(root=None, plan="premium", w=w, panel=panel, extra=extra, adjusted=adjusted, own=div, own_counts=counts, paid=paid, frames=frames, skipped=[],
+                   info={"first": {"way": "f", "splits": 0}, "rebuilt": False}, lines=[])
 
 
 def blank(docs) -> pd.DataFrame:
@@ -142,7 +153,7 @@ def _filings(rng, index, days, codes, born, gone, factor) -> pd.DataFrame:
     blank_of = lru_cache(maxsize=None)(lambda kind, fy: doc("", kind, fy))            # 決算期の日付など、日と金額のほかの欄
     month_end = lambda m: int(np.datetime64(m + 1, "M").astype("datetime64[D]").astype(np.int64)) - 1
     text = lambda day: str(np.datetime64(int(day), "D"))
-    out, last = [], pd.Period(index[-1], "M").ordinal
+    out, last, owned = [], pd.Period(index[-1], "M").ordinal, np.zeros(len(codes))
     split = np.cumprod(1 / factor, axis=0)
 
     def add(day: int, kind: str, fy: int, **values) -> None:
@@ -150,6 +161,7 @@ def _filings(rng, index, days, codes, born, gone, factor) -> pd.DataFrame:
     for j, c in enumerate(codes):
         shares, sales, margin, pay = rng.uniform(5e6, 5e7), rng.uniform(5e9, 5e10), rng.normal(0.05, 0.04), max(rng.normal(20, 15), 0)
         assets, end, said = sales * rng.uniform(0.6, 2), pd.Period("2008-03", "M").ordinal + int(rng.choice([0, 0, 0, 3, 6, 9])), None
+        owned[j] = shares
         while end < last:
             growth, fy = rng.normal(0.02, 0.15), end + 12
             for q in range(1, 5):
@@ -183,7 +195,9 @@ def _filings(rng, index, days, codes, born, gone, factor) -> pd.DataFrame:
                         "FNP": (said["FNP"] or 1e8) * rng.uniform(0.7, 1.5), "FNP2Q": plan["FNP2Q"] * rng.uniform(0.7, 1.5)}
                     add(d + int(rng.integers(0, 60)), kind, fy if q < 4 else fy + 12, **new, **when)
             sales, margin, pay, end = sales * (1 + growth), margin + rng.normal(0, 0.01), max(pay + rng.normal(1, 3), 0), fy
-    return pd.DataFrame(out)
+    docs = pd.DataFrame(out)
+    docs.attrs["shares"] = owned                                                   # 会社ごとの、分割をする前の、発行した株の数
+    return docs
 
 
 def until(parts: dict, day: pd.Timestamp, told: pd.Timestamp | None = None) -> dict:

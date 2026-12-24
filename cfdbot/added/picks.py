@@ -216,7 +216,7 @@ def jm16(w: World) -> Plan:
     for m in range(pd.Period("2010-03", "M").ordinal, int(w.month[-1]) + 1):
         e, last = rights_row(w, m), rights_row(w, m - 12)
         b = e - 59
-        if e >= len(w.index):
+        if e >= len(w.index) or last < 20:                                        # L がデータの後・1 年前の 20 営業日がそろわない
             continue
         middle = np.median(w.volume[last - 20:last], axis=0)
         mark = (middle > 0) & (w.volume[last] >= 5 * middle) & (w.spell[b - 1] >= 0) & (w.spell[b - 1] <= last - 20)
@@ -287,12 +287,12 @@ def jm20(w: World) -> Plan:
 
 
 def jm21(w: World) -> Plan:
-    ends = [(y, w.last(f"{y}-12") - (2 if y >= 2019 else 3)) for y in range(2009, 2026) if w.first(f"{y + 1}-01") < len(w.index)]
+    ends = [w.last(f"{y}-12") - (2 if y >= 2019 else 3) for y in range(2009, 2026) if w.last(f"{y - 1}-12") >= 0 and w.first(f"{y + 1}-01") < len(w.index)]
 
     def score(s):
         a = w.last(f"{w.index[s].year - 1}-12")
         return np.where(np.isfinite(w.close[a]), w.change(a, w.last(f"{w.index[s].year}-11")), np.nan)
-    return calendar(w, [s for _, s in ends], 2, ranked(w, ALL, score, low=True))
+    return calendar(w, ends, 2, ranked(w, ALL, score, low=True))
 
 
 def jm22(w: World) -> Plan:

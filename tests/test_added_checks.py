@@ -1,0 +1,269 @@
+"""計算の前の点検と、止める線（docs/jquants_added.md 5 章）の試験。作ったデータだけを使う。"""
+
+from __future__ import annotations
+
+import re
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from cfdbot.added import book as B
+from cfdbot.added import checks as K
+from cfdbot.added import company as C
+from cfdbot.added.picks import Plan
+from tests import added_market as M
+from tests.test_added_company import doc
+
+INDEX = pd.bdate_range("2012-06-01", "2014-12-30")
+
+
+def market(**change) -> dict:
+    parts = M.lively(INDEX, n=80, seed=3)
+    shares = np.cumprod(1 / parts["factor"].to_numpy(), axis=0) * parts["docs"].attrs["shares"]
+    return parts | {"cap": parts["raw"].to_numpy() * shares} | change
+
+
+@pytest.fixture(scope="module")
+def r():
+    got = M.ready_of(**market())
+    got.paid = got.own[["code", "ex_date", "amount"]].copy()
+    return got
+
+
+def year(index, y: int) -> np.ndarray:
+    return index.year == y
+
+
+# --------------------------------------------------------------------------- 埋まっている割合
+def test_the_share_of_filled_figures_is_counted_by_year_and_a_low_year_stops(r):
+    t = K.filled(r.w)
+    assert t.index.tolist() == [2012, 2013, 2014] and (t["決算短信"] > 50).all() and t.loc[2013, "純資産"] == 1 and t.loc[2013, "株の数"] == 1
+    assert 0.9 < t.loc[2013, "予想の純利益"] < 1 and t.loc[2013, "営業の現金の流れ"] == 1 and t.loc[2013, "半年分の予想"] > 0.9
+    out = K.Found()
+    K.say_filled(r.w, out)
+    assert not out.stops and any("純資産" in x for x in out.lines)
+    parts = market()
+    docs = parts["docs"]
+    hole = docs["DiscDate"].str.startswith("2013") & docs["DocType"].str.contains("FinancialStatements") & (np.arange(len(docs)) % 8 == 0)
+    docs.loc[hole, "ShOutFY"] = np.nan                                                # 8 つに 1 つ、株の数が空
+    out = K.Found()
+    K.say_filled(M.world_of(**{k: v for k, v in parts.items() if k != "cap"} | {"docs": docs}), out)
+    assert [n for n, _ in out.stops] == [K.NEED_SHARES] and "2013" in out.stops[0][1] and "株の数" in out.stops[0][1]
+    assert set(K.NEED_SHARES) == {*range(1, 10), 12, 14, 18, 20, 26, 33, 38, 39}
+
+
+# --------------------------------------------------------------------------- 時価総額の見くらべ
+def test_our_market_value_is_compared_with_the_given_one_every_month_end(r):
+    t = K.caps(r)
+    assert t.index.tolist() == [2012, 2013, 2014] and (t["both"] > 300).all() and (t["near"] / t["both"] > 0.97).all()
+    out = K.Found()
+    K.say_caps(r, out)
+    assert not out.stops
+
+
+def test_a_year_with_too_many_different_market_values_stops_the_numbers_that_use_them():
+    parts = market()
+    cap = parts["cap"].copy()
+    cap[np.ix_(year(INDEX, 2013), np.arange(80) % 10 == 0)] *= 1.5
+    r, out = M.ready_of(**parts | {"cap": cap}), K.Found()
+    K.say_caps(r, out)
+    assert [n for n, _ in out.stops] == [K.NEED_CAP] and "2013" in out.stops[0][1] and "2014" not in out.stops[0][1]
+    t = K.caps(r)
+    assert t.loc[2012, "far"] == 0 and t.loc[2013, "far"] > 50                        # 3 分の 1 のちがいは、「3 割より大きくちがう」
+    assert set(K.NEED_CAP) == {1, 2, 4, 5, 6, 9, 12, 14, 18, 20, 38, 39}
+
+
+def test_a_year_without_the_given_market_value_cannot_be_compared():
+    parts = market()
+    cap = parts["cap"].copy()
+    cap[year(INDEX, 2014)] = np.nan
+    out = K.Found()
+    K.say_caps(M.ready_of(**parts | {"cap": cap}), out)
+    assert [n for n, _ in out.stops] == [K.NEED_CAP] and "見くらべられない" in out.stops[0][1] and "2014" in out.stops[0][1]
+
+
+# --------------------------------------------------------------------------- 配当の見くらべ
+def test_the_dividends_match_when_both_tables_agree(r):
+    t = K.matched(r)
+    assert t.index.tolist() == [2013, 2014] and (t["all"] > 30).all() and (t["same"] == t["all"]).all()     # 2013-02 より前は、くらべない
+    out = K.Found()
+    K.say_dividends(r, out)
+    assert not out.stops
+
+
+@pytest.mark.parametrize(("edit", "same"), [
+    (lambda x: x.assign(ex_date=x["ex_date"] + pd.offsets.BDay(4)), True), (lambda x: x.assign(ex_date=x["ex_date"] + pd.offsets.BDay(8)), False),
+    (lambda x: x.assign(amount=x["amount"] * 1.015), True), (lambda x: x.assign(amount=x["amount"] * 1.05), False), (lambda x: x.iloc[::5], False)],
+    ids=["4 営業日のずれは、同じ配当", "8 営業日のずれは、別の配当", "1.5% のちがい", "5% のちがい", "片方の表にしか無い"])
+def test_near_days_and_near_amounts_count_as_the_same_dividend(r, edit, same):
+    kept = r.paid
+    try:
+        r.paid = edit(kept)
+        t, out = K.matched(r), K.Found()
+        K.say_dividends(r, out)
+    finally:
+        r.paid = kept
+    share = t["same"] / t["all"]
+    assert (share > 0.95).all() if same else (share < 0.5).all()
+    assert [n for n, _ in out.stops] == ([] if same else [K.NEED_DIVIDENDS])
+    assert set(K.NEED_DIVIDENDS) == set(range(1, 41)) - {25, 29, 37}
+
+
+def test_a_dividend_only_in_the_paid_table_and_a_single_bad_year_both_count(r):
+    kept = r.own, r.paid
+    try:
+        r.own = kept[0].iloc[::5]                                                     # 自分の表に、5 件に 1 件しか無い
+        t = K.matched(r)
+        assert (t["given"] > t["same"] * 2).all() and (t["same"] / t["all"] < 0.4).all()
+        r.own, r.paid = kept[0], kept[1][kept[1]["ex_date"].dt.year != 2014]
+        out = K.Found()
+        K.say_dividends(r, out)
+    finally:
+        r.own, r.paid = kept
+    assert [n for n, _ in out.stops] == [K.NEED_DIVIDENDS] and "2014" in out.stops[0][1] and "2013" not in out.stops[0][1]
+
+
+def test_companies_that_no_test_can_buy_are_not_compared():
+    parts = market()
+    quiet = np.arange(80) < 16                                                        # 売り買いが少なすぎて、どの検証の対象にもならない会社
+    value, cap = parts["value"].to_numpy().copy(), parts["cap"].copy()
+    value[:, quiet], cap[:, quiet] = 1000, cap[:, quiet] * 5
+    r = M.ready_of(**parts | {"value": value, "cap": cap})
+    r.paid = r.own[~r.own["code"].isin(r.w.codes[quiet])].reset_index(drop=True)
+    out = K.Found()
+    K.say_caps(r, out)
+    K.say_dividends(r, out)
+    assert not out.stops and (K.caps(r)["far"] == 0).all() and (K.matched(r)["ours"] == 0).all()
+
+
+def test_without_the_paid_table_everything_waits(r):
+    kept = r.paid
+    try:
+        r.paid, out = None, K.Found()
+        K.say_dividends(r, out)
+    finally:
+        r.paid = kept
+    assert [n for n, _ in out.stops] == [K.NEED_DIVIDENDS] and "見くらべられない" in out.stops[0][1]
+
+
+# --------------------------------------------------------------------------- 業種・理由ごとの数・株の数が決められない会社
+def test_unknown_industries_and_changed_names_stop_the_numbers_that_split_by_industry():
+    frame = lambda *rows: pd.DataFrame(rows, columns=["code", "scale", "market", "sector", "sector_name", "name"])
+    good = frame(["10000", "-", "0111", "7050", "銀行業", "あ"], ["10010", "-", "0111", "3650", "電気機器", "い"], ["10020", "-", "0109", "9999", "その他", "投資信託"])
+    out = K.Found()
+    K.say_sectors({"2024-01-31": good}, out)
+    assert not out.stops and any("7050 銀行業 1 社" in x and "9999" not in x for x in out.lines)      # 株の市場にいない投資信託は、見ない
+    for bad in (good.assign(sector=["7050", "3651", "9999"]), good.assign(sector_name=["金融業", "電気機器", "その他"])):
+        out = K.Found()
+        K.say_sectors({"2024-01-31": good, "2024-02-29": bad}, out)
+        assert [n for n, _ in out.stops] == [(2, 4, 5, 6, 7, 8, 9, 18, 24, 33, 38, 39)]
+
+
+def test_a_year_that_loses_too_many_companies_to_unknown_share_counts_stops_that_number():
+    days, codes = pd.bdate_range("2012-06-01", "2013-12-30"), [M.code(i) for i in range(22)]
+    places = ["0101"] * 20 + ["0109"] * 2                                             # 終わりの 2 つは、株の市場にいない（対象ではない）
+    raw, factor = M.flat(days, codes), M.flat(days, codes, 1.0)
+    docs = [doc("2013-05-10", "FY", "2013-03-31", code=c, no=f"{i}", ShOutFY="1000000", TA="5e9", Eq="2e9") for i, c in enumerate(codes)]
+    for i in range(3):                                                                # 期の終わりの後に分割。前の決算短信が無いので、どちらの数え方か決められない
+        factor.iloc[days.get_loc(pd.Timestamp("2013-04-15")), i] = 0.5
+    factor.iloc[days.get_loc(pd.Timestamp("2013-04-15")), 20:] = 0.5
+    w = M.world_of(raw, raw, factor=factor, docs=docs, lists=M.lists_of(days, codes, market=places))
+    got = K.undecided(w, 1)
+    assert got.loc[2012] == 0 and got.loc[2013] == pytest.approx(3 / 20 * 6 / 11)      # 5〜10 月の終わりの 6 回（11 月は書類が古くて、もう使わない。12 月は次の営業日が無い）
+    out = K.Found()
+    K.say_undecided(w, out)
+    assert not out.stops
+    for i in range(3, 6):
+        factor.iloc[days.get_loc(pd.Timestamp("2013-04-15")), i] = 0.5
+    out = K.Found()
+    K.say_undecided(M.world_of(raw, raw, factor=factor, docs=docs, lists=M.lists_of(days, codes, market=places)), out)
+    assert [n for n, _ in out.stops] == [(1, 2, 9, 12, 14, 18, 20, 38, 39)] and "2013" in out.stops[0][1]
+
+
+def test_the_reasons_for_missing_figures_are_counted_at_the_end_of_june(r):
+    t = K.reasons(r.w)
+    assert t.index.tolist() == [2012, 2013, 2014] and {"対象の会社", "今期が分からない（書類が無い・12 か月でない期）", "予想の純利益が空", *C.NOTES.values()} <= set(t.columns)
+    s = r.w.ends("2013-06", "2013-06")[0]
+    on, v = r.w.target(s + 1, "all"), r.w.company.as_of(s).v
+    assert t.loc[2013, "対象の会社"] == on.sum() and t.loc[2013, "予想の純利益が空"] == (on & v["ok"] & np.isnan(v["f_np"])).sum()
+    assert all(t.loc[2013, words] == (on & (v["div_note"] == n)).sum() for n, words in C.NOTES.items()) and t[list(C.NOTES.values())].to_numpy().sum() > 0
+
+
+# --------------------------------------------------------------------------- 番号ごと
+def plan_with(label: str, n: int, of: int) -> Plan:
+    plan = Plan(B.Form(0))
+    plan.notes.add(label, 2013, n, of)
+    return plan
+
+
+@pytest.mark.parametrize(("number", "label", "ok", "bad"), [
+    (10, "3 倍以上の引き上げ（0 円からを除く）", (50, 1000), (51, 1000)), (16, "組を作れた権利の月", (50, 100), (49, 100)),
+    (34, "印の後の 120 営業日のうちに、上場をやめた", (50, 100), (49, 100))])
+def test_the_lines_of_single_numbers(number, label, ok, bad):
+    for (n, of), stops in ((ok, []), (bad, [(number,)])):
+        out = K.Found()
+        K.stop_by_notes(number, plan_with(label, n, of), out)
+        assert [x for x, _ in out.stops] == stops
+
+
+def test_the_overlap_is_the_share_of_the_quiet_picks_that_are_also_cheap():
+    pool = np.arange(10)
+    pick = lambda *on: np.isin(pool, on)
+    one = Plan(B.Form(1), [B.Group(b=100, e=200, pool=pool, pick=pick(0, 1)), B.Group(b=300, e=400, pool=pool[:8], pick=pick(0, 1)[:8])])
+    quiet = Plan(B.Form(12), [B.Group(b=100, e=200, pool=pool, pick=pick(0, 1, 2, 3)), B.Group(b=150, e=300, pool=pool, pick=pick(5)),
+                              B.Group(b=300, e=400, pool=pool, pick=pick(0, 1, 2, 9))])
+    assert K.overlap(quiet, one) == {100: pytest.approx(0.5), 300: pytest.approx(2 / 3)}   # 9 は、JM-1 の点数の無い会社なので、数えない
+    assert K.overlap(one, quiet) == {100: 1.0, 300: 1.0}
+
+
+def test_the_number_of_companies_held_at_the_same_time_is_counted_day_by_day(r):
+    n, pool = len(r.w.index), np.arange(5)
+    one = lambda b, e, k: B.Group(b=b, e=e, pool=pool, pick=pool < k)
+    text = K._held(r.w, Plan(B.Form(0), [one(n - 20, n - 10, 2), one(n - 15, n - 5, 1), one(n - 5, n + 30, 1)]))
+    held = [2] * 5 + [3] * 5 + [1] * 5 + [1] * 5                                      # データの終わりで途中のものは、終わりまで
+    assert text == f"。同時に持つ件数: 平均 {np.mean(held):.1f}・まん中 {np.median(held):.0f}・いちばん多い日 3"
+
+
+# --------------------------------------------------------------------------- 全部
+@pytest.fixture(scope="module")
+def whole():
+    r = M.ready_of(**M.lively(pd.bdate_range("2024-12-24", "2026-09-25"), n=300, seed=5))
+    return r, *K.check(r, (1, 3, 10, 16, 20, 21, 35, 36))
+
+
+def test_the_whole_check_runs_on_a_short_data_set_and_lists_every_number(whole):
+    r, out, plans = whole
+    text = "\n".join(out.lines)
+    assert set(plans) == {1, 3, 10, 16, 20, 21, 35, 36} and all(f"JM-{n} " in text for n in plans)
+    assert "後半は" in text and "買えなかった" in text and "同時に持つ" in text
+    assert not any(word in text + "\n".join(out.warns) for word in ("t 値", "儲け", "nan", "途中で止まった"))   # 成績は、1 つも出さない
+    assert not any(line.rstrip().endswith(":") for line in out.lines)                                             # 中身の無い行は、出さない
+    assert any("権利の月の半分" in why for why in out.of(16)) and not any("権利の月の半分" in why for why in out.of(1))
+    marked = {int(j) for g in plans[16].groups for j in g.pool[g.pick]}
+    line = next(x for x in out.lines if x.startswith("- JM-16 印の付いた会社の"))
+    assert sum(int(x) for x in re.findall(r" (\d+)(?=・|$)", line)) == len(marked) > 0
+
+
+def test_the_years_before_the_prices_are_not_shown():
+    out, _ = K.check(M.ready_of(**market()), (12,))
+    assert not any("2011" in x or "2010" in x for x in out.lines)
+
+
+def test_a_part_that_breaks_is_reported_and_stops_only_its_numbers(whole, monkeypatch):
+    r = whole[0]
+    monkeypatch.setitem(K.PLANS, 21, lambda w: 1 / 0)
+    out, plans = K.check(r, (3, 21))
+    assert 21 not in plans and 3 in plans
+    broken = [(n, why) for n, why in out.stops if "ZeroDivisionError" in why]
+    assert [n for n, _ in broken] == [(21,)] and out.of(21) and not any("ZeroDivisionError" in x for x in out.of(3))
+    assert any(x.startswith("⚠") and "21" in x for x in out.warns)
+
+
+def test_the_learning_test_only_counts_its_inputs_in_the_check(whole):
+    r = whole[0]
+    out, plans = K.check(r, (39,))
+    text = "\n".join(out.lines)
+    assert "JM-39 " in text and "純資産 ÷ 時価総額" in text and not plans[39].groups            # 学ばない・選ばない（数だけ）
+    line = next(x for x in out.lines if x.startswith("- JM-39 30 の手がかり"))
+    assert "学ばせるのは、計算のときだけ" in line and "買う日 2025-04-01〜2026-09-01・月 18（後半は 2026-01 から）" in line
