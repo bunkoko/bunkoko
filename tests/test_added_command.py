@@ -17,6 +17,7 @@ from cfdbot.added import ready as A
 from cfdbot.added import study as T
 from tests import added_files as F
 from tests import added_market as M
+from tests import test_added_extra as X
 from tests.test_survivorship import _script
 
 LONG = pd.bdate_range("2017-06-01", "2025-06-30")
@@ -168,3 +169,50 @@ def test_the_words_on_the_screen_never_carry_a_result_before_the_report_is_writt
         m.main(args)
     shown = "".join(capsys.readouterr())
     assert not any(w in shown for w in (Q.GOOD, Q.UNSURE, Q.BAD)) and "t 値" not in shown.split("1 回だけの計算を始める")[1] and not (long / T.MARKER).exists()
+
+
+# --------------------------------------------------------------------------- 別に取るデータ（--fetch）
+def fetcher(monkeypatch, tmp_path):
+    """もとのデータの取得の記録だけを置いた場所と、作り物の相手。同時に 1 本の印は、試験の場所に置く。"""
+    monkeypatch.setattr(J, "LOCK_FILE", tmp_path / "home" / "jquants.lock")
+    m, root = _script("jq_added"), X.basis(tmp_path / "jq")
+    locked = []
+    site = X.Site(lambda path, params: locked.append(J.LOCK_FILE.exists()))
+    run = lambda *more, getter=site: m.main(["added", "--fetch", "--dir", str(root), "--out", str(tmp_path / "out"), "--today", "2027-01-20", *more], getter=getter, sleep=lambda s: None)
+    return run, site, locked
+
+
+def test_the_extra_data_goes_beside_the_main_data_one_process_at_a_time(tmp_path, monkeypatch, capsys):
+    run, site, locked = fetcher(monkeypatch, tmp_path)
+    assert run() == tmp_path / "jq_added"
+    shown = capsys.readouterr().out
+    assert locked and all(locked) and not J.LOCK_FILE.exists()
+    assert (tmp_path / "jq_added" / "details").is_dir() and not (tmp_path / "jq" / "details").exists()
+    assert "頼まれた分は終わった" in shown and "⚠ は無い。頼む日は、全部取れている" in shown.splitlines()[-1] and X.SECRET not in shown
+    many = len(site.calls)
+    run()
+    assert len(site.calls) == many                                                    # もう 1 度動かしても、取った分は頼まない
+
+
+def test_the_first_look_writes_the_names_to_a_file(tmp_path, monkeypatch, capsys):
+    run, site, _ = fetcher(monkeypatch, tmp_path)
+    f = run("--check")
+    shown = capsys.readouterr().out.splitlines()
+    assert f.name == "added_names.txt" and f.read_text(encoding="utf-8").splitlines() == shown[:-1] and str(f) in shown[-1]
+    assert len(site.calls) < 30 and any("Current assets" in x for x in shown) and "続きを取ってよい" in shown[-2]
+
+
+def test_the_plan_of_the_fetch_can_be_seen_without_connecting(tmp_path, monkeypatch, capsys):
+    run, site, _ = fetcher(monkeypatch, tmp_path)
+    run("--dry-run", getter=None)
+    assert "くわしい決算（番号 4・5・6）: 頼む日 20" in capsys.readouterr().out and not site.calls and not (tmp_path / "jq_added").exists()
+
+
+def test_the_fetch_says_why_it_stopped(tmp_path, monkeypatch, capsys):
+    run, site, _ = fetcher(monkeypatch, tmp_path)
+    run("--max-calls", "5")
+    shown = capsys.readouterr().out
+    assert "止めた: 呼び出しの上限（5 回）" in shown and "⚠ まだ取っていない分がある" in shown.splitlines()[-1]
+    m = _script("jq_added")
+    with pytest.raises(SystemExit, match="まだ無い"):
+        m.main(["added", "--fetch", "--dir", str(tmp_path / "none")], getter=site, sleep=lambda s: None)

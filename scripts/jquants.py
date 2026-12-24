@@ -170,6 +170,42 @@ def _recheck(args) -> Path:
     return f
 
 
+def _added_fetch(args, getter, sleep, now: pd.Timestamp) -> Path:
+    """足す検証の一部が使う、別のデータ（docs/jquants_added.md 6 章の 5）を、もとのデータのとなりに取る。続きから。
+
+    --check ＝ はじめの確かめ（種類ごとに 2 日分ずつ取って、項目の名前と数だけを出す）・--dry-run ＝ 様子だけ（つながない）。
+    """
+    from cfdbot.added import extra as E
+
+    main = Path(args.dir)
+    root, lock = E.beside(main), None
+    say = lambda x: print(x, flush=True)
+    try:
+        plan = S.only_plan(J.load_state(main))                                     # 取る期間とプランは、もとのデータに合わせる
+        if args.dry_run:
+            say("\n".join(E.status_lines(main, root, now)))
+            return root
+        getter = getter or _getter()
+        lock = _lock()
+        client = J.Client(getter, interval=J.plan_interval(plan, args.interval), path_interval=J.PATH_INTERVAL, **({"sleep": sleep} if sleep else {}))
+        if args.check:
+            lines = E.sample(client, main, root, now, log=lambda x: print(x, file=sys.stderr, flush=True))
+            f = Path(args.out) / f"{pd.Timestamp.now(tz='Asia/Tokyo'):%Y%m%d-%H%M}" / "added_names.txt"
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            say("\n".join([*lines, f"この行は、全部 {f} にも書いた（項目の名前と数だけ）"]))
+            return f
+        res = E.fetch(client, main, root, now, max_calls=args.max_calls, log=say)
+    except J.Stop as e:
+        raise SystemExit(f"止めた: {e}")
+    finally:
+        if lock:
+            lock.unlink(missing_ok=True)
+    say(f"呼び出し {res['calls']:,} 回。" + (f"止めた: {res['stopped']}" if res["stopped"] else "頼まれた分は終わった"))
+    say("\n".join(E.status_lines(main, root, now)))
+    return root
+
+
 def _added(args) -> Path:
     """足す検証（docs/jquants_added.md）。--check は点検だけ（何度でもよい）。付けなければ、もう一度点検してから、指令役の合図のある番号を、1 回だけ計算する。"""
     from cfdbot.added import ready as A
@@ -239,6 +275,7 @@ def main(argv: list[str] | None = None, getter=None, sleep=None) -> Path | None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("command", choices=["check", "key", "fetch", "status", "recheck", "days", "added"])
     p.add_argument("--check", action="store_true", help="recheck・added: 計算の前の点検だけ（数と名前だけ。成績は出さない。何度でもよい）")
+    p.add_argument("--fetch", action="store_true", help="added: 一部の番号が使う、別のデータを取る（続きから。--check を付けると、はじめの確かめだけ・--dry-run なら様子だけ）")
     p.add_argument("--universe", default=str(S.UNIVERSE), help="recheck: 今の 490 社の一覧（既定 data/stocks/universe_jp.csv）")
     p.add_argument("--before", type=int, default=None, metavar="数",
                    help="recheck: 計算の前の試した数（その時点の docs/review.md の数。--check を付けないときに要る）")
@@ -285,7 +322,7 @@ def main(argv: list[str] | None = None, getter=None, sleep=None) -> Path | None:
     if args.command == "days":
         return _days(args)
     if args.command == "added":
-        return _added(args)
+        return _added_fetch(args, getter, sleep, today) if args.fetch else _added(args)
 
     if getter is None:
         getter = _getter()
