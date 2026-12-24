@@ -16,6 +16,7 @@ from cfdbot.added import checks as K
 from cfdbot.added import funds as W
 from cfdbot.added import judge as Q
 from cfdbot.added import ready as A
+from cfdbot.added import report as P
 from cfdbot.added import study as T
 from tests import added_files as F
 from tests import added_market as M
@@ -45,6 +46,11 @@ def go(monkeypatch, numbers=NUMBERS, **kw) -> T.Go:
     return x
 
 
+def last(monkeypatch, numbers, before: int, **kw) -> None:
+    """「これで全部」の合図。計算しない番号は、どれも「計算できないと決めた番号」に書く。"""
+    monkeypatch.setattr(T, "GO", T.Go("2027-01-12", numbers, before=before, last=True, **{"without": tuple(n for n in Q.NAMES if n not in numbers)} | kw))
+
+
 def compute(parts, root, found=None, made="20270110-2100"):
     r, plans, funds = parts
     return T.run(replace(r, root=root, funds=funds), found or K.Found(), plans, out=root.parent / "out", made=made, log=None)
@@ -69,10 +75,27 @@ def test_the_reasons_not_to_compute_come_in_order(tmp_path, monkeypatch):
 def test_a_wrong_order_or_an_unknown_number_is_refused(root, monkeypatch):
     go(monkeypatch, (10, 25))
     assert "25" in T.refuse(root)
+    go(monkeypatch, (10, 40))
+    assert "40 は、いちばん最後" in T.refuse(root)
     go(monkeypatch, (10, 10))
     assert "2 回" in T.refuse(root)
     monkeypatch.setattr(T, "GO", T.Go("すぐ", (10,), before=116))
     assert "日付" in T.refuse(root)
+
+
+def test_the_last_signal_must_say_what_happens_to_every_number(root, monkeypatch):
+    done = {n: {"trial": 117 + i} for i, n in enumerate(sorted(Q.NAMES)[:30])}
+    (root / T.MARKER).write_text(json.dumps(done), encoding="utf-8")
+    rest = sorted(Q.NAMES)[30:]
+    last(monkeypatch, (39, 40), 146, without=())
+    assert f"どうするかの書いていない番号がある: {'・'.join(str(n) for n in rest if n < 39)}（" in T.refuse(root)
+    last(monkeypatch, (39, 40), 146, without=tuple(n for n in rest if n < 39))
+    assert T.refuse(root) is None
+    monkeypatch.setattr(T, "RESULT", {rest[0]: "2027-01-10 使えない"})
+    last(monkeypatch, (39, 40), 146, without=tuple(n for n in rest[1:] if n < 39))
+    assert T.refuse(root) is None
+    last(monkeypatch, (rest[1], 39, 40), 146, without=tuple(rest[1:-2]))
+    assert f"計算する番号と、計算できないと決めた番号の、両方に書いてある: {rest[1]}" in T.refuse(root)
 
 
 def test_the_gate_needs_the_paid_plan_the_calendar_and_a_clean_record(tmp_path, monkeypatch):
@@ -114,8 +137,13 @@ def test_the_run_writes_a_report_the_series_and_one_mark_for_each_number(parts, 
         got = T.saved(marks[str(n)])
         assert marks[str(n)]["verdict"] in (Q.GOOD, Q.UNSURE, Q.BAD) and marks[str(n)]["go"] == "2027-01-10"
         assert len(got["net"]) >= 60 and got["rand"].shape == (300, len(got["net"])) and np.allclose(got["net"], got["gross"] - 0.0005 * got["turn"])
+        lost = {"ref_paid"} | ({"ref_index", "ref_last"} if n == 34 else set())       # 後で束ねるときに要る、参考の列の、月ごとの数字も残す
+        assert set(got) == {"months", "gross", "turn", "net", "rand", *(f"ref_{k}" for k in T.X.KEYS.values())} - lost
+        table = {x.split("|")[1].strip(): x.split("|") for x in text.split("## 2.")[1].splitlines() if x.startswith("| ")}
+        assert table[f"JM-{n}"][table["番号"].index(f" {A.VARIANTS['plain']} ")].strip() == P.cell(T.X.stat(n, pd.Series(got["ref_plain"], index=pd.PeriodIndex.from_ordinals(got["months"], freq="M"))))
     assert marks["21"]["file"] is None and marks["21"]["verdict"] == Q.SHORT
     assert "## 1. 判定" in text and "お金は入れない" in text and "4〜5 割" in text and "全部の計算が済んだ後" in text
+    assert "`docs/review.md` に書く試した数: **121**（計算の前の 116 ＋ 計算した 5 個。計算しなかった番号・数の足りない番号は、数えない）" in text.split("## 1.")[0]
     assert "### 1.4" not in text                                                      # 前の回が無い・まとめを出さない回
     with pytest.raises(J.Stop, match="もう 1 回計算した"):
         compute(parts, root, made="20270111-2100")
@@ -126,6 +154,7 @@ def test_a_number_with_too_few_months_shows_no_result_at_all(parts, root, monkey
     go(monkeypatch, (21, 22))
     text = compute(parts, root).read_text(encoding="utf-8")
     rows = [x for x in text.splitlines() if x.startswith("| JM-21")]
+    assert "試した数: **117**（計算の前の 116 ＋ 計算した 1 個" in text
     assert len(rows) == 1 and Q.SHORT in rows[0] and "%" not in rows[0].replace("（1 年）", "") and "JM-21" not in text.split("## 2.")[1].split("## 5.")[0]
 
 
@@ -262,7 +291,7 @@ def test_the_series_of_the_earlier_run_must_still_be_there(parts, root, monkeypa
     go(monkeypatch, (10,))
     compute(parts, root)
     mark = json.loads((root / T.MARKER).read_text(encoding="utf-8"))["10"]
-    monkeypatch.setattr(T, "GO", T.Go("2027-01-12", (22,), before=117, last=True))
+    last(monkeypatch, (22,), 117)
     assert T.refuse(root) is None
     Path(mark["file"]).unlink()                                                       # 前の回の、月ごとの数字を消してしまった
     assert "added_10.npz" in T.refuse(root)
@@ -276,7 +305,7 @@ def test_the_passes_of_the_earlier_run_are_read_again_in_the_last_run(parts, roo
     marks = json.loads((root / T.MARKER).read_text(encoding="utf-8"))
     marks["10"]["verdict"] = Q.GOOD
     (root / T.MARKER).write_text(json.dumps(marks), encoding="utf-8")
-    monkeypatch.setattr(T, "GO", T.Go("2027-01-12", (22,), before=117, last=True))
+    last(monkeypatch, (22,), 117)
     text = compute(parts, root, made="20270112-2100").read_text(encoding="utf-8")
     part = text.split("### 1.4")[1].split("## 2.")[0]
     assert "JM-10" in part and marks["10"]["report"] in part and "次の段を勧めない" in part and "通ったのが 1〜2 種類だけ" in part   # 通ったのは 1 種類で、t 値も低い
@@ -286,9 +315,85 @@ def test_the_passes_of_the_earlier_run_are_read_again_in_the_last_run(parts, roo
 def test_the_last_run_adds_the_chance_table_over_every_number(parts, root, monkeypatch):
     go(monkeypatch, (10, 16, 21, 22))
     compute(parts, root)
-    monkeypatch.setattr(T, "GO", T.Go("2027-01-12", (34, 38), before=119, last=True))
+    last(monkeypatch, (34, 38), 119)
     text = compute(parts, root, made="20270112-2100").read_text(encoding="utf-8")
     part = text.split("### 1.3")[1].split("### 1.4")[0]
     assert "10,000 回" in part and "はじめからのおすすめ 8 個" in part and "種類" in part
     assert any(w in part for w in ("使えるものは見つからなかった", "まぐれと見分けられない", "まぐれだけでは起きにくい"))
     assert "数えた番号: 10・16・22・34・38" in part                                    # 前の回の分も、一緒に数える。数の足りない 21 は入れない
+
+
+# --------------------------------------------------------------------------- 束ねる 40（いちばん最後）
+def test_the_bundle_comes_last_and_uses_the_numbers_of_every_run(parts, root, monkeypatch):
+    go(monkeypatch, (10, 16))
+    compute(parts, root)
+    last(monkeypatch, (22, 38, 40), 118)
+    text = compute(parts, root, made="20270112-2100").read_text(encoding="utf-8")
+    marks = json.loads((root / T.MARKER).read_text(encoding="utf-8"))
+    assert [marks[n]["trial"] for n in ("10", "16", "22", "38", "40")] == [117, 118, 119, 120, 121] and T.left(root) == []
+    each = pd.DataFrame({n: T.series(n, marks[str(n)]) for n in (10, 16, 38)}).dropna()
+    got = T.series(40, marks["40"])
+    assert np.allclose(got, each.mean(axis=1)) and got.index.equals(each.index)       # 同じ種類のものが 1 つずつなので、ただの平均
+    assert "| JM-40 " in text and "- JM-40: 束ねた番号: 38／10／16（" in text and "数えた番号: 10・16・22・38・40" in text
+    assert text.index("| JM-38 ") < text.index("| JM-40 ")
+
+
+def test_the_bundle_can_be_computed_alone(parts, root, monkeypatch):
+    go(monkeypatch, (10, 16))
+    compute(parts, root)
+    last(monkeypatch, (40,), 118)
+    r, _, funds = parts
+    text = compute((r, {}, funds), root, made="20270112-2100").read_text(encoding="utf-8")
+    assert json.loads((root / T.MARKER).read_text(encoding="utf-8"))["40"]["trial"] == 119 and "- JM-40: 束ねた番号: 10／16（" in text
+
+
+def test_the_bundle_waits_while_any_other_number_is_stopped(parts, root, monkeypatch):
+    found = K.Found()
+    found.stop((16, 22), "作った止める理由")
+    last(monkeypatch, (10, 16, 22, 38, 40), 116)
+    text = compute(parts, root, found).read_text(encoding="utf-8")
+    marks = json.loads((root / T.MARKER).read_text(encoding="utf-8"))
+    assert set(marks) == {"10", "38"} and T.left(root) == [16, 22, 40]
+    assert f"- JM-40 {Q.NAMES[40]}: ほかの番号（16・22）が、まだ計算できていない\n" in text.split("### 1.2")[1]
+    assert "全部の計算が済んだ後に、まとめて出す" in text and "数えた番号" not in text       # 待っている番号があれば、まとめも、次の回
+    last(monkeypatch, (22, 40), 118, seen=(22,))                                       # 16 は、計算できないと決めた
+    assert "数えた番号: 10・22・38・40" in compute(parts, root, found, made="20270113-2100").read_text(encoding="utf-8")
+    assert set(json.loads((root / T.MARKER).read_text(encoding="utf-8"))) == {"10", "22", "38", "40"}
+
+
+def test_the_bundle_itself_can_be_stopped_by_the_check(parts, root, monkeypatch):
+    go(monkeypatch, (10, 16))
+    compute(parts, root)
+    found = K.Found()
+    found.stop((40,), "配当の金額が合わない")
+    last(monkeypatch, (40,), 118)
+    with pytest.raises(J.Stop, match="どれも、止める線に当たっている.*配当の金額が合わない"):
+        compute(parts, root, found, made="20270112-2100")
+    assert "計算は" not in T.next_step(found, root, Path("x"))
+    last(monkeypatch, (40,), 118, seen=(40,))
+    assert "計算は ./cfd jquants added --trading-days data/jquants_days.csv（1 回だけ）" in T.next_step(found, root, Path("x"))
+    compute(parts, root, found, made="20270112-2100")
+    assert "40" in json.loads((root / T.MARKER).read_text(encoding="utf-8"))
+
+
+def test_a_bundle_of_one_group_is_not_made_and_not_asked_again(parts, root, monkeypatch):
+    last(monkeypatch, (22, 38, 40), 116)
+    text = compute(parts, root).read_text(encoding="utf-8")
+    mark = json.loads((root / T.MARKER).read_text(encoding="utf-8"))["40"]
+    assert mark["trial"] is None and mark["file"] is None and "作らない" in mark["verdict"] and T.left(root) == []
+    assert f"- JM-40 {Q.NAMES[40]}: 残ったまとまりが 2 つに満たないので、作らない\n" in text.split("### 1.2")[1] and "| JM-40 " not in text
+
+
+def test_the_quiet_form_joins_the_cheap_ones_when_they_overlap(parts, root, monkeypatch):
+    r, plans, funds = parts
+    for share, words in ((0.62, "20・38／10（"), (0.5, "38／10／20（")):
+        monkeypatch.setattr(T.K, "joins", lambda p, share=share: share)
+        last(monkeypatch, (10, 20, 38, 40), 116)
+        text = compute((r, {**plans, 20: plans[22]}, funds), root, made=f"20270112-2{share * 100:.0f}").read_text(encoding="utf-8")
+        assert f"- JM-40: 束ねた番号: {words}" in text
+        (root / T.MARKER).unlink()
+    monkeypatch.setattr(T.K, "joins", lambda p: 0.62)                                  # 前の回に計算した 20 の重なりは、印から読む
+    go(monkeypatch, (20,))
+    compute((r, {20: plans[22]}, funds), root, made="20270113-2100")
+    last(monkeypatch, (10, 38, 40), 117)
+    assert "- JM-40: 束ねた番号: 20・38／10（" in compute(parts, root, made="20270114-2100").read_text(encoding="utf-8")

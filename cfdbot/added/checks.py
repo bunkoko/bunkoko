@@ -13,6 +13,7 @@ import numpy as np
 import pandas as pd
 
 from . import book as B
+from . import bundle as U
 from . import checks_extra as X
 from . import company as C
 from . import funds, learn, news, news_extra, picks, picks_extra
@@ -381,6 +382,8 @@ def check(r: Ready, numbers: Iterable[int] | None = None, log: Callable[[str], N
         those = [n for n in plans if X.NEEDS.get(n) == name]
         if those:
             _safely(out, those, X.label(name), lambda fn=fn: fn(r, plans, out))
+    if set(U.MEMBERS) & set(plans):
+        _safely(out, every, "束ねる形", lambda: out.say(U.foresee(w, plans)))
     _safely(out, every, "重なり", lambda: say_overlaps(w, plans, out))
     _safely(out, every, "番号ごとの、ほかの数", lambda: say_extra(w, plans, out))
     stops = [(tuple(n for n in those if n in every or n not in PLANS), why) for those, why in out.stops]    # 点検していない番号は、止める番号に並べない（束ねる 40 は残す）

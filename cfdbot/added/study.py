@@ -18,6 +18,7 @@ import pandas as pd
 from .. import jquants as J
 from .. import recheck as R
 from .. import survivorship as S
+from . import bundle as U
 from . import checks as K
 from . import judge as Q
 from . import learn
@@ -42,7 +43,8 @@ class Go:
     numbers: tuple[int, ...]                # 計算してよい番号
     before: int                             # 計算の前の、試した数（docs/review.md の数）
     seen: tuple[int, ...] = ()              # 止める線に当たったが、指令役が見て「進めてよい」とした番号
-    last: bool = False                      # これで全部終わるか（「偶然でもいくつ通るか」の表を出す）
+    last: bool = False                      # これで全部終わるか（「偶然でもいくつ通るか」の表を出す。40 を計算できるのは、この回だけ）
+    without: tuple[int, ...] = ()           # 計算できないと決めた番号（理由は 11 章。last のときは、残りの番号を全部、numbers かここに書く）
 
 
 GO: Go | None = None                        # None ＝ まだ（動かしても止まる）
@@ -75,15 +77,23 @@ def refuse(root: Path) -> str | None:
                 "今できるのは点検だけ: ./cfd jquants added --check")
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(GO.date)):
         return f"指令役の合図の日付が、YYYY-MM-DD の形でない（{GO.date}）"
-    wrong = sorted(set(GO.numbers) - set(K.PLANS))
+    wrong = sorted(set(GO.numbers) - set(K.PLANS) - {U.NUMBER})
     if wrong:
         return f"合図に、この道具では計算できない番号がある: {'・'.join(map(str, wrong))}"
     if len(set(GO.numbers)) < len(GO.numbers):
         return "合図に、同じ番号が 2 回ある"
+    if U.NUMBER in GO.numbers and not GO.last:
+        return f"{U.NUMBER} は、いちばん最後（合図の last の回）にだけ計算する"
+    both = sorted(set(GO.numbers) & set(GO.without))
+    if both:
+        return f"計算する番号と、計算できないと決めた番号の、両方に書いてある: {'・'.join(map(str, both))}"
     try:
         done = marks(root)
     except J.Stop as e:
         return str(e)
+    rest = sorted(set(Q.NAMES) - set(done) - set(RESULT) - set(GO.numbers) - set(GO.without)) if GO.last else []
+    if rest:                                                                      # 40 も、まとめも、やり直せないので、書き忘れのまま進めない
+        return f"合図は「これで全部」なのに、どうするかの書いていない番号がある: {'・'.join(map(str, rest))}（計算できないと決めたなら、without に書く）"
     if not left(root):
         return (f"合図のある番号は、どれも、もう 1 回計算した（印 {root / MARKER}・道具の RESULT）。動かし直さない。"
                 "結果は、docs/jquants_added.md と、印に書いてある報告を見る")
@@ -146,7 +156,7 @@ def look(root: Path, trading_days: set[str] | None, log: Log | None = None, fetc
 def next_step(found: Found, root: Path, path: Path) -> str:
     """点検の最後の行: 次にしてよいこと（Mac の Claude が、この行だけで決められるように書く）。"""
     where = f"点検の行は、全部 {path} にも書いた"
-    hit = sorted({n for n in K.PLANS if found.of(n)})
+    hit = sorted({n for n in (*K.PLANS, U.NUMBER) if found.of(n)})
     todo = left(root) if refuse(root) is None else []
     if GO is not None and set(GO.numbers) <= set(marks(root)) | set(RESULT):
         return f"計算は、もう済んでいる（合図のある番号: {'・'.join(map(str, GO.numbers))}）。動かし直さない。{where}"
@@ -155,17 +165,22 @@ def next_step(found: Found, root: Path, path: Path) -> str:
     if lost:
         head += f"。合図のある番号のうち、使うデータがまだ無いもの: {'・'.join(map(str, lost))}"
     if todo and not lost and not [n for n in hit if n in todo and n not in GO.seen]:
-        return f"{head}。指令役の合図は入っている（番号: {'・'.join(map(str, todo))}）。計算は ./cfd jquants added（1 回だけ）。{where}"
+        return f"{head}。指令役の合図は入っている（番号: {'・'.join(map(str, todo))}）。計算は ./cfd jquants added --trading-days data/jquants_days.csv（1 回だけ）。{where}"
     return f"{head}。まだ計算しない（指令役が、点検の行を見て、合図を書くまで待つ）。{where}"
 
 
 # --------------------------------------------------------------------------- まとめ（全部の計算が済んだ後だけ）
+def joined(done: dict[int, dict]) -> bool:
+    """JM-20 を、安さの仲間に入れるか（JM-1 との重なりが 50% を超えた。1.8・JM-40）。"""
+    return (done.get(20, {}).get("joined") or 0) > 0.5
+
+
 def summary(done: dict[int, dict]) -> dict:
     """偶然でもいくつ通るか・通った種類の数の読み方・まとめてくらべる物差し（1.8・1.9 の 3・7 章）。"""
     use = {n: series(n, v) for n, v in sorted(done.items()) if v["file"]}
     passed = [n for n in use if done[n]["verdict"] == Q.GOOD]
-    joined, market = done.get(20, {}).get("joined") or 0, done.get(34, {}).get("market_t")
-    chance = Q.by_chance(Q.flips(use), passed, joined=joined > 0.5, market_only=market is not None and market < Q.T_MIN)
+    market = done.get(34, {}).get("market_t")
+    chance = Q.by_chance(Q.flips(use), passed, joined=joined(done), market_only=market is not None and market < Q.T_MIN)
     return {"numbers": list(use), "passed": passed, "chance": chance, "reading": Q.reading(chance["real_kinds"]), "best": Q.best_of(use)}
 
 
@@ -180,9 +195,13 @@ def run(r: Ready, found: Found, plans: dict[int, Plan | Switch], out: Path = Pat
         raise J.Stop(why)
     done, todo = marks(r.root), left(r.root)
     why = lambda n: [found.absent[n]] if n in found.absent else found.of(n) or ["点検で、組を作れなかった"]
-    held = {n: why(n) for n in todo if (found.of(n) and n not in GO.seen) or n not in plans}
-    use = {n: plans[n] for n in todo if n not in held}
-    if not use:
+    held = {n: why(n) for n in todo if (found.of(n) and n not in GO.seen) or (n not in plans and n != U.NUMBER)}
+    waits = [n for n in held if n != U.NUMBER]
+    if U.NUMBER in todo and waits:                                                # 40 は、後から足せないので、ほかの全部がかたづくまで待つ
+        held[U.NUMBER] = [f"ほかの番号（{'・'.join(map(str, waits))}）が、まだ計算できていない"]
+    whole = GO.last and not held                                                  # 待っている番号があれば、まとめも、次の回に出す
+    use = {n: plans[n] for n in todo if n not in held and n != U.NUMBER}
+    if len(held) == len(todo):
         raise J.Stop(f"合図のある番号（{'・'.join(map(str, todo))}）が、どれも、止める線に当たっている。計算しない: " + " ／ ".join(sorted({x for why in held.values() for x in why})))
     lost = sorted({A.FUND, *(p.ticker for p in use.values() if isinstance(p, Switch))} - set(r.funds))
     if lost:
@@ -194,22 +213,35 @@ def run(r: Ready, found: Found, plans: dict[int, Plan | Switch], out: Path = Pat
     folder, trial, now = Path(out) / made, GO.before, {}
     folder.mkdir(parents=True, exist_ok=True)
     f = folder / "added.md"
-    for n, g in got.items():
-        short = g.judged["verdict"] == Q.SHORT
-        now[n] = {"date": made, "go": GO.date, "report": str(f), "verdict": g.judged["verdict"], "trial": None, "file": None}
-        if short:                                                                 # 月が足りない番号は、試した数に入れない・数字も残さない
-            continue
+    mark = lambda verdict: {"date": made, "go": GO.date, "report": str(f), "verdict": verdict, "trial": None, "file": None}
+
+    def keep(n: int, g: X.Got) -> None:
+        """印の中身を作り、月ごとの数字を置く。月が足りない番号は、試した数に入れない・数字も残さない。"""
+        nonlocal trial
+        now[n] = mark(g.judged["verdict"])
+        if g.judged["verdict"] == Q.SHORT:
+            return
         trial += 1
-        file = folder / f"added_{n}.npz"
-        x = g.result
-        np.savez_compressed(file, months=x.months.asi8, gross=x.gross, turn=x.turn, net=g.net.to_numpy(), rand=x.rand)
+        x, file = g.result, folder / f"added_{n}.npz"
+        refs = {f"ref_{key}": g.lines[label].to_numpy() for label, key in X.KEYS.items() if g.lines.get(label) is not None}
+        np.savez_compressed(file, months=x.months.asi8, gross=x.gross, turn=x.turn, net=g.net.to_numpy(), rand=x.rand, **refs)
         now[n] |= {"trial": trial, "file": str(file), "verdict_ref": g.judged["verdict_ref"]}
         if n == 20:
             now[n]["joined"] = K.joins(plans)
         if n == 34 and g.more:
             now[n]["market_t"] = g.more[X.MARKET]["t"]
+    for n, g in got.items():
+        keep(n, g)
+    if U.NUMBER in todo and U.NUMBER not in held:
+        every = done | now
+        one = U.make({n: saved(v) for n, v in every.items() if v["file"]}, joined=joined(every))
+        if one is None:
+            now[U.NUMBER], held[U.NUMBER] = mark("作らない（残ったまとまりが 2 つに満たない）"), ["残ったまとまりが 2 つに満たないので、作らない"]
+        else:
+            got[U.NUMBER] = one
+            keep(U.NUMBER, one)
     before, done = done, done | now
-    f.write_text(P.report(GO, got, now, held, found, r, made, before, summary(done) if GO.last else None), encoding="utf-8")
+    f.write_text(P.report(GO, got, now, held, found, r, made, before, summary(done) if whole else None), encoding="utf-8")
     new = r.root / (MARKER + ".tmp")
     new.write_text(json.dumps({str(n): done[n] for n in sorted(done)}, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     new.replace(r.root / MARKER)

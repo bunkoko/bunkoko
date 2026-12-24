@@ -88,6 +88,14 @@ def test_the_forms_that_hold_a_fund_have_words_without_the_columns_they_lack():
     assert "コストを往復 0.5% にした版の平均が 0 以下" in said(got(29, costly=-0.001))
 
 
+def test_the_bundle_is_never_a_form_to_hold():
+    text = said(got(40))
+    assert text.startswith("お金は入れない。 持つための形ではない") and NEXT not in text and "50 万円" not in text and "どれかは分からない" not in text
+    assert "次の段を勧めない: ±30% にそろえない版の平均が 0 以下。" in said(got(40, wide=0.0)) and "勧めない" not in said(got(40), few=True, best=0.9)
+    assert "まとめれば力があるかもしれないが、どれかは分からない。1 つを選んで進めない" in said(got(40), alone=True) and "どれかは" not in said(got(16), alone=True)
+    assert "投資信託のほうが良かった" in said(got(40, index=-0.001)) and said(got(40, Q.BAD)) == "閉じる。"
+
+
 def test_the_learning_form_must_beat_the_mixed_form():
     words = "機械に学ばせる意味は無かった"
     assert words in said(got(39)) and words in said(got(39, more={X.MIXED: ok(0.0)})) and words in said(got(39, more={X.MIXED: None}))
@@ -115,10 +123,10 @@ def written(*those: X.Got, last: dict | None = None, before: dict | None = None,
     return P.report(T.Go("2027-01-10", tuple(now), before=116), {g.number: g for g in those}, now, held or {}, found or K.Found(), r, "20270110-2100", before, last)
 
 
-def all_done(kinds: int, p: float = 0.5) -> dict:
+def all_done(kinds: int, p: float = 0.5, passed: list[int] | None = None) -> dict:
     """まとめ（study.summary）の作り物。kinds ＝ 通った種類の数・p ＝ まとめてくらべる物差しの割合。"""
     chance = {"real": 1, "mean": 0.7, "any": 0.45, "atleast": 0.45, "real_kinds": kinds, "any_kinds": 0.4, "three_kinds": 0.02, "real_eight": 0, "mean_eight": 0.15, "any_eight": 0.14}
-    return {"numbers": [16], "passed": [16], "chance": chance, "reading": Q.reading(kinds), "best": (16, 2.1, p)}
+    return {"numbers": [16], "passed": passed or [16], "chance": chance, "reading": Q.reading(kinds), "best": (16, 2.1, p)}
 
 
 def test_the_verdict_row_has_each_half_in_its_place():
@@ -175,6 +183,15 @@ def test_the_forms_that_hold_a_fund_show_how_often_they_changed():
     assert "- JM-37: 持つと待つを入れ替えた回数 12\n" in text and f"- JM-16: {B.NO_BUY} 7" in text
     row = {n: next(x for x in text.split("## 2.")[1].splitlines() if x.startswith(f"| JM-{n} |")).strip("|").split("|") for n in (16, 37)}
     assert row[37][-1].strip() == "–" and row[16][-1].strip() == "0" and sum(x.strip() == "–" for x in row[37]) == 6      # 1306 との差・4 つの版・±30% の数
+
+
+def test_the_bundle_alone_among_the_passes_gets_its_own_words():
+    bundle = whole(40, more={"束ねた番号": "1・2／10"})
+    for passed, on in (([40], True), ([16, 40], False)):
+        assert ("どれかは分からない" in written(whole(16), bundle, last=all_done(len(passed) - 1, passed=passed))) == on
+    text = written(whole(16), bundle, last=all_done(0, passed=[40]))
+    row = next(x for x in text.split("## 2.")[1].splitlines() if x.startswith("| JM-40 |")).strip("|").split("|")
+    assert row[-1].strip() == "–" and "- JM-40: 束ねた番号: 1・2／10\n" in text and "JM-40" not in text.split("## 4.")[1]    # 売り買いの数は、中身の番号の所にある
 
 
 def test_numbers_that_cannot_be_shown_become_a_dash():

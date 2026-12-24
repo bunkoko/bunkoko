@@ -27,6 +27,7 @@ BEFORE, AFTER = "2024-10 まで", "2024-11 から"
 LATER = pd.Period("2024-11", "M")           # 引けが 15:30 になった最初の月
 NO_INDEX, NO_LAST = (29, 34, 37), (34,)     # 1306 との差を出さない番号・上場をやめる前の 5 日を除く版を出さない番号（1.9 の 2・6）
 MARKET, MIXED = "市場の動きを除いた残り", "JM-38 との差（同じ月だけ）"
+KEYS = {INDEX: "index", **{words: name for name, words in VARIANTS.items()}}      # 数え直した参考の列 → 月ごとの数字を残すときの名前（40 が、束ねるときに使う）
 Log = Callable[[str], None]
 
 
@@ -45,9 +46,10 @@ class Got:
     """1 つの番号の、計算の結果。"""
 
     number: int
-    plan: Plan | Switch
+    plan: Plan | Switch | None              # 40 には無い（ほかの番号の数字を、束ねるだけ）
     result: B.Result
     judged: dict
+    lines: dict[str, pd.Series | None] = field(default_factory=dict)              # 数え直した参考の列の、月ごとの d（KEYS。作れないものは None）
     common: dict[str, dict | None] = field(default_factory=dict)                  # どの番号にも付ける、参考の列（1.9）
     own: dict[str, dict | None] = field(default_factory=dict)                     # 番号ごとの、参考の列（2 章）
     more: dict = field(default_factory=dict)                                      # 番号ごとの、ほかの数字
@@ -70,8 +72,10 @@ def counted(number: int, net: pd.Series) -> pd.Series:
     return pd.Series(x, index=months)
 
 
-def stat(number: int, net: pd.Series) -> dict | None:
+def stat(number: int, net: pd.Series | None) -> dict | None:
     """月ごとの差の並びの、1 年の平均と t 値。1 か月も無ければ None。"""
+    if net is None:
+        return None
     x = counted(number, net)
     return {"year": float(x.mean() * (1 if number == 21 else 12)), "t": t_value(x.to_numpy()), "n": len(x), "start": str(x.index[0])} if len(x) else None
 
@@ -82,6 +86,13 @@ def judged(number: int, x: B.Result) -> dict:
         months, rows = Q.yearly(x.months, *rows)
         return Q.judge(months, *rows, least=Q.LEAST_YEARS, times=1)
     return Q.judge(x.months, *rows)
+
+
+def references(number: int, x: B.Result, lines: dict[str, pd.Series | None]) -> dict[str, dict | None]:
+    """どの番号にも付ける、参考の列（1.9 の 1・2・4・5・6・7・9）。lines ＝ 数え直した版の、月ごとの d。"""
+    net = pd.Series(x.net(side(number)), index=x.months)
+    return {COSTLY: stat(number, pd.Series(x.net(wide(number)), index=x.months)), INDEX: stat(number, lines[INDEX]),
+            BEFORE: stat(number, net[net.index < LATER]), AFTER: stat(number, net[net.index >= LATER]), **{words: stat(number, lines[words]) for words in VARIANTS.values()}}
 
 
 def years(got: Got) -> pd.Series:
@@ -167,18 +178,19 @@ def measure(r: Ready, plans: dict[int, Plan | Switch], funds: dict[str, Fund], b
     def timed(plan: Switch, line: np.ndarray, seed: int | None = None) -> B.Result:
         return B.timing(w.index, line, plan.hold, plan.first, plan.changes, seed)
 
-    def ref(number: int, plan: Plan, p: Prices, **kw) -> dict | None:
+    def redo(number: int, plan: Plan, p: Prices, **kw) -> pd.Series | None:
+        """数え方や組を替えて、もう一度数えた、月ごとの d（コストの後）。"""
         if not plan.groups:
             return None
         x = B.run(p, plan.groups, plan.form, **kw)
-        return stat(number, pd.Series(x.net(side(number)), index=x.months))
+        return pd.Series(x.net(side(number)), index=x.months)
 
-    def other(n: int, name: str, p: Prices | None) -> dict | None:
+    def other(n: int, name: str, p: Prices | None) -> pd.Series | None:
         """参考の列（VARIANTS の 1 つ）。投資信託を持つ・待つ形には、引けの値段の版だけがある。"""
         if isinstance(plans[n], Switch):
             x = timed(plans[n], funds[plans[n].ticker].evening) if name == "close" else None
-            return x and stat(n, pd.Series(x.net(side(n)), index=x.months))
-        return None if p is None or (name == "last" and n in NO_LAST) else ref(n, plans[n], p)
+            return x and pd.Series(x.net(side(n)), index=x.months)
+        return None if p is None or (name == "last" and n in NO_LAST) else redo(n, plans[n], p)
     for n in sorted(plans):
         plan, seed = plans[n], SEED + n
         fund = isinstance(plan, Switch)
@@ -186,24 +198,24 @@ def measure(r: Ready, plans: dict[int, Plan | Switch], funds: dict[str, Fund], b
         got = out[n] = Got(n, plan, x, judged(n, x))
         if got.judged["verdict"] == Q.SHORT:                                      # 月が足りない番号は、成績を 1 つも出さない（1.8）
             continue
-        net = got.net
-        got.common = {COSTLY: stat(n, pd.Series(x.net(wide(n)), index=x.months)), INDEX: None if n in NO_INDEX else ref(n, plan, w.prices, bench=funds[FUND].morning),
-                      BEFORE: stat(n, net[net.index < LATER]), AFTER: stat(n, net[net.index >= LATER])}
+        got.lines[INDEX] = None if n in NO_INDEX else redo(n, plan, w.prices, bench=funds[FUND].morning)
         if fund:
             continue
         got.overs = overs(w.prices, plan)
         part = next((m for m in (picks, picks_extra, news, news_extra) if n in m.REFS), None)
-        got.own = {label: ref(n, other, w.prices) for label, other in part.refs(w, n, plan).items()} if part else {}
+        got.own = {label: stat(n, redo(n, changed, w.prices)) for label, changed in part.refs(w, n, plan).items()} if part else {}
         if not plan.form.slots or n == 16:                                        # 発表のたびに買う形の全部と 16（1.9 の 10）
             got.big = big((x.items["money"] * x.items["excess"]).to_numpy(dtype=float))
         got.more = _more(w, got, (before or {}) | {k: v.net for k, v in out.items()})
         if log:
             log(f"  JM-{n} を数えた")
-    shown = [n for n in out if out[n].common]
+    shown = [n for n in out if out[n].judged["verdict"] != Q.SHORT]
     for name, words in VARIANTS.items():
         p = None if not shown or (name == "paid" and r.paid is None) else r.variant(name)
         for n in shown:
-            out[n].common[words] = other(n, name, p)
+            out[n].lines[words] = other(n, name, p)
         if log:
             log(f"  参考の列（{words}）を数えた")
+    for n in shown:
+        out[n].common = references(n, out[n].result, out[n].lines)
     return out

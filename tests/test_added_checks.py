@@ -9,6 +9,7 @@ import pandas as pd
 import pytest
 
 from cfdbot.added import book as B
+from cfdbot.added import bundle as U
 from cfdbot.added import checks as K
 from cfdbot.added import checks_extra as KE
 from cfdbot.added import company as C
@@ -409,6 +410,23 @@ def test_a_part_that_breaks_is_reported_and_stops_only_its_numbers(whole, monkey
     broken = [(n, why) for n, why in out.stops if "ZeroDivisionError" in why]
     assert [n for n, _ in broken] == [(21,)] and out.of(21) and not any("ZeroDivisionError" in x for x in out.of(3))
     assert any(x.startswith("⚠") and "21" in x for x in out.warns)
+
+
+def test_the_start_of_the_bundle_is_told_before_any_computation(whole):
+    r, out, plans = whole
+    line, = [x for x in out.lines if x.startswith("- JM-40 ")]
+    first = {n: B.Months(r.w.index, min(g.b for g in plans[n].groups), plans[n].form.last).names[0] for n in (1, 3, 10, 16, 20, 21) if plans[n].groups}
+    late = max(first.values())
+    assert f"始まりは {late}（いちばん遅い番号: {'・'.join(str(n) for n in first if first[n] == late)}）・月 {len(pd.period_range(late, '2026-09', freq='M'))}。" in line
+    assert line.endswith("組の無い番号: " + "・".join(str(n) for n in (1, 2, 3, 4, 10, 13, 14, 16, 17, 20, 21, 38) if n not in first))
+    assert U.foresee(r.w, plans | {22: Plan(plans[16].form, plans[16].groups[-1:])}) == line                             # 束ねない番号が遅く始まっても、変わらない
+    assert not any("JM-40" in x for x in K.check(r, (22, 35))[0].lines)                # 束ねる番号を、1 つも見ない点検では、出さない
+
+
+def test_a_line_that_cannot_be_made_is_told_and_waits_for_the_commander(whole, monkeypatch):
+    monkeypatch.setattr(U, "foresee", lambda w, plans: 1 / 0)
+    out, _ = K.check(whole[0], (3, 21))
+    assert [(those, "束ねる形の点検が途中で止まった" in why) for those, why in out.stops if "ZeroDivisionError" in why] == [((3, 21), True)]
 
 
 def test_the_learning_test_only_counts_its_inputs_in_the_check(whole):

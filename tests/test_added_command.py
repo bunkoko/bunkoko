@@ -87,10 +87,10 @@ def test_the_last_line_of_the_check_says_what_may_be_done_next(monkeypatch, tmp_
     line = T.next_step(bad, tmp_path, path)
     assert line.startswith("⚠ が 1 行ある（当たった番号: 16・22）") and "直そうとしない" in line and str(path) in line
     monkeypatch.setattr(T, "GO", T.Go("2027-01-10", (10, 16), before=116))
-    assert "計算は ./cfd jquants added（1 回だけ）" in T.next_step(clean, tmp_path, path) and "10・16" in T.next_step(clean, tmp_path, path)
+    assert "計算は ./cfd jquants added --trading-days data/jquants_days.csv（1 回だけ）" in T.next_step(clean, tmp_path, path) and "10・16" in T.next_step(clean, tmp_path, path)
     assert "計算は" not in T.next_step(bad, tmp_path, path)                            # 合図にある番号が、止める線に当たっている間は、先に指令役へ
     monkeypatch.setattr(T, "GO", T.Go("2027-01-10", (10, 16), before=116, seen=(16,)))
-    assert "計算は ./cfd jquants added（1 回だけ）" in T.next_step(bad, tmp_path, path)  # 指令役が見て「進めてよい」とした番号だけなら、進める
+    assert "計算は ./cfd jquants added --trading-days data/jquants_days.csv（1 回だけ）" in T.next_step(bad, tmp_path, path)  # 指令役が見て「進めてよい」とした番号だけなら、進める
     lost = K.Found(absent={16: "まだ取っていない", 26: "まだ取っていない"})             # 合図にある番号の、使うデータが無い間も、先に指令役へ
     assert "合図のある番号のうち、使うデータがまだ無いもの: 16。" in T.next_step(lost, tmp_path, path) and "計算は" not in T.next_step(lost, tmp_path, path)
     (tmp_path / T.MARKER).write_text(json.dumps({"10": {}, "16": {}}), encoding="utf-8")
