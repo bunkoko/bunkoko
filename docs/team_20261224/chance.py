@@ -37,6 +37,14 @@ IDEAS = {
     39: ("機械に重みを学ばせる・月 1 回", -2, 1.5, 5, 5, 12.9), 40: ("足す検証を 1 本に束ねる", -0.5, 1.6, 3.5, 4.2, 17.4),
 }
 SETS = {"おすすめの 8 個": (1, 2, 3, 10, 16, 20, 38, 40), "もっとたくさんの 14 個": (1, 2, 3, 10, 16, 20, 38, 40, 4, 13, 14, 17, 21, 39), "少なめの 3 個": (1, 10, 16), "全部の 40 個": tuple(IDEAS)}
+# 利用者の選び（2026-12-24「全部40個試してほしいが、平日の昼や朝に作業が必要なものは避けたい」）で残した 39 個。25 は、昼の注文が必ず要るので外した。
+# 決まりを書くときに形を変えて、見当も変わった番号だけを、ここで置き換える（上の IDEAS は、一覧を書いたときの数字のまま残す）。
+CHANGED = {
+    28: ("信用の買いが急に増えた株を避ける・3 か月", -2, 0, 2.5, 5, 11.2),              # 毎週 → 3 か月ずつ（コストが年 4% → 0.4%）
+    31: ("「重要提案」つきの大量保有の後・40 日", -4, 4.5, 12, 13, 5.0),                 # 届出の本文は、直近 5 年分だけ
+    34: ("値動きだけで見つけた買付の後・30 日（くらべる相手は現金）", -2, 1.5, 5, 5, 18.3),   # 届出を使わないので、全部の期間で数えられる
+}
+CHOSEN = {k: CHANGED.get(k, v) for k, v in IDEAS.items() if k != 25}
 PATHS = 60_000
 
 
@@ -61,16 +69,24 @@ def past_share(months: tuple[int, int], n: int = 200_000, seed: int = 1) -> dict
     return out
 
 
-def main() -> None:
+def rows(ideas: dict) -> tuple[dict, dict]:
+    """1 行ずつ出して、（真ん中が本当なら通る割合, 効き目 0 で通る割合）を返す。"""
     share, none = {}, {}
-    print("番号 名前 | 月の数 | 見込み（年 %。低い／真ん中／高い）| それが本当なら通る | 半々・8 割で通るのに要る（強さ・年 %）")
-    for k, (name, low, mid, high, swing, years) in IDEAS.items():
+    for k, (name, low, mid, high, swing, years) in ideas.items():
         h = halves(years)
         share[k] = [R.pass_share(*h, x / swing, paths=PATHS) for x in (low, mid, high)]
         none[k] = R.pass_share(*h, 0.0, paths=PATHS)
         half, eight = R.needed(*h, 0.5), R.needed(*h, 0.8)
         print(f"{k:2d} {name} | {sum(h)} | {low:+g}／{mid:+g}／{high:+g} | {'／'.join(f'{100 * x:.0f}%' for x in share[k])} | "
               f"{half:.2f}・{half * swing:.1f}%  {eight:.2f}・{eight * swing:.1f}%")
+    return share, none
+
+
+def main() -> None:
+    print("番号 名前 | 月の数 | 見込み（年 %。低い／真ん中／高い）| それが本当なら通る | 半々・8 割で通るのに要る（強さ・年 %）")
+    share, none = rows(IDEAS)
+    print("\n形を変えて、見当も変わった番号（2026-12-24 の選びの後）")
+    new, zero = rows(CHANGED)
     past = past_share(halves(17.4))
     print("\n今までの検証と同じくらいの出来なら、1 つ通る割合（かっこの中は、通ったもののうち、本当の強さが 0.3 以上の割合）:",
           "・".join(f"{name} {100 * x:.1f}%（{100 * y:.0f}%）" for name, (x, y) in past.items()))
@@ -79,6 +95,10 @@ def main() -> None:
         luck = np.array([none[k] for k in ids])
         print(f"{name}: 効き目が 1 つも無くても、平均 {luck.sum():.2f} 個（1 つ以上 {100 * (1 - np.prod(1 - luck)):.0f}%。別々の検証と見て）・"
               f"今までの出来なら {len(ids) * min(rate):.1f}〜{len(ids) * max(rate):.1f} 個・真ん中の見込みが全部本当なら {sum(share[k][1] for k in ids):.1f} 個")
+    share, none = share | new, none | zero
+    luck = np.array([none[k] for k in CHOSEN])
+    print(f"選んだ {len(CHOSEN)} 個（25 を除く）: 効き目が 1 つも無くても、平均 {luck.sum():.2f} 個（1 つ以上 {100 * (1 - np.prod(1 - luck)):.0f}%。別々の検証と見て）・"
+          f"真ん中の見込みが全部本当なら {sum(share[k][1] for k in CHOSEN):.1f} 個")
 
 
 if __name__ == "__main__":
