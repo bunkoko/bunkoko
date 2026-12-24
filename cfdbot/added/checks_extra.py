@@ -219,10 +219,10 @@ def shorts(r: Ready, plans: dict, out: Found) -> None:
         out.say(f"  対象の会社のうち、この 1 年に報告のある会社の割合: {told}")
     if not known:
         out.stop((27,), f"空売りの割合のまん中が {middle:g} で、0.005 と 0.5 の、どちらの書き方とも言えない")
-    month = pd.Series(pd.PeriodIndex(t["disc"].astype("datetime64[D]"), freq="M").astype(str)).value_counts()
+    month = pd.Series(pd.PeriodIndex(t["disc"][~blank].astype("datetime64[D]"), freq="M").astype(str)).value_counts()
     lost = _few_months(w, month, "2013-12", 1)
     if lost:
-        out.stop((27,), "空売りの報告が 1 件も無い月がある: " + "・".join(x.split()[0] for x in lost.split("・")))
+        out.stop((27,), "割合の読める空売りの報告が 1 件も無い月がある: " + "・".join(x.split()[0] for x in lost.split("・")))
 
 
 # --------------------------------------------------------------------------- 投資信託（29・37）

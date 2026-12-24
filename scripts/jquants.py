@@ -210,9 +210,11 @@ def _added_fetch(args, getter, sleep, now: pd.Timestamp) -> Path:
 def _strangers(args) -> list[str]:
     """足す検証（added）では使わない引数のうち、付いているもの。黙って捨てると、試すつもりで、1 回だけの計算や、長い取得が始まってしまう。"""
     given = {"--from": args.start, "--to": args.end, "--what": args.what != WHAT, "--also": args.also, "--plan": args.plan != PLAN, "--retry-empty": args.retry_empty,
-             "--before": args.before is not None, "--warnings-seen": args.warnings_seen}
-    if not args.fetch:
-        given |= {"--dry-run": args.dry_run, "--max-calls": args.max_calls is not None, "--interval": args.interval is not None}
+             "--before": args.before is not None, "--warnings-seen": args.warnings_seen, "--universe": args.universe != str(S.UNIVERSE), "--days-file": args.days_file != str(DAYS_FILE)}
+    if args.fetch:
+        given["--trading-days"] = args.trading_days
+    else:
+        given |= {"--dry-run": args.dry_run, "--max-calls": args.max_calls is not None, "--interval": args.interval is not None, "--today": args.today}
     return [name for name, on in given.items() if on]
 
 

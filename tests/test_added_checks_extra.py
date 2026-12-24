@@ -179,6 +179,13 @@ def test_reports_without_a_readable_share_are_counted():
     assert stops(out) == [(27,)] and "読める割合が 1 件も無い" in out.stops[0][1]
 
 
+def test_a_month_with_only_unreadable_short_reports_stops_the_number():
+    t = pd.concat(short_world().pieces("shorts"), ignore_index=True)
+    july = t["DiscDate"].str.startswith("2014-07")
+    out, _ = run(K.shorts, X.world(tables={"shorts": t.assign(ShrtPosToSO=t["ShrtPosToSO"].astype(object).mask(july, ""))}), 27)
+    assert july.any() and stops(out) == [(27,)] and "割合の読める空売りの報告が 1 件も無い月がある: 2014-07" in out.stops[0][1]
+
+
 def test_the_share_of_companies_with_a_recent_short_report_is_shown_by_year():
     rows = [X.short(i, "2013-12-10", "2013-12-12", 0.006) for i in range(25)] + [X.short(i, "2014-06-10", "2014-07-01", 0.006) for i in range(50)]
     value = np.full((len(X.INDEX), X.N), 1e9)

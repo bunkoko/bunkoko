@@ -130,6 +130,25 @@ def test_jm10_without_the_part_raised_by_special_dividends():
     assert bought(E.jm10(w)) == bought(main)                                         # もとの形は変わらない
 
 
+def test_the_ordinary_part_is_compared_without_the_dust_of_decimals():
+    old, new = (10.1, 10.6, 11.1, 10.1), (20.1, 20.6, 16.1, 20.11)
+    w = world([year(i, NxFDivAnn=x) for i, x in enumerate(old)] + [told(i, "2009-08-07", FDivAnn=x) for i, x in enumerate(new)])
+    w.special = pd.DataFrame([special(i, "2009-08-07", x) for i, x in enumerate((10, 10, 5, 10))], columns=V.COLUMNS)      # 3 だけ、ふだんの分も 1 銭増えた
+    assert bought(E.jm10(w)) == {"2009-08-10": [0, 1, 2, 3]} and bought(E.jm10(w, ordinary=True)) == {"2009-08-10": [3]}
+
+
+def test_a_special_dividend_added_on_the_day_of_the_first_forecast_is_part_of_the_raise():
+    w = world([year(i) for i in range(2)] + [told(i, "2009-05-08", FDivAnn=25, time="15:30:00") for i in range(2)])            # 本決算の 30 分後に、25 円に
+    w.special = pd.DataFrame([special(0, "2009-05-08", 5)], columns=V.COLUMNS)
+    assert bought(E.jm10(w)) == {"2009-05-11": [0, 1]} and bought(E.jm10(w, ordinary=True)) == {"2009-05-11": [1]}
+
+
+def test_a_special_dividend_told_after_eight_in_the_evening_is_not_known_that_night():
+    w = world([year(i, NxFDivAnn=20) for i in range(4)] + [told(i, "2009-08-07", FDivAnn=25) for i in range(4)])
+    w.special = pd.DataFrame([special(i, "2009-08-07", 5) | {"sec": sec} for i, sec in enumerate((54000.0, 73800.0, 72000.0, np.nan))], columns=V.COLUMNS)      # 15:00・20:30・20:00・時刻が無い
+    assert bought(E.jm10(w, ordinary=True)) == {"2009-08-10": [1]}
+
+
 def test_the_version_without_special_dividends_begins_in_june_2022():
     index = pd.bdate_range("2021-06-01", "2022-12-30")
     docs = [doc("2022-05-10", "FY", "2022-03-31", code=M.code(i), NxFDivAnn=20, DivAnn=20) for i in range(3)]
@@ -257,6 +276,20 @@ def test_jm14_wants_the_raise_from_a_company_that_was_cheap_last_month():
     assert bought(plan) == {"2009-09-02": [8, 9, 10]} and g.e - g.b == 60 and g.draw.all()    # 両方ある 11 社の 30%
     (label, other), = E.refs(w, 14, plan).items()
     assert "安さの上位 30%" in label and other.groups[0].pool.tolist() == [8, 9, 10]
+
+
+def test_the_cheap_companies_of_the_reference_are_those_of_the_same_month_end():
+    up = np.arange(N, dtype=float)
+    def look(late):
+        w = world([year(i, NxFNp=100) for i in range(N)] + [told(i, "2009-07-31", "earn", FNP=110, time="21:00:00" if i in late else "15:00:00") for i in range(N)])
+        M.known(w, w.last("2009-07"), cap=1e10, eq=up * 1e9, f_np=up * 1e8)                       # 7 月の終わりは 9〜11 が安い・6 月の終わりは 0〜2 が安い
+        M.known(w, w.last("2009-06"), cap=1e10, eq=-up * 1e9, f_np=-up * 1e8)
+        plan = E.plan(w, 14)
+        (_, other), = E.refs(w, 14, plan).items()
+        return bought(plan), bought(other), [g.pool.tolist() for g in other.groups]
+    assert look(range(N)) == ({"2009-08-03": [8, 9, 10, 11]}, {"2009-08-03": [8, 9, 10, 11]}, [[8, 9, 10, 11]])      # 20 時より後の開示は、8 月 1 日（土）のもの
+    assert look(()) == ({"2009-08-03": [0, 1, 2, 3]}, {"2009-08-03": [0, 1, 2, 3]}, [[0, 1, 2, 3]])
+    assert look((0, 11)) == ({"2009-08-03": [1, 2, 3, 11]}, {"2009-08-03": [1, 2, 3, 11]}, [[0, 1, 2, 3, 8, 9, 10, 11]])      # 両方あれば、どちらかで安かった会社の全部
 
 
 def test_news_on_the_last_evening_of_the_data_buys_nothing():

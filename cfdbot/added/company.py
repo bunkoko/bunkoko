@@ -24,6 +24,7 @@ EDGE = 5                                    # 期の終わりの 5 営業日前�
 NEAR = 0.10                                 # 株の数の倍率が、近いほうから 1 割より離れていれば、決められない（1.4）
 PRICE_DAYS = 10                             # s に値段が無いときに見る営業日の数（1.4）
 TWELVE = (355, 375)                         # 12 か月の期とみなす日数（20 日締め・52〜53 週の会社も入る）
+EIGHTEEN = 18                               # 決算期を変えるときの、いちばん長い期（月。会社計算規則 59 条）。これより長い期は、日付の誤り
 REVISION, DIVIDEND, ODD = 5, 6, -1          # 書類の種類（1〜3 ＝ 四半期・4 ＝ 本決算・0 ＝ 使わない）
 ANNUAL = F.ANNUAL
 KIND_NAMES = {**F.KIND_NAMES, DIVIDEND: "配当予想の修正"}
@@ -63,8 +64,9 @@ LATE_N, AGAIN_N, NO_FY_N = "次の日に回した開示", "訂正とみなした
 ODD_N, NO_OWN_N = "変則決算・12 か月でない期の開示", "自分の株の数が空（0 とみなした）"
 FIXED_N, LOST_N = "分割をはさんで株の数を直した決算短信", "株の数が決められない決算短信"
 FAR_N = "決算期の終わりが、開示の日から 15 か月より後で、日付の誤りとみた開示"
-SOLO_N = "連結の予想を出している会社が、単体の数字だけを直した業績予想の修正（利益の予想は、連結のまま）"
+SOLO_N = "連結の予想を出している会社が、通期か半年分を、単体の数字だけで直した業績予想の修正（その予想は、連結のまま）"
 MIXED_N = "連結の数字と単体の数字なので、前の書類や実績とくらべなかった開示"
+TYPED_N = ("単体の決算短信で、予想が連結の欄にあるもの（単体の数字とみなした）", "単体の決算短信で、予想が単体の欄だけにあるもの")
 NOTES = {1: "今期の途中に分割・併合があり、予想の配当を空にした", 2: "これからの分割・併合を織り込んだ予想の配当を、割って戻した",
          3: "これから併合する会社で、決められず、予想の配当を空にした", 4: "これから分割する会社で、決められず、予想の配当をそのまま使った"}
 
@@ -101,16 +103,22 @@ def table(raw: pd.DataFrame) -> pd.DataFrame:
     out["date"], out["sec"] = _dates(raw[NAMES["date"]]), F.seconds(raw[NAMES["time"]].fillna(""))
     for k in DATES:
         out[k] = _dates(raw[NAMES[k]])
+    typed = out["doc"].str.lower().str.contains("nonconsolidated")                # 単体の決算短信。数字は、どちらの欄にあっても、単体の数字
     for k in NUMBERS:
         out[k] = pd.to_numeric(raw[NAMES[k]], errors="coerce")
         if k in ALONE:
             v, own = out[k], pd.to_numeric(raw[ALONE[k]], errors="coerce")
             out[k] = v.where(v.notna(), own)
             if k in COMPARED:
-                out[f"{k}_own"] = v.isna() & own.notna()                          # 単体の欄から取った
+                out[f"{k}_own"] = (v.isna() & own.notna()) | typed                # 単体の数字
     out["kind"] = out["doc"].map(kind_of).astype(int)
-    told = lambda names: np.logical_or.reduce([pd.to_numeric(raw[names[k]], errors="coerce").notna() for k in ALONE if k[:2] in ("f_", "h_", "n_")])
-    out["solo"] = np.select([told(NAMES), told(ALONE)], [0, 1], default=-1)       # 予想の欄: 0 ＝ 連結がある・1 ＝ 単体だけ・−1 ＝ どちらも空
+    told = lambda names, cols: np.logical_or.reduce([pd.to_numeric(raw[names[k]], errors="coerce").notna() for k in cols])
+    every = [k for k in ALONE if k[:2] in ("f_", "h_", "n_")]
+    main, own = told(NAMES, every), told(ALONE, every)
+    out["solo"] = np.select([main & ~typed, main | own], [0, 1], default=-1)      # 予想: 0 ＝ 連結がある・1 ＝ 単体だけ・−1 ＝ どちらも空
+    out["main"] = main & typed                                                    # 単体の数字を、連結の欄に書いてある
+    for k, cols in (("full", FULL), ("half", HALF)):
+        out[f"solo_{k}"] = told(ALONE, cols) & ~told(NAMES, cols)                 # 通期・半年分の予想が、単体の欄だけ
     return out
 
 
@@ -207,20 +215,25 @@ def build(t: pd.DataFrame, raw: pd.DataFrame, factor: pd.DataFrame, way: str = "
     t = t.assign(j=codes.get_indexer(t["code"]), day=t["date"] + pd.to_timedelta(late.astype(int), unit="D"), late=late)   # day ＝ 20 時の決まりで直した日
     t = t[(t["kind"] != 0) & t["date"].notna() & (t["j"] >= 0)]
     limit = t["day"] + pd.DateOffset(months=FY_AFTER)                             # これより後の決算期は、日付の誤り（書類の期なら、その書類を使わない・次の期なら、空とみなす）
-    far, ahead = t["fy_end"] > limit, t["nx_end"] > limit
+    wrong = lambda start, end: (end > limit) & ~((end >= start + pd.Timedelta(days=TWELVE[1])) & (end < start + pd.DateOffset(months=EIGHTEEN)))      # 12 か月より長く、18 か月までの期は、決算期を変える会社
+    far, ahead = wrong(t["fy_start"], t["fy_end"]), wrong(t["fy_end"] + pd.Timedelta(days=1), t["nx_end"])
     t = t.assign(nx_end=t["nx_end"].where(~ahead))[~far]
     order = pd.DataFrame({"j": t["j"], "day": t["day"], "date": t["date"], "sec": t["sec"].fillna(86400.0),        # 時刻の無いものは、その日の終わり
                           "stmt": ~t["kind"].isin([REVISION, DIVIDEND]), "no": t["no"]})                           # 同じ時刻なら、修正が先
     t = t.loc[order.sort_values(list(order.columns), kind="stable").index]
-    usual = t["solo"].where(t["kind"].between(1, ANNUAL) & (t["solo"] >= 0)).groupby(t["j"]).ffill()        # その会社の、いちばん新しい決算短信の予想が、連結か
-    apart = (t["kind"] == REVISION) & (t["solo"] == 1) & (usual == 0)             # 連結の会社の、単体だけの修正
+    stmt, fix = t["kind"].between(1, ANNUAL), t["kind"] == REVISION
+    usual = t[["solo", "main"]].astype(float).where(stmt & (t["solo"] >= 0)).groupby(t["j"]).ffill()          # その会社の、いちばん新しい決算短信の予想が、連結か・単体の数字を連結の欄に書く会社か
+    apart = {k: (fix & t[f"solo_{k}"] & (usual["solo"] == 0)).to_numpy(dtype=bool) for k in ("full", "half")}      # 連結の会社の、単体だけの修正（通期・半年分の、それぞれ）
+    alone = fix & (usual["main"] == 1)                                            # 単体の数字を連結の欄に書く会社の修正は、どちらの欄でも単体
     docs: dict[str, np.ndarray] = {k: np.append(t[k].to_numpy(dtype=float), np.nan) for k in NUMBERS}
     docs |= {k: np.append(_day(t[k]), NEVER) for k in (*DATES, "date", "day")}
     docs |= {"j": np.append(t["j"].to_numpy(dtype=np.int64), -1), "kind": np.append(t["kind"].to_numpy(dtype=np.int64), 0),
-             "no": np.append(t["no"].to_numpy(dtype=object), ""), "apart": np.append(apart.to_numpy(dtype=bool), False)}
-    docs |= {f"{k}_own": np.append(t[f"{k}_own"].to_numpy(dtype=bool), False) for k in COMPARED}
+             "no": np.append(t["no"].to_numpy(dtype=object), "")} | {f"apart_{k}": np.append(v, False) for k, v in apart.items()}
+    docs |= {f"{k}_own": np.append((t[f"{k}_own"] | alone).to_numpy(dtype=bool), False) for k in COMPARED}
     state, events, counts = _read(docs)
-    counts |= {LATE_N: int(t["late"].sum()), FAR_N: int((far | ahead).sum()), SOLO_N: int(apart.sum())}
+    counts |= {LATE_N: int(t["late"].sum()), FAR_N: int((far | ahead).sum()), SOLO_N: int((apart["full"] | apart["half"]).sum())}
+    typed = stmt & (t["solo"] == 1) & t["doc"].str.lower().str.contains("nonconsolidated")
+    counts |= {TYPED_N[0]: int((typed & t["main"]).sum()), TYPED_N[1]: int((typed & ~t["main"]).sum())}
     splits = Splits(factor.to_numpy(dtype=float), way)
     _shares(docs, state, splits, index, counts)
     return Company(index=index, codes=codes, raw=raw.to_numpy(dtype=float), splits=splits, docs=docs, state=state, events=events, counts=counts)
@@ -289,10 +302,10 @@ def _read(d: dict[str, np.ndarray]) -> tuple[dict[str, np.ndarray], pd.DataFrame
     d["nx_end"], next_whole = nx_end, _twelve(d["fy_end"] + 1, nx_end)
     per = _month(d["per_end"])
     some = {k: np.logical_or.reduce([np.isfinite(d[c]) for c in cols]) for k, cols in (("full", FULL), ("half", HALF), ("div", PAID))}
-    some = {k: (v if k == "div" else v & ~d["apart"]).tolist() for k, v in some.items()}
+    some = {k: (v if k == "div" else v & ~d[f"apart_{k}"]).tolist() for k, v in some.items()}
     pick = lambda main, first: np.where(d["kind"] == ANNUAL, d[first], d[main]).tolist()
     np_now, div_now, half_now = pick("f_np", "n_np"), pick("f_div", "n_div"), pick("h_np", "n_half")   # その書類が決める期（本決算なら次の期）の予想
-    np_own, half_own, act_own, apart = pick("f_np_own", "n_np_own"), pick("h_np_own", "n_half_own"), d["np_own"].tolist(), d["apart"].tolist()
+    np_own, half_own, act_own, apart = pick("f_np_own", "n_np_own"), pick("h_np_own", "n_half_own"), d["np_own"].tolist(), d["apart_full"].tolist()
     j, kind, day, act = d["j"].tolist(), d["kind"].tolist(), d["day"].tolist(), d["np"].tolist()
     start, end, fys, whole, nx_end, next_whole = (x.tolist() for x in (d["fy_start"], d["fy_end"], _month(d["fy_end"]), whole, nx_end, next_whole))
     nxt = _month(np.array(nx_end, dtype=np.int64)).tolist()
@@ -316,7 +329,9 @@ def _read(d: dict[str, np.ndarray]) -> tuple[dict[str, np.ndarray], pd.DataFrame
         k, fy = kind[i], fys[i]
         if k == ODD or not whole[i]:
             counts[ODD_N] += 1
-            odd = end[i] if end[i] > NEVER else day[i]                            # この期の後の、12 か月の期の書類が出るまで、その会社は使わない
+            last = end[i] if end[i] > NEVER else day[i]
+            if cur[0] <= last:                                                    # もう次の期に入っていれば、前の短い期の書類（後から直した本決算など）では、外さない
+                odd = start[i] if start[i] > NEVER else last, last                # この期の後の、12 か月の期の書類が出るまで、その会社は使わない
         elif fy == NEVER:
             counts[NO_FY_N] += 1
             continue
@@ -353,9 +368,11 @@ def _read(d: dict[str, np.ndarray]) -> tuple[dict[str, np.ndarray], pd.DataFrame
             if this[1] > cur[1]:
                 cur = this                                                        # 今期 ＝ 書類が指す、いちばん新しい決算期
             if not twelve:
-                odd = nx_end[i]                                                   # 次の期が 12 か月でない
-            elif odd is not None and (this[0] > odd or (k <= ANNUAL and end[i] >= odd)):
-                odd = None                                                        # 次の期に入ったか、その後の決算短信が「12 か月の期」と示した（日付の誤りだった）
+                odd = this[:2]                                                    # 次の期が 12 か月でない
+            elif odd is not None and (this[0] > odd[1] or (k <= ANNUAL and (start[i] >= odd[0] or end[i] >= odd[1]))):
+                odd = None                                                        # 次の期に入ったか、その期からの決算短信が「12 か月の期」と示した（日付の誤りだった）
+                if not TWELVE[0] <= cur[1] - cur[0] + 1 <= TWELVE[1]:
+                    cur = this                                                    # まちがった期を、今期とみなしたままにしない
         c = cur[2]
         ago = -1 if latest < 0 else quarters.get(per[latest] - 12, -1)
         keep.append((i, odd is None and c > NEVER, cur[0], cur[1], full.get(c), half.get(c), paid.get(c), latest, ago,

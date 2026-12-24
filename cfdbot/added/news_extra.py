@@ -26,6 +26,11 @@ CUT_N = "60 営業日のうちに発表が出ず、そこで売った"
 HOLD_PROPOSAL, HOLD_ACTIVE = 40, 20         # 31・32 を持つ営業日
 ACTIVE_SINCE, REFORM = "2021-08", "2026-05"                                     # 32: 数え始める月・31 と 32: 大量保有の決まりが変わった月
 NEW = "350"                                 # 大量保有の届出（訂正は 360）
+# 32: W6 の名前の一覧の、英語の名前 → 同じ株主の、日本語の名前（この入口には、出した人の番号が無いので、同じ株主かどうかを、一覧のどの名前に当たるかで見分ける）
+ENGLISH = {"effissimo": "エフィッシモ", "oasismanagement": "オアシスマネジメント", "strategiccapital": "ストラテジックキャピタル", "3dinvestmentpartners": "スリーディーインベストメントパートナーズ",
+           "silchester": "シルチェスター", "valueact": "バリューアクト", "elliott": "エリオット", "dalton": "ダルトン", "nipponactivevalue": "ニッポンアクティブバリュー",
+           "assetvalueinvestors": "アセットバリューインベスターズ", "taiyopacific": "タイヨウパシフィック", "thirdpoint": "サードポイント", "kingstreet": "キングストリート", "farallon": "ファラロン"}
+OWNERS = {W6.norm(x): W6.norm(ENGLISH.get(x, x)) for x in W6.NAMES}                                      # 一覧の名前 → 株主
 
 
 # --------------------------------------------------------------------------- JM-15
@@ -137,6 +142,12 @@ def jm31(w: World) -> Plan:
     return after(w, _known(told, mark & (since is not None)), _known(told, np.ones(len(t), dtype=bool)), HOLD_PROPOSAL, ALL, since=0 if since is None else w.first(since.ordinal))
 
 
+def owners(name: str) -> set[str]:
+    """その名前が当たる、一覧の株主（一覧に無ければ、空。当たるかどうかは W6.is_activist と同じ）。"""
+    n = W6.norm(name)
+    return {owner for x, owner in OWNERS.items() if x in n} | ({n} & set(map(W6.norm, W6.EXACT)))
+
+
 @once
 def new_large(w: World) -> pd.DataFrame:
     """新しい大量保有報告書（変更・訂正は除く。見分け方は W6 と同じ。出た順）と、一覧の名前の株主がいるか（active）。
@@ -145,7 +156,7 @@ def new_large(w: World) -> pd.DataFrame:
     """
     t = w.whole("large", "Code", "SubDate", "SubTime", "DocTypeCode", "DocTitle", "Names")
     t = t[(t["DocTypeCode"] == NEW) & t["DocTitle"].map(W6.is_new_report).astype(bool)].sort_values(["SubDate", "SubTime"], kind="stable", ignore_index=True)
-    who = [{W6.norm(x) for x in json.loads(names or "[]") if W6.is_activist(x)} for names in t["Names"]]
+    who = [set().union(*map(owners, json.loads(names or "[]"))) for names in t["Names"]]
     seen, first = set(), []
     for code, day, names in zip(t["Code"], t["SubDate"], who, strict=True):
         new = {(code, x) for x in names} - seen if day >= ACTIVE_SINCE else set()

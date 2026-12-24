@@ -76,6 +76,19 @@ def test_the_market_value_and_the_paid_dividends_are_kept_for_the_checks(ready):
     assert any("記念・特別の分が書いてあるもの 1 件" in line for line in ready.lines)
 
 
+def test_a_special_part_taken_back_later_is_kept_as_it_was_told_at_the_time(tmp_path):
+    own = pd.DataFrame({"code": ["11110", "22220", "33330", "44440"], "ex_date": pd.Timestamp("2023-03-30"), "amount": 25.0})
+    first = F.paid_rows(own).assign(PubDate="2022-08-05", FRCode="2", SpecDivRate=["5", "5", "5", "0"])
+    later = first[:3].assign(PubDate="2022-11-10", RefNo=["C1", "C2", "C3"], CARefNo=[*first["RefNo"][:2], "C3"], SpecDivRate=["0", "5", "-"],
+                             StatCode=["2", "3", "1"], FRCode=["2", "2", "1"])            # 0 円に直した・取り消した・決定の通知では、特別の分が無い
+    items: dict = {}
+    for day, df in pd.concat([first, later]).groupby("PubDate"):
+        F.put(tmp_path, "dividend", day, df, items, "premium")
+    J.save_state(tmp_path, {"version": 1, "items": items})
+    _, special, _ = A.paid(tmp_path, "premium")
+    assert special is not None and special.groupby("code")["amount"].agg(list).to_dict() == {"11110": [5.0, 0.0], "22220": [5.0, 5.0], "33330": [5.0, 0.0]}
+
+
 def test_without_the_paid_dividends_the_rest_still_works(tmp_path, market):
     F.write(tmp_path, F.cut(market, 45))
     got = A.prepare(tmp_path)

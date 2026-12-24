@@ -106,7 +106,7 @@ def jm10(w: World, size: str = SMALL, ordinary: bool = False, skip: set | None =
     up = dividend_raise(t)
     if ordinary:
         new, old = special_part(w, up)
-        up &= dividend_raise(t.assign(new=t["new"] - new / t["per"], old=t["old"] - old))
+        up &= dividend_raise(t.assign(new=(t["new"] - new / t["per"]).round(6), old=(t["old"] - old).round(6)))      # 引き算でできる、小数のちりを落とす
     if skip:
         up &= np.array([x not in skip for x in zip(t["b"], t["j"], strict=True)], dtype=bool)
     plan = after(w, _pick(told, up), told, 30, size)
@@ -129,14 +129,18 @@ def jm10(w: World, size: str = SMALL, ordinary: bool = False, skip: set | None =
 
 
 def special_part(w: World, use: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """発表の表の行（use だけ）ごとの、その決算期の特別・記念の配当の合計。その開示の日までに知らされていた分と、前の予想の日までに知らされていた分（JM-10 の参考の ③）。"""
+    """発表の表の行（use だけ）ごとの、その決算期の特別・記念の配当の合計。その開示の日までに知らされていた分と、前の予想の日までに知らされていた分（JM-10 の参考の ③）。
+
+    前の予想も同じ日なら、前の分は、その前の日まで（その日に知らされた分は、引き上げのほうに入れる）。
+    """
     e, x = w.company.events, w.special
     since = lambda s: (pd.to_datetime(s) - pd.Timestamp(0)).dt.days
-    rows = {j: g for j, g in x.assign(on=since(x["day"])).groupby(w.codes.get_indexer(x["code"])) if j >= 0}
+    x = x.assign(on=since(x["day"]) + (pd.to_numeric(x["sec"], errors="coerce") > C.LATE))         # 20 時より後の通知は、次の日に知ったことにする（1.1）
+    rows = {j: g for j, g in x.groupby(w.codes.get_indexer(x["code"])) if j >= 0}
     out = np.zeros((2, len(e)))
     for i in np.flatnonzero(use & e["j"].isin(list(rows)).to_numpy()):
         mine, start, end = rows[e["j"].iat[i]], e["start"].iat[i], e["end"].iat[i]
-        for k, day in enumerate((e["day"].iat[i], e["div_told"].iat[i])):
+        for k, day in enumerate((e["day"].iat[i], min(e["div_told"].iat[i], e["day"].iat[i] - 1))):
             t, _ = V.table(mine[mine["on"] <= day])
             out[k, i] = t["amount"][since(t["ex_date"]).between(start, end)].sum()
     return out[0], out[1]
@@ -232,9 +236,12 @@ def jm14(w: World, among: bool = False) -> Plan:
         if s not in lines:
             lines[s] = cheap_line(w, s)
         return lines[s]
-    was = value_before(w, lambda s: line(s).astype(float), up) == 1
-    base = (lambda b: line(w.last(int(w.month[b - 1]) - 1))) if among else None
-    return after(w, _pick(told, up & was), told, 60, SMALL, since=w.first("2008-12"), among=base)
+    up &= value_before(w, lambda s: line(s).astype(float), up) == 1
+    month = C._month(w.company.events["day"].to_numpy())
+
+    def base(b: int) -> np.ndarray:                                               # その朝に買う印の、開示の前の月の終わりに、安かった会社
+        return np.logical_or.reduce([line(w.last(int(m) - 1)) for m in np.unique(month[up & (told[0] == b)])])
+    return after(w, _pick(told, up), told, 60, SMALL, since=w.first("2008-12"), among=base if among else None)
 
 
 def jm14_refs(w: World, plan: Plan) -> dict[str, Plan]:

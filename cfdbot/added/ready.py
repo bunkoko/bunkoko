@@ -73,7 +73,7 @@ def stocks(frames: dict[str, pd.DataFrame]) -> set[str]:
 def paid(root: Path, plan: str, log: Log | None = None) -> tuple[pd.DataFrame | None, pd.DataFrame | None, list[str]]:
     """配当金の表（code・ex_date・amount）と、記念・特別の分だけの通知（それが 1 つでもある会社の行。金額は、その分だけ。無ければ None）・出す行。
 
-    取っていない・要る項目が無いときは、どちらも None。
+    通知は、後で直したり、取り消したりした分も残す（その日の夜に、何が知らされていたかを見るため）。取っていない・要る項目が無いときは、どちらも None。
     """
     days, parts, extra = S.plan_days(J.load_state(root), V.KIND, plan), [], []
     if not days:
@@ -91,7 +91,7 @@ def paid(root: Path, plan: str, log: Log | None = None) -> tuple[pd.DataFrame | 
             log(f"  配当金を読んでいる… {i + 1:,}/{len(days):,} 日")
     told = pd.concat(extra, ignore_index=True)
     whole, special = _positive(pd.concat(parts, ignore_index=True)), _positive(told)
-    told = told[told["code"].isin(set(special["code"]))].reset_index(drop=True)
+    told = told[told["code"].isin(set(told.loc[told["amount"] > 0, "code"]))].reset_index(drop=True)
     return whole, told if len(told) else None, [f"- 配当金のデータ: {len(days):,} 日分・配当 {len(whole):,} 件（うち、記念・特別の分が書いてあるもの {len(special):,} 件）"]
 
 

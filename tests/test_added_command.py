@@ -121,7 +121,8 @@ def test_the_check_says_why_when_there_is_nothing_to_read(tmp_path, monkeypatch)
 
 # --------------------------------------------------------------------------- 計算
 @pytest.mark.parametrize(("more", "word"), [(["--dry-run"], "--dry-run"), (["--max-calls", "5"], "--max-calls"), (["--from", "2008-05-07"], "--from"), (["--retry-empty"], "--retry-empty"),
-                                            (["--check", "--dry-run"], "--dry-run"), (["--before", "116"], "--before"), (["--warnings-seen"], "--warnings-seen")])
+                                            (["--check", "--dry-run"], "--dry-run"), (["--before", "116"], "--before"), (["--warnings-seen"], "--warnings-seen"),
+                                            (["--today", "2027-01-10"], "--today"), (["--universe", "x.csv"], "--universe"), (["--days-file", "x.csv"], "--days-file")])
 def test_an_argument_of_another_command_never_starts_the_only_computation(long, tmp_path, monkeypatch, more, word):
     m, args = tool(monkeypatch, long, tmp_path, LONG)
     monkeypatch.setattr(T, "GO", T.Go("2027-01-10", (22,), before=116))
@@ -242,7 +243,8 @@ def test_the_extra_data_goes_beside_the_main_data_one_process_at_a_time(tmp_path
 
 def test_an_argument_that_the_extra_fetch_would_ignore_is_refused(tmp_path, monkeypatch):
     run, site, _ = fetcher(monkeypatch, tmp_path)
-    for more, word in ((("--from", "2026-12-01"), "--from"), (("--plan", "premium"), "--plan"), (("--retry-empty",), "--retry-empty")):
+    for more, word in ((("--from", "2026-12-01"), "--from"), (("--plan", "premium"), "--plan"), (("--retry-empty",), "--retry-empty"),
+                       (("--trading-days", "x.csv"), "--trading-days"), (("--universe", "x.csv"), "--universe"), (("--days-file", "x.csv"), "--days-file")):
         with pytest.raises(SystemExit, match=f"止めた: {word} は、足す検証の、別のデータの取得には使わない"):
             run(*more)
     assert not site.calls

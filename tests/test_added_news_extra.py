@@ -214,3 +214,21 @@ def test_jm32_counts_one_owner_and_one_company_only_once():
     plan = K.plan(w, 32)
     assert bought(plan, w) == {"2021-09-02": [1], "2022-09-09": [2, 3, 4], "2022-09-13": [1]}
     assert peers(plan.groups[1]) == [1, 2, 3, 4]                                      # くらべる母集団は、2 回目からの届出も入れたまま
+
+
+def test_jm32_knows_an_owner_by_the_entry_of_the_list_not_by_the_spelling():
+    rows = [large(1, "2021-09-01", "エフィッシモ キャピタル マネージメント ピーティーイー エルティーディー"), large(1, "2022-09-01", "エフィッシモ・キャピタル・マネジメント"),
+            large(1, "2022-09-08", "だれか", "Effissimo Capital Management Pte Ltd"),                             # 書き方のちがう、同じ株主
+            large(2, "2021-09-01", "シティインデックスイレブンス"), large(2, "2022-09-01", "株式会社 南青山不動産"), large(2, "2022-09-08", "株式会社レノ", "南青山不動産")]      # 一覧の別の名前なら、別の株主
+    w = world(index=LATE, tables={"large": pd.DataFrame(rows)})
+    assert bought(K.plan(w, 32), w) == {"2021-09-02": [1, 2], "2022-09-02": [2], "2022-09-09": [2]}
+
+
+def test_the_english_entries_of_the_list_belong_to_the_same_owners():
+    at = [K.W6.NAMES.index(K.ENGLISH[x]) for x in K.W6.NAMES if x.isascii()]
+    assert len(K.ENGLISH) == len(at) == 14 and at == sorted(set(at))                      # 一覧の英語の名前は、日本語の名前と、同じ順に並んでいる
+    assert set(K.W6.NAMES) - set(K.ENGLISH) - set(K.ENGLISH.values()) == {"シティインデックスイレブンス", "南青山不動産", "エスグラントコーポレーション", "タイヨウファンド", "ひびきパース",
+                                                                          "カタリスト投資顧問", "シンフォニーフィナンシャル", "いちごアセットマネジメント"}      # 英語の名前の無いもの
+    assert all(K.owners(x) == {K.W6.norm(K.ENGLISH.get(x, x))} for x in (*K.W6.NAMES, *K.W6.EXACT))
+    for name in ("だれか", "レノックス株式会社", "ＥＦＦＩＳＳＩＭＯ Capital", "株式会社レノ", "オアシス・マネジメント (Oasis Management)"):
+        assert bool(K.owners(name)) == K.W6.is_activist(name)
