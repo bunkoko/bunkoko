@@ -122,8 +122,8 @@ def _fetch(args, getter, sleep, today: pd.Timestamp) -> Path:
         print(f"{k}: 取った {v['saved']:,} 日（{v['rows']:,} 行）、行なし {v['empty']:,} 日、取れなかった {v['failed']:,} 日")
     if res["undecided_months"]:
         print(f"月末の一覧をまだ取っていない月 {len(res['undecided_months'])}（日足が月末まで取れてから）: " + "、".join(res["undecided_months"][:6]))
-    print(f"呼び出し {res['calls']:,} 回。" + (f"止めた: {res['stopped']}" if res["stopped"] else "頼まれた分は終わった"))
     print("\n".join(J.status_lines(J.fetch_status(root))))
+    print(f"呼び出し {res['calls']:,} 回。" + (f"止めた: {res['stopped']}" if res["stopped"] else "頼まれた分は終わった"))      # いちばん最後: 記録の終わりだけを見ても、止まった理由が分かるように
     return root
 
 
@@ -201,8 +201,8 @@ def _added_fetch(args, getter, sleep, now: pd.Timestamp) -> Path:
     finally:
         if lock:
             lock.unlink(missing_ok=True)
-    say(f"呼び出し {res['calls']:,} 回。" + (f"止めた: {res['stopped']}" if res["stopped"] else "頼まれた分は終わった"))
     say("\n".join(E.status_lines(main, root, now)))
+    say(f"呼び出し {res['calls']:,} 回。" + (f"止めた: {res['stopped']}" if res["stopped"] else "頼まれた分は終わった"))
     return root
 
 

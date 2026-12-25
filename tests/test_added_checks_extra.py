@@ -300,6 +300,10 @@ def test_the_filings_are_counted_by_month_with_their_marks():
     late = pd.DataFrame([r | {"SubTime": "20:30" if k % 4 == 0 else "20:00"} for k, r in enumerate(rows)])
     assert f"20 時より後なので、次の日に回した報告書: {(len(rows) + 3) // 4}" in run(K.texts, E.world(index=SHORT, tables={"filings": late}), 31)[1]
     assert "重要提案行為等の欄: 印 21・打ち消し 21・書き込みなし 363" in text and "保有目的の欄: 印 21・打ち消し 21・書き込みなし 363" in text and "どちらかに印のある報告書: 2021 20・2022 22" in text
+    assert "うち、会社を丸ごと買い取る人の届出（非公開化・完全子会社化が目的）: 無い" in text
+    bids = pd.DataFrame([r | {"Bid": H.BID if k % 2 else ""} for k, r in enumerate(rows)])
+    want = bids[(bids["Bid"] == H.BID) & ((bids["Proposal"] == H.SIGN) | (bids["Purpose"] == H.SIGN))]["SubDate"].str[:4].value_counts()
+    assert f"（非公開化・完全子会社化が目的）: 2021 {want['2021']}・2022 {want['2022']}" in run(K.texts, E.world(index=SHORT, tables={"filings": bids}), 31)[1]
     lost = lambda n: pd.DataFrame(reports(lambda i, d: E.told(i, d), many | {"2022-03": 38}) + [E.told(3, "2022-03-07", status="bad")] * n)
     assert not run(K.texts, E.world(index=SHORT, tables={"filings": lost(2)}), 31)[0].stops        # ちょうど 95%
     out, _ = run(K.texts, E.world(index=SHORT, tables={"filings": lost(3)}), 31)

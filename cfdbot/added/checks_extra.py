@@ -336,8 +336,10 @@ def texts(r: Ready, plans: dict, out: Found) -> None:
         return
     kinds = lambda col: "・".join(f"{k} {(t.loc[ok, col] == k).sum():,}" for k in (H.SIGN, H.DENIED, H.NONE))
     out.say(f"  重要提案行為等の欄: {kinds('Proposal')}／保有目的の欄: {kinds('Purpose')}（書き込みなし ＝ 該当事項なしの類・重要提案の言葉が無い）")
-    mark = t["SubDate"][(t["Proposal"] == H.SIGN) | (t["Purpose"] == H.SIGN)].str.slice(0, 4)
-    out.say(f"  どちらかに印のある報告書: {years(mark.value_counts().sort_index())}")
+    mark = N.signed(t)
+    of = lambda on: years(t["SubDate"][on].str.slice(0, 4).value_counts().sort_index()) or "無い"
+    out.say(f"  どちらかに印のある報告書: {of(mark)}")
+    out.say(f"  うち、会社を丸ごと買い取る人の届出（非公開化・完全子会社化が目的）: {of(mark & (t['Bid'] == H.BID).to_numpy(dtype=bool))}（値段が、もうほとんど動かない届出。判定では分けない。参考の列に、除いた版を出す）")
     out.say(_late(N.late(t)))
     few = _few_months(w, many, str(since), REPORTS_LEAST)
     if few:

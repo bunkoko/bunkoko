@@ -12,6 +12,7 @@ import pandas as pd
 import pytest
 
 from cfdbot import edinet as ED
+from cfdbot import tls
 
 ROOT = Path(__file__).resolve().parents[1]
 TODAY = pd.Timestamp("2026-10-16")
@@ -134,6 +135,21 @@ def test_fetch_lists_and_docs_resume_and_keep_only_first_reports(tmp_path):
     assert ED.fetch_lists(cl, store, days, {"72030": "7203.T"}, TODAY) == 0             # 見た日・取った有報は二度取らない
     assert ED.fetch_docs(cl, store, TODAY)["docs"] == 0 and len(fake.calls) == calls
     assert ED.fetch_days(TODAY)[0] == pd.Timestamp("2016-10-24") and ED.fetch_days(TODAY)[-1] == TODAY
+
+
+def test_a_stopped_fetch_gives_only_the_advice_of_the_reason(tmp_path, monkeypatch):
+    """止まった理由が、次にすることを自分で言う（証明書のときは「待っても直らない」。「同じコマンドで続きから」を後ろに足さない）。"""
+    spec = importlib.util.spec_from_file_location("edinet_script_stop", ROOT / "scripts" / "edinet.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    monkeypatch.setattr(mod, "keep_awake", lambda: None)
+    (tmp_path / "stocks").mkdir()
+    pd.DataFrame({"ticker": ["7203.T"], "name": ["トヨタ自動車"], "sector": ["輸送用機器"]}).to_csv(tmp_path / "stocks" / "universe_jp.csv", index=False)
+    why = f"EDINET につながらない: サイトの証明書を確かめられない（unknown）。{tls.HELP}"
+    monkeypatch.setattr(ED, "fetch_lists", lambda *a, **k: (_ for _ in ()).throw(ED.Stop(why)))
+    with pytest.raises(SystemExit) as e:
+        mod.main(["fetch", "--root", str(tmp_path / "edinet"), "--data", str(tmp_path / "stocks"), "--today", f"{TODAY:%Y-%m-%d}"], getter=FakeEdinet(), sleep=lambda s: None)
+    assert str(e.value) == f"止めた: {why}"
 
 
 def test_check_finds_the_oldest_day_and_reports_sections(tmp_path):

@@ -253,7 +253,7 @@ def test_the_extra_data_goes_beside_the_main_data_one_process_at_a_time(tmp_path
     shown = capsys.readouterr().out
     assert locked and all(locked) and not J.LOCK_FILE.exists()
     assert (tmp_path / "jq_added" / "details").is_dir() and not (tmp_path / "jq" / "details").exists()
-    assert "頼まれた分は終わった" in shown and "⚠ は無い。頼む日は、全部取れている" in shown.splitlines()[-1] and X.SECRET not in shown
+    assert "頼まれた分は終わった" in shown.splitlines()[-1] and "⚠ は無い。頼む日は、全部取れている" in shown.splitlines()[-2] and X.SECRET not in shown
     many = len(site.calls)
     run()
     assert len(site.calls) == many                                                    # もう 1 度動かしても、取った分は頼まない
@@ -288,7 +288,7 @@ def test_the_fetch_says_why_it_stopped(tmp_path, monkeypatch, capsys):
     run, site, _ = fetcher(monkeypatch, tmp_path)
     run("--max-calls", "5")
     shown = capsys.readouterr().out
-    assert "止めた: 呼び出しの上限（5 回）" in shown and "⚠ まだ取っていない分がある" in shown.splitlines()[-1]
+    assert "止めた: 呼び出しの上限（5 回）" in shown.splitlines()[-1] and "⚠ まだ取っていない分がある" in shown.splitlines()[-2]     # 止まった理由は、いちばん最後（記録の終わりの数行だけを見ても分かる）
     m = _script("jq_added")
     with pytest.raises(SystemExit, match="まだ無い"):
         m.main(["added", "--fetch", "--dir", str(tmp_path / "none")], getter=site, sleep=lambda s: None)

@@ -159,8 +159,8 @@ def test_jm15_needs_last_years_result_and_starts_in_october_2014():
 
 
 # --------------------------------------------------------------------------- JM-31・32（大量保有の届出）
-def told(i: int, day: str, status: str = "ok", proposal: str = "", purpose: str = "", time: str = "15:00") -> dict:
-    return {"SubDate": day, "SubTime": time, "Code": M.code(i), "Status": status, "Proposal": proposal, "Purpose": purpose}
+def told(i: int, day: str, status: str = "ok", proposal: str = "", purpose: str = "", time: str = "15:00", bid: str = "") -> dict:
+    return {"SubDate": day, "SubTime": time, "Code": M.code(i), "Status": status, "Proposal": proposal, "Purpose": purpose, "Bid": bid}
 
 
 LATE = pd.bdate_range("2021-03-01", "2026-09-30")
@@ -177,8 +177,19 @@ def test_jm31_buys_after_a_filing_that_speaks_of_important_proposals():
     assert bought(plan, w) == {"2022-01-06": [1, 2], "2022-01-07": [5], "2022-01-10": [6], "2026-05-01": [8], "2026-05-04": [8]}
     g = plan.groups[0]
     assert peers(g) == [1, 2, 3, 4] and g.e - g.b == 40 and len(g.pool) == N and plan.form.slots == 0
-    old, new = K.refs(w, 31, plan).values()
+    old, new, _ = K.refs(w, 31, plan).values()
     assert [bought(x, w) for x in (old, new)] == [{"2022-01-06": [1, 2], "2022-01-07": [5], "2022-01-10": [6]}, {"2026-05-01": [8], "2026-05-04": [8]}]
+
+
+def test_jm31_shows_the_version_without_the_filings_of_buyers_who_take_the_whole_company():
+    rows = [*(told(9, "2022-01-04") for _ in range(20)), told(1, "2022-01-05", purpose=H.SIGN, bid=H.BID), told(2, "2022-01-05", purpose=H.SIGN), told(3, "2022-01-06", proposal=H.SIGN, bid=H.BID),
+            told(4, "2022-01-07", bid=H.BID), told(5, "2022-01-07", purpose=H.SIGN, bid=H.BID), told(5, "2022-01-07", purpose=H.SIGN)]          # 同じ会社に、買い取りの届出と、別の人の届出
+    w = world(index=LATE, tables={"filings": pd.DataFrame(rows)})
+    plan = K.plan(w, 31)
+    assert bought(plan, w) == {"2022-01-06": [1, 2], "2022-01-07": [3], "2022-01-10": [5]}                 # 判定する形には、買い取りの届出も入る（決まりのまま）
+    label, other = list(K.refs(w, 31, plan).items())[-1]
+    assert label == "会社を丸ごと買い取る人の届出（非公開化・完全子会社化が目的）を除いた版" and bought(other, w) == {"2022-01-06": [2], "2022-01-10": [5]}
+    assert peers(other.groups[0]) == peers(plan.groups[0]) == [1, 2] and other.form == plan.form              # くらべる相手と、でたらめに選ぶ母集団は、そのまま
 
 
 def test_jm31_without_any_text_makes_no_group():

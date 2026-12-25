@@ -32,61 +32,100 @@ MAX_BAD = 5                                         # 続けてこの数だけ�
 NAMES = {"purpose": "保有目的", "proposal": "重要提案行為等"}
 WHOLE = 0.95                                        # 「本文がそろっている月」: 新しい大量保有報告書のうち、欄を読めた割合（docs/jquants_added.md 11 章）
 FIRST = 5                                           # 取得の様子に出す、印のある届出の日の数（契約する月を決めるのに使う。docs/survivorship.md 9.3）
-OFTEN, SHORT_TEXT, AROUND = 5, 24, 12               # 言い方の表に出すのは、5 回以上の言い方だけ。24 字より長い文は、言葉の前後と終わりの 12 字ずつ
 DONE = ("ok", "empty", "gone")
 KEY_WORD = "重要提案行為"
 SIGN, DENIED, NONE = "印", "打ち消し", "書き込みなし"      # 検証（JM-31）が使う表での、2 つの欄の読み
+BID = "買い取り"                                     # 会社を丸ごと買い取る人の届出（非公開化・完全子会社化が目的）。判定では分けない。参考の列と、点検の数だけに使う
 
-# --------------------------------------------------------------------------- 言葉の決まり（2.4 の JM-31。固定する前に、EDINET の文を 1 回だけ見て直す）
-DENIAL = ("ない", "無い", "ません", "なし", "無し", "行わず", "行なわず", "予定はなく", "予定なく", "目的とせず", "おらず")
-NOT_DENIAL = (("ないし", ""), ("行ない", "行い"), ("行いません", "ません"))     # 「または」の意味・「行い」の別の書き方は、打ち消しに数えない
-FILLER = ("該当する", "該当", "特記", "記載", "事項", "特に", "は", "が")
-NOTHING = ("", "NA", "なし", "無し", "無", "ない", "無い", "ありません", "ございません", "しない", "しません")
-_MARKS = re.compile(r"[、,.\/／・\-‐‑‒–—―ー−－─━_()（）「」【】\[\]:;*※~〜]")
+# --------------------------------------------------------------------------- 言葉の決まり（2.4 の JM-31）
+# 2026-12-25 に、EDINET から取った文の「言い方の表」（docs/team_20261224/jm31_words.md）を 1 回だけ見て直し、固定した。前と後は、docs/jquants_added.md 11 章。もう変えない
+# （表を作る部品は、役目が済んだので消した: もう 1 回見て、直すことのないように）。足したのは、はっきりした言い方だけ。どれにも当たらない文は、登録のときの読み方のまま
+DENIAL = ("ない", "無い", "ません", "なし", "無し", "行わず", "行なわず", "予定はなく", "予定なく", "目的とせず", "おらず")   # 登録のときのまま
+NOT_DENIAL = ("ないし", "行ない", "おこない", "みなし共同", "見なし共同", "とみなし", "と見なし")                 # 「または」の意味・「行い」の別の書き方・「みなし共同保有者」「共同保有者とみなし」
+# 「重要提案行為等」のすぐ後ろが、BETWEEN の言葉だけをはさんで ENDING になる文も、打ち消し（「を行うことを目的とするものではなく」）。
+# ほかの言葉がはさまれば、打ち消しとは読まない（「を行う可能性を排除するものではなく」「は支配権の取得を目的とするものではなく」）
+BETWEEN = ("など", "等", "を", "の", "に", "は", "と", "が目的", "行う", "行なう", "おこなう", "行った", "として行う", "実施", "する", "した", "こと", "もの", "わけ", "趣旨", "目的", "意図", "意思", "意向",
+           "予定", "考え", "計画", "方針", "つもり", "可能性", "ため", "企図", "想定", "検討", "該当", "当たる", "関する", "について", "行為", "事項", "ような", "一切", "現時点で", "現時点において", "現在", "特に", "特段", "具体的な")
+PARTLY = ("直ちに", "ただちに", "必ずしも", "単に", "専ら", "もっぱら", "主として", "主に", "積極的に")             # すぐ前にあれば、一部だけの打ち消し（「直ちに…を行うものではなく、状況に応じて行う」）
+ENDING = ("なく", "がなく", "もなく", "でなく", "ではなく", "でもなく", "無く", "が無く", "も無く", "で無く", "では無く", "でも無く", "せず", "含まず", "伴わず", "おこなわず", "除く", "除き", "除い")
+FILLER = ("該当する", "該当", "当該", "特記", "記載", "すべき", "事項", "項目", "行為", "内容", "事実", "もの", "特に", "とくに", "特段", "純投資", "政策投資", "目的", "ため", "現時点", "現在", "現状", "ところ",
+          "において", "である", "であり", "でした", "です", "は", "が", "の", "で", "に", "以上")                # 中身の無い言葉（これだけの文も、書き込みなし）
+WITH_DENIAL = ("重要", "株主", "提案", "な", "等", "を", "と", "として", "こと", "する", "行う", "行なう", "いる", "おり", "意思", "意図", "考え", "計画", "今", "決定した", "決定している", "具体的な",
+               "保有", "して", "上記", "とおり", "本報告書", "提出日", "提出者", "共同保有者", "当社", "予定")     # 「無い」の言葉と一緒のときだけ、中身の無い言葉とみる
+NOTHING = ("なし", "無し", "ナシ", "無", "ない", "無い", "ありません", "有りません", "ございません", "御座いません", "しない", "しません", "せず", "していない", "していません", "しておりません",
+           "いたしません", "致しません", "行わない", "行いません", "行わず", "行っていない", "行っていません", "行っておりません", "考えていない", "考えていません", "考えておりません",
+           "NA", "NONE", "NIL", "NOTAPPLICABLE")
+MORE = ("提案", "派遣", "選任", "求め", "要求", "要請", "請求", "ほか", "他", "以外", "除", "加え", "別途")       # わけを書いてから「該当事項はありません」で終わる文でも、これがあれば、書き込みあり
+_any = lambda words: "(?:" + "|".join(sorted(words, key=len, reverse=True)) + ")"
+_BRACKET = r"\((?:[^()]|\([^()]*\))*\)"
+_KEY, _TO = f"{KEY_WORD}等?[)」』]*", f"{_any(BETWEEN)}*"
+# 「重要提案行為等（…をいう。）を行う予定はない」。「…可能性がないとはいえない」は別
+_DEFINED = re.compile(f"{_KEY}{_BRACKET}(?=[)」』]*{_TO}(?:{_any(ENDING)}|(?:が|も|では|でも)?{_any(NOTHING)}(?!とは|わけ)))")
+# 「重要提案行為等を行うことなく」と、文の終わりの「…行う可能性無」。「…意思がなくなった場合は」「…を除くものではなく」は別
+_NOT_DONE = re.compile("".join(f"(?<!{w})" for w in PARTLY) + f"{_KEY}(?:{_BRACKET}[)」』]*)?{_TO}(?:{_any(ENDING)}(?!な|ものでは)|[:(]*無[)」』]*$)")
+_MARKS = re.compile(r"[\W\d_ー]")                                                                              # 句読点・かっこ・横棒・記号・番号
+_EMPTY, _NO_PLAN = re.compile(_any((*FILLER, *NOTHING, "なく", "無く"))), re.compile(_any((*FILLER, *WITH_DENIAL, *NOTHING)))
+_NO, _ACT = re.compile(_any(NOTHING)), re.compile(f"(?:提案|行う|行なう|記載のとおり)(?!.*{_any(NOTHING)})")      # _ACT:「提案」「行う」「記載のとおり」が、その区切りの中で打ち消されていない
+# 文の区切り（「株主提案を行う考えであるが、具体的な計画はない」は、書き込みあり）
+_CUT = re.compile(r"[、,()※\d]|(?<=[うるたす])が|ものの|であり|(?<=て)おり(?!ま)|ため(?!の)|もので(?![はな])|(?<!も)ので")
+_SAYS_NONE = re.compile(f"(?:該当|当該)(?:する)?(?:事項|もの|行為|項目|内容)?[はがも]?(?:特に|一切)?{_any(NOTHING)}(?:です|である|でした)?$")
+DOUBT = (*DENIAL, "なく", "無く", "せず", "除")                                                                    # 「読み違いかもしれない印」の数を、見るだけの行に出すための言葉
+
+
+def _flat(text) -> str:
+    """文字の幅をそろえ（NFKC）、空白と改行を取る。"""
+    return re.sub(r"\s", "", unicodedata.normalize("NFKC", str(text)))
 
 
 def sentences(text) -> list[str]:
-    """文字の幅をそろえ（NFKC）、空白と改行を取って、「。」で分ける。"""
-    return [x for x in re.sub(r"\s", "", unicodedata.normalize("NFKC", str(text))).split("。") if x]
+    """「。」で分ける。かっこの中の「。」でも分けるが、「重要提案行為等（…をいう。）を行う予定はない」のように、すぐ後ろが、はっきりした打ち消しのときだけは、分けない。"""
+    return [x for x in _DEFINED.sub(lambda m: m[0].replace("。", ""), _flat(text)).split("。") if x]
 
 
 def denied(sentence: str) -> bool:
-    for a, b in NOT_DENIAL:
-        sentence = sentence.replace(a, b)
+    """打ち消しの文か: 「重要提案行為等」の、すぐ後ろの打ち消し（2 回以上出る文では、その全部）か、文のどこかにある、登録のときの打ち消しの言葉。"""
+    rest = _NOT_DONE.sub("", sentence)
+    if rest != sentence and KEY_WORD not in rest:
+        return True
+    for w in NOT_DENIAL:
+        sentence = sentence.replace(w, "")
     return any(w in sentence for w in DENIAL)
 
 
 def _nothing(sentence: str) -> bool:
-    """（ア）「該当事項なし」の類。"""
-    rest = _MARKS.sub("", sentence)
-    for w in FILLER:
-        rest = rest.replace(w, "")
-    return rest in NOTHING
+    """（ア）「該当事項なし」の類: 中身の無い言葉と「無い」の言葉だけでできている文か、わけの後に「該当事項はありません」で終わる文。"""
+    rest = _MARKS.sub("", sentence).upper()
+    return (not _EMPTY.sub("", rest) or (not _NO_PLAN.sub("", rest) and bool(_NO.search(rest)) and not any(map(_ACT.search, _CUT.split(sentence))))
+            or (bool(_SAYS_NONE.search(rest)) and not any(w in rest for w in MORE)))
+
+
+def _no_plan(sentence: str) -> bool:
+    """（イ）「重要提案行為等は行わない」「予定は無い」の類。"""
+    return (KEY_WORD in sentence or "予定" in sentence) and denied(sentence)
 
 
 def is_blank(sentence: str) -> bool:
-    """「重要提案行為等」の欄の文が、書き込みなしと同じか（（ア）「該当事項なし」の類・（イ）行わない、予定は無い、という文）。"""
-    return _nothing(sentence) or ((KEY_WORD in sentence or "予定" in sentence) and denied(sentence))
+    """「重要提案行為等」の欄の文が、書き込みなしと同じか（（ア）か（イ））。"""
+    return _nothing(sentence) or _no_plan(sentence)
 
 
-def has_proposal(text) -> bool:
-    """① 「重要提案行為等」の欄に、実のある書き込みがある。"""
-    return any(not is_blank(x) for x in sentences(text))
+_BID = re.compile(r"(?:非公開化|非上場化|(?:完全子|非公開)会社(?:化|[とに][すな]))[^、,。]{0,12}目的[とに]"
+                  r"(?!は|(?:する|した)(?:もの|こと|わけ)で[はもな]|しな|しませ|せず|しておら|しておりませ|していな|していませ)")
 
 
-def has_purpose(text) -> bool:
-    """② 「保有目的」の欄に、「重要提案行為」の言葉があって、打ち消しではない文がある。"""
-    return any(KEY_WORD in x and not denied(x) for x in sentences(text))
+def is_bid(texts: list[str]) -> bool:
+    """1 つの届出の文（2 つの欄の全部）に、「非公開化（完全子会社化）を目的とした」という言い方があるか。あいだの「（以下「…」という。）」は、とばして見る。"""
+    return any(_BID.search(y) for t in texts for x in [_flat(t)] for y in (x, re.sub(_BRACKET, "", x)))
 
 
 def proposal_kind(texts: list[str]) -> str:
-    """1 つの届出の「重要提案行為等」の欄（持っている人ごとに 1 つ）の読み: 印 ①・打ち消しの文があるだけ・書き込みなし。"""
+    """1 つの届出の「重要提案行為等」の欄（持っている人ごとに 1 つ）の読み: 印 ①（実のある書き込みがある）・打ち消しの文があるだけ・書き込みなし。"""
     said = [x for t in texts for x in sentences(t)]
-    return NONE if all(map(_nothing, said)) else DENIED if all(map(is_blank, said)) else SIGN
+    return SIGN if not all(map(is_blank, said)) else DENIED if any(map(_no_plan, said)) else NONE
 
 
 def purpose_kind(texts: list[str]) -> str:
-    """1 つの届出の「保有目的」の欄の読み: 印 ②・「重要提案行為」の言葉は打ち消しの文にだけある・言葉が無い。"""
+    """1 つの届出の「保有目的」の欄の読み: 印 ②（「重要提案行為」の言葉があって、打ち消しではない文がある）・言葉は打ち消しの文にだけある・言葉が無い。"""
     said = [x for t in texts for x in sentences(t) if KEY_WORD in x]
     return NONE if not said else DENIED if all(map(denied, said)) else SIGN
 
@@ -357,16 +396,27 @@ def first_month(t: pd.DataFrame) -> pd.Period | None:
 
 
 def filings(data) -> pd.DataFrame:
-    """検証（JM-31）が使う表。新しい大量保有報告書ごとの、出した日と時刻・相手の会社・欄を読めたか・2 つの欄の読み（読めなければ空）。文は入れない。"""
-    cols, recs = ["SubDate", "SubTime", "Code", "Status", "Proposal", "Purpose"], {r["docID"]: r for r in load(data)}
+    """検証（JM-31）が使う表。新しい大量保有報告書ごとの、出した日と時刻・相手の会社・欄を読めたか・2 つの欄の読み（読めなければ空）・買い取る人の届出か。文は入れない。"""
+    cols, recs = ["SubDate", "SubTime", "Code", "Status", "Proposal", "Purpose", "Bid"], {r["docID"]: r for r in load(data)}
     if not recs or not (Path(data) / W.F350).exists():
         return pd.DataFrame(columns=cols, dtype=str)
     codes, rows = _codes(data), []
     for d in new_reports(data).itertuples(index=False):
         r = recs.get(d.docID, {"status": "", "code": "", "rows": []})
         read = [kind([x["value"] for x in r["rows"] if x["kind"] == k]) if r["status"] == "ok" else "" for k, kind in (("proposal", proposal_kind), ("purpose", purpose_kind))]
-        rows.append((f"{d.when:%Y-%m-%d}", f"{d.when:%H:%M}", r["code"] or codes.get(d.issuerEdinetCode.strip(), ""), r["status"], *read))
+        bid = BID if is_bid([x["value"] for x in r["rows"]]) else ""
+        rows.append((f"{d.when:%Y-%m-%d}", f"{d.when:%H:%M}", r["code"] or codes.get(d.issuerEdinetCode.strip(), ""), r["status"], *read, bid))
     return pd.DataFrame(rows, columns=cols, dtype=str)
+
+
+def _lists(data, until) -> tuple[list[str], list[str]]:
+    """見た一覧の日と、はじめの日から until までの平日のうち、まだ見ていない日（取れなかった日は、記録に残らない）。どちらも古い順。"""
+    seen = set(W._table(Path(data) / W.FLISTED, W.COLS_LISTED, need=False)["date"])
+    return sorted(seen), [d for x in (pd.bdate_range(min(seen), until) if seen else ()) if (d := f"{x:%Y-%m-%d}") not in seen]
+
+
+def _few(days: list[str]) -> str:
+    return "・".join(days[:5]) + (" ほか" if len(days) > 5 else "")
 
 
 def gap(data, end: pd.Timestamp, today=None) -> str | None:
@@ -376,9 +426,33 @@ def gap(data, end: pd.Timestamp, today=None) -> str | None:
     many = len(todo(data, today if today is not None else pd.Timestamp.now(tz="Asia/Tokyo").tz_localize(None)))
     if many:
         return f"まだ取っていない届出が {many:,} 件ある（./cfd edinet holdings）"
-    seen = W._table(Path(data) / W.FLISTED, W.COLS_LISTED, need=False)["date"].max()
-    short = pd.isna(seen) or pd.Timestamp(seen) < pd.Timestamp(end)
-    return f"届出の一覧が {seen} までしか無くて、日足の終わりに足りない（./cfd edinet holdings）" if short else ""
+    seen, hole = _lists(data, end)
+    if not seen or pd.Timestamp(seen[-1]) < pd.Timestamp(end):
+        return f"届出の一覧が {seen[-1] if seen else '–'} までしか無くて、日足の終わりに足りない（./cfd edinet holdings）"
+    hole = [d for d in hole if d >= f"{first_month(months(data)) or ''}"]                              # 検証の始まりより前の抜けは、効かない
+    return f"まだ見ていない届出の一覧が、日足の終わりまでに {len(hole):,} 日ある（{_few(hole)}。./cfd edinet holdings）" if hole else ""
+
+
+def signs(recs: list[dict]) -> str:
+    """読めた届出の、印の数の行。"""
+    n = Counter()
+    for r in recs:
+        said = [(x["kind"], s) for x in r["rows"] for s in sentences(x["value"])]
+        a, b = [s for k, s in said if k == "proposal" and not is_blank(s)], [s for k, s in said if k == "purpose" and KEY_WORD in s and not denied(s)]
+        n.update({"①": bool(a), "②": bool(b), "どちらか": bool(a or b), "怪しい": bool(a or b) and all(any(w in s for w in DOUBT) for s in a + b)})
+    return (f"印の数（2026-12-25 に固定した言葉の一覧で）: 届出 {len(recs):,} 件のうち、① {n['①']:,} 件・② {n['②']:,} 件・どちらか {n['どちらか']:,} 件。そのうち、「無い」に見える言葉（ない・なし・なく・せず・除く など）のある文だけで"
+            f"印になった届出 {n['怪しい']:,} 件（読み違いかもしれない数。見るだけ）")
+
+
+def blanks(data) -> str:
+    """「重要提案行為等」の欄が空の届出の数を、様式ごと・年ごとに分けた行（見るだけ。特例の様式には、この欄が無い見込み。ふつうの様式で多い年があれば、読み方の誤りを疑う）。"""
+    filled, t = {r["docID"]: any(x["kind"] == "proposal" and x["value"].strip() for x in r["rows"]) for r in load(data) if r["status"] == "ok"}, new_reports(data)
+    t = t[t["docID"].isin(filled)]
+    t = pd.DataFrame({"year": t["when"].dt.strftime("%Y"), "special": t["docDescription"].map(lambda x: "特例" in unicodedata.normalize("NFKC", x)).astype(bool),
+                      "empty": [not filled[i] for i in t["docID"]]})
+    count = lambda x: f"{int(x['empty'].sum()):,}/{len(x):,}"
+    of = lambda x: f"{count(x)} 件" + (f"（{'・'.join(f'{y} {count(g)}' for y, g in x.groupby('year'))}）" if len(x) else "")
+    return f"「重要提案行為等」の欄が空の届出: 特例の様式（名前に「特例」がある届出）{of(t[t['special']])}／ふつうの様式 {of(t[~t['special']])}"
 
 
 def status_lines(data, today) -> list[str]:
@@ -387,6 +461,9 @@ def status_lines(data, today) -> list[str]:
     L = [f"取った届出 {len(recs):,} 件: 読めた {n['ok']:,}・欄が無い {n['empty']:,}・見られなくなっていた {n['gone']:,}・取れなかった {n['bad']:,}。"
          f"残り {len(left):,} 件" + (f"（3 秒に 1 件で {len(left) * ED.DOC_INTERVAL / 3600:.1f} 時間ほど。同じコマンドで続きから）" if len(left) else ""),
          f"会社の証券コードが分からない届出 {sum(r['status'] == 'ok' and not r['code'] for r in recs):,} 件"]
+    seen, hole = _lists(data, today.normalize() - pd.Timedelta(days=1))
+    L.insert(1, f"届出の一覧: {seen[0]}〜{seen[-1]} の平日を見た（きのうまでの平日で、まだ見ていない日" + (f"が {len(hole):,} 日: {_few(hole)}。同じコマンドで続きから）" if hole else "は無い）")
+             if seen else "届出の一覧: まだ 1 日も見ていない（同じコマンドで）")
     t = months(data)
     if len(t):
         m = first_month(t)
@@ -399,50 +476,9 @@ def status_lines(data, today) -> list[str]:
                      f"（{m} の後ろのほうまで、印のある届出が 1 件も無ければ、{m + LEAST} の終わりまで）")
             f = filings(data)
             days = f.loc[((f["Proposal"] == SIGN) | (f["Purpose"] == SIGN)) & (f["Code"] != "") & (f["SubDate"] >= f"{m}-01"), "SubDate"]           # 出た順
-            L.append(f"印のある届出の、早いほうから {FIRST} 件の日（会社の証券コードが分かるものだけ。言葉の一覧を直すと変わる）: " + ("・".join(days.head(FIRST)) or "まだ無い"))
+            L.append(f"印のある届出の、早いほうから {FIRST} 件の日（会社の証券コードが分かるものだけ）: " + ("・".join(days.head(FIRST)) or "まだ無い"))
         short = t[(t["read"] < WHOLE * t["new"]) & (t.index > str(m))] if m is not None and not len(left) else t.head(0)
         if len(short):
             L.append(f"⚠ その後で、読めた割合が {WHOLE:.0%} に届かない月: " + "、".join(f"{i}（{r.read}/{r.new}）" for i, r in zip(short.index, short.itertuples())))
+        L += [signs([r for r in recs if r["status"] == "ok"]), blanks(data)] if n["ok"] else []
     return L
-
-
-# --------------------------------------------------------------------------- 言い方の表（値動きを見る前に、1 回だけ見て、言葉の一覧を固定する）
-def _piece(sentence: str) -> str:
-    """表に出す形: 短い文はそのまま。長い文は「重要提案行為」の前後（無ければ、文の頭）と、打ち消しの出やすい文の終わりだけ。"""
-    n, i = len(sentence), sentence.find(KEY_WORD)
-    if n <= SHORT_TEXT:
-        return sentence
-    a, b = (0, AROUND) if i < 0 else (max(i - AROUND, 0), i + len(KEY_WORD) + AROUND)
-    middle = sentence[a:] if b >= n - AROUND else f"{sentence[a:b]}…{sentence[-AROUND:]}"
-    return ("…" if a else "") + middle
-
-
-def words(data) -> tuple[list[str], list[str]]:
-    """言い方の種類ごとの数。1 つ目 ＝ 文書に書いてよい表（よくある短い言い方と、数だけ）、2 つ目 ＝ 手元だけの一覧（全部の文。コミットしない）。"""
-    recs = [r for r in load(data) if r["status"] == "ok"]
-    column, purpose, signs = Counter(), Counter(), Counter()
-    for r in recs:
-        texts = {k: [x["value"] for x in r["rows"] if x["kind"] == k] for k in ("purpose", "proposal")}
-        for t in texts["proposal"]:
-            column.update(("書き込みなし" if is_blank(x) else "実のある書き込み", x) for x in sentences(t))
-        for t in texts["purpose"]:
-            purpose.update(("打ち消し" if denied(x) else "印", x) for x in sentences(t) if KEY_WORD in x)
-        a, b = any(map(has_proposal, texts["proposal"])), any(map(has_purpose, texts["purpose"]))
-        signs.update({"①": a, "②": b, "どちらか": a or b, "欄が空": not any(t.strip() for t in texts["proposal"]),
-                      "言葉なし": not any(KEY_WORD in x for t in texts["purpose"] for x in sentences(t))})
-    L = [f"印の数: 届出 {len(recs):,} 件のうち、① {signs['①']:,} 件・② {signs['②']:,} 件・どちらか {signs['どちらか']:,} 件",
-         f"「重要提案行為等」の欄が空の届出 {signs['欄が空']:,} 件・「保有目的」に「{KEY_WORD}」の言葉が無い届出 {signs['言葉なし']:,} 件"]
-    local = ["手元だけの一覧（公開された届出の文。コミットしない）"]
-    for title, table in (("①「重要提案行為等」の欄の文", column), (f"②「保有目的」の欄の、「{KEY_WORD}」の言葉がある文", purpose)):
-        shown, rest = Counter(), Counter()
-        for (kind, x), n in table.items():
-            shown[(kind, _piece(x))] += n
-        L += ["", f"{title}（{OFTEN} 回以上出てきた言い方だけ。{SHORT_TEXT} 字より長い文は、言葉の前後と終わりの {AROUND} 字ずつ）", "", "| 数 | 読み方 | 言い方 |", "|---|---|---|"]
-        for (kind, p), n in shown.most_common():
-            if n >= OFTEN:
-                L.append(f"| {n:,} | {kind} | {p.replace('|', '／')} |")
-            else:
-                rest[kind] += n
-        L.append("- ほかの言い方（表に出さない分）: " + ("、".join(f"{k} {n:,}" for k, n in sorted(rest.items())) or "無し"))
-        local += ["", title, *(f"{n:,}\t{kind}\t{x}" for (kind, x), n in sorted(table.items(), key=lambda kv: (kv[0][0], -kv[1], kv[0][1])))]
-    return L, local

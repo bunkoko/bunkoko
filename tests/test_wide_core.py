@@ -8,6 +8,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from cfdbot import tls
 from cfdbot.wide import core as C
 from cfdbot.wide.base import Check, NotReady, Stream
 
@@ -399,6 +400,16 @@ def test_fetch_keeps_the_mac_awake(fake, tmp_path, monkeypatch):
     calls.clear()
     m.main(["--check"], root=tmp_path)             # 点検と判定では呼ばない
     assert calls == []
+
+
+def test_a_failed_fetch_is_not_told_to_try_again_when_waiting_does_not_help(fake, tmp_path, monkeypatch, capsys):
+    """証明書を確かめられないときは、待っても直らない: 「時間をおいて同じコマンドで」を付けない。"""
+    m, rules = fake
+    for why, again in ((f"EDINET につながらない: サイトの証明書を確かめられない（unknown）。{tls.HELP}", False), ("断られた", True)):
+        monkeypatch.setattr(rules["W6"], "fetch", lambda data, why=why: (_ for _ in ()).throw(RuntimeError(why)), raising=False)
+        m.main(["--fetch-edinet"], root=tmp_path)
+        out = capsys.readouterr().out
+        assert f"取れなかった（RuntimeError: {why}）" in out and ("時間をおいて同じコマンドで" in out) == again
 
 
 def test_fetch_goes_on_when_caffeinate_is_missing(fake, tmp_path, monkeypatch):

@@ -22,6 +22,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from cfdbot import tls  # noqa: E402
 from cfdbot.wide import core as C  # noqa: E402
 from cfdbot.wide.base import NotReady  # noqa: E402
 
@@ -88,7 +89,7 @@ def main(argv: list[str] | None = None, root: Path | None = None) -> Path | None
             try:
                 rule(k).fetch(data)
             except Exception as e:  # noqa: BLE001  1 つ取れなくても、ほかは取る
-                print(f"  {k} は取れなかった（{type(e).__name__}: {str(e)[:200]}）。時間をおいて同じコマンドで", flush=True)
+                print(f"  {k} は取れなかった（{type(e).__name__}: {str(e)[:200]}）" + ("" if tls.HELP in str(e) else "。時間をおいて同じコマンドで"), flush=True)
         print("\n次は --check（期間・件数・形だけを見る）", flush=True)
         return None
     if args.fomc_checked is not None:

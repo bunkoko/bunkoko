@@ -21,6 +21,7 @@ from typing import Callable
 import numpy as np
 import pandas as pd
 
+from . import tls
 from .crypto import SYMBOLS, Decision, PaperStore, decide, drawdown, frame, paper_equity
 
 PRIVATE = "https://api.coin.z.com/private"
@@ -55,7 +56,7 @@ def http_json(method: str, url: str, headers: dict, body: str | None = None, tim
     req = urllib.request.Request(url, data=body.encode() if body else None, method=method,
                                  headers={**headers, "Content-Type": "application/json"})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        with urllib.request.urlopen(req, timeout=timeout, context=tls.context()) as r:
             return json.loads(r.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
         return {"status": e.code, "messages": [{"message_string": e.read().decode("utf-8", errors="replace")[:200]}]}

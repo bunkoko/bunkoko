@@ -25,6 +25,8 @@ from urllib.request import Request, urlopen
 
 import pandas as pd
 
+from . import tls
+
 BASE = "https://api.jquants.com/v2"
 KEY_FILE = Path.home() / ".bunkoko" / "jquants.json"
 LOCK_FILE = KEY_FILE.parent / "jquants.lock"   # 同時に 1 本だけ。置き場所ごとでなくキーと同じ所に 1 つ（check も fetch も同じ印を見る）
@@ -65,9 +67,9 @@ def http_getter(key: str, timeout: float = 60.0, sleep: Callable[[float], None] 
                 opener: Callable | None = None) -> Callable[[str, dict], tuple[int, bytes]]:
     """1 回の呼び出し。通信の例外（時間切れ・切断・途中で切れた応答）は、NET_RETRY_WAIT 秒待って 1 回だけやり直し、続けば Stop にする。
 
-    誤りの文に出すのは例外の種類と理由だけ（URL・ヘッダー・キーは出さない）。
+    証明書を確かめられないときは、待っても直らないので、やり直さずに Stop。誤りの文に出すのは例外の種類と理由だけ（URL・ヘッダー・キーは出さない）。
     """
-    opener = opener or urlopen
+    opener = opener or (lambda req, timeout: urlopen(req, timeout=timeout, context=tls.context()))
 
     def get(path: str, params: dict) -> tuple[int, bytes]:
         url = f"{BASE}{path}" + (f"?{urlencode(params)}" if params else "")
@@ -80,6 +82,8 @@ def http_getter(key: str, timeout: float = 60.0, sleep: Callable[[float], None] 
                 except HTTPError as e:                   # 状態つきの断り（403・429・500 など）は、そのまま返す
                     return int(e.code), e.read() if hasattr(e, "read") else b""
             except (OSError, http.client.HTTPException) as e:     # URLError・TimeoutError・ConnectionResetError・IncompleteRead など
+                if tls.why(e):
+                    raise Stop(f"つながらない: {tls.why(e)}。{tls.HELP}") from e
                 why = str(getattr(e, "reason", "") or type(e).__name__)[:120]
                 if attempt == 0:
                     sleep(NET_RETRY_WAIT)

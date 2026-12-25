@@ -132,13 +132,19 @@ def whole_from(t: pd.DataFrame) -> pd.Period | None:
 @once
 def texts(w: World) -> pd.DataFrame:
     """新しい大量保有報告書と、EDINET から取った 2 つの欄の読み（holdings.filings）。"""
-    return w.whole("filings", "SubDate", "SubTime", "Code", "Status", "Proposal", "Purpose")
+    return w.whole("filings", "SubDate", "SubTime", "Code", "Status", "Proposal", "Purpose", "Bid")
 
 
-def jm31(w: World) -> Plan:
+def signed(t: pd.DataFrame) -> np.ndarray:
+    """2 つの欄の、どちらかに印のある届出か。"""
+    return ((t["Proposal"] == H.SIGN) | (t["Purpose"] == H.SIGN)).to_numpy(dtype=bool)
+
+
+def jm31(w: World, bids: bool = True) -> Plan:
+    """bids ＝ 会社を丸ごと買い取る人の届出も入れる（決まりの形。除くのは、参考の列だけ）。"""
     t = texts(w)
     since, told = whole_from(t), filed(w, t)
-    mark = ((t["Proposal"] == H.SIGN) | (t["Purpose"] == H.SIGN)).to_numpy(dtype=bool)
+    mark = signed(t) & (bids | (t["Bid"] != H.BID).to_numpy(dtype=bool))
     return after(w, _known(told, mark & (since is not None)), _known(told, np.ones(len(t), dtype=bool)), HOLD_PROPOSAL, ALL, since=0 if since is None else w.first(since.ordinal))
 
 
@@ -177,9 +183,13 @@ def reform_refs(w: World, plan: Plan) -> dict[str, Plan]:
     return {"大量保有の決まりが変わる前の版（2026-04 まで）": part(False), "大量保有の決まりが変わった後の版（2026-05 から）": part(True)}
 
 
+def proposal_refs(w: World, plan: Plan) -> dict[str, Plan]:
+    return reform_refs(w, plan) | {"会社を丸ごと買い取る人の届出（非公開化・完全子会社化が目的）を除いた版": jm31(w, bids=False)}
+
+
 # --------------------------------------------------------------------------- 番号の表
 PLANS: dict[int, Callable[[World], Plan]] = {15: jm15, 31: jm31, 32: jm32}
-REFS: dict[int, Callable[[World, Plan], dict[str, Plan]]] = {31: reform_refs, 32: reform_refs}
+REFS: dict[int, Callable[[World, Plan], dict[str, Plan]]] = {31: proposal_refs, 32: reform_refs}
 
 
 def plan(w: World, number: int) -> Plan:

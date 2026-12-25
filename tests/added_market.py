@@ -293,7 +293,7 @@ def extras(parts: dict, seed: int = 11) -> dict[str, pd.DataFrame]:
     k = len(days)
     base = pd.DataFrame({"SubDate": text(late[days]), "SubTime": clock(k), "Code": rng.choice(codes, k)})
     kind = lambda: rng.choice(["印", "打ち消し", "書き込みなし"], k, p=[0.12, 0.08, 0.8])
-    out["filings"] = base.assign(Status=rng.choice(["ok", "bad"], k, p=[0.99, 0.01]), Proposal=kind(), Purpose=kind())
+    out["filings"] = base.assign(Status=rng.choice(["ok", "bad"], k, p=[0.99, 0.01]), Proposal=kind(), Purpose=kind(), Bid=np.where(np.arange(k) % 7 == 0, "買い取り", ""))
     title = rng.choice(["大量保有報告書", "変更報告書No.3", "訂正報告書（大量保有報告書）"], k, p=[0.7, 0.2, 0.1])
     out["large"] = base.assign(DocId=[f"L{x:07d}" for x in range(k)], DocTypeCode=np.where(np.char.startswith(title, "訂正"), "360", "350"), DocTitle=title,
                                Names=[json.dumps(["エフィッシモ キャピタル" if x < 0.2 else "だれか"], ensure_ascii=False) for x in rng.random(k)])

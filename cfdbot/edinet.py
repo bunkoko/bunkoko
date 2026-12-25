@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import csv
 import html
+import http.client
 import io
 import json
 import os
@@ -24,11 +25,13 @@ import time
 import zipfile
 from pathlib import Path
 from typing import Callable
-from urllib.error import HTTPError, URLError
+from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 import pandas as pd
+
+from . import tls
 
 BASE = "https://api.edinet-fsa.go.jp/api/v2/"
 KEY_FILE = Path.home() / ".bunkoko" / "edinet.json"
@@ -73,17 +76,25 @@ def save_key(key: str, path: Path = KEY_FILE) -> Path:
 
 
 def http_getter(key: str, timeout: float = 120.0) -> Callable[[str, dict], tuple[int, bytes]]:
-    """getter(path, params) → (状態, 中身)。キーはクエリに入れる（記録・画面には出さない）。"""
+    """getter(path, params) → (状態, 中身)。キーはクエリに入れる（記録・画面には出さない）。
+
+    つながらない・時間切れ・返事が途中で切れた、は (-1, 理由)（Client が待ってやり直す）。証明書を確かめられないときは、待っても直らないので、すぐ Stop。
+    """
     def get(path: str, params: dict) -> tuple[int, bytes]:
         url = BASE + path + "?" + urlencode({**params, "Subscription-Key": key})
         req = Request(url, headers={"User-Agent": "bunkoko-research/1.0"})
+        status = -1
         try:
-            with urlopen(req, timeout=timeout) as r:
-                return int(r.status), r.read()
-        except HTTPError as e:
-            return int(e.code), e.read() if hasattr(e, "read") else b""
-        except URLError as e:
-            return -1, str(e.reason).encode("utf-8", "replace")
+            try:
+                with urlopen(req, timeout=timeout, context=tls.context()) as r:
+                    return int(r.status), r.read()
+            except HTTPError as e:                                # 状態つきの断り（404・429・503 など）は、そのまま返す
+                status = int(e.code)
+                return status, e.read()
+        except (OSError, http.client.HTTPException) as e:
+            if tls.why(e):
+                raise Stop(f"EDINET につながらない: {tls.why(e)}。{tls.HELP}") from e
+            return status, b"" if status > 0 else str(getattr(e, "reason", "") or e or type(e).__name__).replace(key, "…").encode("utf-8", "replace")
     return get
 
 

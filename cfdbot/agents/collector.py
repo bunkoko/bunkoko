@@ -23,6 +23,8 @@ from typing import Callable
 import numpy as np
 import pandas as pd
 
+from .. import tls
+
 API = "https://webapi.yanoshin.jp/webapi/tdnet/list/"          # やのしん TDnet WEB-API（非公式・無料。2009-10〜）
 JPX_DISC = "https://www2.jpx.co.jp/disc/"                      # 東証 上場会社情報サービスの書類（翌日から。数年分）
 COLUMNS = ["id", "time", "ticker", "company", "title", "url", "xbrl"]
@@ -38,7 +40,7 @@ def http_get(url: str, tries: int = 3, timeout: int = 60) -> bytes:
     for k in range(tries):
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (Macintosh)"})
-            return urllib.request.urlopen(req, timeout=timeout).read()
+            return urllib.request.urlopen(req, timeout=timeout, context=tls.context()).read()
         except Exception:  # noqa: BLE001
             if k == tries - 1:
                 raise

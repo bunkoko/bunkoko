@@ -144,7 +144,7 @@ case "$cmd" in
            added --check: 足す検証（docs/jquants_added.md）の点検（数と名前だけ。つながない。何度でもよい）。--check を付けない added は 1 回だけの計算（登録済みの 6 つの計算と、指令役の合図の後だけ）
            added --fetch: 一部の番号が使う、別のデータを data/jquants_added/ に取る（続きから。--check を付けると、はじめの確かめだけ・--dry-run なら様子だけ）
   edinet   EDINET の有報の本文で文章の信号を確かめる（key → check → fetch → momentum・lazy。docs/text_signals.md）
-           holdings: 大量保有の届出の「保有目的」「重要提案行為等」の欄を集める（--check → 引数なし → --status → --words。docs/jquants_added.md の JM-31）
+           holdings: 大量保有の届出の「保有目的」「重要提案行為等」の欄を集める（--check → 引数なし → --status。docs/jquants_added.md の JM-31）
   edgar    米国の 10-K のリスク要因（案 2-US）。まず universe（点検 1: 時点ごとの S&P500 と値段。docs/us_text.md）
   overnight 夜だけ持つ（1306 を引けで買い翌朝の寄りで売る）の記録だけの売買の途中経過（docs/overnight.md。お金は動かさない）
   stockpick 個別株をルールで選ぶ検証（--market jp: docs/stockpick.md、--market us: docs/us_equity.md。--fetch で Yahoo から。数分）

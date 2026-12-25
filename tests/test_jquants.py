@@ -637,7 +637,7 @@ def test_only_the_added_entrance_can_be_tried_in_another_folder(tmp_path, capsys
     assert J.read_day(tmp_path / "probe", "dividend", "2026-09-07").columns.tolist() == ["DiscDate", "Code", "FNP"]     # 1 行目 ＝ 項目の名前
     mod.main([*probe, "--from", "2026-09-01", "--to", "2026-09-04"], getter=get, sleep=lambda s: None)                  # 古い日が断られる作りのとき
     out = capsys.readouterr().out
-    assert "dividend: 取った 0 日（0 行）、行なし 0 日、取れなかった 3 日" in out and "止めた: 続けて 3 回断られたので止めた（最後は 400" in out
+    assert "dividend: 取った 0 日（0 行）、行なし 0 日、取れなかった 3 日" in out and "止めた: 続けて 3 回断られたので止めた（最後は 400" in out.splitlines()[-1]      # 止まった理由は、いちばん最後
     assert "⚠ 取れなかった日 3" in out and len(calls) == 6                                                              # 4 日目は呼ばない
     assert [x.name for x in tmp_path.iterdir() if x.name != "home"] == ["probe"]                                                      # ほかの置き場所には、何も書かない
 

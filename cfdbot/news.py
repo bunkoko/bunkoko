@@ -27,6 +27,8 @@ from typing import Callable, Iterable
 import numpy as np
 import pandas as pd
 
+from . import tls
+
 GDELT_API = "https://api.gdeltproject.org/api/v2/doc/doc"
 GDELT_WAIT = 6.0                                # 1 件ごとにあける秒数（GDELT の決まりは 5 秒に 1 回まで）
 GDELT_BACKOFF = (30.0, 60.0, 120.0, 240.0)      # 断られたときに待ってやり直す秒数
@@ -136,7 +138,7 @@ class QueryError(RuntimeError):
 def http_get(url: str, timeout: float = 60.0) -> tuple[int, bytes]:
     req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "*/*"})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        with urllib.request.urlopen(req, timeout=timeout, context=tls.context()) as r:
             return r.status, r.read()
     except urllib.error.HTTPError as e:
         return e.code, e.read()
