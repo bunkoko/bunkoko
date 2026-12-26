@@ -45,6 +45,7 @@ UNIT = (0.1, 10)                                                                
 FUND_USERS = {FUND: tuple(NAMES), NIKKEI: (37,)}                                      # 1306 は、29 と、全部の番号の参考の列（ふつうの指数との差）が使う
 OTHERS_MOST = 10                                                                  # 業種が「その他」の会社が、1 つの一覧でこれより多ければ、業種が抜けているのかもしれない
 NEAR_CAP, FAR_CAP, NEAR_AMOUNT, NEAR_DAYS = 0.10, 0.30, 0.02, 5
+DEEP = 0.3 - 1e-9                                                                 # 予想の、大きな引き下げ（半年分の数字を、通期の欄に書いたものを見つけるため）
 BY_NOTES = {10: ("3 倍以上の引き上げ（0 円からを除く）", "引き上げの 5% を超える", lambda x: x > 0.05),
             16: ("組を作れた権利の月", "権利の月の半分に届かない", lambda x: x < 0.5),
             34: ("印の後の 120 営業日のうちに、上場をやめた", "印の半分に届かない", lambda x: x < 0.5)}
@@ -117,11 +118,15 @@ def say_revisions(w: World, out: Found) -> None:
     kinds = pd.crosstab(d["per_type"][fix], says[fix]).reindex(columns=range(4), fill_value=0)
     out.say("- 業績予想の修正の中身（期の種類ごと。通期の純利益がある／通期のほかの数字だけ／半年分だけ／利益の予想が無い）: "
             + ("・".join(f"{k or '空'} " + "／".join(f"{x:,}" for x in row) for k, row in zip(kinds.index, kinds.to_numpy(), strict=True)) or "無い"))
+    rate, kind, day = e["rev"].where(e["day"] >= _since(w)).to_numpy(dtype=float), e["kind"].to_numpy(), e["doc"].to_numpy()
+    odd = fix & (d["per_type"] == "2Q") & np.isfinite(d["f_np"]) & ~any_of(C.HALF)
+    deep = lambda on: _pct((rate[on & np.isfinite(rate)] <= -DEEP).mean()) if (on & np.isfinite(rate)).any() else "無い"
+    out.say(f"- 第 2 四半期の種類の修正のうち、通期の純利益があり、半年分の欄が全部空のもの: {odd.sum():,}" + (
+        f"・3 割以上の引き下げの割合 {deep(odd[day])}（ほかの修正は {deep((kind == C.REVISION) & ~odd[day])}。半年分の数字を、通期の欄に書いたものが混じっていれば、ずっと高くなる）" if odd.any() else ""))
     own = fix & (d["firm"] == C.SINGLE) & (d["main"] | d["own"])
     where = pd.crosstab(year_of(d["day"][own]), np.select([d["main"] & d["own"], d["main"]], [2, 0], default=1)[own]).reindex(columns=range(3), fill_value=0)
     out.say("- 単体の会社の業績予想の修正の、数字のある欄（連結の欄だけ／単体の欄だけ／両方）: "
             + ("・".join(f"{y} {a:,}／{b:,}／{c:,}" for y, a, b, c in where.itertuples()) or "無い"))
-    rate, kind = e["rev"].where(e["day"] >= _since(w)).to_numpy(dtype=float), e["kind"].to_numpy()
     out.say("- 純利益の予想の変化率を出せた開示と、そのうち 5% 以上の引き上げ: " + "・".join(
         f"{name} {(np.isfinite(rate) & on).sum():,}／{((rate >= F.UP) & on).sum():,}"
         for name, on in (("本決算", kind == C.ANNUAL), ("期の途中の短信", (kind >= 1) & (kind < C.ANNUAL)), ("業績予想の修正", kind == C.REVISION))))
@@ -334,8 +339,8 @@ def say_quarters(w: World, out: Found) -> None:
 
 
 def say_dividends(r: Ready, out: Found) -> None:
-    ex = r.own["ex_date"].dt.year
-    out.say("- 自分で作った配当の表の、行の数: " + _years(ex.groupby(ex).size(), lambda x: f"{x:,}"))
+    many = r.own["ex_date"].dt.year.value_counts()
+    out.say("- 自分で作った配当の表の、行の数: " + _years(many.reindex(sorted({*r.w.index.year, *many.index}), fill_value=0), lambda x: f"{x:,}"))      # 1 件も無い年も、0 と出す
     out.say("- 配当の表の、扱いごとの数: " + "・".join(f"{k} {v:,}" for k, v in r.own_counts.items()))
     if r.paid is None:
         if r.plan == "premium":

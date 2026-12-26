@@ -106,6 +106,10 @@ def test_the_time_from_the_first_schedule_to_the_result_is_counted_in_business_d
     assert "公表から予定の日まで（営業日）: 1 割目 17・まん中 17・9 割目 17" in text and "公表から実際の発表まで（営業日）: 1 割目 17・まん中 17・9 割目 17" in text
     assert f"  取った行 {len(tables['earnings'])}・予定の日が空の行 {(tables['earnings']['SchDate'] == '').sum()}・四半期の終わりを読めない行 1\n" in text and (tables["earnings"]["SchDate"] == "").sum() > 0
     assert "早さ（同じ四半期の会社のまん中との差）: 7 日以上早い 1・1〜6 日早い 0・同じ 27・1〜6 日遅い 0・7 日以上遅い 1・決められない 0" in text
+    assert "  同じ会社が、同じ日に、2 つ以上の四半期の最初の予定を出した数: 無い" in text
+    more = [E.plan_of(i, "2015-01-20", "2015-05-13", "FY") for i in (5, 6)] + [E.plan_of(7, "2015-01-21", "2015-05-13", "FY")]      # 7 は、別の日
+    text = run(K.schedules, E.world(docs, tables={"earnings": pd.concat([tables["earnings"], pd.DataFrame(more)])}), 15)[1]
+    assert "  同じ会社が、同じ日に、2 つ以上の四半期の最初の予定を出した数: 2015 2" in text
 
 
 def test_too_short_a_notice_stops_the_number():
@@ -308,6 +312,9 @@ def test_the_filings_are_counted_by_month_with_their_marks():
     assert not run(K.texts, E.world(index=SHORT, tables={"filings": lost(2)}), 31)[0].stops        # ちょうど 95%
     out, _ = run(K.texts, E.world(index=SHORT, tables={"filings": lost(3)}), 31)
     assert stops(out) == [(31,)] and "95% に届かない月がある: 2022-03 38／41" in out.stops[0][1]
+    after = lambda day: pd.DataFrame(reports(lambda i, d: E.told(i, d), many) + [E.told(3, day, status="bad")] * 3)      # 日足の終わり（2022-06-15）の月までを見る
+    assert not run(K.texts, E.world(index=SHORT, tables={"filings": after("2022-07-01")}), 31)[0].stops
+    assert "2022-06 5／8" in run(K.texts, E.world(index=SHORT, tables={"filings": after("2022-06-30")}), 31)[0].stops[0][1]
     few = pd.DataFrame(reports(lambda i, d: E.told(i, d), many | {"2021-10": 29}))
     out, _ = run(K.texts, E.world(index=SHORT, tables={"filings": few}), 31)
     assert stops(out) == [(31,)] and "30 件に届かない月がある: 2021-10 29" in out.stops[0][1]

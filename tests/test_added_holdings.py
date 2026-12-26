@@ -375,12 +375,14 @@ def test_first_month_is_the_first_almost_complete_one_and_later_gaps_are_named(t
 def test_the_status_shows_the_first_days_with_a_mark_so_that_the_month_of_the_contract_can_be_chosen(tmp_path):
     sign = {"proposal": "株主提案をします"}
     days = [("2021-12-27", sign), ("2021-12-28", {"status": "gone"}), ("2022-01-05", {}), ("2022-01-07", sign | {"code": ""}),       # そろっていない 12 月・印なし・知らない会社は、入れない
-            *((f"2022-01-{d:02d}", sign) for d in (20, 12, 27)), ("2022-01-31", {"purpose": "重要提案行為等を行うことがある"}), ("2022-02-01", sign), ("2022-02-02", sign)]
+            *((f"2022-01-{d:02d}", sign) for d in (20, 12, 27)), ("2022-01-31", {"purpose": "重要提案行為等を行うことがある"}), ("2022-02-01", sign), ("2022-02-02", sign),
+            ("2022-01-17", sign | {"code": "67580"}), ("2022-01-18", sign)]
     recs = [_rec(f"d{i}", f"{day} 10:00", **more) for i, (day, more) in enumerate(days)]
     _list_files(tmp_path, [_doc(r["docID"], r["submitDateTime"], issuer="" if r["code"] == "" else "E1") for r in recs])
     _save(tmp_path, recs)
     line, = [x for x in H.status_lines(tmp_path, TODAY) if x.startswith("印のある届出")]
-    assert line == "印のある届出の、早いほうから 5 件の日（会社の証券コードが分かるものだけ）: 2022-01-12・2022-01-20・2022-01-27・2022-01-31・2022-02-01"
+    assert line == ("印のある届出の、早いほうから 5 件の日（会社の証券コードが分かるものだけ）: 2022-01-12・2022-01-17・2022-01-18・2022-01-20・2022-01-27（ちがう会社で 2 社。"
+                    "2022-01-17 までの印は 2 件・2 社）")
     _save(tmp_path, [r | {"rows": []} for r in recs])
     assert [x for x in H.status_lines(tmp_path, TODAY) if x.startswith("印のある届出")][0].endswith("）: まだ無い")
 

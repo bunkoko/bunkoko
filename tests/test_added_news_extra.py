@@ -142,6 +142,29 @@ def test_jm15_leaves_out_companies_whose_day_has_come():
     assert plan.notes.got == {} and plan.groups[0].exits.max() == len(short)
 
 
+def test_jm15_sells_after_the_results_of_the_marked_quarter():
+    """同じ日に 2 つの四半期の予定を出した会社は、印の付いた四半期の発表の、次の朝に売る（印の無い四半期の発表では、売らない）。"""
+    annual = lambda i, day, year: doc(day, "FY", f"{year}-03-31", code=M.code(i))
+    whole = lambda i, sch: plan_of(i, "2015-01-20", sch, "FY")
+    both = {i: [plan_of(i, "2015-01-20", "2015-02-12"), whole(i, "2015-05-13")] for i in range(N)}                       # どの会社も、第 3 四半期と通期の予定を、同じ日に出す
+    both[0] = [plan_of(0, "2015-01-20", "2015-02-12"), whole(0, "2015-04-01")]                                           # 0 は、通期だけが早い
+    both[1] = [plan_of(1, "2015-01-20", "2015-02-03"), whole(1, "2015-04-15")]                                           # 1 は、2 つとも早い
+    both[2] = [plan_of(2, "2015-01-20", "2015-02-03"), whole(2, "2015-05-13")]                                           # 2 は、第 3 四半期だけが早い
+    docs, tables = early(both, {1: "2015-02-03", 2: "2015-02-03"})
+    docs += [annual(i, "2014-05-13", 2014) for i in range(N)] + [annual(i, {0: "2015-04-01", 1: "2015-04-15"}.get(i, "2015-05-13"), 2015) for i in range(N)]
+    w = world(docs, tables=tables)
+    plan = K.plan(w, 15)
+    g, = plan.groups
+    out = dict(zip(g.pool.tolist(), g.exits.tolist(), strict=True))
+    assert bought(plan, w) == {"2015-01-21": [0, 1, 2]}
+    assert out[0] == row("2015-04-02") and out[1] == out[2] == row("2015-02-04") and out[3] == row("2015-02-13")
+    assert plan.notes.got == {K.CUT_N: {2015: [0, 3]}}
+    both[0][1]["SchDate"], late = "2015-04-28", [d for d in docs if (d["Code"], d["DiscDate"]) != (M.code(0), "2015-04-01")]        # 60 営業日のうちに、通期の発表が出ない
+    w = world([*late, annual(0, "2015-04-28", 2015)], tables={"earnings": pd.DataFrame([x for rows in both.values() for x in rows])})
+    g, = (plan := K.plan(w, 15)).groups
+    assert g.exits[g.pool.tolist().index(0)] == g.b + 60 and plan.notes.got == {K.CUT_N: {2015: [1, 3]}}
+
+
 def test_jm15_needs_last_years_result_and_starts_in_october_2014():
     docs, tables = early({0: plan_of(0, "2015-01-20", "2015-01-28")}, {0: "2015-01-28"})
     docs = [d for d in docs if not (d["Code"] == M.code(0) and d["DiscDate"] == "2014-02-12")]

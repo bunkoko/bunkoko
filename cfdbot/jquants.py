@@ -30,9 +30,12 @@ from . import tls
 BASE = "https://api.jquants.com/v2"
 KEY_FILE = Path.home() / ".bunkoko" / "jquants.json"
 LOCK_FILE = KEY_FILE.parent / "jquants.lock"   # 同時に 1 本だけ。置き場所ごとでなくキーと同じ所に 1 つ（check も fetch も同じ印を見る）
-NET_RETRY_WAIT = 30.0            # 通信の例外（時間切れ・切断）は、これだけ待って 1 回だけやり直す
+CALC_LOCK = KEY_FILE.parent / "jquants_recheck.lock"   # 確かめ直しの 1 回だけの計算の間だけ置く印（取得とは一緒に動かせるように、別にする）
+# 夜の取得が、短い切れや断りで、朝まで止まったままにならないように、間をあけながら待つ（秒）。続けば止まる（同じ命令で続きから）
+NET_WAITS = (30.0, 120.0, 300.0, 600.0, 900.0, 1800.0)   # 通信の例外（時間切れ・切断）。合わせて 1 時間あまり
+WAITS_429 = (120.0, 360.0, 600.0)                  # 回数の上限（公式: 最低 1 分、安全には約 2 分。大きく超え続けると、約 5 分は全部断られることがある）
+SERVER_WAITS = (30.0, 120.0, 300.0)                # サーバーの誤り（500 番台）。続けば、その日は「取れなかった」にして、次の日へ
 FREE_INTERVAL = 13.0             # Free は 1 分 5 回 → 13 秒おき
-WAIT_429 = 120.0                 # 429 の後は 2 分待つ（公式: 最低 1 分、安全には約 2 分）
 MAX_PAGES = 30
 TOPIX500 = ("TOPIX Core30", "TOPIX Large70", "TOPIX Mid400")
 STATUS = {200: "成功", 210: "データ無し・一部のみ（取得できる期間の外・存在しないコードなど）", 400: "引数の誤り",
@@ -41,6 +44,11 @@ STATUS = {200: "成功", 210: "データ無し・一部のみ（取得できる�
 
 class Stop(RuntimeError):
     """続けると相手に迷惑か、意味が無いので止める（429 が続いた・キーが無いなど）。"""
+
+
+def say(x: str) -> None:
+    """様子の行。記録のファイルにも、その場で届くように、ためずに書き出す。"""
+    print(x, flush=True)
 
 
 def load_key(path: Path = KEY_FILE) -> str | None:
@@ -64,8 +72,8 @@ def save_key(key: str, path: Path = KEY_FILE) -> Path:
 
 
 def http_getter(key: str, timeout: float = 60.0, sleep: Callable[[float], None] = time.sleep,
-                opener: Callable | None = None) -> Callable[[str, dict], tuple[int, bytes]]:
-    """1 回の呼び出し。通信の例外（時間切れ・切断・途中で切れた応答）は、NET_RETRY_WAIT 秒待って 1 回だけやり直し、続けば Stop にする。
+                opener: Callable | None = None, log: Callable[[str], None] = say) -> Callable[[str, dict], tuple[int, bytes]]:
+    """1 回の呼び出し。通信の例外（時間切れ・切断・途中で切れた応答）は、NET_WAITS のとおりに待ってやり直し、それでも続けば Stop にする。
 
     証明書を確かめられないときは、待っても直らないので、やり直さずに Stop。誤りの文に出すのは例外の種類と理由だけ（URL・ヘッダー・キーは出さない）。
     """
@@ -74,7 +82,7 @@ def http_getter(key: str, timeout: float = 60.0, sleep: Callable[[float], None] 
     def get(path: str, params: dict) -> tuple[int, bytes]:
         url = f"{BASE}{path}" + (f"?{urlencode(params)}" if params else "")
         req = Request(url, headers={"x-api-key": key, "User-Agent": "bunkoko-check/1.0"})
-        for attempt in range(2):
+        for wait in (*NET_WAITS, None):
             try:
                 try:
                     with opener(req, timeout=timeout) as r:
@@ -85,10 +93,10 @@ def http_getter(key: str, timeout: float = 60.0, sleep: Callable[[float], None] 
                 if tls.why(e):
                     raise Stop(f"つながらない: {tls.why(e)}。{tls.HELP}") from e
                 why = str(getattr(e, "reason", "") or type(e).__name__)[:120]
-                if attempt == 0:
-                    sleep(NET_RETRY_WAIT)
-                    continue
-                raise Stop(f"つながらない（{why}）。同じ命令で続きから取れる") from e
+                if wait is None:
+                    raise Stop(f"つながらない（{why}）。同じ命令で続きから取れる") from e
+                log(f"  つながらない（{why}）。{wait:.0f} 秒待って、やり直す")
+                sleep(wait)
         raise Stop("ここには来ない")
     return get
 
@@ -132,7 +140,7 @@ class Result:
 
 class Client:
     def __init__(self, getter: Callable[[str, dict], tuple[int, bytes]], interval: float = FREE_INTERVAL,
-                 sleep: Callable[[float], None] = time.sleep, log: Callable[[str], None] = print,
+                 sleep: Callable[[float], None] = time.sleep, log: Callable[[str], None] = say,
                  path_interval: dict[str, float] | None = None):
         self.getter, self.interval, self.sleep, self.log = getter, max(float(interval), MIN_INTERVAL), sleep, log
         self.path_interval = dict(path_interval or {})      # 入口ごとの、これより速くしない間隔（足す分。path_floor は必ず効く）
@@ -140,7 +148,8 @@ class Client:
         self._last: float | None = None
 
     def _call(self, path: str, params: dict) -> tuple[int, object, str]:
-        for attempt in range(2):
+        slow, busy = iter(WAITS_429), iter(SERVER_WAITS)
+        while True:
             if self._last is not None:
                 self.sleep(max(self.interval, path_floor(path), self.path_interval.get(path, 0.0)))
             status, body = self.getter(path, params)
@@ -151,19 +160,19 @@ class Client:
                 payload = json.loads(text) if text else None
             except ValueError:
                 payload = None
-            if status == 429 and attempt == 0:
-                self.log(f"  回数の上限（429）。{WAIT_429:.0f} 秒待って 1 回だけやり直す")
-                self.sleep(WAIT_429)
+            wait = next(slow, None) if status == 429 else next(busy, None) if status >= 500 else None
+            if wait is not None:
+                self.log(f"  {'回数の上限' if status == 429 else 'サーバーの誤り'}（{status}）。{wait:.0f} 秒待って、やり直す")
+                self.sleep(wait)
                 continue
             if status == 429:
-                raise Stop("回数の上限（429）が続いた。約 5 分は全部の呼び出しが断られることがあるので、時間をおいてやり直す")
+                raise Stop("回数の上限（429）が続いた。約 5 分は全部の呼び出しが断られることがあるので、10 分おいて、同じ命令で続きから取れる")
             msg = ""
             if isinstance(payload, dict) and status != 200:
                 msg = str(payload.get("message") or payload.get("error") or "")[:200]
             elif status != 200:
                 msg = text[:200]
             return status, payload, msg
-        raise Stop("ここには来ない")
 
     def get(self, path: str, params: dict | None = None, max_pages: int = MAX_PAGES) -> Result:
         """続き（pagination_key）があれば max_pages まで続けて取る。"""
@@ -217,7 +226,7 @@ def _weekday(t: pd.Timestamp) -> pd.Timestamp:
     return t
 
 
-def run_check(client: Client, today: pd.Timestamp, n_codes: int = 3, log: Callable[[str], None] = print) -> dict:
+def run_check(client: Client, today: pd.Timestamp, n_codes: int = 3, log: Callable[[str], None] = say) -> dict:
     """段階 1 の確認。返ってきたものを数えて、7 つの「確かめられなかった点」に答える材料を集める。"""
     d = check_dates(today)
     out: dict = {"dates": d, "calls": []}
@@ -403,6 +412,7 @@ MIN_INTERVAL = 0.12
 FETCH_MAX_PAGES = 200                                # 1 日分がこれより多いページに分かれたら、欠けたまま保存せずに「失敗」にする
 EMPTY_RECHECK_DAYS = 7                               # 新しい日の「行なし」は、まだ出ていないだけかもしれないので、次の回にもう一度聞く
 MAX_REFUSALS = 3                                     # 続けてこの回数断られたら止める（キー・プラン・期間の誤り。相手に迷惑をかけない）
+EVERY = 200                                          # この日数ごとに、どこまで取ったかを記録に出す
 MAX_HOLIDAY_RUN = 6                                  # 月末からさかのぼる休みの日の上限（平日）。これより続いたら、月末の日を決めない
 STATE_FILE = "state.json"
 
@@ -552,9 +562,14 @@ def fetch_plan(state: dict, root: Path, start: pd.Timestamp, end: pd.Timestamp, 
     return todo
 
 
+def server_down(times: int, status: int) -> str | None:
+    """続けて取れなかったのが、J-Quants の側の誤り（500 番台）なら、その文。待てば直るので、キーやプランを疑わせない。"""
+    return f"J-Quants の側の誤り（{status}）が、続けて {times} 回。1 時間ほどおいて、同じ命令で続きから取れる" if status >= 500 else None
+
+
 def run_fetch(client: Client, start: pd.Timestamp, end: pd.Timestamp, kinds: list[str], plan: str, root: Path = DATA_DIR,
               now: pd.Timestamp | None = None, max_calls: int | None = None, retry_empty: bool = False,
-              paths: dict[str, str] | None = None, log: Callable[[str], None] = print) -> dict:
+              paths: dict[str, str] | None = None, log: Callable[[str], None] = say) -> dict:
     """日付ごとに取って `root/<種類>/<日付>.csv.gz` に置く。済んだ日は飛ばすので、何度動かしてもよい（続きから）。
 
     順番は 日足 → 財務 →（そのほか）→ 一覧。一覧は、日足で「取引のあった日」が分かってから、月ごとの最後の取引日だけを取る。
@@ -577,7 +592,9 @@ def run_fetch(client: Client, start: pd.Timestamp, end: pd.Timestamp, kinds: lis
                 out["undecided_months"] = month_end_days(state, start, end)[1]
             todo = fetch_plan(state, root, start, end, [k], plan, now, retry_empty)[k]
             log(f"{k}: これから取る日 {len(todo):,}" + (f"（{todo[0]}〜{todo[-1]}）" if todo else "（全部済み）"))
-            for day in todo:
+            for i, day in enumerate(todo):
+                if i and i % EVERY == 0:
+                    log(f"  {todo[i - 1]} まで（{i:,}/{len(todo):,}）")
                 if max_calls is not None and client.calls >= max_calls:
                     out["stopped"] = f"呼び出しの上限（{max_calls} 回）まで取った。同じ命令で続きから取れる"
                     return out
@@ -616,8 +633,8 @@ def run_fetch(client: Client, start: pd.Timestamp, end: pd.Timestamp, kinds: lis
                     save_state(root, state)
                     since_save = 0
                 if refusals >= MAX_REFUSALS:
-                    out["stopped"] = (f"続けて {MAX_REFUSALS} 回断られたので止めた（最後は {r.status}: {STATUS.get(r.status, '不明')}）。"
-                                      "キー・プラン・期間（--from --to）を確かめる")
+                    out["stopped"] = server_down(refusals, r.status) or (
+                        f"続けて {refusals} 回断られたので止めた（最後は {r.status}: {STATUS.get(r.status, '不明')}）。キー・プラン・期間（--from --to）を確かめる")
                     return out
     except Stop as e:
         out["stopped"] = str(e)

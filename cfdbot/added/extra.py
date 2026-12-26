@@ -295,10 +295,10 @@ def fetch(client: J.Client, main: Path, root: Path, now: pd.Timestamp | None = N
                     bad, refused = bad + 1, refused + 1
                     log(f"  {day}: 取れなかった（{entry['message']}）")
                     if refused >= MAX_KINDS * J.MAX_REFUSALS:
-                        out["stopped"] = f"続けて {refused} 回断られたので、全部止めた（最後は {entry['message']}）。キーとプランを確かめる"
+                        out["stopped"] = J.server_down(refused, entry["status"]) or f"続けて {refused} 回断られたので、全部止めた（最後は {entry['message']}）。キーとプランを確かめる"
                         return out
                     if bad >= J.MAX_REFUSALS:
-                        got["why"] = f"続けて {bad} 回断られた（最後は {entry['message']}）"
+                        got["why"] = J.server_down(bad, entry["status"]) or f"続けて {bad} 回断られた（最後は {entry['message']}）"
                         log(f"  ⚠ {got['why']}。この種類は飛ばす")
                         break
                     continue

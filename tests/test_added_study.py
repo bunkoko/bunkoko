@@ -110,8 +110,10 @@ def test_the_first_trial_number_follows_the_six_tests_and_ends_where_the_line_wa
     monkeypatch.setattr(T, "GO", replace(T.GO, before=115))                           # 登録済みの 6 つが、116 まで使った
     assert "もう使った通し番号（116）より小さい" in T.refuse(root)
     six(109, ["S-E1", "S-F1"])
-    assert "最後の番号が 154" in T.refuse(root) and "judge.py" in T.refuse(root)        # 線を引いた数と、ちがう
-    monkeypatch.setattr(Q, "LAST", 154)
+    assert T.refuse(root) is None                                                     # 前の検証が計算されずに、番号が若くなっても（154 で終わる）、線は下げない
+    monkeypatch.setattr(T, "GO", replace(T.GO, before=117))
+    assert "最後の番号が 156" in T.refuse(root) and "judge.py" in T.refuse(root)        # 線を引いた数を超えるなら、計算の前に、線を上げる
+    monkeypatch.setattr(Q, "LAST", 156)
     assert T.refuse(root) is None
     monkeypatch.setattr(Q, "LAST", 155)
     (root / T.MARKER).write_text(json.dumps({"1": {"trial": 115}}), encoding="utf-8")  # 始めの回を計算した後は、線を動かさない

@@ -281,10 +281,25 @@ def test_the_revisions_are_counted_by_the_kind_of_period_and_by_what_they_say():
     days = pd.bdate_range("2013-01-01", "2014-06-30")
     x, out = M.flat(days, [M.code(0), M.code(1), M.code(2)]), K.Found()
     K.say_revisions(M.world_of(x, x, docs=docs + before), out)
-    kinds, columns, changes = out.lines
+    kinds, halfway, columns, changes = out.lines
+    assert halfway == "- 第 2 四半期の種類の修正のうち、通期の純利益があり、半年分の欄が全部空のもの: 0"
     assert kinds == ("- 業績予想の修正の中身（期の種類ごと。通期の純利益がある／通期のほかの数字だけ／半年分だけ／利益の予想が無い）: 空 1／0／0／0・1Q 1／0／0／0・2Q 0／0／1／1・FY 7／1／0／0")
     assert columns == "- 単体の会社の業績予想の修正の、数字のある欄（連結の欄だけ／単体の欄だけ／両方）: 2013 1／2／0・2014 0／0／1"
     assert changes.startswith("- 純利益の予想の変化率を出せた開示と、そのうち 5% 以上の引き上げ: 本決算 2／0・期の途中の短信 0／0・業績予想の修正 5／3")      # 110・120・130 と、5% に満たない 132・変わらない 104（連結と単体は、くらべない）
+
+
+def test_half_year_figures_written_as_the_forecast_of_the_year_can_be_seen():
+    """第 2 四半期の種類の修正に、半年分の数字を通期の欄に書いたものが混じっていれば、大きな引き下げが多くなる。"""
+    fix = lambda i, day, kind="2Q", **values: doc(day, "earn", "2014-03-31", code=M.code(i), CurPerType=kind, **values)
+    docs = [doc("2013-05-10", "FY", "2013-03-31", code=M.code(i), NxFNp=100) for i in range(8)]
+    docs += [fix(0, "2013-10-01", FNP=50), fix(1, "2013-10-01", FNP=70), fix(2, "2013-10-01", FNP=71), fix(3, "2013-10-01", FNP=110)]       # 半年分の欄が空の 4 件のうち、3 割以上の引き下げは 2 件
+    docs += [fix(4, "2013-10-01", FNP=40, FNP2Q=20), fix(5, "2013-10-01", "FY", FNP=30), fix(6, "2013-10-01", "FY", FNP=90), fix(7, "2013-10-01", "FY", FNP=120)]
+    days = pd.bdate_range("2013-01-01", "2014-06-30")
+    x, out = M.flat(days, [M.code(i) for i in range(8)]), K.Found()
+    K.say_revisions(M.world_of(x, x, docs=docs), out)
+    assert out.lines[1] == ("- 第 2 四半期の種類の修正のうち、通期の純利益があり、半年分の欄が全部空のもの: 4・3 割以上の引き下げの割合 50.0%（ほかの修正は 50.0%。"
+                            "半年分の数字を、通期の欄に書いたものが混じっていれば、ずっと高くなる）")
+    assert not out.stops
 
 
 
@@ -393,6 +408,18 @@ def test_without_the_table_of_yahoo_one_line_says_so(r):
     finally:
         r.yahoo = kept
     assert out.lines == ["- 手元の Yahoo の配当の表（data/stocks/jp_div.csv）が無いか、くらべられる会社が無いので、そちらとの見くらべは、していない"] and not out.stops
+
+
+def test_a_year_without_any_dividend_is_shown_as_zero(r):
+    kept = r.own
+    try:
+        r.own, out = kept[kept["ex_date"].dt.year != 2013], K.Found()
+        K.say_dividends(r, out)
+    finally:
+        r.own = kept
+    line, = [x for x in out.lines if "行の数" in x]
+    n = dict(x.split() for x in line.split(": ")[1].split("・"))
+    assert list(n) == [str(y) for y in sorted(set(r.w.index.year))] and n["2013"] == "0" and n["2014"] != "0"     # 丸ごと抜けた年に、気づけるように
 
 
 def test_the_dividends_match_when_both_tables_agree(r):

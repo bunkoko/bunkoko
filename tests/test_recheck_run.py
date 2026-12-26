@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
 from types import SimpleNamespace
@@ -350,6 +351,7 @@ def _command(tmp_path, monkeypatch, result, check_warns: list[str] | None = None
     seen["checked"] = checked
     m = T._script("jq_recheck_run")
     monkeypatch.setattr(m, "_getter", lambda: (_ for _ in ()).throw(AssertionError("ネットにつなごうとした")))
+    monkeypatch.setattr(J, "CALC_LOCK", tmp_path / "home" / "recheck.lock")
     return m, ["recheck", "--dir", str(root), "--universe", str(uni), "--trading-days", str(td), "--out", str(tmp_path / "out")], seen
 
 
@@ -470,6 +472,30 @@ def test_the_command_calculates_when_nothing_warns_and_stops_when_the_tables_can
     f = m.main([*args, "--before", "105"])
     assert f.exists() and (seen["before"], seen["planned"], seen["reading"], seen["weekly"]) == (105, 4, "registered", False)
     assert "1 回だけの計算を始める" in capsys.readouterr().out and len(seen["checked"][-1]) > 20
+
+
+def test_only_one_calculation_runs_at_a_time(tmp_path, monkeypatch, result, capsys):
+    """同じ頼みが、別の会話から重なっても、2 本目は始めない（1 回だけの印は、終わってから置くので、それだけでは止まらない）。取得とは別の印なので、別のデータの取得とは、一緒に動かせる。"""
+    m, args, seen = _command(tmp_path, monkeypatch, result)
+    monkeypatch.setattr(J, "LOCK_FILE", tmp_path / "home" / "jquants.lock")
+    _decided(monkeypatch)
+    _soft(monkeypatch, [])
+    held, real = [], R.run
+    monkeypatch.setattr(R, "run", lambda *a, **k: held.append((J.CALC_LOCK.read_text(), J.LOCK_FILE.exists())) or real(*a, **k))
+    J.CALC_LOCK.parent.mkdir(parents=True)
+    J.CALC_LOCK.write_text(str(os.getpid()))                                  # もう 1 本が動いている
+    with pytest.raises(SystemExit, match="もう 1 本の J-Quants の確かめ直しの計算が動いている.*終わるのを待つ"):
+        m.main([*args, "--before", "104"])
+    assert held == [] and seen["checked"] == [] and J.CALC_LOCK.exists()
+    m.main([*args, "--check"])                                                # 点検は、いつでも動かせる
+    J.CALC_LOCK.unlink()
+    monkeypatch.setattr(S, "check", lambda *a, **k: (["点検の行"], ["⚠ 点検の ⚠"]))
+    with pytest.raises(SystemExit, match="止めた: 点検に ⚠"):
+        m.main([*args, "--before", "104"])
+    assert not J.CALC_LOCK.exists()                                           # 止まっても、印を残さない
+    monkeypatch.setattr(S, "check", lambda *a, **k: (["点検の行"], []))
+    m.main([*args, "--before", "104"])
+    assert held == [(str(os.getpid()), False)] and not J.CALC_LOCK.exists()
 
 
 # --------------------------------------------------------------------------- 別の出所の営業日の表（./cfd jquants days。8.2 の 8）

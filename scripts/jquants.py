@@ -33,10 +33,11 @@ from cfdbot import jquants as J  # noqa: E402
 from cfdbot import survivorship as S
 
 
-def _lock() -> Path:
+def _lock(f: Path | None = None, what: str = "作業（取得・確認・足す検証の計算）") -> Path:
     """同時に 2 本動かさない（速さの決まりを守るため）。印はキーと同じ所に 1 つ（~/.bunkoko/jquants.lock）で、fetch も check も同じ印を見る
-    （2026-11-11 点検の指摘で直した。前は置き場所ごと・fetch だけだった）。前の回が落ちて残った印は、その番号のプログラムがもう無ければ消す。"""
-    f = J.LOCK_FILE
+    （2026-11-11 点検の指摘で直した。前は置き場所ごと・fetch だけだった）。前の回が落ちて残った印は、その番号のプログラムがもう無ければ消す。
+    f を渡せば、別の印（確かめ直しの計算の間だけ置く J.CALC_LOCK）。"""
+    f = f or J.LOCK_FILE
     f.parent.mkdir(parents=True, exist_ok=True)
     for _ in range(2):
         try:
@@ -61,7 +62,7 @@ def _lock() -> Path:
                 except OSError:
                     alive = False
             if alive:
-                raise SystemExit(f"もう 1 本の J-Quants の作業（取得・確認・足す検証の計算）が動いている（{f}、番号 {pid or '?'}）。終わるのを待つ")
+                raise SystemExit(f"もう 1 本の J-Quants の{what}が動いている（{f}、番号 {pid or '?'}）。終わるのを待つ")
             f.unlink(missing_ok=True)
             continue
         with os.fdopen(fd, "w") as h:
@@ -131,10 +132,24 @@ def _recheck(args) -> Path:
     """確かめ直し（段階 3。docs/survivorship.md 8.7・8.8 の 70）。--check は点検と予行だけ（何度でもよい）。付けなければ、そのあと 1 回だけ計算する。"""
     from cfdbot import recheck as R
 
+    if args.check:
+        return _recheck_now(args)
+    try:                                                    # もう計算した・利用者の決め・指令役の合図・試した数・営業日の表が付いているか・プラン
+        R.gate(Path(args.dir), args.before, args.trading_days)    # （止めを言う順は 8.8 の 71。営業日の表を読むのは、この後）
+    except J.Stop as e:
+        raise SystemExit(f"止めた: {e}")
+    lock = _lock(J.CALC_LOCK, "確かめ直しの計算")           # 1 回だけの印は、終わってから置くので、動いている間は、これで 2 本目を止める（8.8 の 77）
+    try:
+        return _recheck_now(args)
+    finally:
+        lock.unlink(missing_ok=True)
+
+
+def _recheck_now(args) -> Path:
+    from cfdbot import recheck as R
+
     root = Path(args.dir)
     try:
-        if not args.check:                                  # もう計算した・利用者の決め・指令役の合図・試した数・営業日の表が付いているか・プラン
-            R.gate(root, args.before, args.trading_days)    # （止めを言う順は 8.8 の 71。営業日の表を読むのは、この後）
         td = J.read_trading_days(Path(args.trading_days)) if args.trading_days else None
         lines, warns = S.check(root, universe=Path(args.universe), trading_days=td)
     except J.Stop as e:

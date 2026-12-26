@@ -162,6 +162,8 @@ def schedules(r: Ready, plans: dict, out: Found) -> None:
     cut = N.SOONER
     parts = {f"{cut} 日以上早い": x >= cut, f"1〜{cut - 1} 日早い": (x > 0) & (x < cut), "同じ": x == 0, f"1〜{cut - 1} 日遅い": (x < 0) & (x > -cut), f"{cut} 日以上遅い": x <= -cut, "決められない": np.isnan(x)}
     out.say("  早さ（同じ四半期の会社のまん中との差）: " + "・".join(f"{k} {on.sum():,}" for k, on in parts.items()))
+    twice = t.groupby(["j", "pub"]).size().loc[lambda n: n > 1].index.get_level_values("pub").to_numpy()
+    out.say("  同じ会社が、同じ日に、2 つ以上の四半期の最初の予定を出した数: " + (years(pd.Series(year_of(twice)).value_counts().sort_index()) or "無い"))
     if not len(wait) or np.median(wait) < NOTICE_LEAST:
         out.stop((15,), f"最初の予定から発表までの日数のまん中が {np.median(wait) if len(wait) else 0:,.0f} 営業日で、{NOTICE_LEAST} 営業日より短い")
 
@@ -344,7 +346,7 @@ def texts(r: Ready, plans: dict, out: Found) -> None:
     few = _few_months(w, many, str(since), REPORTS_LEAST)
     if few:
         out.stop((31,), f"新しい大量保有報告書が {REPORTS_LEAST} 件に届かない月がある: {few}")
-    read = (many - bad.reindex(many.index, fill_value=0))[many.index >= str(since)]
+    read = (many - bad.reindex(many.index, fill_value=0))[(many.index >= str(since)) & (many.index <= f"{w.index[-1]:%Y-%m}")]      # 日足の終わりより後の月は、計算に使わない
     short = read[read < H.WHOLE * many.reindex(read.index)]
     if len(short):
         out.stop((31,), f"本文を読めた割合が、{H.WHOLE:.0%} に届かない月がある: " + "・".join(f"{m} {n:,}／{many[m]:,}" for m, n in short.items()))

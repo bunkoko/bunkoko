@@ -32,6 +32,7 @@ MAX_BAD = 5                                         # 続けてこの数だけ�
 NAMES = {"purpose": "保有目的", "proposal": "重要提案行為等"}
 WHOLE = 0.95                                        # 「本文がそろっている月」: 新しい大量保有報告書のうち、欄を読めた割合（docs/jquants_added.md 11 章）
 FIRST = 5                                           # 取得の様子に出す、印のある届出の日の数（契約する月を決めるのに使う。docs/survivorship.md 9.3）
+SOON = "17"                                         # 初めの月の、この日までの印から買いが 1 つでも出れば、60 か月に届く（同じ 9.3 の決め方の日）
 DONE = ("ok", "empty", "gone")
 KEY_WORD = "重要提案行為"
 SIGN, DENIED, NONE = "印", "打ち消し", "書き込みなし"      # 検証（JM-31）が使う表での、2 つの欄の読み
@@ -475,8 +476,10 @@ def status_lines(data, today) -> list[str]:
             L.append(f"31 番の検証には {LEAST} か月が要る: 日足が {m + LEAST - 1} の終わりまであれば届く"
                      f"（{m} の後ろのほうまで、印のある届出が 1 件も無ければ、{m + LEAST} の終わりまで）")
             f = filings(data)
-            days = f.loc[((f["Proposal"] == SIGN) | (f["Purpose"] == SIGN)) & (f["Code"] != "") & (f["SubDate"] >= f"{m}-01"), "SubDate"]           # 出た順
-            L.append(f"印のある届出の、早いほうから {FIRST} 件の日（会社の証券コードが分かるものだけ）: " + ("・".join(days.head(FIRST)) or "まだ無い"))
+            f = f.loc[((f["Proposal"] == SIGN) | (f["Purpose"] == SIGN)) & (f["Code"] != "") & (f["SubDate"] >= f"{m}-01"), ["SubDate", "Code"]]     # 出た順
+            head, soon = f.head(FIRST), f[f["SubDate"] <= f"{m}-{SOON}"]
+            L.append(f"印のある届出の、早いほうから {FIRST} 件の日（会社の証券コードが分かるものだけ）: " + ("・".join(head["SubDate"]) or "まだ無い")
+                     + (f"（ちがう会社で {head['Code'].nunique()} 社。{m}-{SOON} までの印は {len(soon):,} 件・{soon['Code'].nunique():,} 社）" if len(head) else ""))
         short = t[(t["read"] < WHOLE * t["new"]) & (t.index > str(m))] if m is not None and not len(left) else t.head(0)
         if len(short):
             L.append(f"⚠ その後で、読めた割合が {WHOLE:.0%} に届かない月: " + "、".join(f"{i}（{r.read}/{r.new}）" for i, r in zip(short.index, short.itertuples())))

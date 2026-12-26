@@ -75,20 +75,30 @@ def test_records_finds_the_container_and_pick_ignores_case():
     assert J.pick(["code", "ScaleCat"], "Code") == "code" and J.pick(["x"], "Code") is None
 
 
-def test_client_waits_between_calls_retries_429_once_and_stops_on_the_second():
-    slept = []
-    seq = iter([(429, b""), (200, b'{"data": [{"a": 1}]}')])
-    c = J.Client(lambda p, q: next(seq), interval=13.0, sleep=slept.append, log=lambda s: None)
+def test_client_waits_between_calls_and_waits_longer_each_time_it_is_told_to_slow_down():
+    said, slept = [], []
+    seq = iter([(429, b""), (429, b""), (200, b'{"data": [{"a": 1}]}'), (429, b""), (200, b'{"data": []}')])
+    c = J.Client(lambda p, q: next(seq), interval=13.0, sleep=slept.append, log=said.append)
     r = c.get("/x", {})
-    assert r.ok and len(r.rows) == 1 and slept == [120.0, 13.0]                         # 最初の呼び出しの前は待たない。429 の後は 2 分
-    c2 = J.Client(lambda p, q: (429, b""), sleep=lambda s: None, log=lambda s: None)
-    try:
+    assert r.ok and len(r.rows) == 1 and slept == [120.0, 13.0, 360.0, 13.0]            # 最初の呼び出しの前は待たない。429 の後は 2 分、続けば 6 分
+    assert c.get("/x", {}).ok and slept[4:] == [13.0, 120.0, 13.0]                      # 取れたら、次は、また 2 分から
+    assert said == ["  回数の上限（429）。120 秒待って、やり直す", "  回数の上限（429）。360 秒待って、やり直す", "  回数の上限（429）。120 秒待って、やり直す"]
+    waits, calls = [], []
+    c2 = J.Client(lambda p, q: calls.append(p) or (429, b""), interval=1.2, sleep=waits.append, log=lambda s: None)
+    with pytest.raises(J.Stop, match="回数の上限（429）が続いた"):
         c2.get("/x", {})
-        raise AssertionError("止まらなかった")
-    except J.Stop as e:
-        assert "429" in str(e)
-    r403 = J.Client(lambda p, q: (403, b'{"message": "not in your plan"}'), sleep=lambda s: None, log=lambda s: None).get("/x", {})
-    assert r403.status == 403 and "not in your plan" in r403.message
+    assert len(calls) == 4 and waits == [120.0, 1.2, 360.0, 1.2, 600.0, 1.2]            # 20 分近く続いたら、止まる
+    r403 = J.Client(lambda p, q: calls.append(p) or (403, b'{"message": "not in your plan"}'), sleep=lambda s: None, log=lambda s: None).get("/x", {})
+    assert r403.status == 403 and "not in your plan" in r403.message and len(calls) == 5      # 権限の断りは、待っても直らないので、やり直さない
+
+
+def test_client_waits_out_a_short_failure_of_the_server():
+    for codes, status, waited in (((503, 200), 200, [30.0]), ((500, 502, 503, 200), 200, [30.0, 120.0, 300.0]), ((500,) * 9, 500, [30.0, 120.0, 300.0])):
+        seq, waits, said = iter(codes), [], []
+        c = J.Client(lambda p, q, seq=seq: (next(seq), b'{"data": [], "message": "busy"}'), interval=1.2, sleep=waits.append, log=said.append)
+        r = c.get("/x", {})
+        assert r.status == status and [w for w in waits if w != 1.2] == waited          # 続けば、その日は「取れなかった」（次の回に、また頼む）
+        assert said[0] == f"  サーバーの誤り（{codes[0]}）。30 秒待って、やり直す"
 
 
 def test_check_finds_gone_companies_their_prices_and_revision_documents(tmp_path):
@@ -227,7 +237,7 @@ def test_fetch_resumes_and_skips_done_days(tmp_path):
 
 
 def test_fetch_retries_failed_days_and_lost_files_next_time(tmp_path):
-    get, calls = _fake_fetch(fail={("/equities/bars/daily", "2024-12-25"): 1})
+    get, calls = _fake_fetch(fail={("/equities/bars/daily", "2024-12-25"): 1 + len(J.SERVER_WAITS)})        # 待っても、サーバーの誤りのまま
     r1 = J.run_fetch(_client(get), F0, pd.Timestamp("2024-12-27"), ["bars"], "free", root=tmp_path, now=NOW, log=lambda s: None)
     assert r1["kinds"]["bars"]["failed"] == 1 and r1["stopped"] is None
     st = J.fetch_status(tmp_path)
@@ -246,6 +256,17 @@ def test_fetch_stops_after_three_refusals_in_a_row(tmp_path):
     r = J.run_fetch(_client(get), F0, F1, ["bars", "fins"], "free", root=tmp_path, now=NOW, log=lambda s: None)
     assert len(calls) == J.MAX_REFUSALS and "断られた" in r["stopped"]
     assert not list(tmp_path.glob("bars/*.gz"))
+
+
+def test_a_long_server_failure_is_not_called_a_refusal(tmp_path):
+    """J-Quants の側の誤り（500 番台）が続いて止まったときは、キーやプランを疑わせない（手順の「試し直さずに指令役へ」に当たって、有料の月の 1 日が、待ちで消えるため）。"""
+    get, _ = _fake_fetch()
+    fetch = lambda g: J.run_fetch(_client(g), F0, F1, ["bars"], "free", root=tmp_path, now=NOW, log=lambda s: None)
+    r = fetch(lambda path, params: (503, b"<html>") if params["date"] >= "2025-01-14" else get(path, params))
+    assert "J-Quants の側の誤り（503）" in r["stopped"] and "1 時間" in r["stopped"] and "続きから取れる" in r["stopped"]
+    assert "断られた" not in r["stopped"] and "キー" not in r["stopped"] and r["kinds"]["bars"]["failed"] == J.MAX_REFUSALS
+    r = fetch(get)                                                                # 直った後は、同じ命令で、取れなかった日も取れる
+    assert r["stopped"] is None and J.fetch_status(tmp_path)["kinds"]["bars"]["failed"] == []
 
 
 def test_fetch_stops_on_429_and_keeps_what_it_has(tmp_path):
@@ -279,6 +300,20 @@ def test_fetch_keeps_the_pace_per_plan_and_per_path(tmp_path):
     assert sleeps2 == [0.15, 1.2, 1.2]                                 # 財務は全プラン 1 分 60 回より速くしない
     assert 60 / J.PLAN_INTERVAL["free"] <= 5 and 60 / J.PLAN_INTERVAL["premium"] <= 500 and 60 / J.PATH_INTERVAL["/fins/summary"] <= 60
     assert all(v >= J.MIN_INTERVAL for v in J.PLAN_INTERVAL.values())
+
+
+def test_the_progress_is_told_as_it_goes(tmp_path, monkeypatch):
+    get, _ = _fake_fetch(page_bars=False)
+    said: list[str] = []
+    monkeypatch.setattr(J, "EVERY", 20)
+    J.run_fetch(_client(get), F0, F1, ["bars", "master"], "premium", root=tmp_path, now=NOW, log=said.append)
+    assert said == ["bars: これから取る日 50（2024-12-23〜2025-02-28）", "  2025-01-17 まで（20/50）", "  2025-02-14 まで（40/50）", "master: これから取る日 3（2024-12-31〜2025-02-28）"]
+    told = []
+    monkeypatch.setattr("builtins.print", lambda *a, **k: told.append((a, k)))
+    J.say("様子")                                                       # 記録のファイルにも、その場で届くように、ためずに書き出す
+    assert told == [(("様子",), {"flush": True})]
+    import inspect
+    assert all(inspect.signature(f).parameters["log"].default is J.say for f in (J.http_getter, J.Client.__init__, J.run_fetch, J.run_check))
 
 
 def test_changing_plan_refetches_and_recent_empty_days_are_asked_again(tmp_path):
@@ -570,7 +605,7 @@ def test_one_lock_for_every_dir_and_for_check_and_stale_locks_are_cleared(tmp_pa
                  sleep=lambda s: None)
 
 
-def test_network_exceptions_become_stop_after_one_retry_and_fetch_keeps_state(tmp_path):
+def test_network_exceptions_are_waited_out_for_an_hour_and_fetch_keeps_state(tmp_path):
     import http.client
 
     class Resp:
@@ -586,22 +621,26 @@ def test_network_exceptions_become_stop_after_one_retry_and_fetch_keeps_state(tm
             return b'{"data": []}'
 
     for exc in (TimeoutError("timed out"), ConnectionResetError("reset"), http.client.IncompleteRead(b"x")):
-        n, waits = {"i": 0}, []
+        n, waits, said = {"i": 0}, [], []
 
         def opener(req, timeout, exc=exc, n=n):
             n["i"] += 1
             raise exc
-        g = J.http_getter("SECRETKEY", sleep=waits.append, opener=opener)
+        g = J.http_getter("SECRETKEY", sleep=waits.append, opener=opener, log=said.append)
         with pytest.raises(J.Stop) as e:
             g("/x", {"date": "2026-09-01"})
-        assert n["i"] == 2 and waits == [J.NET_RETRY_WAIT] and "SECRETKEY" not in str(e.value) and "続きから" in str(e.value)
-    seq = iter([TimeoutError("t"), None])
+        assert n["i"] == 7 and waits == [30.0, 120.0, 300.0, 600.0, 900.0, 1800.0] and "続きから" in str(e.value)       # 1 時間あまり待って、だめなら止まる
+        assert len(said) == 6 and said[1].startswith("  つながらない（") and said[1].endswith("）。120 秒待って、やり直す")
+        assert "SECRETKEY" not in str(e.value) + "".join(said) and "2026-09-01" not in "".join(said)
+    seq, waits = iter([TimeoutError("t")] * 3 + [None] + [TimeoutError("t")] + [None]), []
 
     def flaky(req, timeout):
         if next(seq) is not None:
             raise TimeoutError("t")
         return Resp()
-    assert J.http_getter("k", sleep=lambda s: None, opener=flaky)("/x", {}) == (200, b'{"data": []}')     # 1 回だけなら、やり直して続ける
+    g = J.http_getter("k", sleep=waits.append, opener=flaky, log=lambda s: None)
+    assert g("/x", {}) == (200, b'{"data": []}') and waits == [30.0, 120.0, 300.0]     # つながれば、そのまま続ける
+    assert g("/x", {}) == (200, b'{"data": []}') and waits[3:] == [30.0]               # 次に切れたときは、また 30 秒から
     get, _ = _fake_sep()
 
     def dies(path, params):

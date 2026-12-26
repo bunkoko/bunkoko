@@ -118,9 +118,9 @@ def refuse(root: Path) -> str | None:
     used = max(six, *(v["trial"] for v in done.values() if v.get("trial")), 0)
     if used > GO.before:
         return f"合図にある、計算の前の試した数（{GO.before}）が、もう使った通し番号（{used}）より小さい。指令役が、数を直してから"
-    if not done and GO.before + len(Q.NAMES) != Q.LAST:                           # 計算できない番号があっても、線は下げない（1.8）
-        return (f"この合図だと、足す検証の最後の番号が {GO.before + len(Q.NAMES)} になり、参考の線を引いた数（{Q.LAST}）と、ちがう。"
-                "指令役が、線（cfdbot/added/judge.py の LAST）と、docs/jquants_added.md 1.8 の文を直してから")
+    if not done and GO.before + len(Q.NAMES) > Q.LAST:                            # 計算されない検証があって、番号が若くなっても、線は下げない（1.8）
+        return (f"この合図だと、足す検証の最後の番号が {GO.before + len(Q.NAMES)} になり、参考の線を引いた数（{Q.LAST}）を超える。"
+                "指令役が、線（cfdbot/added/judge.py の LAST）を上げて、docs/jquants_added.md 11 章に書いてから")
     lost = [v["file"] for n, v in done.items() if v.get("file") and (GO.last or (n == 38 and 39 in left(root))) and not Path(v["file"]).exists()]
     if lost:                                                                      # まとめ・39 と 38 の比べに要る。計算の後で気づくと、やり直せないので、先に見る
         return f"前の回に計算した、月ごとの数字のファイルが無い（{'・'.join(lost)}）。元の場所に戻してから"

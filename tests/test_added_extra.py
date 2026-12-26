@@ -288,6 +288,15 @@ def test_three_refusals_stop_that_kind_and_many_stop_everything(tmp_path):
     assert len(every.calls) == 3 * E.MAX_KINDS and "断られ" in out["stopped"]            # キーやプランの誤りなら、全部の入口をたたき続けない
 
 
+def test_a_server_failure_in_the_added_download_is_not_called_a_refusal(tmp_path):
+    """500 番台は J-Quants の側の誤り: 「断られた」と言うと、手順が「試し直さずに指令役へ」になり、待てば直るのに 1 日止まる。"""
+    down = lambda *those: lambda path, p: (503, b"<html>") if path in those else None
+    why = fetch(Site(down("/fins/details")), tmp_path)["kinds"]["details"]["why"]
+    assert "J-Quants の側の誤り（503）" in why and "続きから取れる" in why and "断られた" not in why
+    out = fetch(Site(down(*(k.path for k in E.KINDS.values()))), tmp_path / "b")
+    assert "J-Quants の側の誤り（503）" in out["stopped"] and "続きから取れる" in out["stopped"] and "断られた" not in out["stopped"] and "キー" not in out["stopped"]
+
+
 def test_a_lost_connection_stops_and_keeps_what_was_taken(tmp_path):
     def lost(path, p):
         if len(site.calls) == 12:

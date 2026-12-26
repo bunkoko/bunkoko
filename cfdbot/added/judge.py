@@ -14,7 +14,7 @@ from ..stats import expected_max_z
 from ..wide import core as K
 from ..wide.core import T_MIN, t_value
 
-LAST = 155                                  # 計画した最後の番号（番号がずれたら、計算の前に、ここと 1.8 の文を直す）
+LAST = 155                                  # 計画した最後の番号（超えるときだけ、計算の前に、ここを上げる。番号が若くなっても、下げない）
 LINE = round(expected_max_z(LAST), 3)       # 参考の線（LAST で 1 つ。2.681。1.8）
 LEAST, LEAST_YEARS = 60, 15                 # 判定に要る月の数（1.8）・21 だけは、回の数（JM-21）
 ROUNDS = (2009, 2025)                       # JM-21 で買う、最初と最後の年の終わり（17 回）

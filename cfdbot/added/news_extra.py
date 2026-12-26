@@ -98,6 +98,7 @@ def jm15(w: World) -> Plan:
     plan = after(w, (b[mark], j[mark]), (b[ok], j[ok]), LONGEST, ALL)
     for g in plan.groups:
         ends, at = np.full(len(w.codes), n + LONGEST), np.flatnonzero(ok & (b == g.b))
+        at = at[mark[at] | ~np.isin(j[at], j[at[mark[at]]])]                      # 同じ日に、2 つの四半期の予定を出した会社は、印の付いた四半期の発表だけを見る
         np.minimum.at(ends, j[at], leave[at])
         for late in ends[g.pool[g.pick]] > g.b + LONGEST:
             if g.b + LONGEST < n:

@@ -132,8 +132,10 @@ def test_the_last_line_of_the_check_says_what_may_be_done_next(monkeypatch, tmp_
     (tmp_path / T.MARKER).write_text("{こわれた", encoding="utf-8")
     assert "まだ計算しない" in T.next_step(clean, tmp_path, path) and "読めない" in T.next_step(clean, tmp_path, path)
     (tmp_path / T.MARKER).unlink()
-    monkeypatch.setattr(T, "GO", T.Go("2027-01-10", (10, 16), before=100))
-    assert "まだ計算しない" in T.next_step(clean, tmp_path, path) and "最後の番号が 139" in T.next_step(clean, tmp_path, path)      # 止まる理由が、合図の書き誤りなら、それを言う
+    (tmp_path / recheck.MARKER).write_text(json.dumps({"before": 110, "done": ["S-E1", "S-F1", "S-J7", "S-M2b", "S-C3", "S-E1s"]}), encoding="utf-8")
+    for before, why in ((100, "もう使った通し番号（116）より小さい"), (117, "最後の番号が 156")):                                   # 止まる理由が、合図の書き誤りなら、それを言う
+        monkeypatch.setattr(T, "GO", T.Go("2027-01-10", (10, 16), before=before))
+        assert "まだ計算しない" in T.next_step(clean, tmp_path, path) and why in T.next_step(clean, tmp_path, path)
     (tmp_path / recheck.MARKER).unlink()                                              # 登録済みの 6 つが、まだ済んでいない間は、合図があっても「計算は…」と言わない
     line = T.next_step(clean, tmp_path, path)
     assert "まだ計算しない" in line and "6 つの計算が、まだ済んでいない" in line and "計算は ./cfd" not in line
