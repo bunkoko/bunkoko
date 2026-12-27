@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" width="1920" height="1080">
+<defs>
+<radialGradient id="g" cx=".5" cy=".45" r=".75">
+<stop offset="0" stop-color="#262b30"/>
+<stop offset=".95" stop-color="#1c2024"/>
+</radialGradient>
+<radialGradient id="l">
+<stop offset="0" stop-color="#f0c46a" stop-opacity=".34"/>
+<stop offset="1" stop-color="#f0c46a" stop-opacity="0"/>
+</radialGradient>
+</defs>
+<rect width="1920" height="1080" fill="url(#g)"/>
+<rect x="1240" y="230" width="330" height="330" rx="6" fill="#345061" opacity="1"/>
+<circle cx="1480" cy="316" r="38" fill="#eee7d8" opacity="0.9"/>
+<line x1="1405" y1="230" x2="1405" y2="560" stroke="#1c2024" stroke-width="10" stroke-linecap="round"/>
+<line x1="1240" y1="395" x2="1570" y2="395" stroke="#1c2024" stroke-width="10" stroke-linecap="round"/>
+<rect x="1240" y="230" width="330" height="330" rx="6" fill="none" stroke="#5a6068" stroke-width="12"/>
+<g transform="translate(610 300) rotate(-12)" opacity="0.95">
+<rect x="-62" y="-80" width="124" height="160" rx="6" fill="#5a6068" opacity="1"/>
+<line x1="-34" y1="-40" x2="34" y2="-40" stroke="#1c2024" stroke-width="8" stroke-linecap="round"/>
+<line x1="-34" y1="-8" x2="34" y2="-8" stroke="#1c2024" stroke-width="8" stroke-linecap="round"/>
+<line x1="-34" y1="24" x2="10" y2="24" stroke="#1c2024" stroke-width="8" stroke-linecap="round"/>
+</g>
+<g transform="translate(800 220) rotate(5)" opacity="0.8">
+<rect x="-62" y="-80" width="124" height="160" rx="6" fill="#5a6068" opacity="1"/>
+<line x1="-34" y1="-40" x2="34" y2="-40" stroke="#1c2024" stroke-width="8" stroke-linecap="round"/>
+<line x1="-34" y1="-8" x2="34" y2="-8" stroke="#1c2024" stroke-width="8" stroke-linecap="round"/>
+<line x1="-34" y1="24" x2="10" y2="24" stroke="#1c2024" stroke-width="8" stroke-linecap="round"/>
+</g>
+<g transform="translate(990 290) rotate(14)" opacity="0.62">
+<rect x="-62" y="-80" width="124" height="160" rx="6" fill="#5a6068" opacity="1"/>
+<line x1="-34" y1="-40" x2="34" y2="-40" stroke="#1c2024" stroke-width="8" stroke-linecap="round"/>
+<line x1="-34" y1="-8" x2="34" y2="-8" stroke="#1c2024" stroke-width="8" stroke-linecap="round"/>
+<line x1="-34" y1="24" x2="10" y2="24" stroke="#1c2024" stroke-width="8" stroke-linecap="round"/>
+</g>
+<circle cx="752" cy="420" r="10" fill="#5a6068" opacity="1"/>
+<circle cx="764" cy="452" r="7" fill="#5a6068" opacity="1"/>
+<rect x="1080" y="746" width="380" height="20" rx="4" fill="#eee7d8" opacity="1"/>
+<rect x="1110" y="764" width="20" height="96" rx="0" fill="#eee7d8" opacity="1"/>
+<rect x="1410" y="764" width="20" height="96" rx="0" fill="#eee7d8" opacity="1"/>
+<rect x="1200" y="700" width="120" height="46" rx="8" fill="#86cff5" opacity="0.9"/>
+<line x1="330" y1="866" x2="1700" y2="866" stroke="#eee7d8" stroke-width="10" stroke-linecap="round"/>
+<circle cx="775" cy="540" r="58" fill="#eee7d8" opacity="1"/>
+<line x1="740" y1="662" x2="716" y2="790" stroke="#eee7d8" stroke-width="104" stroke-linecap="round"/>
+<line x1="720" y1="830" x2="880" y2="760" stroke="#eee7d8" stroke-width="52" stroke-linecap="round"/>
+<line x1="884" y1="762" x2="930" y2="850" stroke="#eee7d8" stroke-width="46" stroke-linecap="round"/>
+<line x1="770" y1="650" x2="880" y2="716" stroke="#eee7d8" stroke-width="34" stroke-linecap="round"/>
+</svg>
