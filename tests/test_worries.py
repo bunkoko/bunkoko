@@ -128,6 +128,31 @@ def test_normalize_and_block(conn):
     assert w["llm"] == "fake-worry-llm" and w["prompt_ver"] == "worries_v1"
 
 
+@pytest.mark.parametrize(
+    ("text", "word"),
+    [
+        ("選挙で誰に入れればいいか分からない", "選挙で"),
+        ("どこに投票するか家族と意見が合わない", "投票"),
+        ("支持する政党を友人に言えない", "政党"),
+    ],
+)
+def test_politics_worries_are_blocked(text, word):
+    """2026-12-27 オーナー 質問3：政治の判断の悩みで動画を作らない。"""
+    assert keyword_block(text, CATEGORIES) == ("政治の判断", word)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "ニュージーランドの選挙人名簿から無作為に選ばれた500人",  # 研究の台帳の調べた人
+        "国民生活に関する世論調査（内閣府）",
+        "仕事の量が多すぎて、毎日やり切れない",
+    ],
+)
+def test_politics_words_leave_sources_and_other_worries_alone(text):
+    assert keyword_block(text, CATEGORIES) is None
+
+
 def test_trailing_period_removed():
     from koten.worries.master import validate
 

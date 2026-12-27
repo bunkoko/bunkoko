@@ -1,4 +1,4 @@
-"""形式 S の台本の書き手（koten.script.s_writer と prompts/script_v13.md）。
+"""形式 S の台本の書き手（koten.script.s_writer と prompts/script_v14.md）。
 
 企画と鍵は tests/test_placeholders_s.py の s_data（ch0 opening・ch1 stats_past・ch2 stats_now・
 ch3 study・ch4 coping：t_after・ch5 coping_extra：t_other・ch6 recap・ch7 story・ch8 ending）。
@@ -64,7 +64,7 @@ PROMPTS = REPO_ROOT / "prompts"
 PERSONA = load_personas(DEFAULT_CONFIG_DIR)[0]  # s_data の企画の例え話の人物（P01）
 NAME = PERSONA["name"]
 SLOTS = {"persona_name": NAME, "persona_job": PERSONA["job"]}
-RAW_SYSTEM = load_prompt(PROMPTS, "script_v13")[0]
+RAW_SYSTEM = load_prompt(PROMPTS, "script_v14")[0]
 SYSTEM = fill(RAW_SYSTEM, **SLOTS)  # プロンプトの決まり（system。人物を差し込んだ文）
 GUIDE = {role: fill(g, **SLOTS) for role, g in S_ROLE_GUIDE.items()}  # 章の書き方（差し込み後）
 COPING = fill(_COPING, **SLOTS)
@@ -428,7 +428,7 @@ def test_written_chapters_pass_the_checks(s_data):
 
 def examples(text):
     """書き方の中の手本の文：「。」で終わるか、記号を含む「」（書かない言い方の例は「。」で終えず、
-    記号を含めない。prompts/script_v13.md の頭の注）。"""
+    記号を含めない。prompts/script_v14.md の頭の注）。"""
     return [
         ex
         for ex in EXAMPLE.findall(text)
@@ -807,6 +807,14 @@ def test_writer_refuses_a_plan_without_persona(s_data):
     with pytest.raises(ValueError, match="例え話の人物"):
         writer(fake).write_chapter(chapter(bare, "stats_now"), bare, previous=[], feedback=[])
     assert fake.prompts == []  # AI を呼ぶ前
+
+
+# --- 助言をしない・専門家のふりをしない（2026-12-27 オーナー 質問3。script_v14） ------------------
+
+
+def test_writer_is_told_not_to_advise_or_pose_as_an_expert():
+    assert "健康・医療・服薬・お金・法律・政治の判断や助言をしない" in RAW_SYSTEM
+    assert "語り手を、専門家や、多くの人の相談に乗ってきた人のように書かない" in RAW_SYSTEM
 
 
 # --- 入り方と数字の章の順（2026-12-20 オーナー 質問2。script_v13） -------------------------------

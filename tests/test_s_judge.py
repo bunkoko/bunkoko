@@ -1,4 +1,4 @@
-"""形式 S の判定役（koten.script.s_judge と prompts/judge_v10.md）。
+"""形式 S の判定役（koten.script.s_judge と prompts/judge_v11.md）。
 
 決まりの文は、s_data の企画の例え話の人物（台帳の先頭 P01）を差し込んだ system（SYSTEM）で見る。
 """
@@ -31,7 +31,7 @@ from tests.test_s_checks import GOOD, chapter_with
 PROMPTS = REPO_ROOT / "prompts"
 PERSONA = load_personas(DEFAULT_CONFIG_DIR)[0]  # s_data の企画の例え話の人物（P01）
 NAME = PERSONA["name"]
-RAW_SYSTEM = load_prompt(PROMPTS, "judge_v10")[0]
+RAW_SYSTEM = load_prompt(PROMPTS, "judge_v11")[0]
 SYSTEM = fill(RAW_SYSTEM, persona_name=NAME, persona_job=PERSONA["job"])
 EXTRA = "仕事が終わらない日は、夜まで続くのかもしれない。"
 
@@ -161,7 +161,7 @@ def test_verdict_ignores_unknown_problem_and_formats_all():
 
 def test_problems_match_schema():
     items = S_JUDGE_SCHEMA["properties"]["sentences"]["items"]["properties"]["problems"]["items"]
-    assert set(items["enum"]) == set(BASE_PROBLEMS) and len(BASE_PROBLEMS) == 13
+    assert set(items["enum"]) == set(BASE_PROBLEMS) and len(BASE_PROBLEMS) == 14
     assert set(PROBLEMS) - set(BASE_PROBLEMS) == {"listener_claim", "listener_off"}
 
 
@@ -384,6 +384,10 @@ def test_judge_v10_does_not_call_the_guide_examples_vague():
     [
         ("vague_reference", "指すものがあいまいな言い方がある（何を指すかを名前で書く）"),
         ("early_answer", "はじめの章で答えを先に言っている"),
+        (
+            "expert_advice",
+            "健康・お金・法律・政治の助言をしているか、語り手が専門家や経験者のふりをしている",
+        ),
     ],
 )
 def test_new_problems_are_issues(s_data, key, words):
@@ -396,16 +400,29 @@ def test_new_problems_are_issues(s_data, key, words):
     ]
 
 
-def test_script_defaults_are_v13_and_judge_v10():
+def test_judge_v11_names_expert_advice():
+    """2026-12-27 オーナー 質問3：健康・お金・法律・政治の助言と、専門家のふりを止める。
+    確かめ済みの文の紹介・提案・人物の暮らしの描写は止めない。"""
+    advice = SYSTEM.split("- expert_advice：")[1].split("問題としないもの")[0]
+    for word in ("健康", "お金", "法律", "政治", "病名や体の状態を言い当てる", "ふりをする"):
+        assert word in advice, word
+    assert "「これは私の考えだが」のような押しつけない言い方を付けても" in advice
+    allowed = SYSTEM.split("問題としないもの")[1].split("迷うときは")[0]
+    assert allowed.count("expert_advice にしない") == 2
+    assert "一覧の提案を語り手の考えとして話す文" in allowed
+    assert "見る人に勧めずに描くだけの文" in allowed
+
+
+def test_script_defaults_are_v14_and_judge_v11():
     from koten.config import load_settings
     from koten.script.writer import ScriptConfig
 
-    assert ScriptConfig().s_prompt == "script_v13"
-    assert ScriptConfig().s_judge_prompt == "judge_v10"
+    assert ScriptConfig().s_prompt == "script_v14"
+    assert ScriptConfig().s_judge_prompt == "judge_v11"
     script = load_settings(DEFAULT_CONFIG_DIR / "settings.toml").section("script")
-    assert script["s_prompt"] == "script_v13" and script["s_judge_prompt"] == "judge_v10"
+    assert script["s_prompt"] == "script_v14" and script["s_judge_prompt"] == "judge_v11"
     j = FakeJudge()
-    assert SJudge(j, PROMPTS).system == RAW_SYSTEM  # SJudge の既定も judge_v10
+    assert SJudge(j, PROMPTS).system == RAW_SYSTEM  # SJudge の既定も judge_v11
 
 
 # ---- 聞き手の猫の文（listener）。猫の文を番号つきで見せる ----

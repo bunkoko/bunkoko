@@ -657,7 +657,7 @@ def test_s_made_lines_follow_the_charts_drawn_from_the_screen_layer():
 def test_fixed_notices_name_the_sections_not_vague_words():
     """2026-12-20 オーナー「曖昧さを残した文章は説明欄でもそうだが、動画中でも使わないでほしい」。
     決まった注意書きは、指すものを説明欄の見出しの名前で書く。"""
-    assert NOTICE_ADVICE == "この動画は、医療・お金・法律について助言するものではありません。"
+    assert NOTICE_ADVICE == "この動画は、医療・お金・法律・政治について助言するものではありません。"
     for text in (
         NOTICE_ALWAYS,
         NOTICE_ADVICE,
