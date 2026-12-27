@@ -476,6 +476,33 @@ def render_cards(
     return out
 
 
+def render_scenes(
+    scenes: Mapping[str, Path],
+    media: Path,
+    *,
+    width: int = 1920,
+    height: int = 1080,
+) -> dict[str, str]:
+    """場面の絵（名前 → SVG）を scenes/<名前>.png に撮り、名前 → media からの相対パスを返す。"""
+    out: dict[str, str] = {}
+    if not scenes:
+        return out
+    with _browser() as browser:
+        page = _new_page(browser, width, height, DESIGN_HEIGHT)
+        for name, svg in scenes.items():
+            uri = "data:image/svg+xml;base64," + base64.b64encode(svg.read_bytes()).decode("ascii")
+            page.set_content(
+                "<style>html,body{margin:0;background:#1c2024}"
+                "img{display:block;width:100vw;height:100vh;object-fit:cover}</style>"
+                f'<img alt="" src="{uri}">',
+                wait_until="load",
+            )
+            rel = f"scenes/{safe_name(name)}.png"
+            _write(media / rel, page.screenshot(type="png"))
+            out[name] = rel
+    return out
+
+
 def render_overlays(
     frames: Sequence[CatFrame],
     media: Path,

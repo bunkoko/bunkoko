@@ -5,7 +5,7 @@
 - 数字の項目（stat）が 1 つだけで、ほかが出典（source）だけの段落は、今の統計のカード（比べる記号は
   折れ線、1 点は chart）。見出しは確かめた短い言い方（{{stat_name:鍵}}）
 - それ以外で項目のある段落は、項目を層の順に並べた文字のカード（screen_card）
-- 項目の無い段落にはカードを作らない（写真）
+- 項目の無い段落にはカードを作らない（語りに合う場面の絵。koten.visuals.scenes）
 - 文は台本の記号のまま持っている。ここで Resolver に差し込む。解けない記号は
   UnresolvedPlaceholder のまま上げる
 """
@@ -70,7 +70,7 @@ def _stat_card(seg_id: str, text: str, resolver: Resolver) -> CardSpec:
 def s_card_specs(
     script: dict[str, Any], resolver: Resolver, warnings: list[str] | None = None
 ) -> list[CardSpec]:
-    """形式 S の台本のカードの中身。写真の段落には作らない。
+    """形式 S の台本のカードの中身。画面の文字の無い段落（場面の絵）には作らない。
 
     どこにも出ない画面の文字（段落の無い seg_id・章の頭の段落・一節の段落の事実以外）は、止めずに
     warnings に 1 文ずつ足す。一節の段落の物語の作品名・出典の行は、引用カードの出典と同じなので

@@ -15,7 +15,8 @@
         voice/<chapter_id>.wav     章ごとの音声
         voice/manifest.json        VoiceManifest
         cards/<名前>.png           カードの画像（1920×1080）
-        photos/<名前>.jpg          この回に使う写真（1920×1080 に切り抜いたもの）
+        photos/<名前>.jpg          この回に使う写真（1920×1080 に切り抜いたもの。形式 A〜D）
+        scenes/<名前>.png          この回に使う場面の絵（形式 S）。選んだ結果は scenes.json
         visuals/shots.json         ShotList
         render/<chapter_id>.mp4    章ごとの動画
         render/<episode_id>.mp4    完成した動画
@@ -221,7 +222,7 @@ class Shot:
     duration: float
     image: str  # media_dir からの相対パス
     motion: str  # zoom（写真：ゆっくり寄る）か still
-    kind: str  # photo・quote_card・title_card・chart
+    kind: str  # photo・scene（形式 S の場面の絵）・quote_card・title_card・chart
     seg_ids: list[str] = field(default_factory=list)
     # 聞き手の猫の重ね絵（猫がいる回は、切れ目なく続く）：
     # {"image": media からの相対パス, "start": ショットの頭からの秒, "end": 秒}

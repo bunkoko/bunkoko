@@ -19,6 +19,7 @@ from typing import Any
 import yaml
 
 from koten.config import REPO_ROOT, Settings
+from koten.llm import ChatLLM, make_llm
 from koten.media.model import (
     MANIFEST,
     SHOTS,
@@ -378,39 +379,93 @@ def _add_listener(
     log(f"猫の重ね絵 {len(out)} 枚")
 
 
-def step_visuals(
-    s: Settings, conn: sqlite3.Connection, episode_id: str, *, log: Callable[[str], None] = print
-) -> ShotList:
+def _plain_screen(media: Path, size: dict[str, int], log: Callable[[str], None]) -> str:
+    """色だけの画面（当てる絵が 1 枚も無いとき）。media からの相対パス。"""
     from koten.visuals.cards import render_cards
+
+    spec = CardSpec(seg_id="plain", type="title_card", title="")
+    plain = render_cards(
+        [spec],
+        media,
+        width=size["width"],
+        height=size["height"],
+        templates_dir=TEMPLATES,
+        log=log,
+    )
+    return plain["plain"]
+
+
+def _scene_shots(
+    s: Settings,
+    ep: Episode,
+    manifest: VoiceManifest,
+    cards: dict[str, str],
+    media: Path,
+    size: dict[str, int],
+    llm: ChatLLM | None,
+    warnings: list[str],
+    log: Callable[[str], None],
+) -> ShotList:
+    """形式 S：文字の出ない語りに、語りに合う場面の絵を当てる（写真は使わない）。"""
+    from koten.visuals import scenes as sc
+    from koten.visuals.cards import render_scenes
+    from koten.visuals.shots import build_scene_shots, narration_beats
+
+    beats = narration_beats(manifest, cards)
+    persona = (ep.data.plan or {}).get("persona") or {}
+    try:
+        listed = sc.load_scenes(s.config_dir, TEMPLATES)
+    except sc.ScenesError as e:
+        raise ProduceError(str(e)) from e
+    usable = sc.usable_scenes(listed, str(persona.get("id") or ""))
+    if not beats or not usable:
+        if beats:
+            warnings.append(
+                f"語りの画面に出す場面の絵で、オーナーが確かめたもの（config/{sc.SCENES_FILE}）が"
+                "ありません。色だけの画面で作りました"
+            )
+        plain = _plain_screen(media, size, log) if beats else ""
+        return build_scene_shots(manifest, cards, [plain] * len(beats), **size)
+    if llm is None and (conf := s.section("llm.scenes")):
+        llm = make_llm(conf)
+    who = "・".join(str(persona[k]) for k in ("name", "job", "stage") if persona.get(k))
+    key = sc.choice_key(beats, usable, who, getattr(llm, "name", ""))
+    ids = sc.load_choice(media, key)
+    if ids is None:
+        got = sc.choose_scenes(
+            beats, usable, llm=llm, prompts_dir=TEMPLATES.parent / "prompts", persona=who, log=log
+        )
+        ids = got.ids
+        if got.filled:
+            warnings.append(
+                f"語りの画面：{len(beats)} か所のうち {got.filled} か所は、AI が場面の絵を"
+                "選べなかったので、どの語りにも合う絵を順に当てました"
+                f"（{'／'.join(got.issues)}）。uv run koten visuals で選び直せます"
+            )
+        else:
+            warnings.extend(f"語りの画面：{x}" for x in got.issues)
+            sc.save_choice(media, key, ids)
+    paths = {x.scene_id: x.path for x in usable if x.scene_id in set(ids)}
+    images = render_scenes(paths, media, width=size["width"], height=size["height"])
+    log(f"場面の絵 {len(images)} 種類・語りの区切り {len(beats)} か所")
+    return build_scene_shots(manifest, cards, [images[i] for i in ids], **size)
+
+
+def _photo_shots(
+    s: Settings,
+    conn: sqlite3.Connection,
+    manifest: VoiceManifest,
+    cards: dict[str, str],
+    media: Path,
+    size: dict[str, int],
+    warnings: list[str],
+    log: Callable[[str], None],
+) -> ShotList:
+    """形式 A〜D：写真の段落に自分の写真を当てる。"""
     from koten.visuals.photos import PhotoError, list_photos, pick_photos, prepare_photo
     from koten.visuals.shots import build_shots
 
-    ep = load_episode(conn, s.ssd_root, episode_id, s.config_dir)
-    _require(ep, AFTER_VOICE, "画面")
-    _require_ledgers(ep)
-    media = media_dir(s.require_hdd(), episode_id)
-    if not (media / MANIFEST).exists():
-        raise ProduceError(f"{episode_id} の音声がありません（koten voice が先）")
-    manifest = VoiceManifest.load(media / MANIFEST)
-    video = s.section("video")
-    width, height, fps = int(video["width"]), int(video["height"]), int(video["fps"])
-    warnings: list[str] = []
-    specs = (
-        s_card_specs(ep.script, ep.resolver, warnings)
-        if ep.script.get("format") == "S"
-        else card_specs(ep.script, ep.resolver)
-    )
-    cards = render_cards(
-        specs,
-        media,
-        width=width,
-        height=height,
-        templates_dir=TEMPLATES,
-        cat=_has_cat(manifest),
-        warnings=warnings,
-        log=log,
-    )
-    log(f"カード {len(cards)} 枚")
+    width, height, fps = size["width"], size["height"], size["fps"]
     folder = photos_dir(s)
     window = photo_window(s)
     all_photos = list_photos(folder) if folder.exists() else []
@@ -423,7 +478,11 @@ def step_visuals(
     # （足りなければ回の中で使い回す）
     cap = max(1, len(all_photos) // (window + 1))
     picked = pick_photos(
-        all_photos, recent_photos(conn, episode_id, window), min(need, cap), episode_id, folder
+        all_photos,
+        recent_photos(conn, manifest.episode_id, window),
+        min(need, cap),
+        manifest.episode_id,
+        folder,
     )
     # 新しいフォルダに作ってから入れ替える（途中で止まっても、前の写真と shots.json は残る）
     new_dir, old_dir = media / "photos.new", media / "photos"
@@ -450,26 +509,67 @@ def step_visuals(
     new_dir.rename(old_dir)
     if not rels:
         # 自分の写真が無い・全部直近の回で使った：色だけの画像で作る（確認画面で注意を出す）
-        plain = render_cards(
-            [CardSpec(seg_id="plain", type="title_card", title="")],
-            media,
-            width=width,
-            height=height,
-            templates_dir=TEMPLATES,
-            log=log,
-        )
-        rels = [plain["plain"]]
+        rels = [_plain_screen(media, size, log)]
         warnings.append(
             f"使える自分の写真がありません（{folder}。直近{window}回で使った写真は使わない）。"
             "色だけの画面で作りました"
         )
     shots = build_shots(manifest, cards, rels, width=width, height=height, fps=fps)
-    if _has_cat(manifest):
-        _add_listener(s, ep.script, specs, manifest, shots, media, warnings, log)
     shown = {x.image for x in shots.shots}
     shots.photos_used = sorted(
         src.relative_to(folder).as_posix() for src, rel in seen.items() if rel in shown
     )
+    log(f"写真 {len(seen)} 枚")
+    return shots
+
+
+def step_visuals(
+    s: Settings,
+    conn: sqlite3.Connection,
+    episode_id: str,
+    *,
+    llm: ChatLLM | None = None,
+    log: Callable[[str], None] = print,
+) -> ShotList:
+    """カードと、文字の出ない語りの画面（形式 S は場面の絵、A〜D は自分の写真）から shots.json。
+
+    llm は場面の絵を選ぶ AI（省くと settings の [llm.scenes]）。"""
+    from koten.visuals.cards import render_cards
+
+    ep = load_episode(conn, s.ssd_root, episode_id, s.config_dir)
+    _require(ep, AFTER_VOICE, "画面")
+    _require_ledgers(ep)
+    media = media_dir(s.require_hdd(), episode_id)
+    if not (media / MANIFEST).exists():
+        raise ProduceError(f"{episode_id} の音声がありません（koten voice が先）")
+    manifest = VoiceManifest.load(media / MANIFEST)
+    video = s.section("video")
+    width, height, fps = int(video["width"]), int(video["height"]), int(video["fps"])
+    warnings: list[str] = []
+    is_s = ep.script.get("format") == "S"
+    specs = (
+        s_card_specs(ep.script, ep.resolver, warnings)
+        if is_s
+        else card_specs(ep.script, ep.resolver)
+    )
+    cards = render_cards(
+        specs,
+        media,
+        width=width,
+        height=height,
+        templates_dir=TEMPLATES,
+        cat=_has_cat(manifest),
+        warnings=warnings,
+        log=log,
+    )
+    log(f"カード {len(cards)} 枚")
+    size = {"width": width, "height": height, "fps": fps}
+    if is_s:
+        shots = _scene_shots(s, ep, manifest, cards, media, size, llm, warnings, log)
+    else:
+        shots = _photo_shots(s, conn, manifest, cards, media, size, warnings, log)
+    if _has_cat(manifest):
+        _add_listener(s, ep.script, specs, manifest, shots, media, warnings, log)
     shots.save(media / SHOTS)
     with conn:
         conn.execute(
@@ -488,7 +588,7 @@ def step_visuals(
     if ep.state != "voiced":
         _set_state(conn, episode_id, "voiced", "画面を作り直した。koten render で動画を作り直す")
     _save_warnings(media, "visuals", warnings)
-    log(f"写真 {len(seen)} 枚・画面の切り替え {len(shots.shots)} 回")
+    log(f"画面の切り替え {len(shots.shots)} 回")
     return shots
 
 

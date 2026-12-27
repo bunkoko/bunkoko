@@ -74,6 +74,14 @@ effort = "high"
 extra_args = ["--safe-mode"]
 timeout_sec = 1200
 
+[llm.scenes]                  # 語りに合う場面の絵を選ぶ役（koten visuals。形式 S。2026-12-27 オーナー）
+provider = "claude_cli"
+command = "claude"
+model = "opus"
+effort = "medium"
+extra_args = ["--safe-mode"]
+timeout_sec = 600
+
 [script]                      # 台本と検証ゲート（SPEC §8.7・§8.8）
 prompt = "script_v5"          # prompts/<prompt>.md（v5：調査・研究・数字の作り話を止める。D-035）
 judge_prompt = "judge_v1"

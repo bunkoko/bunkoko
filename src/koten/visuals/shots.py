@@ -9,15 +9,23 @@
 - 写真の段落（photo。author_card・page_image も今は写真）：続く写真の段落をまとめた区間を、
   min_shot〜max_shot 秒（目安 7 秒）の同じ長さに区切り、写真を順に当てる（zoom）。
   同じ長さに割るので、短すぎる端は出ない（端の分は前のショットたちに足される）
+
+形式 S は写真を使わない（2026-12-27 オーナー「私の写真ではなくAIに作らせたい」）。文字の出ない
+語りの区間を、文の切れ目で min_shot 秒以上の区切り（Beat）に分け、区切りごとに選んだ場面の絵
+（koten.visuals.scenes）を動かさずに出す（build_scene_shots）。隣の区切りが同じ絵なら 1 枚に
+まとめる。カードのすぐあとの、min_shot 秒に足りない語りは、カードを出したままにする
 """
 
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
+from dataclasses import dataclass
 
 from koten.media.model import ChapterTiming, Shot, ShotList, VoiceManifest
 
 TARGET_SHOT = 7.0  # 写真を替える目安の秒数
+MIN_BEAT = 5.0  # 場面の絵を出す短いほうの秒数
 CARD_KINDS = ("quote_card", "title_card", "chart")
 LISTENER_KIND = "listener"  # 聞き手の猫の段（koten.script.s_listener.LISTENER_KIND と同じ）
 
@@ -68,6 +76,29 @@ def _runs(ch: ChapterTiming, cards: dict[str, str]) -> list[Run]:
     return runs
 
 
+def _kinds(manifest: VoiceManifest) -> dict[str, str]:
+    return {
+        seg.seg_id: (seg.visual or {}).get("type") or ""
+        for ch in manifest.chapters
+        for seg in ch.segments
+    }
+
+
+def _card_shot(
+    ch: ChapterTiming, start: float, end: float, sid: str, cards: dict[str, str], kinds: dict
+) -> Shot:
+    kind = kinds.get(sid, "")
+    return Shot(
+        chapter_id=ch.chapter_id,
+        start=start,
+        duration=end - start,
+        image=cards[sid],
+        motion="still",
+        kind=kind if kind in CARD_KINDS else "title_card",
+        seg_ids=[sid],
+    )
+
+
 def build_shots(
     manifest: VoiceManifest,
     cards: dict[str, str],
@@ -87,29 +118,13 @@ def build_shots(
         raise ValueError("写真が0枚です（写真が無いときは、色だけの予備の画像を1枚渡してください）")
     if not 0 < min_shot <= max_shot:
         raise ValueError(f"min_shot（{min_shot}）と max_shot（{max_shot}）の大きさが合いません")
-    kinds = {
-        seg.seg_id: (seg.visual or {}).get("type") or ""
-        for ch in manifest.chapters
-        for seg in ch.segments
-    }
+    kinds = _kinds(manifest)
     shots: list[Shot] = []
     used = 0  # 当てた写真の数（回の中で通しで数える）
     for ch in manifest.chapters:
         for start, end, spans, is_card in _runs(ch, cards):
             if is_card:
-                sid = spans[0][0]
-                kind = kinds.get(sid, "")
-                shots.append(
-                    Shot(
-                        chapter_id=ch.chapter_id,
-                        start=start,
-                        duration=end - start,
-                        image=cards[sid],
-                        motion="still",
-                        kind=kind if kind in CARD_KINDS else "title_card",
-                        seg_ids=[sid],
-                    )
-                )
+                shots.append(_card_shot(ch, start, end, spans[0][0], cards, kinds))
                 continue
             k = photo_pieces(end - start, min_shot, max_shot)
             # 区切りの時刻を先に決め、ショットの長さは隣の区切りの差にする（足すと区間の長さになる）
@@ -128,6 +143,129 @@ def build_shots(
                     )
                 )
                 used += 1
+    return ShotList(
+        episode_id=manifest.episode_id, width=width, height=height, fps=fps, shots=shots
+    )
+
+
+@dataclass(frozen=True)
+class Beat:
+    """文字の出ない語りの区切り 1 つ（場面の絵を 1 枚当てる長さ）。"""
+
+    chapter_id: str
+    chapter: str  # 章の題
+    run: str  # 続いた語りの区間の印（同じなら、あいだにカードが入らない）
+    start: float  # 章の頭から
+    end: float
+    text: str  # この区切りの語り（猫の言葉は入れない）
+    seg_ids: tuple[str, ...]
+
+    @property
+    def seconds(self) -> float:
+        return self.end - self.start
+
+
+def _scene_runs(ch: ChapterTiming, cards: dict[str, str], min_shot: float) -> list[Run]:
+    """_runs のうち、カードのすぐあとの min_shot 秒に足りない語りを、前のカードに含めたもの。"""
+    out: list[Run] = []
+    for run in _runs(ch, cards):
+        if out and out[-1][3] and not run[3] and run[1] - run[0] < min_shot:
+            prev = out[-1]
+            out[-1] = (prev[0], run[1], [*prev[2], *run[2]], True)
+        else:
+            out.append(run)
+    return out
+
+
+def narration_beats(
+    manifest: VoiceManifest, cards: dict[str, str], *, min_shot: float = MIN_BEAT
+) -> list[Beat]:
+    """文字の出ない語りを、文の切れ目で min_shot 秒以上の区切りに分ける。
+
+    区切りは文の始まりで替わる。1 文が長ければ、区切りも長い。区間の終わりで min_shot 秒に
+    足りない分は、前の区切りに足す（区間が 1 つの区切りより短いときだけ、短い区切りになる）。"""
+    out: list[Beat] = []
+    for ch in manifest.chapters:
+        segs = {seg.seg_id: seg for seg in ch.segments}
+        for start, end, spans, is_card in _scene_runs(ch, cards, min_shot):
+            if is_card:
+                continue
+            lines: list[tuple[float, str, str]] = []  # 文の始め・文・段落
+            for sid, a, _ in spans:
+                seg = segs[sid]
+                if seg.kind == LISTENER_KIND:
+                    continue
+                found = [(x.start, x.display, sid) for x in seg.sentences]
+                lines += found or [(a, seg.display, sid)]
+            groups: list[list[tuple[float, str, str]]] = []
+            opened = start
+            for line in lines:
+                if not groups or line[0] - opened >= min_shot:
+                    opened = line[0] if groups else start
+                    groups.append([])
+                groups[-1].append(line)
+            if len(groups) > 1 and end - groups[-1][0][0] < min_shot:
+                last = groups.pop()
+                groups[-1] += last
+            groups = groups or [[(start, "", "")]]
+            cuts = [start, *(g[0][0] for g in groups[1:]), end]
+            for g, a, b in zip(groups, cuts, cuts[1:], strict=False):
+                out.append(
+                    Beat(
+                        chapter_id=ch.chapter_id,
+                        chapter=ch.title,
+                        run=f"{ch.chapter_id}@{start:.3f}",
+                        start=a,
+                        end=b,
+                        text="".join(x[1] for x in g),
+                        seg_ids=tuple(dict.fromkeys(x[2] for x in g if x[2])),
+                    )
+                )
+    return out
+
+
+def build_scene_shots(
+    manifest: VoiceManifest,
+    cards: dict[str, str],
+    images: Sequence[str],
+    *,
+    width: int,
+    height: int,
+    fps: int,
+    min_shot: float = MIN_BEAT,
+) -> ShotList:
+    """カードと場面の絵から ShotList（形式 S）。images は narration_beats の区切りごとの画像。"""
+    beats = narration_beats(manifest, cards, min_shot=min_shot)
+    if len(images) != len(beats):
+        raise ValueError(f"場面の絵の数（{len(images)}）が、語りの区切り（{len(beats)}）と違います")
+    kinds = _kinds(manifest)
+    by_run: dict[str, list[tuple[Beat, str]]] = {}
+    for beat, image in zip(beats, images, strict=True):
+        by_run.setdefault(beat.run, []).append((beat, image))
+    shots: list[Shot] = []
+    for ch in manifest.chapters:
+        for start, end, spans, is_card in _scene_runs(ch, cards, min_shot):
+            if is_card:
+                shots.append(_card_shot(ch, start, end, spans[0][0], cards, kinds))
+                continue
+            first = len(shots)
+            for beat, image in by_run[f"{ch.chapter_id}@{start:.3f}"]:
+                if len(shots) > first and shots[-1].image == image:
+                    prev = shots[-1]
+                    prev.duration = beat.end - prev.start
+                    prev.seg_ids = list(dict.fromkeys([*prev.seg_ids, *beat.seg_ids]))
+                    continue
+                shots.append(
+                    Shot(
+                        chapter_id=ch.chapter_id,
+                        start=beat.start,
+                        duration=beat.end - beat.start,
+                        image=image,
+                        motion="still",
+                        kind="scene",
+                        seg_ids=list(beat.seg_ids),
+                    )
+                )
     return ShotList(
         episode_id=manifest.episode_id, width=width, height=height, fps=fps, shots=shots
     )

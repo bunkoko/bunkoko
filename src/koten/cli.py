@@ -2995,6 +2995,61 @@ def targets_accept(
     typer.echo(f"config/{TARGETS_FILE} を git add・commit・push する")
 
 
+scenes_app = typer.Typer(
+    no_args_is_help=True,
+    help="語りの画面に出す場面の絵（config/narration_scenes.csv・templates/narration）",
+)
+app.add_typer(scenes_app, name="scenes")
+
+
+@scenes_app.command("list")
+def scenes_list(settings: SettingsOpt = None) -> None:
+    """場面の絵の一覧。○ はオーナーが確かめた絵、△ はまだの絵（動画には使わない）。"""
+    from koten.media.produce import TEMPLATES
+    from koten.visuals.scenes import ScenesError, load_scenes
+
+    s = _settings(settings)
+    try:
+        scenes = load_scenes(s.config_dir, TEMPLATES)
+    except ScenesError as e:
+        typer.secho(str(e), fg="red", err=True)
+        raise typer.Exit(2) from e
+    for x in scenes:
+        only = f"（人物：{'・'.join(x.only)}）" if x.only else ""
+        typer.echo(f"{'○' if x.checked else '△'} {x.scene_id}：{x.title}／{x.use}{only}")
+    typer.echo(f"{len(scenes)} 枚のうち、オーナーが確かめた絵 {sum(x.checked for x in scenes)} 枚")
+
+
+@scenes_app.command("accept")
+def scenes_accept(
+    scene_id: Annotated[
+        list[str] | None, typer.Option("--id", help="オーナーが確かめた絵の名前（何度でも渡せる）")
+    ] = None,
+    all_: Annotated[bool, typer.Option("--all", help="台帳のすべての絵")] = False,
+    settings: SettingsOpt = None,
+) -> None:
+    """オーナーが見て「使ってよい」と言った絵に印を付ける（日付は Asia/Tokyo の今日）。"""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from koten.media.produce import TEMPLATES
+    from koten.visuals.scenes import SCENES_FILE, ScenesError, accept_scenes, load_scenes
+
+    if bool(scene_id) == all_:
+        typer.secho("--id か --all のどちらかを渡してください", fg="red", err=True)
+        raise typer.Exit(2)
+    s = _settings(settings)
+    day = datetime.now(ZoneInfo("Asia/Tokyo")).date().isoformat()
+    try:
+        ids = scene_id or [x.scene_id for x in load_scenes(s.config_dir, TEMPLATES)]
+        got = accept_scenes(s.config_dir, TEMPLATES, ids, day=day)
+    except ScenesError as e:
+        typer.secho(str(e), fg="red", err=True)
+        raise typer.Exit(2) from e
+    typer.echo(f"{len(got)} 枚に、オーナーが確かめた印を付けた（{day}）")
+    typer.echo(f"config/{SCENES_FILE} を git add・commit・push する")
+
+
 sources_app = typer.Typer(
     no_args_is_help=True,
     help="統計と研究の候補を、人がスマホで元の資料と見比べて台帳に入れる（D-034・D-035）",
@@ -4765,7 +4820,7 @@ def visuals_cmd(
     episode: Annotated[str, typer.Option(help="回の ID（latest でいちばん新しい回）")],
     settings: SettingsOpt = None,
 ) -> None:
-    """カード（引用・章タイトル・統計）と自分の写真から、画面の切り替え（ショット）を作る（M6）。"""
+    """カードと、語りの画面（形式 S は場面の絵、A〜D は自分の写真）から、画面の切り替えを作る。"""
     _run_steps(episode, ["visuals"], settings)
 
 
@@ -5048,24 +5103,29 @@ def episode_visuals_cmd(
         except (ShortLinesError, SenjinError, TargetsError, PersonaError) as e:
             typer.secho(f"{r['episode_id']}：台帳を読めない：{e}", fg="red", err=True)
             raise typer.Exit(1) from e
-        v = episode_visuals(
-            r["episode_id"],
-            json.loads(r["script_json"]),
-            gates.resolver_for(data, json.loads(r["script_json"])),
-            cpm,
-        )
+        script = json.loads(r["script_json"])
+        is_s = script.get("format") == "S"
+        v = episode_visuals(r["episode_id"], script, gates.resolver_for(data, script), cpm)
         total = sum(v.seconds.values())
         parts = "、".join(
-            f"{names.get(k, k)} {v.counts[k]}（{v.seconds[k] / 60:.1f}分）"
+            f"{'場面の絵' if is_s and k == 'photo' else names.get(k, k)} {v.counts[k]}"
+            f"（{v.seconds[k] / 60:.1f}分）"
             for k in sorted(v.seconds, key=lambda k: -v.seconds[k])
         )
         typer.echo(f"{v.episode_id}（約{total / 60:.1f}分）：{parts}")
+        if is_s:  # 形式 S の語りの画面は場面の絵（写真は使わない。2026-12-27 オーナー）
+            continue
         per_seg.append(v.photos(None))
         per_every.append(v.photos(every))
         typer.echo(
             f"    写真：段落ごとに1枚なら {per_seg[-1]}枚、"
             f"{every:.0f}秒ごとに替えるなら {per_every[-1]}枚"
         )
+    if not per_seg:
+        typer.echo(
+            "自分の写真が要る回はありません（形式 S の語りの画面は場面の絵。koten scenes list）"
+        )
+        return
     window = int(s.section("recency").get("photo_episodes", 5))
     avg_seg = sum(per_seg) / len(per_seg)
     avg_every = sum(per_every) / len(per_every)

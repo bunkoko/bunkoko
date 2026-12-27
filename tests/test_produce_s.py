@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import csv
 import json
+import re
 import shutil
 import subprocess
 from dataclasses import dataclass
@@ -249,7 +250,57 @@ def test_visuals_draw_s_screens(s_produce):
         assert (media / rel).is_file(), sid
         assert by_image[rel].motion == "still", sid
     assert by_image[f"cards/{one_stat}.png"].kind in ("chart", "line_chart")
-    assert f"cards/{bare}.png" not in by_image  # 項目の無い段落は写真
+    assert f"cards/{bare}.png" not in by_image  # 項目の無い段落は場面の絵
+
+
+class PickLLM:
+    """区切りごとに、一覧の絵を順に答える偽の AI。"""
+
+    name = "pick"
+
+    def __init__(self):
+        self.calls = 0
+
+    def complete(self, system, user, schema=None):
+        self.calls += 1
+        ids = re.findall(r"^- (\w+)：", user, re.M)
+        n = len(re.findall(r"^\d+\. （", user, re.M))
+        return json.dumps({"scenes": [{"n": i + 1, "id": ids[i % len(ids)]} for i in range(n)]})
+
+
+@needs_render
+def test_visuals_place_scene_pictures_not_photos(s_produce):
+    """2026-12-27 オーナー「私の写真ではなくAIに作らせたい」：語りの画面は確かめた絵だけ。"""
+    p = s_produce
+    log = lambda _: None  # noqa: E731
+    produce.step_voice(p.s, p.conn, p.eid, client=p.client(), log=log)
+    ledger = p.s.config_dir / "narration_scenes.csv"
+    rows = ledger.read_text("utf-8").splitlines()
+    ledger.write_text(
+        "\n".join([rows[0], *(",".join(r.split(",")[:5]) + ",,," for r in rows[1:])]) + "\n",
+        "utf-8",
+    )
+    llm = PickLLM()
+    # オーナーが確かめた絵が無ければ、AI を呼ばず、色だけの画面と注意
+    shots = produce.step_visuals(p.s, p.conn, p.eid, llm=llm, log=log)
+    assert llm.calls == 0 and shots.photos_used == []
+    assert {x.image for x in shots.shots if x.kind == "scene"} == {"cards/plain.png"}
+    assert any("場面の絵" in w for w in produce.load_warnings(p.media()))
+
+    assert p.cli("scenes", "accept", "--all").exit_code == 0
+    shots = produce.step_visuals(p.s, p.conn, p.eid, llm=llm, log=log)
+    scenes = [x for x in shots.shots if x.kind == "scene"]
+    assert scenes and all(x.image.startswith("scenes/") and x.motion == "still" for x in scenes)
+    assert all((p.media() / x.image).is_file() for x in scenes)
+    assert shots.photos_used == [] and not any(x.kind == "photo" for x in shots.shots)
+    calls = llm.calls
+    assert calls
+    again = produce.step_visuals(p.s, p.conn, p.eid, llm=llm, log=log)
+    assert llm.calls == calls and again == shots  # 語りが同じなら選び直さない
+    # AI の設定が無ければ、どの語りにも合う絵で作り、注意に出す
+    (p.media() / "scenes.json").unlink()
+    produce.step_visuals(p.s, p.conn, p.eid, log=log)
+    assert any("選べなかった" in w for w in produce.load_warnings(p.media()))
 
 
 @needs_render
