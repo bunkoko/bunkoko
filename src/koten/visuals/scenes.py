@@ -6,8 +6,10 @@ AIに作らせたい。」）。
 - 使うのは、オーナーが確かめた絵だけ（checked_by と、確かめたときの SVG の指紋 checked_sha）。
   絵を描き直したら、もう一度確かめるまで使わない
 - 語りは koten.visuals.shots.narration_beats が文の切れ目で区切る。区切りごとの絵は AI が台帳の
-  名前から選び、ここで名前・同じ絵の続きすぎ・使いすぎを確かめる。選び直しても足りない区切りには、
-  どの語りにも合う絵を順に当て、確認画面の「注意」に出す
+  名前から選び、ここで名前・同じ絵の続きすぎ・同じ絵の出し直しを確かめる
+- 同じ絵は 1 本の動画で 1 か所だけ（2026-12-27 オーナー「同じ絵が出る場面はなくしたい」）。
+  選び直しても残った所は、前後の絵を続けるか、まだ出ていない、どの語りにも合う絵を当てる。
+  それも無ければ色だけの画面にし、確認画面の「注意」に出す
 - 選んだ結果は media/<回>/scenes.json に残し、語りも台帳も同じなら AI を呼び直さない
 """
 
@@ -31,11 +33,11 @@ COLUMNS = (
     "scene_id", "title", "use", "only", "neutral", "checked_by", "checked_at", "checked_sha",
 )  # fmt: skip
 OWNER = "オーナー"
-PROMPT = "s_scenes_v1"
+PROMPT = "s_scenes_v2"
 RETRIES = 2
 MAX_STRETCH = 25.0  # 同じ絵を続けて出す秒数の上限（1 つの区切りだけで超えるのはよい）
-MAX_USES = 3  # 同じ絵が出る場面の数の上限（1 本の動画で）
-FILL_STRETCH = 12.0  # AI が選べなかった区切りで、同じ絵を続ける秒数の目安
+PLAIN = ""  # 当てる絵が無い区切り（色だけの画面）
+CARD_LINE = "（ここで、文字の画面が入る）"
 
 SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -79,9 +81,10 @@ class Scene:
 
 @dataclass
 class Choice:
-    ids: list[str]  # 区切りごとの絵
-    filled: int = 0  # AI が選べず、どの語りにも合う絵を当てた区切りの数
+    ids: list[str]  # 区切りごとの絵（PLAIN は色だけの画面）
+    filled: int = 0  # AI の答えを使えず、ここで絵を当てた区切りの数
     issues: list[str] = field(default_factory=list)  # 残った問題（承認は止めない）
+    answered: bool = True  # AI がすべての区切りに答えた（答えていなければ、次に呼び直す）
 
 
 def load_scenes(config_dir: Path, templates_dir: Path) -> list[Scene]:
@@ -151,9 +154,11 @@ def accept_scenes(
     return [scenes[i] for i in dict.fromkeys(ids)]
 
 
-def _stretches(beats: Sequence[Beat], ids: Sequence[str]) -> list[tuple[str, list[int]]]:
+def _stretches(
+    beats: Sequence[Beat], ids: Sequence[str | None]
+) -> list[tuple[str | None, list[int]]]:
     """続けて同じ絵が出る区切りをまとめる（あいだにカードが入れば、別の場面と数える）。"""
-    out: list[tuple[str, list[int]]] = []
+    out: list[tuple[str | None, list[int]]] = []
     for i, sid in enumerate(ids):
         joined = i > 0 and beats[i - 1].run == beats[i].run
         if out and joined and out[-1][0] == sid:
@@ -164,11 +169,13 @@ def _stretches(beats: Sequence[Beat], ids: Sequence[str]) -> list[tuple[str, lis
 
 
 def choice_issues(beats: Sequence[Beat], ids: Sequence[str]) -> list[str]:
-    """選んだ絵の、続きすぎと使いすぎ。空なら問題なし。"""
+    """選んだ絵の、続きすぎと出し直し。空なら問題なし。"""
     out: list[str] = []
-    uses: dict[str, int] = {}
+    places: dict[str, list[int]] = {}
     for sid, at in _stretches(beats, ids):
-        uses[sid] = uses.get(sid, 0) + 1
+        if not sid:
+            continue
+        places.setdefault(sid, []).append(at[0] + 1)
         sec = sum(beats[i].seconds for i in at)
         if len(at) > 1 and sec > MAX_STRETCH:
             out.append(
@@ -176,39 +183,52 @@ def choice_issues(beats: Sequence[Beat], ids: Sequence[str]) -> list[str]:
                 f"（{MAX_STRETCH:.0f} 秒まで）"
             )
     out += [
-        f"「{sid}」が {n} つの場面に出る（{MAX_USES} つまで）"
-        for sid, n in uses.items()
-        if n > MAX_USES
+        f"「{sid}」が離れた {len(at)} か所（区切り {'、'.join(map(str, at))}）に出る"
+        "（1 本の動画で 1 か所だけ）"
+        for sid, at in places.items()
+        if len(at) > 1
     ]
     return out
 
 
-def _fill_gaps(beats: Sequence[Beat], got: Sequence[str | None], scenes: list[Scene]) -> list[str]:
-    """選べなかった区切りに、どの語りにも合う絵を順に当てる（隣と同じ絵は避ける）。"""
-    pool = [x.scene_id for x in scenes if x.neutral] or [x.scene_id for x in scenes if not x.only]
-    pool = pool or [x.scene_id for x in scenes]
-    out: list[str] = []
-    turn, held = 0, 0.0
-    for i, sid in enumerate(got):
-        if sid is not None:
-            out.append(sid)
-            held = 0.0
-            continue
-        same_run = i > 0 and beats[i - 1].run == beats[i].run
-        if held and same_run and held + beats[i].seconds <= FILL_STRETCH:
-            out.append(out[-1])
-            held += beats[i].seconds
-            continue
-        near = {out[-1] if out else None, got[i + 1] if i + 1 < len(got) else None}
-        pick = next(
-            (pool[(turn + k) % len(pool)] for k in range(len(pool))
-             if pool[(turn + k) % len(pool)] not in near),
-            pool[turn % len(pool)],
-        )  # fmt: skip
-        turn = pool.index(pick) + 1
-        out.append(pick)
-        held = beats[i].seconds
+def _drop_repeats(beats: Sequence[Beat], got: Sequence[str | None]) -> list[str | None]:
+    """同じ絵が離れた所にもう一度出る区切りを空ける（初めの 1 か所だけ残す）。"""
+    out = list(got)
+    seen: set[str] = set()
+    for sid, at in _stretches(beats, got):
+        if sid in seen:
+            for i in at:
+                out[i] = None
+        elif sid is not None:
+            seen.add(sid)
     return out
+
+
+def _fill_gaps(beats: Sequence[Beat], got: Sequence[str | None], scenes: list[Scene]) -> list[str]:
+    """空いた区切りに絵を当てる。どの絵も、出るのは 1 か所だけにする。
+
+    順に、すぐ前の絵を続ける（合わせて MAX_STRETCH 秒まで）、まだ出ていない、どの語りにも合う絵、
+    すぐ前の絵を長く続ける、すぐあとの絵を早めに出す、色だけの画面。"""
+    out = list(got)
+    used = {x for x in got if x}
+    spare = [x.scene_id for x in scenes if x.neutral and x.scene_id not in used]
+    held = 0.0  # すぐ前の絵が続いている秒数
+    for i, beat in enumerate(beats):
+        same_run = i > 0 and beats[i - 1].run == beat.run
+        before = out[i - 1] if same_run else None
+        if out[i] is None:
+            after = next(
+                (out[k] for k in range(i + 1, len(beats)) if beats[k].run == beat.run and out[k]),
+                None,
+            )
+            if before and held + beat.seconds <= MAX_STRETCH:
+                out[i] = before
+            elif spare:
+                out[i] = spare.pop(0)
+            else:
+                out[i] = before or after or PLAIN
+        held = beat.seconds + (held if before and out[i] == before else 0.0)
+    return [x or PLAIN for x in out]
 
 
 def _read_answer(raw: str, beats: Sequence[Beat], known: set[str]) -> tuple[list, list[str]]:
@@ -245,7 +265,7 @@ def choose_scenes(
     persona: str = "",
     log: Callable[[str], None] = print,
 ) -> Choice:
-    """区切りごとの絵を決める。AI が使えない・選べない区切りは、どの語りにも合う絵で埋める。"""
+    """区切りごとの絵を決める。AI の答えを使えない区切りは、ここで埋める。"""
     scenes = list(scenes)
     if not scenes:
         raise ValueError("使える場面の絵がありません")
@@ -260,7 +280,9 @@ def choose_scenes(
         known = {x.scene_id for x in scenes}
         listing = "\n".join(f"- {x.scene_id}：{x.title}／{x.use}" for x in scenes)
         lines = "\n".join(
-            f"{i}. （{b.seconds:.0f}秒・{b.chapter}）{b.text}" for i, b in enumerate(beats, 1)
+            (f"{CARD_LINE}\n" if i > 1 and beats[i - 2].run != b.run else "")
+            + f"{i}. （{b.seconds:.0f}秒・{b.chapter}）{b.text}"
+            for i, b in enumerate(beats, 1)
         )
         feedback = ""
         best_rank: tuple[int, int] | None = None
@@ -285,9 +307,8 @@ def choose_scenes(
             feedback = "\n前の答えの直す点（ほかの区切りも含めて、全部を答え直す）：\n" + "\n".join(
                 f"- {x}" for x in (*bad, *soft)
             )
-    filled = best.count(None)
-    ids = _fill_gaps(beats, best, scenes)
-    return Choice(ids, filled, problems)
+    kept = _drop_repeats(beats, best)
+    return Choice(_fill_gaps(beats, kept, scenes), kept.count(None), problems, None not in best)
 
 
 def choice_key(beats: Sequence[Beat], scenes: Sequence[Scene], persona: str, model: str) -> str:

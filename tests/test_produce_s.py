@@ -292,6 +292,8 @@ def test_visuals_place_scene_pictures_not_photos(s_produce):
     scenes = [x for x in shots.shots if x.kind == "scene"]
     assert scenes and all(x.image.startswith("scenes/") and x.motion == "still" for x in scenes)
     assert all((p.media() / x.image).is_file() for x in scenes)
+    shown = [x.image for x in scenes]
+    assert len(shown) == len(set(shown))  # 同じ絵は 1 本の動画で 1 か所だけ
     assert shots.photos_used == [] and not any(x.kind == "photo" for x in shots.shots)
     calls = llm.calls
     assert calls
@@ -300,7 +302,7 @@ def test_visuals_place_scene_pictures_not_photos(s_produce):
     # AI の設定が無ければ、どの語りにも合う絵で作り、注意に出す
     (p.media() / "scenes.json").unlink()
     produce.step_visuals(p.s, p.conn, p.eid, log=log)
-    assert any("選べなかった" in w for w in produce.load_warnings(p.media()))
+    assert any("AI の選んだ絵を使えなかった" in w for w in produce.load_warnings(p.media()))
 
 
 @needs_render

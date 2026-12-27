@@ -438,16 +438,24 @@ def _scene_shots(
         ids = got.ids
         if got.filled:
             warnings.append(
-                f"語りの画面：{len(beats)} か所のうち {got.filled} か所は、AI が場面の絵を"
-                "選べなかったので、どの語りにも合う絵を順に当てました"
-                f"（{'／'.join(got.issues)}）。uv run koten visuals で選び直せます"
+                f"語りの画面：{len(beats)} か所のうち {got.filled} か所は、AI の選んだ絵を"
+                "使えなかったので、前後の絵を続けるか、どの語りにも合う絵を当てました"
+                f"（{'／'.join(got.issues)}）"
+                + ("" if got.answered else "。uv run koten visuals で選び直せます")
             )
         else:
             warnings.extend(f"語りの画面：{x}" for x in got.issues)
+        if got.answered:
             sc.save_choice(media, key, ids)
     paths = {x.scene_id: x.path for x in usable if x.scene_id in set(ids)}
     images = render_scenes(paths, media, width=size["width"], height=size["height"])
     log(f"場面の絵 {len(images)} 種類・語りの区切り {len(beats)} か所")
+    if bare := ids.count(sc.PLAIN):
+        warnings.append(
+            f"語りの画面：まだ出ていない場面の絵が足りず、{len(beats)} か所のうち {bare} か所は"
+            "色だけの画面です（同じ絵は 1 本の動画で 1 か所だけ）。場面の絵を足してください"
+        )
+        images[sc.PLAIN] = _plain_screen(media, size, log)
     return build_scene_shots(manifest, cards, [images[i] for i in ids], **size)
 
 

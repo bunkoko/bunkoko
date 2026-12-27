@@ -229,25 +229,68 @@ def test_same_picture_too_long_is_asked_again(beats, approved):
     assert got.ids == ["memo"] * 6 and got.filled == 0 and got.issues
 
 
-def test_too_many_uses_is_an_issue():
-    m = manifest(seg("s1", 0, 79, range(0, 80, 10)), duration=80.0)
-    b = narration_beats(m, {})
-    assert choice_issues(b, ["a", "b"] * 4) == [
-        "「a」が 4 つの場面に出る（3 つまで）",
-        "「b」が 4 つの場面に出る（3 つまで）",
+def places(beats, ids):
+    """絵ごとの、出る所の数（続いた区切りは 1 か所、あいだにカードが入れば別の所）。"""
+    out = {}
+    for i, sid in enumerate(ids):
+        if i and beats[i - 1].run == beats[i].run and ids[i - 1] == sid:
+            continue
+        out[sid] = out.get(sid, 0) + 1
+    return out
+
+
+def test_coming_back_to_a_picture_is_an_issue():
+    m = manifest(
+        seg("s1", 0, 29, (0, 10, 20)), seg("s2", 30, 39), seg("s3", 40, 59, (40, 50)),
+        duration=60.0,
+    )  # fmt: skip
+    b = narration_beats(m, {"s2": "cards/s2.png"})
+    assert len(b) == 5 and len({x.run for x in b}) == 2
+    # 文字の画面をはさんだら、同じ絵でも出し直し
+    assert choice_issues(b, ["a", "b", "c", "c", "d"]) == [
+        "「c」が離れた 2 か所（区切り 3、4）に出る（1 本の動画で 1 か所だけ）"
     ]
-    assert choice_issues(b, ["a", "b", "c", "d"] * 2) == []
+    assert len(choice_issues(b, ["a", "b", "a", "d", "b"])) == 2
+    assert choice_issues(b, ["a", "a", "b", "c", "c"]) == []
+
+
+def test_no_picture_appears_in_two_places(approved):
+    """2026-12-27 オーナー「同じ絵が出る場面はなくしたい」：AI が直さなくても、1 か所だけにする。"""
+    m = manifest(
+        seg("s1", 0, 39, (0, 10, 20, 30)), seg("s2", 40, 49), seg("s3", 50, 89, (50, 60, 70, 80)),
+        duration=90.0,
+    )  # fmt: skip
+    b = narration_beats(m, {"s2": "cards/s2.png"})
+    llm = FakeLLM(*[answer("memo", "talk", "memo", "talk", "talk", "ask", "memo", "memo")] * 3)
+    got = choose(b, approved, llm)
+    assert "（ここで、文字の画面が入る）\n5. （" in llm.users[0]
+    assert "「memo」が離れた 3 か所" in llm.users[1]
+    assert max(places(b, got.ids).values()) == 1 and "" not in got.ids
+    assert got.ids[0] == "memo" and got.ids[5] == "ask" and got.answered and got.filled == 5
+
+
+def test_running_out_of_pictures_leaves_a_plain_screen(approved):
+    segs, cards = [], {}
+    for k in range(4):
+        segs += [seg(f"n{k}", k * 20, k * 20 + 9), seg(f"c{k}", k * 20 + 10, k * 20 + 19)]
+        cards[f"c{k}"] = f"cards/c{k}.png"
+    b = narration_beats(manifest(*segs, duration=80.0), cards)
+    two = [x for x in approved if x.scene_id in ("dusk", "memo")]
+    assert len(b) == 4 and [x.neutral for x in two] == [False, True]
+    got = choose(b, two, FakeLLM(*[answer("memo", "memo", "memo", "memo")] * 3))
+    assert got.ids == ["memo", "dusk", "", ""] and got.filled == 3
 
 
 def test_gaps_get_pictures_that_fit_any_narration(beats, approved):
     neutral = {x.scene_id for x in approved if x.neutral}
     for llm in (None, FakeLLM(LLMError("ログインが切れています")), FakeLLM("よめない", "{}", "[]")):
         got = choose(beats, approved, llm)
-        assert got.filled == 6 and set(got.ids) <= neutral and got.issues
-        assert all(a != b for a, b in zip(got.ids, got.ids[1:], strict=False))
+        assert got.filled == 6 and set(got.ids) <= neutral and got.issues and not got.answered
+        assert list(places(beats, got.ids).values()) == [1, 1, 1]  # 20 秒ずつ
     partial = json.dumps({"scenes": [{"n": 1, "id": "memo"}, {"n": 3, "id": "talk"}]})
     got = choose(beats, approved, FakeLLM(partial, LLMError("x")))
-    assert got.ids[0] == "memo" and got.ids[2] == "talk" and got.filled == 4
+    assert got.ids[:4] == ["memo", "memo", "talk", "talk"] and got.filled == 4
+    assert got.ids[4] == got.ids[5] and got.ids[4] in neutral
 
 
 def test_choice_is_reused_only_for_the_same_narration(tmp_path, beats, approved):
