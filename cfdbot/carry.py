@@ -193,10 +193,13 @@ def signals(curve: pd.DataFrame, fr: pd.DataFrame) -> pd.DataFrame:
 
 
 def evaluate(fr: pd.DataFrame, pos: pd.Series, financing: float = FINANCING, cost: float = COST,
-             vol_target: float = VOL_TARGET, max_lev: float = MAX_LEV) -> pd.DataFrame:
-    """資金 1 に対する日ごとの損益。量は月末に決めて翌月は固定（年率 vol_target、名目 ≤ max_lev）。"""
+             vol_target: float = VOL_TARGET, max_lev: float = MAX_LEV, vol_ret: pd.Series | None = None) -> pd.DataFrame:
+    """資金 1 に対する日ごとの損益。量は月末に決めて翌月は固定（年率 vol_target、名目 ≤ max_lev）。
+
+    vol_ret を渡せば、量を決める変動だけを、それで測る（値段の欠けた日を補ったもの。損益には使わない。docs/carry.md 8.2）。
+    """
     r = fr["ret"]
-    sd = r.rolling(VOL_WINDOW, min_periods=VOL_WINDOW // 2 + 10).std() * np.sqrt(252)
+    sd = (r if vol_ret is None else vol_ret).rolling(VOL_WINDOW, min_periods=VOL_WINDOW // 2 + 10).std() * np.sqrt(252)
     me = month_ends(fr.index)
     w = (vol_target / sd).clip(upper=max_lev).where(pd.Series(me, index=fr.index)).ffill().shift(1)
     units = (pos * w).fillna(0.0)

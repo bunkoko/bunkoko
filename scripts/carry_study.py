@@ -208,6 +208,19 @@ def paper_stage(args, getter=None, now: pd.Timestamp | None = None, sleep=None) 
     say(f"作成: {now:%Y-%m-%d %H:%M}　決まり: docs/carry.md 8 章（結果を見る前に決めたもの）。お金は動かしていない")
     say(f"- 毎月の最後の営業日の終値で キャリー ＝ ln(限月 1 ÷ 限月 2) を計算し、プラスなら翌月は買い・マイナスなら売り。{P.START} の終値から")
     say(f"- 値段: Yahoo の限月ごとの WTI（{tickers[0]}〜{tickers[-1]}）。今回 {added} か月分を記録に書き足した（{st.log_path}）")
+    for d in r["decisions"].itertuples():
+        if not np.isfinite(d.carry):                                     # 期限の過ぎた限月を Yahoo が出さなくなった など
+            lost = "・".join(t for t, c in ((d.c1, d.c1_close), (d.c2, d.c2_close)) if not np.isfinite(c))
+            why = f"{lost} の、その日の値段が無い" if lost else "値段が 0 以下で、計算できない"
+            say(f"- ⚠ {d.month_end:%Y-%m-%d} の向きを決められない（{why}）。記録には書いていない（値段が入れば、後から同じ決まりで書ける）")
+    if r["undecided"]:
+        say(f"- ⚠ {'・'.join(str(k) for k in r['undecided'])} の月末の値段がまだ無い（手元の値段は {r['curve'].index[-1]:%Y-%m-%d} まで）。"
+            "向きを決めていない・記録にも書いていない（値段が入れば、後から同じ決まりで書ける）")
+    if r["skipped"]:
+        say("- 数えない月（値段が欠けて、損益を出せない。見る時点は、その分だけ後ろにずれる。値段が入れば、また数える）: "
+            + "・".join(f"{k}（{why}）" for k, why in sorted(r["skipped"].items())))
+    if r["partial"]:
+        say("- 数えるが、値段の無い日がある月（その日の損益は 0 とした）: " + "・".join(f"{k}（{n} 日）" for k, n in sorted(r["partial"].items())))
     say("")
     say("## 1. 途中経過と判定（2026-11 から）")
     say("")
@@ -233,9 +246,10 @@ def paper_stage(args, getter=None, now: pd.Timestamp | None = None, sleep=None) 
     for row in log.itertuples():
         d = pd.Timestamp(row.month_end)
         nxt = pnl.get((d + pd.offsets.MonthBegin(1)).to_period("M"))
+        none = "数えない" if d.to_period("M") + 1 in r["skipped"] else "まだ"
         word = {1: "買い", -1: "売り", 0: "なし"}.get(int(row.position), "?")
         say(f"| {d:%Y-%m-%d} | {row.c1} | {row.c2} | {float(row.c1_close):.2f} | {float(row.c2_close):.2f} | {float(row.carry):+.2%} | {word} | "
-            f"{pct(nxt, 2) if nxt is not None else 'まだ'} | {row.logged_at}{'（' + row.late + '）' if isinstance(row.late, str) and row.late else ''} |")
+            f"{pct(nxt, 2) if nxt is not None else none} | {row.logged_at}{'（' + row.late + '）' if isinstance(row.late, str) and row.late else ''} |")
     if log.empty:
         say("| まだ無い（10 月が終わった後に動かすと、2026-10-30 の向きが入る） | | | | | | | | |")
     say("")
