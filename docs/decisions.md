@@ -1877,3 +1877,4 @@ Mac で `koten eval grade --redo --model …`（grader_v4）→ `eval agreement`
 - ChatGPT への指示文：docs/chatgpt_scenes.md（初めに 3 枚を比べ、よければ Claude がまだ描いていない 30 枚）。OpenAI の利用規約（2026-01-01 から有効）と使い方の決まり（2026-12-17 から有効）の原文を読んだ：絵は利用者のもの、人が作ったと言ってはいけない、プログラムで自動に取り出してはいけない。openai.com を通信先に足した（オーナーが許可）。
 - ChatGPT の絵（PNG・JPEG）を台帳に入れる作りは、3 枚を見て使うと決まってから足す（いまの台帳は SVG だけ）。
 - 「obsidianで情報共有もする予定です」：形はまだ決まっていない。指示文は Markdown のファイルにした。
+- Obsidian の形（オーナー「はい」）：Mac の「koten」フォルダの中の「docs」フォルダを、Obsidian の保管庫として開く。入口は docs/index.md。オーナーのメモは docs/memo に書き、Claude はほかのファイルを書く（同じファイルを両方が直すと git pull で食い違うため）。Obsidian の設定（.obsidian）は GitHub に入れない。docs に鍵や個人情報が無いことを確かめた（あるのは公の問い合わせ先のメールアドレスだけ）。

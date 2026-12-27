@@ -26,3 +26,6 @@ docs/research/2026-12-08-episode-sample/index2.html
 docs/research/2026-12-08-episode-sample/index3.html
 docs/research/2026-12-08-episode-sample/index4.html
 docs/research/2026-12-08-episode-sample/index5.html
+# Obsidian で docs を開いたときの設定とごみ箱
+.obsidian/
+.trash/
