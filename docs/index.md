@@ -6,6 +6,8 @@ Obsidian で「docs」フォルダを開いたときの入口（2026-12-27 オ�
 
 | 見たいもの | ページ |
 |---|---|
+| ブランドの手引き（名前・ねらい・語り方・見た目・背景） | [brand](brand/brand.md) |
+| ChatGPT にブランドを理解してもらう手順 | [for_chatgpt](brand/for_chatgpt.md) |
 | 動画のネタ帳 | [video_ideas](video_ideas.md) |
 | ChatGPT に絵を描いてもらう指示文 | [chatgpt_scenes](chatgpt_scenes.md) |
 | 決めたことと進み具合の記録（とても長い。新しい記録はいちばん下） | [decisions](decisions.md) |
@@ -23,7 +25,7 @@ Obsidian で「docs」フォルダを開いたときの入口（2026-12-27 オ�
 
 | 場所 | 書く人 |
 |---|---|
-| 「memo」フォルダ | オーナー。思いつき・ChatGPT とのやりとり・感想など、形は自由 |
+| 「memo」フォルダ | オーナーと ChatGPT。思いつき・ChatGPT とのやりとり・感想など、形は自由 |
 | 「memo」フォルダのほか | Claude。オーナーが直したい所は、「memo」に書くか Claude に伝える |
 
 - 「memo」のメモは、GitHub に送ると Claude が読める。

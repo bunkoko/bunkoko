@@ -1878,3 +1878,14 @@ Mac で `koten eval grade --redo --model …`（grader_v4）→ `eval agreement`
 - ChatGPT の絵（PNG・JPEG）を台帳に入れる作りは、3 枚を見て使うと決まってから足す（いまの台帳は SVG だけ）。
 - 「obsidianで情報共有もする予定です」：形はまだ決まっていない。指示文は Markdown のファイルにした。
 - Obsidian の形（オーナー「はい」）：Mac の「koten」フォルダの中の「docs」フォルダを、Obsidian の保管庫として開く。入口は docs/index.md。オーナーのメモは docs/memo に書き、Claude はほかのファイルを書く（同じファイルを両方が直すと git pull で食い違うため）。Obsidian の設定（.obsidian）は GitHub に入れない。docs に鍵や個人情報が無いことを確かめた（あるのは公の問い合わせ先のメールアドレスだけ）。
+
+## 2026-12-27 ブランドの手引きを作り、Obsidian で ChatGPT とも共有する
+- オーナー「背景知識なども含めて、ブランディングを理解させてobsidianで情報共有させたい」。
+- 作ったもの：
+  - docs/brand/brand.md：名前・ねらい・回の流れ・語り方・黒い猫・見た目（色の値と見本の絵 6 枚）・しないこと・決めた理由・まだ決まっていないこと。決定の記録にあることだけから書いた。
+  - docs/AGENTS.md：docs フォルダを開いた ChatGPT への決まり。書いてよいのは docs/memo だけ、git の操作はしない、数字・研究・引用を作らない。
+  - docs/brand/for_chatgpt.md：読ませる手順と、貼る指示文。
+- ChatGPT が docs/memo に書いたものは、情報として読む。オーナーの確かめや指示としては扱わない（CLAUDE.md に足した）。
+- 確かめたこと：事情を知らない AI に手引きと絵だけを読ませて答えさせた。名前・ねらい・主役・しないことは正しく答えた。困ると挙がった所（回の流れが無い・猫を絵に描き込むのか・主役が決まらない場面の色・着物の描き方・見本の絵の置き場所など）を、brand.md と chatgpt_scenes.md で直した。
+- 確かめられなかったこと：ChatGPT アプリの「Work」が AGENTS.md を自動で読むか（公式の説明に書いてあるのは「Codex」のほう）。そのため、貼る指示文で「読んでください」と頼む。
+- 残り：brand.md の中身を、オーナーが読んで確かめる。
