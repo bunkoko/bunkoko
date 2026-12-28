@@ -15,7 +15,14 @@ import pytest
 from koten.script.placeholders import marks
 from koten.script.run import schema_errors
 from koten.script.s_layers import description_lines, screen_items, unread_units
-from tests.test_placeholders_s import _targets_by_tier, load, planned, s_data, s_env  # noqa: F401
+from tests.test_placeholders_s import (  # noqa: F401
+    _targets_by_tier,
+    load,
+    planned,
+    s_data,
+    s_env,
+    say_data,
+)
 from tests.test_s_checks import chapter_with
 from tests.test_s_writer import FakeSLLM, write_all, writer
 
@@ -117,6 +124,24 @@ def test_senjin_answer_and_question_on_screen(s_script, s_data):
     recap = [i["text"] for i in screen_items(by_role(s_script, "recap"), s_data)]
     assert "問い：{{question:t_after}}" in recap and "答え：{{answer:t_other}}" in recap
     assert recap.index("問い：{{question:t_other}}") == recap.index("答え：{{answer:t_other}}") - 1
+
+
+def test_a_proposal_is_on_screen_with_its_answer(s_script, s_data):
+    """提案の文は長いので、語りが読む段落で、答えと一緒に画面にも出す。"""
+    ch = by_role(s_script, "coping_extra")
+    said = next(s["seg_id"] for s in ch["segments"] if "{{proposal:t_other}}" in s["text"])
+    items = [(i["kind"], i["text"]) for i in screen_items(ch, s_data) if i["seg_id"] == said]
+    assert items == [
+        ("thesis", "答え：{{answer:t_other}}"),
+        ("thesis", "提案：{{proposal:t_other}}"),
+    ]
+    # 短い文に分けた言い方なら、その文を出す
+    data = say_data(s_data)
+    ch = chapter_with(data, "coping", "私なら、こうしてみたい。{{proposal_say:t_after}}")
+    assert [i["text"] for i in screen_items(ch, data)] == [
+        "答え：{{answer:t_after}}",
+        "提案：{{proposal_say:t_after}}",
+    ]
 
 
 def test_story_screen(s_script, s_data):

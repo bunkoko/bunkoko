@@ -375,7 +375,9 @@ def run_s_script(
             draft = writer.write_chapter(chapter, data, previous=list(done), feedback=feedback)
             # 読めなかった答えは、その問題だけを伝える（要る記号が無いなどの話にしない）
             checks = draft.issues or s_chapter_issues(draft.chapter, data, previous=list(done))
-            length = None if draft.issues else chapter_length_issue(draft.chapter, resolver, cfg)
+            length = None
+            if not draft.issues:
+                length = chapter_length_issue(draft.chapter, resolver, cfg, over=cfg.s_length_over)
             judged = [] if checks else judge.judge(draft.chapter, data, previous_text=previous_text)
             if not checks and not judged:
                 passed = (draft, [], [], length)
@@ -415,7 +417,7 @@ def run_s_script(
                     feedback = got.dropped
                     continue
                 issues = s_chapter_issues(got.chapter, data, previous=list(done))
-                after = chapter_length_issue(got.chapter, resolver, cfg)
+                after = chapter_length_issue(got.chapter, resolver, cfg, over=cfg.s_length_over)
                 if after and not length:  # 推敲で目安の長さから外れた
                     issues = [*issues, after]
                 issues = issues or judge.judge(got.chapter, data, previous_text=previous_text)

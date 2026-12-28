@@ -3002,13 +3002,101 @@ scenes_app = typer.Typer(
 app.add_typer(scenes_app, name="scenes")
 
 
+SceneEpisodeOpt = Annotated[
+    str | None,
+    typer.Option(
+        help="回の ID（latest も可）。書くと、その台本のために描いた絵（config/pictures）を見る"
+    ),
+]
+
+
+def _pictures(settings: str | None, episode: str):
+    """その台本のために描いた絵の一覧。回の ID を書けば DB を開かない（クラウドで動かすため）。"""
+    from koten.visuals.pictures import PicturesError, load_pictures
+
+    if episode.strip().lower() in LATEST:
+        episode = _episode_id(episode, _connect_ssd(settings))
+    try:
+        found = load_pictures(_settings(settings).config_dir, episode)
+    except PicturesError as e:
+        typer.secho(str(e), fg="red", err=True)
+        raise typer.Exit(2) from e
+    if found is None:
+        typer.secho(
+            f"{episode} の絵の一覧がまだありません"
+            "（uv run koten scenes todo --episode latest が先）",
+            fg="red",
+            err=True,
+        )
+        raise typer.Exit(2)
+    return found
+
+
+@scenes_app.command("todo")
+def scenes_todo(
+    episode: Annotated[str, typer.Option(help="回の ID（latest も可）")] = "latest",
+    settings: SettingsOpt = None,
+) -> None:
+    """台本の、画面に文字の出ない語りを区切り、描く絵の一覧を config/pictures/<回> に書く。
+
+    台本ができたら（声を作る前に）動かす。語りが変わらない所は、描いた絵と「はい」を持ち越す。"""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from koten.media.produce import ProduceError, plan_pictures
+
+    conn = _connect_ssd(settings)
+    day = datetime.now(ZoneInfo("Asia/Tokyo")).date().isoformat()
+    try:
+        found, kept, left = plan_pictures(
+            _settings(settings), conn, _episode_id(episode, conn), day=day
+        )
+    except (ProduceError, KeyError, ValueError) as e:
+        typer.secho(str(e), fg="red", err=True)
+        raise typer.Exit(2) from e
+    for p in found.pictures:
+        typer.echo(f"{p.n:3d}　{p.seconds:4.0f} 秒　{p.chapter}：{p.text}")
+    total = sum(p.seconds for p in found.pictures)
+    typer.echo(f"描く絵 {len(found.pictures)} 枚（合わせて約 {total / 60:.1f} 分）")
+    if kept or left:
+        typer.echo(f"前の一覧から、描いた絵 {kept} 枚を持ち越し、{left} 枚を old に移した")
+    typer.echo(f"config/pictures/{found.episode_id} を git add・commit・push する")
+
+
+@scenes_app.command("page")
+def scenes_page(
+    episode: Annotated[str, typer.Option(help="回の ID（latest も可）")],
+    out: Annotated[Path, typer.Option(help="書き出すフォルダ（index.html を書く）")],
+    settings: SettingsOpt = None,
+) -> None:
+    """その台本のために描いた絵を、オーナーがスマホで確かめるページを書き出す。"""
+    from koten.visuals.pictures_page import pictures_page
+
+    found = _pictures(settings, episode)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "index.html").write_text(pictures_page(found), "utf-8")
+    typer.echo(f"{out / 'index.html'}（絵 {len(found.pictures)} 枚）")
+
+
 @scenes_app.command("list")
-def scenes_list(settings: SettingsOpt = None) -> None:
+def scenes_list(episode: SceneEpisodeOpt = None, settings: SettingsOpt = None) -> None:
     """場面の絵の一覧。○ はオーナーが確かめた絵、△ はまだの絵（動画には使わない）。"""
     from koten.media.produce import TEMPLATES
     from koten.visuals.scenes import ScenesError, load_scenes
 
     s = _settings(settings)
+    if episode:
+        from koten.visuals.pictures import picture_rows
+
+        rows = picture_rows(_pictures(settings, episode))
+        for r in rows:
+            p = r["picture"]
+            mark = "○" if r["checked"] else "×" if r["issues"] else "△"
+            why = f"（{'／'.join(r['issues'])}）" if r["issues"] else ""
+            typer.echo(f"{mark} {p.n:2d}　{p.title or p.text[:30]}{why}")
+        good = sum(r["checked"] and not r["issues"] for r in rows)
+        typer.echo(f"{len(rows)} 枚のうち、オーナーが確かめた絵 {good} 枚")
+        return
     try:
         scenes = load_scenes(s.config_dir, TEMPLATES)
     except ScenesError as e:
@@ -3025,21 +3113,52 @@ def scenes_accept(
     scene_id: Annotated[
         list[str] | None, typer.Option("--id", help="オーナーが確かめた絵の名前（何度でも渡せる）")
     ] = None,
-    all_: Annotated[bool, typer.Option("--all", help="台帳のすべての絵")] = False,
+    all_: Annotated[bool, typer.Option("--all", help="すべての絵")] = False,
+    episode: SceneEpisodeOpt = None,
+    number: Annotated[
+        list[int] | None, typer.Option("--n", help="--episode の絵の番号（何度でも渡せる）")
+    ] = None,
+    from_: Annotated[
+        Path | None,
+        typer.Option("--from", help="--episode のページで押した答え（データベースの JSON）"),
+    ] = None,
     settings: SettingsOpt = None,
 ) -> None:
     """オーナーが見て「使ってよい」と言った絵に印を付ける（日付は Asia/Tokyo の今日）。"""
+    import json
     from datetime import datetime
     from zoneinfo import ZoneInfo
 
     from koten.media.produce import TEMPLATES
     from koten.visuals.scenes import SCENES_FILE, ScenesError, accept_scenes, load_scenes
 
-    if bool(scene_id) == all_:
-        typer.secho("--id か --all のどちらかを渡してください", fg="red", err=True)
+    ways = "--n・--from・--all" if episode else "--id・--all"
+    given = [number, from_, all_] if episode else [scene_id, all_]
+    if sum(map(bool, given)) != 1 or (scene_id if episode else number or from_):
+        typer.secho(f"{ways} のどれか 1 つを渡してください", fg="red", err=True)
         raise typer.Exit(2)
     s = _settings(settings)
     day = datetime.now(ZoneInfo("Asia/Tokyo")).date().isoformat()
+    if episode:
+        from koten.visuals.pictures import PicturesError, accept_pictures
+        from koten.visuals.pictures_page import accept_answers
+
+        found = _pictures(settings, episode)
+        notes: list[str] = []
+        try:
+            if from_:
+                answers = json.loads(from_.read_text("utf-8"))
+                done, notes = accept_answers(found, answers, day=day)
+            else:
+                done = accept_pictures(found, number or [p.n for p in found.pictures], day=day)
+        except (PicturesError, OSError, ValueError) as e:
+            typer.secho(str(e), fg="red", err=True)
+            raise typer.Exit(2) from e
+        typer.echo(f"{len(done)} 枚に、オーナーが確かめた印を付けた（{day}）")
+        for x in notes:
+            typer.echo(x)
+        typer.echo(f"config/pictures/{found.episode_id} を git add・commit・push する")
+        return
     try:
         ids = scene_id or [x.scene_id for x in load_scenes(s.config_dir, TEMPLATES)]
         got = accept_scenes(s.config_dir, TEMPLATES, ids, day=day)

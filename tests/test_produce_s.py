@@ -26,6 +26,7 @@ from koten.media.model import media_dir
 from koten.media.prepare import s_chapter_ranges
 from koten.media.thumbs import thumb_specs
 from koten.voice.voicevox import VoicevoxClient
+from tests.test_pictures import loop_svg, once_svg, still_svg
 from tests.test_placeholders_s import (  # noqa: F401
     SERIES_SAY,
     _targets_by_tier,
@@ -303,6 +304,48 @@ def test_visuals_place_scene_pictures_not_photos(s_produce):
     (p.media() / "scenes.json").unlink()
     produce.step_visuals(p.s, p.conn, p.eid, log=log)
     assert any("AI の選んだ絵を使えなかった" in w for w in produce.load_warnings(p.media()))
+
+
+@needs_render
+def test_visuals_use_the_pictures_drawn_for_this_script(s_produce):
+    """2026-12-28 オーナー「台本ごとに毎回描き直す想定です。」：回のために描いた絵を先に使う。"""
+    from koten.visuals.pictures import load_pictures
+
+    p = s_produce
+    log = lambda _: None  # noqa: E731
+    res = p.cli("scenes", "todo", "--episode", "latest")
+    assert res.exit_code == 0, res.output
+    found = load_pictures(p.s.config_dir, p.eid)
+    assert found and found.persona and all(x.text and "{{" not in x.text for x in found.pictures)
+    draw = (still_svg, once_svg, loop_svg)  # 動かない絵・1 回だけ動く絵・くり返す絵
+    for x in found.pictures:
+        found.svg(x).write_text(draw[x.n % 3](), "utf-8")
+
+    produce.step_voice(p.s, p.conn, p.eid, client=p.client(), log=log)
+    llm = PickLLM()
+    shots = produce.step_visuals(p.s, p.conn, p.eid, llm=llm, log=log)
+    assert not [x for x in shots.shots if x.motion == "play"]  # オーナーが確かめるまでは使わない
+    assert any("オーナーがまだ確かめていない" in w for w in produce.load_warnings(p.media()))
+
+    assert p.cli("scenes", "accept", "--episode", p.eid, "--all").exit_code == 0
+    llm.calls = 0
+    shots = produce.step_visuals(p.s, p.conn, p.eid, llm=llm, log=log)
+    scenes = [x for x in shots.shots if x.kind == "scene"]
+    assert llm.calls == 0 and len(scenes) == len(found.pictures) == len({x.image for x in scenes})
+    assert [Path(x.image).name[:2] for x in scenes] == [x.name for x in found.pictures]
+    assert [x.motion for x in scenes] == [
+        "still" if x.n % 3 == 0 else "play" for x in found.pictures
+    ]
+    assert not any("語りの画面" in w for w in produce.load_warnings(p.media()))
+    out, issues = produce.step_render(p.s, p.conn, p.eid, log=log)
+    assert issues == [] and out.is_file()
+
+    # 絵が 1 枚だけ使えなくなったら、その所だけ、いつも使う絵で埋めて、注意に出す
+    found.svg(found.pictures[0]).write_text(still_svg("#123456"), "utf-8")
+    shots = produce.step_visuals(p.s, p.conn, p.eid, llm=llm, log=log)
+    names = [Path(x.image).name[:2] for x in shots.shots if x.kind == "scene"]
+    assert "01" not in names and names[-1] == found.pictures[-1].name
+    assert any("1 枚は使えません" in w for w in produce.load_warnings(p.media()))
 
 
 @needs_render

@@ -19,10 +19,19 @@ from koten.script.s_marks import (
     how_ready,
     lead_stat,
     needs,
+    proposal_kind,
     sentences,
     stat_keys_for,
 )
-from tests.test_placeholders_s import _targets_by_tier, load, planned, s_data, s_env  # noqa: F401
+from tests.test_placeholders_s import (  # noqa: F401
+    SAY,
+    _targets_by_tier,
+    load,
+    planned,
+    s_data,
+    s_env,
+    say_data,
+)
 
 
 def chapter(data, role):
@@ -215,6 +224,23 @@ def test_coping_may_start_from_the_answer(s_data):
         assert not [n for n in needs(ch, s_data) if n.kinds in (("question",), ("question2",))]
         allowed = allowed_marks(ch, s_data)
         assert {f"{{{{question:{tid}}}}}", f"{{{{question2:{tid}}}}}"} <= set(allowed)
+
+
+def test_a_split_proposal_replaces_the_plain_one(s_data):
+    """提案を短い文に分けた言い方のある的では、その記号だけを使う（無い的は今までの記号）。"""
+    data = say_data(s_data)
+    assert proposal_kind("t_after", data) == "proposal_say"
+    assert proposal_kind("t_other", data) == proposal_kind("t_after", s_data) == "proposal"
+    allowed = allowed_marks(chapter(data, "coping"), data)
+    assert allowed["{{proposal_say:t_after}}"] == SAY and "{{proposal:t_after}}" not in allowed
+    want = [n for n in needs(chapter(data, "coping"), data) if "提案" in n.why]
+    assert [(n.kinds, n.key) for n in want] == [(("proposal_say",), "t_after")]
+    assert want[0].why == "提案（{{proposal_say:t_after}}）を語りに入れる"
+    extra = allowed_marks(chapter(data, "coping_extra"), data)
+    assert "{{proposal:t_other}}" in extra and "{{proposal_say:t_other}}" not in extra
+    # 記号の文は「。」で終わるので、そこで文が切れる
+    r = resolver_for(data)
+    assert len(sentences("こうしてみたい。{{proposal_say:t_after}}これでいい。", r)) == 3
 
 
 HOW = "ドイツの学生に、残った仕事と週末の気持ちをたずねた研究がある。"

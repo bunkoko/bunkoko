@@ -33,6 +33,8 @@
   先人のしたこと・名前・どんな人か（短い言い方）・出典
 - {{question:<的>}}・{{question2:<的>}}・{{answer:<的>}}・{{proposal:<的>}}
   的の一覧（回の企画の thesis）の問い（前半・後半）・答え・提案
+- {{proposal_say:<的>}}
+  提案を、語りで聞きやすい短い文に分けた言い方（確かめた短い言い方だけ。「。」で終わる）
 - {{synopsis:<SY-…>}}・{{scene:<SC-…>}}
   物語の作品のあらすじ・一節の人物の状況（台帳 synopses.csv・scenes.csv の確かめた行の文。
   物語の章でだけ、記号だけで 1 文として読む。段3-4）
@@ -60,7 +62,7 @@ PLACEHOLDER = re.compile(
     r"|stat_src|worry|fact|def|def_src|interp|interp_src"
     r"|finding|finding_src|finding_pop|finding_limits|finding_say|finding_pop_point"
     r"|finding_limits_point|finding_how|finding_by|senjin|senjin_name|senjin_who|senjin_src"
-    r"|question|question2|answer|proposal|synopsis|scene)"
+    r"|question|question2|answer|proposal|proposal_say|synopsis|scene)"
     r":([^{}]+?)\}\}"
 )
 STAT_KINDS = ("stat", "stat_name", "stat_value", "stat_year", "stat_move", "stat_src")
@@ -73,7 +75,8 @@ FINDING_SAY_KINDS = (
 )
 FINDING_KINDS = ("finding", "finding_src", "finding_pop", "finding_limits", *FINDING_SAY_KINDS)
 SENJIN_KINDS = ("senjin", "senjin_name", "senjin_who", "senjin_src")
-THESIS_KINDS = ("question", "question2", "answer", "proposal")
+PROPOSAL_KINDS = ("proposal", "proposal_say")  # 提案の文と、短い文に分けた言い方
+THESIS_KINDS = ("question", "question2", "answer", *PROPOSAL_KINDS)
 STORY_KINDS = ("synopsis", "scene")  # あらすじ・人物の状況（種類の名前は台帳の行の part と同じ）
 NO_STORY = "あらすじ・人物の状況の行が使えない（uv run koten story draft --episode latest）"
 # 形式 S の台本だけで使う記号（A〜D の台本では使えない。{{stat:…}} は A〜D の記号）
@@ -434,6 +437,13 @@ class Resolver:
                 raise UnresolvedPlaceholder(f"{{{{{kind}:{key}}}}}：この回の企画に無い的")
             if kind == "proposal":
                 return t["proposal"]["text"]
+            if kind == "proposal_say":
+                from koten.shortlines import proposal_line
+
+                line = proposal_line(self.short, key, t.get("proposal") or {})
+                if line is None:
+                    raise UnresolvedPlaceholder(f"{{{{{kind}:{key}}}}}：{NO_SHORT}")
+                return line.say_ja
             return t[{"question": "question_first", "question2": "question_second"}.get(kind, kind)]
         if kind == "worry":
             w = self.worries.get(key)

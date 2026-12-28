@@ -120,6 +120,8 @@ class ScriptConfig:
     max_sec: int = 900
     retries: int = 2  # G1・G3・長さで章を書き直す回数
     length_tolerance: float = 0.3  # 章の文字数が目安から ±30% を超えたら書き直させる
+    # 形式 S の章の長いほうの幅（書き手は上の端いっぱいまで書くので、短いほうより狭くする）
+    s_length_over: float = 0.15
 
     @classmethod
     def from_settings(cls, script: dict[str, Any], episode: dict[str, Any]) -> ScriptConfig:

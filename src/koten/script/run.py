@@ -53,11 +53,12 @@ def schema_errors(script: dict[str, Any]) -> list[str]:
 
 
 def chapter_length_issue(
-    chapter: dict[str, Any], resolver: Resolver, cfg: ScriptConfig
+    chapter: dict[str, Any], resolver: Resolver, cfg: ScriptConfig, *, over: float | None = None
 ) -> str | None:
     """章の文字数が目安（target_sec × 1分あたりの字数）から大きく外れていれば、直し方を返す。
 
     一節の長さは書き手が変えられないので、一節だけで上限を超える章は問わない。
+    over は長いほうの幅（省くと length_tolerance）。
     """
     target = chapter["target_sec"] * cfg.chars_per_min / 60
     total = quotes = 0
@@ -71,7 +72,8 @@ def chapter_length_issue(
         total += n
         if seg["kind"] == "quote":
             quotes += n
-    upper, lower = target * (1 + cfg.length_tolerance), target * (1 - cfg.length_tolerance)
+    upper = target * (1 + (cfg.length_tolerance if over is None else over))
+    lower = target * (1 - cfg.length_tolerance)
     if total > upper and quotes < upper:
         return (
             f"長すぎる：約{total}字（目安は一節を含めて{int(target)}字）。"

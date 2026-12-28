@@ -48,6 +48,7 @@ from koten.script.s_writer import (
     FIRST_SCENES,
     OTHER_SCENES,
     OWN_SCENES,
+    PROPOSAL_GUIDES,
     S_CHAPTER_SCHEMA,
     S_FALLBACK_QUESTION,
     S_OPENING_GUIDES,
@@ -59,7 +60,14 @@ from koten.script.s_writer import (
 from koten.script.writer import ScriptConfig
 from koten.shortlines import CHANGE_WORDS
 from tests.s_fixture import T_LONELY, T_OTHER, TRY_TEXT
-from tests.test_placeholders_s import _targets_by_tier, load, planned, s_data, s_env  # noqa: F401
+from tests.test_placeholders_s import (  # noqa: F401
+    _targets_by_tier,
+    load,
+    planned,
+    s_data,
+    s_env,
+    say_data,
+)
 from tests.test_s_checks import GOOD, QUOTE, STUDY2, THREE, chapter_with, three_data
 
 PROMPTS = REPO_ROOT / "prompts"
@@ -80,6 +88,7 @@ def slots(role=""):
         "persona_job": PERSONA["job"],
         "answers_line": ANSWERS_LINE,
         "answer_no": ANSWER_NO.get(role, "私の答え"),
+        "proposal_guide": "".join(PROPOSAL_GUIDES.values()),  # どちらの話し方の手本も見る
     }
 
 
@@ -89,6 +98,7 @@ SYSTEM = fill(RAW_SYSTEM, **slots())  # プロンプトの決まり（system。�
 GUIDE = {role: fill(g, **slots(role)) for role, g in S_ROLE_GUIDE.items()}
 COPING = fill(_COPING, **slots("coping"))
 CID = "aozora:101#1/q1"  # 物語の候補（QUOTE の鍵）
+SAY_PROPOSAL = "私なら、こんなふうにしてみたい。{{proposal_say:t_after}}"
 TITLES = {  # 見本 5 版の見出し（偽の書き手が返す）
     "opening": "仕事が終わらないのはなぜか",
     "stats_past": "時間は本当に減ったのか",
@@ -190,7 +200,8 @@ def test_prompt_lists_marks_needs_and_previous(s_data):
     assert "{{answer:t_after}}" not in p  # ほかの章の的は渡さない
     assert all(n.why in p for n in needs(extra, s_data))
     assert all(text in p for text in resolved_paragraphs(done_stats_now, s_data))
-    assert GUIDE["coping_extra"] in p
+    plain = {**slots("coping_extra"), "proposal_guide": PROPOSAL_GUIDES["proposal"]}
+    assert fill(S_ROLE_GUIDE["coping_extra"], **plain) in p
     assert f"約{int(extra['target_sec'] * 300 / 60)}字" in p
     assert "それでも「量」は重い" in p  # 回の章の並び（書き終えた章の見出し）
     assert "この章に研究は無い" in p and "昔の人の話は無い" in p  # この章の材料
@@ -290,7 +301,7 @@ def test_chapter_notes(s_data):
     w.write_chapter(story, s_data, previous=[], feedback=[])
     p = fake.prompts[-1]
     assert s_data.candidates[CID]["context_text"] in p and story["shows"] in p
-    assert "もちろん、これは小説で" in p and "背景の事実の記号は無い" in p
+    assert "もちろん、これは小説の中の一場面" in p and "背景の事実の記号は無い" in p
     w.write_chapter(chapter(s_data, "ending"), s_data, previous=[], feedback=[])
     p = fake.prompts[-1]
     assert TRY_TEXT in p and T_OTHER["proposal"]["untested"] in p  # 対処法の章の提案
@@ -345,16 +356,48 @@ def test_opening_guide_forbids_process_words():
     assert bad and all("。" not in e and not marks(e) for e in bad)
 
 
+def test_the_guide_follows_how_the_proposal_is_told(s_data):
+    """提案の話し方の手本は、その章の的に、短い文に分けた言い方があるかどうかで替える。"""
+    fake = FakeSLLM()
+    data = say_data(s_data)
+    writer(fake).write_chapter(chapter(data, "coping"), data, previous=[], feedback=[])
+    assert PROPOSAL_GUIDES["proposal_say"].strip() in fake.prompts[-1]
+    assert PROPOSAL_GUIDES["proposal"].strip() not in fake.prompts[-1]
+    assert "- {{proposal_say:t_after}}（提案。いくつかの短い文として入る）" in fake.prompts[-1]
+    writer(fake).write_chapter(chapter(data, "coping_extra"), data, previous=[], feedback=[])
+    assert PROPOSAL_GUIDES["proposal"].strip() in fake.prompts[-1]
+    assert PROPOSAL_GUIDES["proposal_say"].strip() not in fake.prompts[-1]
+
+
 def test_length_from_seconds(s_data):
-    """目安の字数は target_sec × 1 分あたりの字数 / 60。範囲は、秒が数なら長さの検査と同じ ±30%、
-    [下, 上] ならその範囲。"""
+    """目安の字数は target_sec × 1 分あたりの字数 / 60。範囲は、秒が数なら長さの検査と同じ −30%〜
+    +15%、[下, 上] ならその範囲。記号の文の字数と、書き手の文の字数を分けて言う。"""
     fake = FakeSLLM()
     w = writer(fake)
     coping = chapter(s_data, "coping")
     w.write_chapter({**coping, "target_sec": 100}, s_data, previous=[], feedback=[])
-    assert "約500字（読み上げて約100秒。350〜650字に収める）" in fake.prompts[-1]
+    p = fake.prompts[-1]
+    assert "約500字（読み上げて約100秒）。350字より短くせず、575字を超えない。" in p
+    # 要る記号の文の字数：答え・提案・研究 2 つの短い一文・昔の人（名前・どんな人か・したこと）
+    r = resolver_for(s_data)
+    fixed = sum(
+        len(r.resolve(m))
+        for m in (
+            "{{answer:t_after}}",
+            "{{proposal:t_after}}",
+            "{{finding_say:FN-s-why}}",
+            "{{finding_src:FN-s-why}}",
+            "{{finding_say:FN-s-try}}",
+            "{{finding_src:FN-s-try}}",
+            "{{senjin:SJ-m}}",
+            "{{senjin_name:SJ-m}}",
+            "{{senjin_who:SJ-m}}",
+        )
+    )
+    assert f"記号から入る文が約{fixed}字あるので、あなたの文は全部で約{500 - fixed}字" in p
     w.write_chapter({**coping, "target_sec": [100, 140]}, s_data, previous=[], feedback=[])
-    assert "約600字（読み上げて約120秒。500〜700字に収める）" in fake.prompts[-1]
+    p = fake.prompts[-1]
+    assert "約600字（読み上げて約120秒）。500字より短くせず、700字を超えない。" in p
     assert w.build({**coping, "target_sec": [100, 140]}, {})["target_sec"] == 120
 
 
@@ -531,6 +574,9 @@ def test_prompt_and_guide_examples_pass_the_checks(s_data):
     worlds.append(("coping_work", coping_work_data(s_data), GOOD["coping"]))
     # 三つの短い文で話せる研究（FN-s-study1）のある回
     worlds.append(("study", three_data(s_data), THREE + STUDY2))
+    # 提案を短い文に分けた言い方（t_after）のある回
+    say = GOOD["coping"].replace("{{proposal:t_after}}のは、どうだろうか。", SAY_PROPOSAL)
+    worlds.append(("coping", say_data(s_data), say))
     checked = {}
     for role, data, base in worlds:
         ch = chapter(data, role)

@@ -260,15 +260,16 @@ def test_thesis_and_research_come_from_the_list(s_env):  # R2-29〜R2-32・R2-41
     }
     assert "{howto_note}" not in th["howto"] and T_AFTER["howto_note"] in th["howto"]
     assert re.fullmatch(r"[0-9a-f]{16}", th["sha"])
-    assert ch["coping"]["basis"] == {"why": "FN-s-why", "tested": "FN-s-try", "differs": None}
-    assert ch["coping"]["finding_ids"] == ["FN-s-why", "FN-s-try"]
+    # 答えが 2 つ以上ある回は、章で読む研究を 1 つの答えに 1 つまでにする（根拠の記録は両方）
+    assert ch["coping"]["basis"] == {"why": None, "tested": "FN-s-try", "differs": None}
+    assert ch["coping"]["finding_ids"] == ["FN-s-try"]
     assert ch["study"]["finding_ids"] == ["FN-s-study1", "FN-s-study2"]
     assert ch["study"]["heading"] == "今の働く人では"
     assert all(
         ch[r]["finding_ids"] == []
         for r in ("opening", "stats_now", "stats_past", "story", "ending")
     )
-    assert set(plan["findings"]) == {"FN-s-why", "FN-s-try", "FN-s-study1", "FN-s-study2"}
+    assert set(plan["findings"]) == {"FN-s-try", "FN-s-study1", "FN-s-study2"}
 
 
 def test_study_never_repeats_the_coping_research(s_env):  # §6.6：1 つの研究は 1 回に 1 度だけ
@@ -278,7 +279,7 @@ def test_study_never_repeats_the_coping_research(s_env):  # §6.6：1 つの研�
             "UPDATE findings SET status = 'ai_checked' WHERE finding_id LIKE 'FN-s-study%'"
         )
     ch = {c["role"]: c for c in p.plan("S", worry_id="W0007", now=NOW)["chapters"]}
-    assert ch["coping"]["finding_ids"] == ["FN-s-why", "FN-s-try"]
+    assert ch["coping"]["finding_ids"] == ["FN-s-try"]
     assert ch["study"]["finding_ids"] == ["FN-s-study1", "FN-s-study2"]
 
 
@@ -341,7 +342,7 @@ def test_s_range_and_spill_seconds():  # R2-38・裁き R7-2
     assert s_range(spec["coping"], coping(), study=True) == (90, 130)  # 今の働く人では の章
     assert s_range(spec["coping"], coping(), study=False) == (70, 100)  # 研究なし（bare_sec）
     extra = {"role": "coping_extra", "basis": {"why": None, "tested": "T", "differs": None}}
-    assert s_range(spec["coping_extra"], extra, study=False) == (105, 150)
+    assert s_range(spec["coping_extra"], extra, study=False) == (90, 130)  # 研究 1 つ
     assert s_range(spec["coping_extra"], {**extra, "basis": {}}, study=False) == (90, 130)
     assert s_range(spec["recap"], {"role": "recap"}, study=False) == (25, 35)
     story = {"role": "story", "fact_ids": ["F-1"]}
@@ -617,10 +618,10 @@ def test_cli_default_format_s_and_the_dry_run(s_env, monkeypatch):
         f"問い：{QUESTIONS[0]['first']}。{QUESTIONS[0]['second']}。"
         f"（答え：{T_AFTER['answer']}。的 t_after・言い回し 1）" in out
     )
-    assert "この場面が見せること：" in out and "研究とその強さ：なぜ FN-s-why（" in out
+    assert "この場面が見せること：" in out and "研究とその強さ：なぜ なし" in out
     assert "／試した方法 FN-s-try（" in out and "／違う結果 なし" in out
     assert (
-        "  研究とその強さ：なぜ FN-s-why（テスト大学の、関係を調べた調査（2019年））"
+        "  研究とその強さ：なぜ なし"
         "／試した方法 FN-s-try（テスト大学が、組に分けて試した実験（2019年）。"
         "手：考え方（マインドセット））"
         "／違う結果 なし（台帳に当たる行が無い。§6.6）"
@@ -641,7 +642,7 @@ def test_cli_default_format_s_and_the_dry_run(s_env, monkeypatch):
     assert re.search(r"  ch5 coping_extra（\d+秒）　もう一つの対処法：的 t_other\n", out)
     assert re.search(r"  ch6 recap（\d+秒）　答えをまとめる：t_after・t_other\n", out)
     assert re.search(r"  ch3 study（\d+秒）　研究 FN-s-study1, FN-s-study2\n", out)
-    assert re.search(r"  ch4 coping（\d+秒）　研究 FN-s-why, FN-s-try\n", out)
+    assert re.search(r"  ch4 coping（\d+秒）　研究 FN-s-try\n", out)
     assert (
         out.index("  問い：")
         < out.index("  研究とその強さ：")
@@ -925,20 +926,14 @@ def test_two_part_chapters_in_order(s_env):  # 2本立ての設計 §6.1・§6.5
         "text": TRY_TEXT,
     }
     ch = {c["role"]: c for c in plan["chapters"]}
-    assert ch["coping_work"]["finding_ids"] == ["FN-w-why", "FN-w-try"]
-    assert ch["coping_work"]["basis"] == {"why": "FN-w-why", "tested": "FN-w-try", "differs": None}
-    assert ch["coping"]["finding_ids"] == ["FN-m-why", "FN-m-try"]
-    assert ch["coping"]["basis"] == {"why": "FN-m-why", "tested": "FN-m-try", "differs": None}
+    # 答えが 2 つ以上ある回は、研究を 1 つの答えに 1 つまでにする（試した研究を残す）
+    assert ch["coping_work"]["finding_ids"] == ["FN-w-try"]
+    assert ch["coping_work"]["basis"] == {"why": None, "tested": "FN-w-try", "differs": None}
+    assert ch["coping"]["finding_ids"] == ["FN-m-try"]
+    assert ch["coping"]["basis"] == {"why": None, "tested": "FN-m-try", "differs": None}
     keys = {"stat_ids", "candidate_ids", "worry_ids", "finding_ids", "ref_ids"}
     assert all(keys <= set(c) for c in plan["chapters"])
-    assert set(plan["findings"]) == {
-        "FN-m-why",
-        "FN-m-try",
-        "FN-w-why",
-        "FN-w-try",
-        "FN-m-study1",
-        "FN-w-study1",
-    }
+    assert set(plan["findings"]) == {"FN-m-try", "FN-w-try", "FN-m-study1", "FN-w-study1"}
     assert [c["role"] for c in plan["chapters"] if c.get("human_take")] == ["story"]
     assert plan_notes(plan) == [] and used_target_ids(plan) == ["mind_a", "work_a"]
     assert (ch["coping_work"]["target_id"], ch["coping"]["target_id"]) == ("work_a", "mind_a")
@@ -1028,12 +1023,15 @@ def test_same_why_read_once_in_work_chapter(s_env):  # 2本立ての設計 §6.3
 
     work_b = Basis("FN-x", "FN-w-try", None, "tested", W_TRY_TEXT, ())
     ch = chapters(Basis("FN-x", "FN-m-try", None, "tested", TRY_TEXT, ()), work_b)
-    assert ch["coping_work"]["finding_ids"] == ["FN-x", "FN-w-try"]
-    assert ch["coping_work"]["basis"] == {"why": "FN-x", "tested": "FN-w-try", "differs": None}
+    assert ch["coping_work"]["finding_ids"] == ["FN-w-try"]
+    assert ch["coping_work"]["basis"] == {"why": None, "tested": "FN-w-try", "differs": None}
     assert ch["coping"]["finding_ids"] == ["FN-m-try"]
     assert ch["coping"]["basis"] == {"why": None, "tested": "FN-m-try", "differs": None}
-    # なぜも試した方法も仕事面の章で読むなら、気持ちの面の章は研究の無い章（bare_sec）
+    # 試した研究を仕事面の章で読むなら、気持ちの面の章は、なぜの研究を読む
     ch = chapters(Basis("FN-x", "FN-w-try", None, "tested", TRY_TEXT, ()), work_b)
+    assert ch["coping"]["basis"] == {"why": "FN-x", "tested": None, "differs": None}
+    # なぜの研究も無ければ、研究の無い章（bare_sec）
+    ch = chapters(Basis(None, "FN-w-try", None, "tested", TRY_TEXT, ()), work_b)
     assert ch["coping"]["finding_ids"] == []
     assert ch["coping"]["basis"] == {"why": None, "tested": None, "differs": None}
     # bare_sec の上の端（100 秒）に、合計に届かない分が少し乗る。研究のある仕事面の章よりは短い
@@ -1159,11 +1157,11 @@ def test_dry_run_lines_two_part(s_env, monkeypatch):  # 2本立ての設計 §6.
     tried = "テスト大学が、組に分けて試した実験（2019年）。手：考え方（マインドセット）"
     differs = "違う結果 なし（台帳に当たる行が無い。§6.6）"
     assert (
-        f"  研究とその強さ（仕事面）：なぜ FN-w-why（{survey}）／試した方法 FN-w-try（{tried}）"
+        f"  研究とその強さ（仕事面）：なぜ なし／試した方法 FN-w-try（{tried}）"
         f"／{differs}\n"
     ) in out
     assert (
-        f"  研究とその強さ（気持ちの面）：なぜ FN-m-why（{survey}）／試した方法 FN-m-try（{tried}）"
+        f"  研究とその強さ（気持ちの面）：なぜ なし／試した方法 FN-m-try（{tried}）"
         f"／{differs}／今の働く人では FN-m-study1（{survey}）・FN-w-study1（{survey}）\n"
     ) in out
     assert (
@@ -1183,8 +1181,8 @@ def test_dry_run_lines_two_part(s_env, monkeypatch):  # 2本立ての設計 §6.
         < out.index("  この場面が見せること：")
     )
     assert "（答え：仕事は終わらなくても、仕事の終わりは決められる。的 mind_a・言い回し 1）" in out
-    assert re.search(r"  ch4 coping_work（\d+秒）　研究 FN-w-why, FN-w-try\n", out)
-    assert re.search(r"  ch5 coping（\d+秒）　研究 FN-m-why, FN-m-try\n", out)
+    assert re.search(r"  ch4 coping_work（\d+秒）　研究 FN-w-try\n", out)
+    assert re.search(r"  ch5 coping（\d+秒）　研究 FN-m-try\n", out)
 
 
 def test_story_pick_sees_no_work_target(s_env):  # 2本立ての設計 §6.6：選び役の入力は気持ちの面の型

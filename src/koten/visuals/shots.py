@@ -11,21 +11,24 @@
   同じ長さに割るので、短すぎる端は出ない（端の分は前のショットたちに足される）
 
 形式 S は写真を使わない（2026-12-27 オーナー「私の写真ではなくAIに作らせたい」）。文字の出ない
-語りの区間を、文の切れ目で min_shot 秒以上の区切り（Beat）に分け、区切りごとに選んだ場面の絵
-（koten.visuals.scenes）を動かさずに出す（build_scene_shots）。隣の区切りが同じ絵なら 1 枚に
-まとめる。カードのすぐあとの、min_shot 秒に足りない語りは、カードを出したままにする
+語りの区間を、文の切れ目で min_shot 秒以上の区切り（Beat）に分け、区切りごとに場面の絵を出す
+（build_scene_shots）。隣の区切りが同じ絵なら 1 枚にまとめる。カードのすぐあとの、min_shot 秒に
+足りない語りは、カードを出したままにする。その台本のために描いた絵（koten.visuals.pictures）が
+ある回は、絵ごとに決めた文から出す（picture_beats）
 """
 
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
-from koten.media.model import ChapterTiming, Shot, ShotList, VoiceManifest
+from koten.media.model import ChapterTiming, SegmentTiming, Shot, ShotList, VoiceManifest
 
 TARGET_SHOT = 7.0  # 写真を替える目安の秒数
 MIN_BEAT = 5.0  # 場面の絵を出す短いほうの秒数
+MIN_PICTURE = 3.5  # その台本のために描いた絵を、カードのすぐあとに出す短いほうの秒数
+HOLD_CARD = 8.0  # 描いた絵の無い語りがこれより短ければ、前のカードを出したままにする
 CARD_KINDS = ("quote_card", "title_card", "chart")
 LISTENER_KIND = "listener"  # 聞き手の猫の段（koten.script.s_listener.LISTENER_KIND と同じ）
 
@@ -159,10 +162,48 @@ class Beat:
     end: float
     text: str  # この区切りの語り（猫の言葉は入れない）
     seg_ids: tuple[str, ...]
+    lines: tuple[str, ...] = ()  # 中の文の鍵（段落の ID#段落の中で何番目の文か。0 から）
 
     @property
     def seconds(self) -> float:
         return self.end - self.start
+
+
+@dataclass(frozen=True)
+class _Line:
+    """語りの 1 文。"""
+
+    start: float
+    text: str
+    sid: str
+    key: str
+
+
+def _lines(segs: dict[str, SegmentTiming], spans: Sequence[Span]) -> list[_Line]:
+    """区間の中の文（猫の言葉は入れない）。文の時刻が無い段落は、段落を 1 文と数える。"""
+    out: list[_Line] = []
+    for sid, a, _ in spans:
+        seg = segs[sid]
+        if seg.kind == LISTENER_KIND:
+            continue
+        found = [_Line(x.start, x.display, sid, f"{sid}#{i}") for i, x in enumerate(seg.sentences)]
+        out += found or [_Line(a, seg.display, sid, f"{sid}#0")]
+    return out
+
+
+def _beat(
+    ch: ChapterTiming, run_start: float, start: float, end: float, group: list[_Line]
+) -> Beat:
+    return Beat(
+        chapter_id=ch.chapter_id,
+        chapter=ch.title,
+        run=f"{ch.chapter_id}@{run_start:.3f}",
+        start=start,
+        end=end,
+        text="".join(x.text for x in group),
+        seg_ids=tuple(dict.fromkeys(x.sid for x in group)),
+        lines=tuple(x.key for x in group),
+    )
 
 
 def _scene_runs(ch: ChapterTiming, cards: dict[str, str], min_shot: float) -> list[Run]:
@@ -190,38 +231,56 @@ def narration_beats(
         for start, end, spans, is_card in _scene_runs(ch, cards, min_shot):
             if is_card:
                 continue
-            lines: list[tuple[float, str, str]] = []  # 文の始め・文・段落
-            for sid, a, _ in spans:
-                seg = segs[sid]
-                if seg.kind == LISTENER_KIND:
-                    continue
-                found = [(x.start, x.display, sid) for x in seg.sentences]
-                lines += found or [(a, seg.display, sid)]
-            groups: list[list[tuple[float, str, str]]] = []
+            groups: list[list[_Line]] = []
             opened = start
-            for line in lines:
-                if not groups or line[0] - opened >= min_shot:
-                    opened = line[0] if groups else start
+            for line in _lines(segs, spans):
+                if not groups or line.start - opened >= min_shot:
+                    opened = line.start if groups else start
                     groups.append([])
                 groups[-1].append(line)
-            if len(groups) > 1 and end - groups[-1][0][0] < min_shot:
+            if len(groups) > 1 and end - groups[-1][0].start < min_shot:
                 last = groups.pop()
                 groups[-1] += last
-            groups = groups or [[(start, "", "")]]
-            cuts = [start, *(g[0][0] for g in groups[1:]), end]
+            groups = groups or [[]]
+            cuts = [start, *(g[0].start for g in groups[1:]), end]
             for g, a, b in zip(groups, cuts, cuts[1:], strict=False):
-                out.append(
-                    Beat(
-                        chapter_id=ch.chapter_id,
-                        chapter=ch.title,
-                        run=f"{ch.chapter_id}@{start:.3f}",
-                        start=a,
-                        end=b,
-                        text="".join(x[1] for x in g),
-                        seg_ids=tuple(dict.fromkeys(x[2] for x in g if x[2])),
-                    )
-                )
+                out.append(_beat(ch, start, a, b, g))
     return out
+
+
+def picture_beats(
+    manifest: VoiceManifest, cards: dict[str, str], first: Mapping[str, str]
+) -> tuple[list[Beat], list[str | None]]:
+    """その台本のために描いた絵がある回の、語りの区切りと、区切りごとの絵の名前。
+
+    first は、絵を出し始める文の鍵 → 絵の名前。絵は、次の絵の文か、カードまで出し続ける。
+    出し始める文の無い語りの区切りは、絵の名前が None（カードのすぐあとの短い語りは、区切りに
+    せず、カードを出したままにする）。
+    """
+    beats: list[Beat] = []
+    names: list[str | None] = []
+    for ch in manifest.chapters:
+        segs = {seg.seg_id: seg for seg in ch.segments}
+        after_card = False
+        for start, end, spans, is_card in _runs(ch, cards):
+            if is_card:
+                after_card = True
+                continue
+            groups: list[tuple[str | None, list[_Line]]] = []
+            for line in _lines(segs, spans):
+                name = first.get(line.key)
+                if not groups or name is not None:
+                    groups.append((name, []))
+                groups[-1][1].append(line)
+            drawn = any(name is not None for name, _ in groups)
+            if after_card and end - start < (MIN_PICTURE if drawn else HOLD_CARD):
+                continue
+            groups = groups or [(None, [])]
+            cuts = [start, *(g[0].start for _, g in groups[1:]), end]
+            for (name, g), a, b in zip(groups, cuts, cuts[1:], strict=False):
+                beats.append(_beat(ch, start, a, b, g))
+                names.append(name)
+    return beats, names
 
 
 def build_scene_shots(
@@ -233,9 +292,16 @@ def build_scene_shots(
     height: int,
     fps: int,
     min_shot: float = MIN_BEAT,
+    beats: Sequence[Beat] | None = None,
+    loops: Mapping[str, tuple[int, int]] | None = None,
 ) -> ShotList:
-    """カードと場面の絵から ShotList（形式 S）。images は narration_beats の区切りごとの画像。"""
-    beats = narration_beats(manifest, cards, min_shot=min_shot)
+    """カードと場面の絵から ShotList（形式 S）。images は区切りごとの画像。
+
+    beats を省くと narration_beats の区切り。区切りの無い語りは、前のカードを出したままにする。
+    loops は動く絵だけ：画像（短い動画）→（くり返しの始めのコマ, コマの数）。
+    """
+    if beats is None:
+        beats = narration_beats(manifest, cards, min_shot=min_shot)
     if len(images) != len(beats):
         raise ValueError(f"場面の絵の数（{len(images)}）が、語りの区切り（{len(beats)}）と違います")
     kinds = _kinds(manifest)
@@ -244,26 +310,33 @@ def build_scene_shots(
         by_run.setdefault(beat.run, []).append((beat, image))
     shots: list[Shot] = []
     for ch in manifest.chapters:
-        for start, end, spans, is_card in _scene_runs(ch, cards, min_shot):
+        for start, end, spans, is_card in _runs(ch, cards):
             if is_card:
                 shots.append(_card_shot(ch, start, end, spans[0][0], cards, kinds))
                 continue
+            here = by_run.get(f"{ch.chapter_id}@{start:.3f}")
+            if here is None:
+                shots[-1].duration = end - shots[-1].start  # カードを出したままにする
+                continue
             first = len(shots)
-            for beat, image in by_run[f"{ch.chapter_id}@{start:.3f}"]:
+            for beat, image in here:
                 if len(shots) > first and shots[-1].image == image:
                     prev = shots[-1]
                     prev.duration = beat.end - prev.start
                     prev.seg_ids = list(dict.fromkeys([*prev.seg_ids, *beat.seg_ids]))
                     continue
+                loop = (loops or {}).get(image)
                 shots.append(
                     Shot(
                         chapter_id=ch.chapter_id,
                         start=beat.start,
                         duration=beat.end - beat.start,
                         image=image,
-                        motion="still",
+                        motion="play" if loop else "still",
                         kind="scene",
                         seg_ids=list(beat.seg_ids),
+                        loop_from=loop[0] if loop else 0,
+                        loop_len=loop[1] if loop else 0,
                     )
                 )
     return ShotList(

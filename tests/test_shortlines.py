@@ -18,6 +18,8 @@ from koten.shortlines import (
 from tests.short_fixture import (
     FINDING_ROW,
     HOW_ROW,
+    PROPOSAL_BASE,
+    PROPOSAL_ROW,
     SENJIN_ROW,
     SERIES_ROW,
     STAT_ROW,
@@ -25,6 +27,7 @@ from tests.short_fixture import (
     owner_row,
     write_csv,
     write_short,
+    write_targets,
 )
 
 
@@ -226,7 +229,7 @@ def test_excluded_category_word_is_a_problem(short_conf):
         (
             SENJIN_ROW,
             {"say_ja": "古代ローマの皇帝"},
-            "say_ja は finding・finding_how・series・stat の行だけ",
+            "say_ja は finding・finding_how・series・stat・proposal の行だけ",
         ),
         (SERIES_ROW, {"pop_point_ja": "どこか"}, "pop_point_ja は finding の行だけ"),
     ],
@@ -388,6 +391,82 @@ def test_needed_refs_names_an_unreadable_key():
 
     with pytest.raises(ShortLinesError, match="a@b@c"):
         needed_refs({"chapters": [{"stat_ids": ["a@b@c"]}]})
+
+
+def test_proposal_row_follows_the_target_list(short_conf):
+    """提案を短い文に分けた行：元の文は的の一覧の提案の文。一覧の文が変われば使えない。"""
+    write_targets(short_conf, tested="仕事のあとに、散歩に出る")
+    assert base_rows(short_conf)["proposal:t_x"] == PROPOSAL_BASE
+    # 試した研究の手の文は、的の鍵/研究の ID
+    assert base_rows(short_conf)["proposal:t_x/FN-x"] == {"text": "仕事のあとに、散歩に出る"}
+    write_short(short_conf, [owner_row(PROPOSAL_ROW)])
+    assert usable_lines(short_conf)["proposal:t_x"].say_ja == PROPOSAL_ROW["say_ja"]
+    path = short_conf / "coping_targets.yaml"
+    path.write_text(path.read_text("utf-8").replace("仕事の始めに", "昼に"), encoding="utf-8")
+    assert usable_lines(short_conf) == {}
+
+
+@pytest.mark.parametrize(
+    "say, words",
+    [
+        ("朝に、手元の仕事を書き出す。要らないものを外す。", "40〜150字"),
+        (
+            "仕事の始めに、手元の仕事のそれぞれに、そもそも要るかを問い、決めかねるものは"
+            "頼んだ人に確かめる。",
+            "2〜6文に分ける",
+        ),
+        (
+            "仕事の始めに、手元の仕事のそれぞれに、そもそも要るか、要るならどこまでで足りるかを"
+            "自分に問う。決めかねるものは確かめる。",
+            "1文は45字まで",
+        ),
+        (
+            "仕事の始めに、手元の仕事のそれぞれに、二つのことを聞く。研究でも、そもそも要るかを"
+            "聞いている。",
+            "研究と調査の言葉",
+        ),
+        (
+            "仕事の始めに、手元の仕事のそれぞれに、二つのことを聞く。そうすれば、気持ちが楽になる。",
+            "効き目",
+        ),
+        (
+            "仕事の始めに、手元の仕事のそれぞれに、3つのことを聞く。そもそも要るか。どこまでか。",
+            "元の行に無い数字（3）",
+        ),
+        (
+            "仕事の始めに、手元の仕事のそれぞれに、二つのことを聞く。そもそも要るか。決めかねる"
+            "ものは確かめます。",
+            "です・ます",
+        ),
+    ],
+)
+def test_proposal_row_problems(short_conf, say, words):
+    write_targets(short_conf)
+    write_short(short_conf, [{**owner_row(PROPOSAL_ROW), "say_ja": say}])
+    with pytest.raises(ShortLinesError, match=re.escape(words)):
+        read_short_lines(short_conf)
+
+
+def test_only_a_long_proposal_asks_for_a_row():
+    """45 字までの提案はそのまま読むので、分けた行を求めない。"""
+    from koten.shortlines import needed_refs
+
+    long = {"kind": "untested", "text": "あ" * 46}
+    tried = {"kind": "tested", "tested": "FN-try", "text": "い" * 46}
+    plan = {
+        "thesis": {
+            "target_id": "t_mind",
+            "proposal": tried,
+            "work": {"target_id": "t_work", "proposal": long},
+            "extra": {"target_id": "t_extra", "proposal": {**long, "text": "う" * 45}},
+        },
+        "chapters": [
+            {"role": "coping_work", "target_id": "t_work"},
+            {"role": "coping", "target_id": "t_mind"},
+            {"role": "coping_extra", "target_id": "t_extra"},
+        ],
+    }
+    assert needed_refs(plan) == [("proposal", "t_work"), ("proposal", "t_mind/FN-try")]
 
 
 def test_todo_lists_missing_and_stale(short_conf):

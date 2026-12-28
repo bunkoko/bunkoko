@@ -56,6 +56,7 @@ from koten.script.gates import (
 from koten.script.placeholders import (
     FINDING_KINDS,
     PLACEHOLDER,
+    PROPOSAL_KINDS,
     STAT_KINDS,
     STORY_KINDS,
     THESIS_KINDS,
@@ -74,6 +75,7 @@ from koten.script.s_marks import (
     endpoints,
     mark,
     needs,
+    proposal_kind,
     sentences,
 )
 from koten.shortlines import CHANGE_WORDS
@@ -176,6 +178,7 @@ COPY_KINDS = {  # 書き写しを見る記号の文
     "question2": "問い",
     "answer": "答え",
     "proposal": "提案",
+    "proposal_say": "提案",
     "finding_say": "研究の短い一文",
     "senjin": "昔の人の行い",
     "senjin_who": "昔の人の「どんな人か」",
@@ -416,7 +419,7 @@ def _copy_sources(data: EpisodeData, resolver: Resolver) -> list[tuple[str, str,
     問い・答え・提案、企画の研究の短い一文、先人の行いと「どんな人か」（Ruling R10）、物語の章の
     あらすじ・人物の状況（段3-4）。"""
     finding_ids = (i for c in data.plan.get("chapters", []) for i in c.get("finding_ids") or [])
-    pairs = [(k, t) for t in data.targets for k in ("question", "question2", "answer", "proposal")]
+    pairs = [(k, t) for t in data.targets for k in THESIS_KINDS]
     pairs += [("finding_say", f) for f in dict.fromkeys(finding_ids)]
     pairs += [(k, sid) for sid in data.senjin for k in ("senjin", "senjin_who")]
     pairs += [(row.part, rid) for rid, row in data.story.items()]
@@ -653,7 +656,7 @@ def _mark_issues(text: str, role: str, allowed: dict[str, str], resolver: Resolv
             )
         elif role != "story" and kind in STORY_KINDS:
             out.append(f"{CHECK}物語の材料：あらすじ・人物の状況の記号 {name} は物語の章でだけ使う")
-        elif role in NO_PROPOSAL and kind == "proposal":
+        elif role in NO_PROPOSAL and kind in PROPOSAL_KINDS:
             out.append(
                 f"{CHECK}提案の場所：{NO_PROPOSAL[role]}に提案の記号 {name} を置かない"
                 "（提案は対処法の章で言う）"
@@ -858,6 +861,28 @@ def _say_issues(text: str) -> list[str]:
     return out
 
 
+# 短い文に分けた提案（{{proposal_say}}）は「。」で終わる文なので、文の続きの言葉を付けない
+PROPOSAL_CONTINUES = re.compile(r"\s*(?:[。]|よう(?!や)|の[がはをも]|こと[がはをもに]|つもり)")
+
+
+def _proposal_say_issues(text: str) -> list[str]:
+    """短い文に分けた提案のあとに、「ようにしてみたい」「のがいい」のような文の続きを付けず、
+    「」で括らない。"""
+    out = []
+    for m in PLACEHOLDER.finditer(text):
+        if m.group(1) != "proposal_say":
+            continue
+        if SAY_CONTINUES.match(text, m.end()) or PROPOSAL_CONTINUES.match(text, m.end()):
+            out.append(
+                f"{CHECK}提案の文：{m.group(0)} は「。」で終わる、いくつかの短い文として入る。すぐ"
+                "あとに「ようにしてみたい」「のがいい」のような続きを付けない（前の文で「私なら、"
+                f"こうしてみたい。」のように受け、あとは新しい文にする）{_q(text[m.start() :])}"
+            )
+        if _inside_brackets(text, m.start()):
+            out.append(f"{CHECK}提案の文：{m.group(0)} を「」『』で括らない{_q(text[m.start() :])}")
+    return out
+
+
 def _story_alone(name: str) -> str:
     return (
         f"{CHECK}あらすじ・状況：{name} は文の頭に置き、記号だけで 1 文にする"
@@ -953,19 +978,20 @@ def _order_issues(ch: dict[str, Any], body: list[dict[str, Any]], data: EpisodeD
         return next((i for i, m in enumerate(seq) if m == (kind, key)), None)
 
     out = []
-    q, a, p = first("question", tid), first("answer", tid), first("proposal", tid)
+    say = proposal_kind(tid, data)
+    q, a, p = first("question", tid), first("answer", tid), first(say, tid)
     found = [i for i in (q, a, p) if i is not None]
     if found != sorted(found):
         out.append(
             f"{CHECK}順：問い（{{{{question:{tid}}}}}）→ 答え（{{{{answer:{tid}}}}}）→ 提案"
-            f"（{{{{proposal:{tid}}}}}）の順に置く"
+            f"（{mark(say, tid)}）の順に置く"
         )
     tested = (ch.get("basis") or {}).get("tested")
     t = first("finding_say", tested) if tested else None
     if t is not None and p is not None and t > p:
         out.append(
             f"{CHECK}順：試した研究の短い一文 {{{{finding_say:{tested}}}}} は、提案 "
-            f"{{{{proposal:{tid}}}}} より前に置く"
+            f"{mark(say, tid)} より前に置く"
         )
     return out + _question_issues(ch, data, seq)
 
@@ -1080,7 +1106,7 @@ def s_chapter_issues(
                 s,
                 role,
                 stat_para=bool(here & set(STAT_KINDS)),
-                proposal_para="proposal" in here,
+                proposal_para=bool(here & set(PROPOSAL_KINDS)),
                 research_para=bool(here & set(FINDING_KINDS)),
                 sources=sources,
                 allowed=allowed,
@@ -1099,6 +1125,7 @@ def s_chapter_issues(
         issues += _say_issues(text)
         issues += _three_issues(text, allowed)
         issues += _story_after_issues(text)
+        issues += _proposal_say_issues(text)
     for cat in cats:
         issues += listener_issues(cat, data, names)
     issues += _repeat_issues(chapter, previous, resolver)

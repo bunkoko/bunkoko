@@ -9,6 +9,9 @@
   pop_point_ja（40字まで・名詞の形）・limits_point_ja（80字まで・名詞の形。「・」でつないでよい）
 - 研究の調べ方（finding_how。元の行は研究と同じ）：say_ja（20〜90字・誰に何をしたかの 1 文で、
   「研究がある。」「実験がある。」などで終える）。無くても台本は書ける（その研究は 1 文で話す）
+- 提案（proposal。元の行は的の一覧 coping_targets.yaml の提案の文。ref_id は 的の鍵 か、試した
+  研究の手の文なら 的の鍵/研究の ID）：say_ja（40〜150字・2〜6文・1文45字まで。語りで読み、画面にも
+  出す。何をするかを変えない・足さない）。45字までの提案の文には要らない
 - 数字（series・stat）：say_ja（40字まで・名詞の形。増え方の言葉は書かない）
 - 先人：who_ja（1文・60字まで・「。」で終える）と、出典・確かめた場所（evidence。
   ウィキペディアは使えない。「」の引用は書かない）
@@ -33,10 +36,18 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 from koten.db import CHECKERS, DELEGATED_CHECKER, HUMAN_CHECKER  # noqa: F401  再公開
 from koten.facts.store import text_sha
 from koten.findings import FINDINGS_FILE, read_blocked
-from koten.plan.targets import EFFECT_WORDS, POLITE_END, RESEARCH_WORDS
+from koten.plan.targets import (
+    EFFECT_WORDS,
+    POLITE_END,
+    RESEARCH_WORDS,
+    TARGETS_FILE,
+    TargetsError,
+)
 from koten.senjin import SENJIN_FILE, wikipedia_problems
 from koten.stats.series import SERIES_FILE, read_series_rows
 from koten.worries.master import keyword_block
@@ -61,13 +72,14 @@ SHORT_COLUMNS = (
     "checked_sha",
     "note",
 )
-KINDS = ("finding", "finding_how", "series", "stat", "senjin")
+KINDS = ("finding", "finding_how", "series", "stat", "senjin", "proposal")
 KIND_JA = {
     "finding": "研究の短い言い方",
     "finding_how": "研究の「誰に何をしたか」の一文",
     "series": "数字の短い言い方",
     "stat": "数字の短い言い方",
     "senjin": "昔の人の「どんな人か」",
+    "proposal": "提案の短い言い方",
 }
 # その種類で書く欄。ほかの欄は空でなければ問題
 TEXT_FIELDS = {
@@ -76,9 +88,10 @@ TEXT_FIELDS = {
     "series": ("say_ja",),
     "stat": ("say_ja",),
     "senjin": ("who_ja", "source_url", "source_where", "evidence"),
+    "proposal": ("say_ja",),
 }
 # 無くても台本を書ける種類（書き出しはするが、koten script を止めない）
-OPTIONAL_KINDS = ("finding_how",)
+OPTIONAL_KINDS = ("finding_how", "proposal")
 # オーナーが任せた確かめ（2026-12-09 オーナー「アは基本あなたの判断でおねがい」）：Claude が
 # 元の文（先人は出典の本文も）と比べて確かめた行。オーナーの印とは分けて書き、どちらも語りで使える。
 # オーナーがページで押すと、その行はオーナーの印に置き換わる
@@ -90,6 +103,9 @@ SAY_MIN, SAY_MAX = 20, 90  # 研究の say_ja
 POINT_MAX = 40  # 研究の pop_point_ja、数字の say_ja
 LIMITS_POINT_MAX = 80  # 研究の limits_point_ja（「・」でつないでよい）
 WHO_MAX = 60
+PROPOSAL_PLAIN_MAX = 45  # 提案の文がこの字数までなら、そのまま読む（分けた行は要らない）
+PROPOSAL_MIN, PROPOSAL_MAX = 40, 150  # 提案の say_ja
+PROPOSAL_SENTENCES = (2, 6)
 EVIDENCE_MAX = 200
 CHANGE_WORDS = ("増え", "減っ", "減り", "上が", "下が", "高ま", "低下", "上昇", "減少", "増加")
 DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}$")
@@ -162,7 +178,42 @@ _BASE_COLUMNS = {
     "series": ("label", "unit"),
     "stat": ("label", "unit"),
     "senjin": ("person_ja", "text_ja", "source_url"),
+    "proposal": ("text",),
 }
+
+
+def proposal_ref(target_id: str, proposal: Mapping[str, Any]) -> str:
+    """企画の提案（thesis の proposal）の、短い言い方の ref_id。"""
+    tested = proposal.get("tested") if proposal.get("kind") == "tested" else None
+    return f"{target_id}/{tested}" if tested else target_id
+
+
+def proposal_line(
+    short: Mapping[str, ShortLine], target_id: str, proposal: Mapping[str, Any]
+) -> ShortLine | None:
+    """企画の提案の文を、短い文に分けた行。企画のあとで的の一覧の文が変わっていれば使わない。"""
+    line = short.get(short_id("proposal", proposal_ref(target_id, proposal)))
+    base = {"text": proposal.get("text") or ""}
+    return line if line is not None and line.ref_sha == ref_sha_of("proposal", base) else None
+
+
+def _proposal_rows(config_dir: Path) -> dict[str, dict[str, str]]:
+    """的の一覧の提案の文（ref_id → {"text": 文}）。一覧の決まりは koten.plan.targets が見る。"""
+    path = config_dir / TARGETS_FILE
+    if not path.exists():
+        return {}
+    try:
+        data = yaml.safe_load(path.read_text("utf-8")) or {}
+    except yaml.YAMLError as e:
+        raise TargetsError(f"{TARGETS_FILE} を YAML として読めない（{e}）") from e
+    out: dict[str, dict[str, str]] = {}
+    for t in data.get("targets") or []:
+        proposal = t.get("proposal") or {}
+        if text := str(proposal.get("untested") or "").strip():
+            out[str(t.get("id"))] = {"text": text}
+        for x in proposal.get("tested") or []:
+            out[f"{t.get('id')}/{x.get('finding')}"] = {"text": str(x.get("text") or "").strip()}
+    return out
 
 
 def _csv_rows(path: Path) -> list[dict[str, str]]:
@@ -173,8 +224,8 @@ def _csv_rows(path: Path) -> list[dict[str, str]]:
 
 
 def base_rows(config_dir: Path) -> dict[str, dict[str, str]]:
-    """short_id → 元の行（4 つの台帳を CSV のまま読む。無いファイルは空）。"""
-    out: dict[str, dict[str, str]] = {}
+    """short_id → 元の行（4 つの台帳を CSV のまま、提案は的の一覧から読む。無いファイルは空）。"""
+    out = {short_id("proposal", ref): r for ref, r in _proposal_rows(config_dir).items()}
     for kind, (name, id_col) in _BASE_SOURCES.items():
         rows = read_series_rows(config_dir) if kind == "series" else _csv_rows(config_dir / name)
         for r in rows:
@@ -295,6 +346,8 @@ def short_problems(
         out += _how_problems(v, allowed, blocked)
     elif kind == "senjin":
         out += _senjin_problems(v, allowed, blocked)
+    elif kind == "proposal":
+        out += _proposal_problems(v, allowed, blocked)
     else:
         out += _stat_problems(v, allowed, blocked)
     return out
@@ -330,6 +383,25 @@ def _how_problems(
         out.append(
             "say_ja は「研究がある。」「実験がある。」「調査がある。」「分析がある。」で終える"
         )
+    return out
+
+
+def _proposal_problems(
+    v: Mapping[str, str], allowed: list[str] | None, blocked: dict[str, list[str]]
+) -> list[str]:
+    text = v.get("say_ja", "")
+    if not text:
+        return []
+    out = _common_problems("say_ja", text, allowed=allowed, blocked=blocked)
+    out += _sentence_problems("say_ja", text, PROPOSAL_MIN, PROPOSAL_MAX)
+    parts = [x for x in text.split("。") if x]
+    lo, hi = PROPOSAL_SENTENCES
+    if not lo <= len(parts) <= hi:
+        out.append(f"say_ja は{lo}〜{hi}文に分ける（今は{len(parts)}文）")
+    if long := next((x for x in parts if len(x) > PROPOSAL_PLAIN_MAX), None):
+        out.append(f"say_ja の1文は{PROPOSAL_PLAIN_MAX}字まで（{len(long)}字：{long[:15]}…）")
+    if hit := next((w for w in RESEARCH_WORDS if w in text), None):
+        out.append(f"say_ja に研究と調査の言葉（「{hit}」）を書かない")
     return out
 
 
@@ -456,6 +528,12 @@ def needed_refs(plan: Mapping[str, Any]) -> list[tuple[str, str]]:
         if ref and (kind, ref) not in out:
             out.append((kind, ref))
 
+    thesis = plan.get("thesis") or {}
+    targets = {
+        t["target_id"]: t.get("proposal") or {}
+        for t in (thesis, thesis.get("work"), thesis.get("extra"))
+        if t and t.get("target_id")
+    }
     for ch in plan.get("chapters") or []:
         for key in ch.get("stat_ids") or []:
             try:
@@ -468,6 +546,10 @@ def needed_refs(plan: Mapping[str, Any]) -> list[tuple[str, str]]:
             add("finding_how", str(fid).strip())
         if ch.get("senjin_id"):
             add("senjin", str(ch["senjin_id"]).strip())
+        tid = ch.get("target_id") or ""
+        proposal = targets.get(tid) or {}
+        if len(proposal.get("text") or "") > PROPOSAL_PLAIN_MAX:
+            add("proposal", proposal_ref(tid, proposal))
     return out
 
 

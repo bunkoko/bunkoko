@@ -2,6 +2,7 @@
 
 元の行は 4 つの台帳に 1 行ずつ（研究 FN-x・数字の系列 sx_series・数字 st_x・先人 SJ-x）。
 研究の行からは、短い言い方の行が 2 つできる（finding と、「誰に何をしたか」の finding_how）。
+提案の元の文（的の一覧）は、使うテストだけが write_targets で書く。
 tests/test_shortlines.py と tests/test_sources.py などが同じものを使う。
 """
 
@@ -10,8 +11,11 @@ from __future__ import annotations
 import csv
 from pathlib import Path
 
+import yaml
+
 from koten.db import HUMAN_CHECKER
 from koten.findings import COLUMNS as FINDING_COLUMNS
+from koten.plan.targets import TARGETS_FILE
 from koten.senjin import SENJIN_COLUMNS
 from koten.shortlines import SHORT_COLUMNS, SHORT_FILE, ShortLine, ref_sha_of, short_sha
 from koten.sources.check import STATS_FILE_COLUMNS
@@ -46,12 +50,17 @@ SENJIN_BASE = {
     "text_ja": "自分あての手記を、戦いの陣中で書き続けた",
     "source_url": "https://example.org/aurelius",
 }
+PROPOSAL_BASE = {
+    "text": "仕事の始めに、手元の仕事のそれぞれに、そもそも要るか、要るならどこまでで足りるかを"
+    "問い、決めかねるものは頼んだ人に確かめる"
+}
 BASES = {
     "finding": (FINDING_BASE, "FN-x"),
     "finding_how": (FINDING_BASE, "FN-x"),
     "series": (SERIES_BASE, "sx_series"),
     "stat": (STAT_BASE, "st_x"),
     "senjin": (SENJIN_BASE, "SJ-x"),
+    "proposal": (PROPOSAL_BASE, "t_x"),
 }
 
 
@@ -84,6 +93,13 @@ SENJIN_ROW = _short(
 )
 
 
+PROPOSAL_ROW = _short(
+    "proposal",
+    say_ja="仕事の始めに、手元の仕事のそれぞれに、二つのことを聞く。そもそも要るか。要るなら、"
+    "どこまでで足りるか。決めかねるものは、頼んだ人に確かめる。",
+)
+
+
 def owner_row(row: dict[str, str], *, by: str = HUMAN_CHECKER) -> dict[str, str]:
     """オーナーが確かめた行（verified・印・checked_sha つき）にして返す。by で確かめた人を替える"""
     out = {**row, "status": "verified", "checked_by": by, "checked_at": "2026-12-09"}
@@ -101,6 +117,15 @@ def write_csv(path: Path, columns, rows) -> None:
 
 def write_short(config: Path, rows: list[dict[str, str]]) -> None:
     write_csv(config / SHORT_FILE, SHORT_COLUMNS, rows)
+
+
+def write_targets(config: Path, *, tested: str = "") -> None:
+    """的の一覧（的 t_x の提案。tested は、試した研究 FN-x の手の文）。"""
+    proposal: dict[str, object] = {"untested": PROPOSAL_BASE["text"]}
+    if tested:
+        proposal["tested"] = [{"finding": "FN-x", "text": tested}]
+    data = {"targets": [{"id": "t_x", "proposal": proposal}]}
+    (config / TARGETS_FILE).write_text(yaml.safe_dump(data, allow_unicode=True), encoding="utf-8")
 
 
 def edit_finding(config: Path, finding_id: str, **vals: str) -> None:

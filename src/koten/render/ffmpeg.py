@@ -5,7 +5,8 @@
 1. ショットごとに、画像から長さちょうどの動画を作る（libx264・yuv420p・同じ大きさと fps）。
    フレーム数は、章の頭からの時刻を round(t*fps) で区切った差にする
    （足すと round(章の長さ*fps)。ショットごとに丸めると、ずれがたまる）。
-   写真（zoom）は zoompan でゆっくり寄る。カード（still）は動かさない
+   写真（zoom）は zoompan でゆっくり寄る。カード（still）は動かさない。動く場面の絵（play）は、
+   koten.visuals.moving が作った短い動画を頭から出し、終わったら止めるか、くり返す
 2. 章ごとにショットをつなぐ（concat demuxer。どのショットも同じ設定で作るので、
    つなぎ直さずに済む）
 3. 章の映像に章の wav をのせて render/<chapter_id>.mp4（AAC 192k）
@@ -91,8 +92,9 @@ def render_episode(
                 part = tmp / f"{ch.chapter_id}-{i:03d}.mp4"
                 overlays = [o | {"image": str(media / o["image"])} for o in shot.overlays]
                 _encode_shot(
-                    ffmpeg_path, media / shot.image, shot.motion, n, shots, bitrate, part, overlays
-                )
+                    ffmpeg_path, media / shot.image, shot.motion, n, shots, bitrate, part, overlays,
+                    loop=(shot.loop_from, shot.loop_len),
+                )  # fmt: skip
                 parts.append(part)
             video = tmp / f"{ch.chapter_id}-video.mp4"
             _concat(ffmpeg_path, parts, tmp / f"{ch.chapter_id}.txt", video)
@@ -242,8 +244,12 @@ def _plan(
                     f"章 {ch.chapter_id} の {s.start:.2f} 秒からのショットの長さ"
                     f"（{s.duration}）が正しくありません{redo}"
                 )
-            if s.motion not in ("zoom", "still"):
-                raise RenderError(f"ショットの動き {s.motion!r} がわかりません（zoom か still）")
+            if s.motion not in ("zoom", "still", "play"):
+                raise RenderError(
+                    f"ショットの動き {s.motion!r} がわかりません（zoom・still・play）"
+                )
+            if s.motion == "play" and (s.loop_len < 1 or s.loop_from < 0):
+                raise RenderError(f"動く絵 {s.image} の、くり返すコマがわかりません{redo}")
             if not (media / s.image).is_file():
                 raise RenderError(f"画像がありません：{s.image}{redo}")
             for o in s.overlays:
@@ -295,8 +301,12 @@ def _encode_shot(
     bitrate: str,
     out: Path,
     overlays: Sequence[dict[str, Any]] = (),
+    *,
+    loop: tuple[int, int] = (0, 0),
 ) -> None:
-    """画像1枚から n フレームの動画を作る。
+    """画像1枚（動く場面の絵は短い動画）から n フレームの動画を作る。
+
+    loop は動く場面の絵だけ：（くり返しの始めのコマ, コマの数）。1 コマなら、その姿で止まる。
 
     overlays は {"image": 重ね絵の PNG, "start": 始め, "end": 終わり}。ショットの頭からの秒で、
     その間だけ、全面に重ねる（聞き手の猫。画面は切り替えない）。"rate" のあるものは動く重ね絵
@@ -310,6 +320,21 @@ def _encode_shot(
         # カード：同じ絵を n フレーム
         src = ["-loop", "1", "-framerate", str(fps), "-i", str(image)]
         vf = f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h}"
+    elif motion == "play":
+        src = ["-i", str(image)]
+        first, around = loop
+        again = f"loop=loop=-1:size={around}:start=0"
+        if first:
+            # くり返す所を切り分けてからつなぐ（loop の start は 1 コマずれるので使わない）
+            again = (
+                f"split[p][q];[p]trim=end_frame={first}[once];"
+                f"[q]trim=start_frame={first},setpts=N/({fps}*TB),{again}[again];"
+                "[once][again]concat=n=2:v=1"
+            )
+        vf = (
+            f"{again},setpts=N/({fps}*TB),"
+            f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h}"
+        )
     else:
         # 写真：1枚から zoompan で n フレーム。真ん中に向かって 1.00 → ZOOM_END 倍
         src = ["-i", str(image)]

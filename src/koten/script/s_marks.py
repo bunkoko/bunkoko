@@ -21,6 +21,9 @@
 研究の話し方は 2 つ（how_ready が決める。1 つの研究に、どちらか片方の記号だけを使える）：
 - 三つの短い文：{{finding_how:ID}}{{finding_by:ID}}ものだ。{{finding_say:ID}}
 - 一つの文：{{finding_src:ID}}の研究によると、{{finding_say:ID}}
+
+提案の話し方も 2 つ（say_ready が決める）：短い文に分けた言い方があれば {{proposal_say:的}}
+（「。」で終わる、いくつかの文）、無ければ {{proposal:的}}（「〜する」の形で、文の中に置く）。
 """
 
 from __future__ import annotations
@@ -38,7 +41,7 @@ from koten.script.placeholders import (
     UnresolvedPlaceholder,
     marks,
 )
-from koten.shortlines import short_id
+from koten.shortlines import proposal_line, short_id
 from koten.stats.keys import KeyFormatError, parse_key
 
 if TYPE_CHECKING:
@@ -46,7 +49,15 @@ if TYPE_CHECKING:
     from koten.script.placeholders import Resolver
 
 # 答えが「。」で終わる記号（そのあとで文が終わる）
-SENTENCE_MARKS = ("finding_say", "finding_how", "senjin", "senjin_who", "synopsis", "scene")
+SENTENCE_MARKS = (
+    "finding_say",
+    "finding_how",
+    "senjin",
+    "senjin_who",
+    "synopsis",
+    "scene",
+    "proposal_say",
+)
 TERMINATORS = "。！？"
 CLOSERS = "」』）)"  # 文の終わりの「。」のあとに付く閉じ括弧は、前の文に付ける
 BRACKETS = {"「": "」", "『": "』"}  # この括弧の中では文を切らない（例え話の会話）
@@ -231,6 +242,12 @@ def _stat_marks(keys: list[str]) -> list[tuple[str, str]]:
     return out
 
 
+def proposal_kind(tid: str, data: EpisodeData) -> str:
+    """提案を語りで読む記号の種類。短い文に分けた言い方（確かめた行）があれば proposal_say。"""
+    proposal = (data.targets.get(tid) or {}).get("proposal") or {}
+    return "proposal_say" if proposal_line(data.short, tid, proposal) else "proposal"
+
+
 def _senjin_id(chapter: dict[str, Any], data: EpisodeData) -> str | None:
     """章の先人。オーナーが確かめていない行は data.senjin に無い（先人の無い章と同じ）。"""
     sid = chapter.get("senjin_id")
@@ -267,7 +284,8 @@ def _allowed_pairs(chapter: dict[str, Any], data: EpisodeData) -> list[tuple[str
     elif role in COPING_ROLES:
         tid = chapter.get("target_id")
         if tid:
-            pairs += [(k, tid) for k in ("question", "question2", "answer", "proposal")]
+            kinds = ("question", "question2", "answer", proposal_kind(tid, data))
+            pairs += [(k, tid) for k in kinds]
         for fid in chapter.get("finding_ids") or []:
             pairs += [(k, fid) for k in finding_kinds(fid, data)]
         sid = _senjin_id(chapter, data)
@@ -368,9 +386,10 @@ def needs(chapter: dict[str, Any], data: EpisodeData) -> list[Need]:
         # 答えのカードに出る。2026-12-28 オーナーが「はい」と言った見本の話し方）
         tid = chapter.get("target_id")
         if tid:
+            say = proposal_kind(tid, data)
             out += [
                 Need(("answer",), tid, f"答え（{{{{answer:{tid}}}}}）をこの章の語りに入れる"),
-                Need(("proposal",), tid, f"提案（{{{{proposal:{tid}}}}}）を語りに入れる"),
+                Need((say,), tid, f"提案（{mark(say, tid)}）を語りに入れる"),
             ]
         out += _finding_needs(chapter, data)
         sid = _senjin_id(chapter, data)
@@ -491,8 +510,7 @@ def balanced(text: str) -> bool:
 
 
 def sentences(text: str, resolver: Resolver) -> list[Sentence]:
-    """語りを文に切る。「。！？」と、答えが「。」で終わる記号（finding_say・finding_how・senjin・
-    senjin_who・synopsis・scene）のあとで切る。記号の中と、「」『』の中では切らない（例え話の会話
+    """語りを文に切る。「。！？」と、答えが「。」で終わる記号（SENTENCE_MARKS）のあとで切る。記号の中と、「」『』の中では切らない（例え話の会話
     「お先に失礼します。」と言った。は 1 文）。括弧が閉じていない段落は、括弧を見ずに切る（閉じ
     忘れで文を隠さない）。空の切れ端は文にしない。"""
     pieces: list[str] = []

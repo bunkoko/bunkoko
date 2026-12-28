@@ -15,6 +15,7 @@ import pytest
 import koten.plan.planner as planner_mod
 from koten.config import REPO_ROOT
 from koten.db import connect
+from koten.findings import finding_shas
 from koten.script.data import EpisodeData
 from koten.script.gates import resolver_for
 from koten.script.placeholders import (
@@ -25,7 +26,15 @@ from koten.script.placeholders import (
     stat_refs,
 )
 from koten.senjin import SENJIN_COLUMNS, SENJIN_FILE
-from koten.shortlines import SHORT_COLUMNS, SHORT_FILE, base_rows, ref_sha_of
+from koten.shortlines import (
+    OPTIONAL_KINDS,
+    SHORT_COLUMNS,
+    SHORT_FILE,
+    ShortLine,
+    base_rows,
+    proposal_ref,
+    ref_sha_of,
+)
 from tests.s_fixture import T_AFTER, T_OTHER
 from tests.s_fixture import s_env as make_s_env
 from tests.short_fixture import owner_row, write_short
@@ -115,21 +124,54 @@ def without_story(plan):
     return {**plan, "chapters": chapters, "synopses": {}, "scenes": {}}
 
 
+def with_why(plan, conn):
+    """対処法の章（t_after）で、なぜの研究（FN-s-why）も読む企画。答えが 2 つ以上ある回は、研究を
+    1 つの答えに 1 つまでにするが、答えが 1 つの回と前の企画は両方を読むので、その形も同じ企画で
+    検査する。"""
+    chapters = [
+        {
+            **c,
+            "finding_ids": ["FN-s-why", *c["finding_ids"]],
+            "basis": {**c["basis"], "why": "FN-s-why"},
+        }
+        if c["role"] == "coping"
+        else c
+        for c in plan["chapters"]
+    ]
+    shas = finding_shas(conn, ["FN-s-why"])
+    return {**plan, "chapters": chapters, "findings": {**plan["findings"], **shas}}
+
+
 def planned(s_env, *, skip=()):
     """t_after と t_other の形式 S の企画を保存し、先人 SJ-m と短い言い方を台帳に書く。企画は
-    あらすじ・人物の状況の行の無い形（without_story）。行のある企画は tests/test_script_s_story.py
-    が、台帳に行を書いて refresh_story で作る。"""
+    あらすじ・人物の状況の行の無い形（without_story）で、対処法の章はなぜの研究も読む（with_why）。
+    行のある企画は tests/test_script_s_story.py が、台帳に行を書いて refresh_story で作る。"""
     # 系列の元の行（短い言い方の ref_sha の元）は、s_fixture.load_s が書いた台帳から写す
     series = s_env.config_dir.parent.parent / "series" / "config" / "stat_series.csv"
     shutil.copy(series, s_env.config_dir / "stat_series.csv")
     write_senjin(s_env.config_dir, owned(senjin_id="SJ-m", targets="t_after"))
     write_shorts(s_env.config_dir, skip=skip)
     p = make_planner(s_env, cfg=S_CFG)
-    return p.save(without_story(p.plan("S", worry_id="W0007", now=NOW)), now=NOW)
+    plan = with_why(without_story(p.plan("S", worry_id="W0007", now=NOW)), p.conn)
+    return p.save(plan, now=NOW)
 
 
 def load(s_env, eid):
     return EpisodeData.load(connect(s_env.ssd_root), s_env.ssd_root, eid, s_env.config_dir)
+
+
+SAY = (
+    "仕事が終わったあと、仕事の作業ややりとりをしない時間を決める。その時間に仕事の嫌なことが"
+    "浮かんだら、仕事でないことに頭を向ける。"
+)
+
+
+def say_data(data, tid="t_after"):
+    """的 tid の提案に、短い文に分けた言い方（オーナーが確かめた行）がある回。"""
+    proposal = data.targets[tid]["proposal"]
+    ref = proposal_ref(tid, proposal)
+    row = short_row("proposal", ref, {f"proposal:{ref}": {"text": proposal["text"]}}, say_ja=SAY)
+    return replace(data, short={**data.short, row["short_id"]: ShortLine(**row)})
 
 
 @pytest.fixture
@@ -194,8 +236,9 @@ def test_missing_series_short_line_stops_the_name(s_env):
 
 
 def test_all_short_lines_present(s_data):
-    # 無いのは、研究の「誰に何をしたか」の一文だけ（無くても台本は書ける）
-    assert {m["kind"] for m in s_data.short_missing} == {"finding_how"}
+    # 無いのは、研究の「誰に何をしたか」の一文と、提案を短い文に分けた行だけ（無くても台本は書ける）
+    assert {m["kind"] for m in s_data.short_missing} == {"finding_how", "proposal"}
+    assert {m["kind"] for m in s_data.short_missing} == set(OPTIONAL_KINDS)
     r = resolver_for(s_data)
     for kind, col in (
         ("finding_say", "say_ja"),
@@ -204,6 +247,21 @@ def test_all_short_lines_present(s_data):
     ):
         assert r.resolve(f"{{{{{kind}:FN-s-why}}}}") == FINDING_SHORT["FN-s-why"][col]
     assert r.resolve("{{senjin_who:SJ-m}}") == WHO
+
+
+def test_proposal_say(s_data):
+    """提案を短い文に分けた言い方：確かめた行があり、企画の提案の文が行の元の文と同じときだけ。"""
+    here = "{{proposal_say:t_after}}"
+    with pytest.raises(UnresolvedPlaceholder, match="短い言い方"):
+        resolver_for(s_data).resolve(here)  # 行が無い
+    data = say_data(s_data)
+    assert list(data.short)[-1] == "proposal:t_after/FN-s-try"  # 試した研究の手の文の行
+    assert resolver_for(data).resolve(here) == SAY
+    # 企画のあとで的の一覧の文が変わり、行の元の文が企画の文と違う
+    proposal = {**data.targets["t_after"]["proposal"], "text": "別の提案をする"}
+    changed = {**data.targets, "t_after": {**data.targets["t_after"], "proposal": proposal}}
+    with pytest.raises(UnresolvedPlaceholder, match="短い言い方"):
+        resolver_for(replace(data, targets=changed)).resolve(here)
 
 
 def test_thesis_and_senjin_marks(s_data):

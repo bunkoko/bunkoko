@@ -12,7 +12,7 @@ from __future__ import annotations
 from typing import Any
 
 from koten.plan.planner import COPING_ROLES
-from koten.script.placeholders import PLACEHOLDER
+from koten.script.placeholders import PLACEHOLDER, PROPOSAL_KINDS
 
 LISTENER_KIND = "listener"
 LISTENER_SLOTS = ("open", "after_stat", "after_story")
@@ -82,7 +82,7 @@ def _pos_open(segs: list[dict[str, Any]], role: str) -> int | None:
     if role in COPING_ROLES:
         # 問いの前には置かず、提案の記号を含む最初の語りの段落の前（問いも同じ段落なら置かない）
         for i, seg in enumerate(segs):
-            if _is_narration(seg) and "proposal" in _kinds(seg):
+            if _is_narration(seg) and _kinds(seg) & set(PROPOSAL_KINDS):
                 return None if _kinds(seg) & {"question", "question2"} else i
         return None
     for i, seg in enumerate(segs):

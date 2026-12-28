@@ -1396,6 +1396,7 @@ class Planner:
         taken: set[str] = set()
         two = work is not None and work_basis is not None
         three = extra is not None and extra_basis is not None
+        one = two or three  # 答えが 2 つ以上ある回は、研究を 1 つの答えに 1 つまでにする
         read: set[str] = set()  # 前の対処法の章で読む研究（1 つの研究は 1 回に 1 度）
         chapters: list[dict[str, Any]] = []
         order = (layout or LEGACY)["order"]
@@ -1423,14 +1424,18 @@ class Planner:
             elif role == "study":
                 ch.update(finding_ids=list(study), heading=study_heading or target.study_heading)
             elif role == "coping_work" and work_basis is not None:
-                ch.update(target_id=work.target_id if work else None, **basis_chapter(work_basis))
+                ch.update(
+                    target_id=work.target_id if work else None, **basis_chapter(work_basis, one=one)
+                )
             elif role == "coping":
                 # 仕事面の章で読んだ研究は、ここでは飛ばす。thesis.proposal は元の根拠（why・
                 # tested・kind）のままなので、段3 は章で読む研究を thesis.proposal.kind でなく、
                 # 章の finding_ids・basis から読む
-                ch.update(target_id=target.target_id, **basis_chapter(basis, skip=read))
+                ch.update(target_id=target.target_id, **basis_chapter(basis, skip=read, one=one))
             elif role == "coping_extra" and extra is not None and extra_basis is not None:
-                ch.update(target_id=extra.target_id, **basis_chapter(extra_basis, skip=read))
+                ch.update(
+                    target_id=extra.target_id, **basis_chapter(extra_basis, skip=read, one=one)
+                )
             elif role == "recap":
                 ch["target_ids"] = [c["target_id"] for c in chapters if c["role"] in COPING_ROLES]
             elif role == "story":
@@ -1822,12 +1827,15 @@ def parse_question(question: str | None) -> tuple[int | None, str | None]:
     )
 
 
-def basis_chapter(b: Basis, *, skip: Collection[str] = ()) -> dict[str, Any]:
+def basis_chapter(b: Basis, *, skip: Collection[str] = (), one: bool = False) -> dict[str, Any]:
     """対処法の章（coping_work・coping）の finding_ids と basis。skip の研究（2本立ての回で仕事面の
     章が読む研究）は、なぜ・試した方法とも None にして外す（1 つの研究は 1 回に 1 度。2本立ての
-    設計 §6.3）。"""
+    設計 §6.3）。one なら、章で読む研究を 1 つまでにする（試した研究があれば、なぜの研究は読まない。
+    2026-12-09 オーナー「論文や自伝が多いと情報が氾濫する」）。"""
     why = b.why if b.why not in skip else None
     tested = b.tested if b.tested not in skip else None
+    if one and tested:
+        why = None
     return {
         "finding_ids": [x for x in (why, tested) if x],
         "basis": {"why": why, "tested": tested, "differs": b.differs},
@@ -1835,18 +1843,18 @@ def basis_chapter(b: Basis, *, skip: Collection[str] = ()) -> dict[str, Any]:
 
 
 def s_range(spec: dict[str, Any], ch: dict[str, Any], *, study: bool) -> tuple[int, int]:
-    """形式 S の章の秒の範囲（R2-38・裁き R7-2）。formats.yaml の target_sec に、対処法（coping と
-    2本立ての仕事面の coping_work）は試した研究があれば tested_sec を足す。試した研究が無く、その
-    章のなぜの研究も、回の「今の働く人では」の章（study。回の単位で見る）も無ければ bare_sec に
-    する（formats.yaml に bare_sec の無い章は target_sec のまま。coping_work には無い）。背景の
-    事実が付いた章（物語）は fact_sec を足す。_chapters_s と refresh_facts が使う。"""
+    """形式 S の章の秒の範囲（R2-38・裁き R7-2）。formats.yaml の target_sec（研究 1 つ分を含む）
+    に、対処法の章は、なぜの研究と試した研究の両方を読むなら tested_sec を足す。どちらも読まず、
+    回の「今の働く人では」の章（study。回の単位で見る）も無ければ bare_sec にする（formats.yaml に
+    bare_sec の無い章は target_sec のまま。coping_work には無い）。背景の事実が付いた章（物語）は
+    fact_sec を足す。_chapters_s と refresh_facts が使う。"""
     lo, hi = spec.get("target_sec") or (ch["target_sec"], ch["target_sec"])
     if ch["role"] in COPING_ROLES:
         b = ch.get("basis") or {}
-        if b.get("tested"):
+        if b.get("tested") and b.get("why"):
             t_lo, t_hi = spec.get("tested_sec") or (0, 0)
             lo, hi = lo + t_lo, hi + t_hi
-        elif not (b.get("why") or study):
+        elif not (b.get("why") or b.get("tested") or study):
             lo, hi = spec.get("bare_sec") or (lo, hi)
     if ch.get("fact_ids"):
         f_lo, f_hi = spec.get("fact_sec") or (0, 0)

@@ -47,6 +47,7 @@ from koten.script.s_listener import (
 )
 from koten.script.s_marks import (
     COUNT_WORDS,
+    _senjin_id,
     allowed_marks,
     answer_chapter_ids,
     episode_answers,
@@ -55,6 +56,7 @@ from koten.script.s_marks import (
     lead_stat,
     mark,
     needs,
+    proposal_kind,
     story_marks,
 )
 from koten.script.writer import ScriptConfig, _cut, featured_books, read_as
@@ -115,24 +117,22 @@ OTHER_SCENES = "手本の場面は別の回のもの。そのまま写さず、�
 # 「はい」と言った見本の話し方）
 
 _COPING = (
-    "この回の{answer_no}を話す章。答え（{{answer:鍵}}）→ 提案（{{proposal:鍵}}）の順は守り、"
+    "この回の{answer_no}を話す章。答え → 提案 の順は守り、"
     "ほかの部品は、話が自然に流れる所に置く。前の対処法の章と同じ並びにしない。部品ごとに段落を変え"
     "る。\n"
     "- 答え：記号の前で、何番目の答えかを言う（手本：「{answer_no}はこうだ。{{answer:鍵}}。」）。"
     "問いの記号は読まなくてよい。読むなら、続きまで読んで答えの前に置く（手本：「{{question:鍵}}。"
     "{{question2:鍵}}。」）。\n"
     "- 考え：答えのあとで段落を変え、なぜそう思うのかを、「私たち」の毎日で起きることから、"
-    "三つか四つの文で話す（手本：「私たちは忙しい日ほど、順番を考える。急ぎのものが先か、"
+    "二つか三つの文で話す（手本：「私たちは忙しい日ほど、順番を考える。急ぎのものが先か、"
     "重いものが先か。だが、どう並べかえても、紙に書いた仕事は一つも減らない。きれいに並んだ紙が一枚"
     "できるだけである。」）。記号の文に無いことを、世の中の事実として言い切らない。\n"
-    "- 反対の声：一度だけ。見る人が言いたくなることを先に言い、認めてから、答える（手本：「頼まれた"
-    "仕事に要るも要らないもない、と言いたくなる人もいるだろう。たしかに、要るかどうかを自分では決め"
-    "られない仕事はある。けれど、どこまでやれば足りるのかを、頼んだ人に聞くことはできる。」）。"
-    "出し方は、章ごとに変える。提案に無い行いを勧めない。\n"
+    "- 反対の声：一度だけ、二つか三つの短い文で受けて答える。出し方は、「語り手の考え」の決まりに"
+    "ある三つの形のうち、前の対処法の章で使っていないものにする。提案に無い行いを勧めない。\n"
     "- 昔の人（材料にあるときだけ）：前置きしてから名前と「どんな人か」を出し、したことを記号で言う"
     "（手本：「では、どうするのか。ここで、{{senjin_name:ID}}の話をしよう。{{senjin_who:ID}}"
     "{{senjin:ID}}」）。したことの記号は「名前は、〜」で始まる一文なので、文の頭に置く。そのあと、"
-    "今の私たちに引き寄せる文を、一つか二つ足す（手本：「皇帝の仕事と私たちの仕事は、まるで違う。"
+    "今の私たちに引き寄せる文を、一つ足す（手本：「皇帝の仕事と私たちの仕事は、まるで違う。"
     "それでも、手を付ける前に聞くことは同じでいい。」「これは、今の私たちの一日にも重なるところがあ"
     "る。」「{persona_name}の一日に置きかえてみる。」）。この文で、昔の人が考えたこと・"
     "大事にしたこと・どう決めていたかを言い直さない（「〜た、と言える」と書かない）。"
@@ -144,9 +144,7 @@ _COPING = (
     "の{persona_name}を、もう少し見てみる。」）、研究の段落には研究の文だけを置き、"
     "あとの段落で身近な例を二つか三つの文で見せる。提案に近いことを試した研究は、提案より前に置く。"
     "\n"
-    "- 提案：研究の無い段落で、それまでの考えを受けて、押しつけない形で言う（手本：「だから私なら、"
-    "{{proposal:鍵}}ようにしてみたい。」「これは私の考えだが、{{proposal:鍵}}のがいいのではないだろ"
-    "うか。」「{{proposal:鍵}}のは、どうだろうか。」）。前の対処法の章と違う言い方にする。\n"
+    "{proposal_guide}"
     "- 終わり：段落を変え、例え話の人物が提案どおりにする場面を、二つまでの短い文で描く（手本：「"
     "{persona_name}なら、夕食のあとは、会社のメールも資料も開かないと決める。」）。"
     "提案に無い行いを足さない。提案の文と同じ言葉を十二字以上続けず、その人の具体的な行いで描く。"
@@ -159,6 +157,24 @@ _COPING = (
     + "確かめ方の文（「試した日と試さない日で比べてほしい」）と、「試してみてほしい」の呼びかけは"
     "書かない。\n"
 )
+
+# 対処法の章の、提案の話し方（s_marks.proposal_kind で選ぶ）：短い文に分けた言い方があるか、無いか
+_PROPOSAL_HEAD = "- 提案：研究の無い段落で、それまでの考えを受けて、押しつけない形で言う"
+PROPOSAL_GUIDES = {
+    "proposal": (
+        _PROPOSAL_HEAD + "（手本：「だから私なら、{{proposal:鍵}}ようにしてみたい。」"
+        "「これは私の考えだが、{{proposal:鍵}}のがいいのではないだろうか。」"
+        "「{{proposal:鍵}}のは、どうだろうか。」）。前の対処法の章と違う言い方にする。\n"
+    ),
+    "proposal_say": (
+        _PROPOSAL_HEAD + "。提案の記号 {{proposal_say:鍵}} は、いくつかの短い文として入り、「。」で"
+        "終わる。記号の前に、私の考えだと分かる短い一文を置く（手本：「だから、私ならこうしてみたい。"
+        "{{proposal_say:鍵}}」「これは私の考えだが、こういうやり方はどうだろうか。"
+        "{{proposal_say:鍵}}」）。記号のすぐあとに「ようにしてみたい」「のがいい」のような続きを付け"
+        "ない。あとに、短い一文で受けてもよい（手本：「そのくらいの始め方で、いいのではないだろうか"
+        "。」）。前の対処法の章と違う言い方にする。\n"
+    ),
+}
 
 # 物語の章の書き方の部品。流れは、作品の紹介 → なぜ読むか → あらすじ → 人物の状況 → 原文 →
 # 言い直し → 似ている所 → ことわり → 私の考え（段3-4）。あらすじ・人物の状況の記号が無い章
@@ -185,9 +201,9 @@ _STORY_TAIL = (
     "原文（{{quote:候補}} だけの段落）→ 原文のあとで、何が起きたかを、一つか二つの文で言い直す（原"
     "文と前後の文脈にあることだけ）→ 例え話の人物の場面（それまでの章のどこか）を思い出せる文で、"
     "似ている所を一文で言う（手本：「帰りの電車でも、残った仕事のことを考えていた{persona_name}と、"
-    "同じところがあると私は思う。」）→ 「もちろん、これは小説で、何かを確かめたものではない。」"
-    "のように一度だけことわる → 私の考えを、二つまでの文で言う。この考えは、材料の「この回の答え」"
-    "のどれか一つに、物語の場面をつなげる（手本：「あの人の疲れを忘れさせたのは窓の外の出来事だった"
+    "同じところがあると私は思う。」）→ 「もちろん、これは小説の中の一場面にすぎない。」"
+    "のように、物語が証拠ではないことを一度だけことわる → 私の考えを、二つまでの文で言う。"
+    "この考えは、材料の「この回の答え」のどれか一つに、物語の場面をつなげる（手本：「あの人の疲れを忘れさせたのは窓の外の出来事だった"
     "が、{persona_name}の一日の終わりは、{persona_name}自身が決めていい。」「それでも私は、"
     "仕事の終わりを決めて、その先の時間を、仕事でないことのために空けておきたい。」）。"
     "答えの文を写さず、答えのどれにもつながらない感想（「急ぐ姿を、段取りの悪さのしるしとは思いたく"
@@ -476,6 +492,7 @@ MARK_NAMES = {
     "question2": "問いの続き",
     "answer": "答え",
     "proposal": "提案",
+    "proposal_say": "提案。いくつかの短い文として入る",
     "quote": "物語の原文。この記号だけの段落に一度だけ置く",
     "title": "作品名",
     "author": "書いた人",
@@ -511,15 +528,26 @@ class SChapterDraft:
     issues: list[str] = field(default_factory=list)
 
 
-def _seconds(chapter: dict[str, Any], tolerance: float) -> tuple[int, int, int]:
+def _seconds(chapter: dict[str, Any], tolerance: float, over: float) -> tuple[int, int, int]:
     """章の目安の秒（真ん中・下の端・上の端）。企画の target_sec は数（版 1.6 の企画は秒を割り振った
-    あとの数）か [下, 上]。数なら、長さの検査（run.chapter_length_issue）と同じ ±tolerance を範囲に
-    する。"""
+    あとの数）か [下, 上]。数なら、長さの検査（run.chapter_length_issue）と同じ −tolerance〜+over を
+    範囲にする。"""
     sec = chapter["target_sec"]
     if isinstance(sec, list | tuple):
         lo, hi = int(sec[0]), int(sec[1])
         return round((lo + hi) / 2), lo, hi
-    return int(sec), round(sec * (1 - tolerance)), round(sec * (1 + tolerance))
+    return int(sec), round(sec * (1 - tolerance)), round(sec * (1 + over))
+
+
+def _fixed_chars(chapter: dict[str, Any], data: EpisodeData) -> int:
+    """この章の、要る記号から入る文の字数（研究の調べ方・昔の人がどんな人か・物語の一節も）。
+    書き手が自分の文の量を決める目安。"""
+    allowed = allowed_marks(chapter, data)
+    wanted = [mark(n.kinds[0], n.key) for n in needs(chapter, data)]
+    if sid := _senjin_id(chapter, data):
+        wanted.append(mark("senjin_who", sid))
+    wanted += [m for m in allowed if m.startswith(("{{finding_by:", "{{quote:"))]
+    return sum(len(allowed.get(m, "")) for m in dict.fromkeys(wanted))
 
 
 def _fact_id(key: str) -> str:
@@ -549,8 +577,8 @@ def persona_of(data: EpisodeData) -> dict[str, Any]:
 
 def with_persona(text: str, data: EpisodeData, chapter: dict[str, Any] | None = None) -> str:
     """手本の {persona_name}・{persona_job} に、この回の人物の呼び名と仕事を、{answers_line}・
-    {answer_no} に、答えの数と、章（chapter）が何番目の答えかの言い方を差し込む（記号 {{種類:鍵}}
-    は、fill の差し込む形 {名前} と違うので残る）。"""
+    {answer_no} に、答えの数と、章（chapter）が何番目の答えかの言い方を、{proposal_guide} に、
+    提案の話し方を差し込む（記号 {{種類:鍵}} は、fill の差し込む形 {名前} と違うので残る）。"""
     persona = persona_of(data)
     return fill(
         text,
@@ -558,6 +586,7 @@ def with_persona(text: str, data: EpisodeData, chapter: dict[str, Any] | None = 
         persona_job=persona["job"],
         answers_line=answers_line(data),
         answer_no=answer_no(chapter or {}, data),
+        proposal_guide=PROPOSAL_GUIDES[proposal_kind((chapter or {}).get("target_id") or "", data)],
     )
 
 
@@ -619,7 +648,7 @@ class SWriter:
         feedback: list[str],
     ) -> str:
         role = chapter["role"]
-        aim, lo, hi = _seconds(chapter, self.cfg.length_tolerance)
+        aim, lo, hi = _seconds(chapter, self.cfg.length_tolerance, self.cfg.s_length_over)
         per_min = self.cfg.chars_per_min
         guide = _guide(chapter, data)
         slots = plan_slots(data.plan).get(chapter["chapter_id"], ())
@@ -644,6 +673,8 @@ class SWriter:
             min_chars=int(lo * per_min / 60),
             max_chars=int(hi * per_min / 60),
             target_sec=aim,
+            fixed_chars=(fixed := _fixed_chars(chapter, data)),
+            own_chars=max(int(aim * per_min / 60) - fixed, 100),
             allowed=_allowed(chapter, data),
             needs="\n".join(f"- {n.why}" for n in needs(chapter, data)) or "（なし）",
             previous=_previous(previous, resolver_for(data)),
@@ -720,7 +751,7 @@ class SWriter:
             "chapter_id": cid,
             "role": role,
             "title": title,
-            "target_sec": _seconds(chapter, self.cfg.length_tolerance)[0],
+            "target_sec": _seconds(chapter, 0, 0)[0],
             "segments": segments,
         }
         if chapter.get("candidate_ids"):
@@ -965,8 +996,8 @@ def _story_notes(chapter: dict[str, Any], data: EpisodeData) -> list[str]:
             continue
         lines.append(f"- 物語の候補：{cid}（原文は {{{{quote:{cid}}}}} だけの段落に置く）")
         lines.append(
-            f"  作品の種類：{kind}（ことわりは「もちろん、これは{kind}で、何かを確かめたもの"
-            "ではない。」のように言う）"
+            f"  作品の種類：{kind}（ことわりは「もちろん、これは{kind}の中の一場面にすぎない。」"
+            "のように言う）"
         )
         if chapter.get("shows"):
             lines.append(f"  この一節を選んだわけ（一節が見せること）：{chapter['shows']}")

@@ -221,12 +221,16 @@ class Shot:
     start: float  # 章の頭から
     duration: float
     image: str  # media_dir からの相対パス
-    motion: str  # zoom（写真：ゆっくり寄る）か still
+    motion: str  # zoom（写真：ゆっくり寄る）・still・play（動く場面の絵。image は動画）
     kind: str  # photo・scene（形式 S の場面の絵）・quote_card・title_card・chart
     seg_ids: list[str] = field(default_factory=list)
     # 聞き手の猫の重ね絵（猫がいる回は、切れ目なく続く）：
     # {"image": media からの相対パス, "start": ショットの頭からの秒, "end": 秒}
     overlays: list[dict[str, Any]] = field(default_factory=list)
+    # 動く場面の絵（play）：最後まで動いたら、loop_from コマ目からの loop_len コマをくり返す
+    # （1 コマなら、最後の姿で止まる。0 は動かない絵）
+    loop_from: int = 0
+    loop_len: int = 0
 
 
 @dataclass
@@ -243,6 +247,8 @@ class ShotList:
         for s in d["shots"]:
             if not s["overlays"]:
                 del s["overlays"]  # 猫の無い回の shots.json は今までと同じ形
+            if not s["loop_len"]:
+                del s["loop_from"], s["loop_len"]
         return d
 
     @classmethod

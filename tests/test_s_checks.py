@@ -31,7 +31,14 @@ from koten.script.s_checks import (
 )
 from koten.script.s_marks import sentences
 from tests.s_fixture import T_AFTER
-from tests.test_placeholders_s import _targets_by_tier, load, planned, s_data, s_env  # noqa: F401
+from tests.test_placeholders_s import (  # noqa: F401
+    _targets_by_tier,
+    load,
+    planned,
+    s_data,
+    s_env,
+    say_data,
+)
 
 QUOTE = "{{quote:aozora:101#1/q1}}"
 QUOTE_ONLY = re.compile(r"\{\{quote:[^{}]+\}\}")
@@ -124,7 +131,7 @@ GOOD = {  # 役 → 段落（通すべき文は見本 5 版の語りから）
         "最後に、小説の一場面を読む。{{title:aozora:101#1/q1}}という短い小説だ。\n"
         + QUOTE
         + "\n夜の机に残した仕事を考えてしまう、あの夜のAさんと同じ向きの話に、私には見える。\n"
-        "もちろん、これは小説で、何かを確かめたものではない。"
+        "もちろん、これは小説の中の一場面にすぎない。"
     ),
     "ending": (
         "Aさんの次の月曜日は、紙に書き出すところから始まる。\n"
@@ -270,6 +277,60 @@ def test_thesis_copied_into_any_chapter_is_an_issue(s_data, role, text, name):
     issues = s_chapter_issues(chapter_with(s_data, role, text), s_data)
     assert heads(issues) == {"書き写し"}
     assert name in issues[0] and "置けない" in issues[0]
+
+
+SPLIT = "{{proposal_say:t_after}}"  # 提案を短い文に分けた言い方
+
+
+def split_coping(data, text):
+    """提案を短い文に分けた言い方で読む、対処法の章の問題。"""
+    ch = chapter_with(data, "coping", GOOD["coping"].replace(PROPOSAL, text))
+    return s_chapter_issues(ch, data)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "だから、私ならこうしてみたい。" + SPLIT,
+        "私なら、" + SPLIT,
+        "私なら、こうしてみたい。" + SPLIT + "そのくらいの始め方で、いいのではないだろうか。",
+        "これは私の考えだが、こういうやり方はどうだろうか。" + SPLIT + "ところが、朝は忙しい。",
+    ],
+)
+def test_a_split_proposal_passes(s_data, text):
+    assert split_coping(say_data(s_data), text) == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        SPLIT + "のは、どうだろうか。",
+        "私なら、" + SPLIT + "ようにしてみたい。",
+        "これは私の考えだが、" + SPLIT + "のがいいのではないだろうか。",
+        "私なら、" + SPLIT + "ことから始めたい。".replace("こと", "ことを", 1),
+        SPLIT + "と、私は思う。",
+        SPLIT + "。",
+        "私なら、「" + SPLIT + "」。",
+    ],
+)
+def test_a_split_proposal_is_not_continued(s_data, text):
+    """「。」で終わる文に、続きの言葉を付けない・「」で括らない。"""
+    assert "提案の文" in heads(split_coping(say_data(s_data), text))
+
+
+def test_the_split_proposal_is_the_only_mark(s_data):
+    """短い文に分けた言い方のある的では、もとの提案の記号は使えない（無い的では、その逆）。"""
+    issues = split_coping(say_data(s_data), PROPOSAL)
+    assert heads(issues) == {"記号", "要る記号"}
+    assert heads(split_coping(s_data, "私なら、こうしてみたい。" + SPLIT)) == {"記号", "要る記号"}
+    # 順（答え → 提案）と、書き写しの決まりは、分けた言い方でも同じ
+    data = say_data(s_data)
+    early = "私なら、こうしてみたい。" + SPLIT + "\n" + COPING_PRE
+    assert heads(s_chapter_issues(chapter_with(data, "coping", early), data)) == {"順"}
+    copied = split_coping(
+        data, "私なら、" + SPLIT + "\n仕事でないことに頭を向ける。それだけでいい。"
+    )
+    assert heads(copied) == {"書き写し"}
 
 
 def test_call_to_try_only_once(s_data):

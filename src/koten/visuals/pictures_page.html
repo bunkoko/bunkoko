@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>台本の絵の確かめ</title>
+<style>
+/* 語りの順に、絵と、その絵が出ているあいだの語りを並べる。絵ごとに「はい」か「直す」 */
+:root {
+  --paper: #f4f5f2; --card: #ffffff; --ink: #1f2420; --muted: #5d665f; --rule: #d9ddd6;
+  --accent: #2e5d4b; --no: #6b4e4a; --soft: #eef1ec; --on: #ffffff;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #161a17; --card: #1f2420; --ink: #e8ece6; --muted: #a3ada5; --rule: #343b35;
+    --accent: #6fb595; --no: #c99a92; --soft: #262c27; --on: #111411; color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  background: var(--paper); color: var(--ink); font-size: 16px; line-height: 1.75;
+  font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+header { position: sticky; top: 0; z-index: 2; background: var(--paper); border-bottom: 1px solid var(--rule); }
+header > div { max-width: 720px; margin: 0 auto; padding: 10px 16px; display: flex; gap: 4px 12px; align-items: center; flex-wrap: wrap; }
+h1 { font-size: 16px; margin: 0; }
+.count { font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; margin-left: auto; }
+.save { font-size: 12px; color: var(--muted); flex-basis: 100%; }
+.save.ng { color: var(--no); }
+main { max-width: 720px; margin: 0 auto; padding: 16px 16px 48px; display: grid; gap: 28px; }
+main > * { min-width: 0; }
+.lead { margin: 0; color: var(--muted); font-size: 15px; }
+h2 { font-size: 19px; line-height: 1.45; margin: 12px 0 0; padding-top: 16px; border-top: 1px solid var(--rule); word-break: keep-all; overflow-wrap: anywhere; }
+.shot { display: grid; gap: 10px; scroll-margin-top: 90px; }
+.pic { position: relative; background: #1c2024; aspect-ratio: 16 / 9; border-radius: 10px; overflow: hidden; }
+.pic svg { display: block; width: 100%; height: 100%; }
+.pic p { margin: 0; padding: 16px; color: #eee7d8; }
+.again { position: absolute; right: 8px; bottom: 8px; font-size: 13px; padding: 4px 12px; background: rgba(28,32,36,.82); color: #eee7d8; border: 1px solid rgba(238,231,216,.45); border-radius: 999px; }
+.no { font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.say { margin: 0; font-size: 17px; overflow-wrap: anywhere; }
+.before { margin: 0; font-size: 14px; color: var(--muted); overflow-wrap: anywhere; }
+.choose { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+button { font: inherit; cursor: pointer; border-radius: 10px; border: 1px solid var(--rule); background: var(--card); color: var(--ink); }
+button:focus-visible, textarea:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+button:disabled { opacity: .45; cursor: default; }
+.choose button { min-height: 48px; font-weight: 700; }
+.choose .yes[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on); }
+.choose .fix[aria-pressed="true"] { background: var(--no); border-color: var(--no); color: var(--on); }
+label.memo { display: grid; gap: 4px; font-size: 14px; color: var(--muted); }
+label.memo[hidden] { display: none; }
+textarea { width: 100%; min-height: 5em; font: inherit; font-size: 16px; padding: 8px; border-radius: 8px; border: 1px solid var(--rule); background: var(--card); color: var(--ink); }
+.all { display: grid; gap: 8px; padding-top: 16px; border-top: 1px solid var(--rule); }
+.all button { min-height: 52px; font-weight: 700; padding: 10px; }
+</style>
+</head>
+<body>
+<header><div>
+  <h1>台本の絵の確かめ</h1>
+  <span id="count" class="count"></span>
+  <span id="save" class="save" role="status">保存先に接続中…</span>
+</div></header>
+<main id="main">
+  <p class="lead">語りの順に並んでいます。絵は、画面に入ると動きます。動画で使ってよければ「はい」、描き直してほしければ「直す」を押して、どう直すかを書いてください。</p>
+</main>
+<script>
+"use strict";
+const ITEMS = /*ITEMS*/[];
+const EPISODE = /*EPISODE*/"";
+const KEY = "koten-pictures-" + EPISODE;
+const $ = (id) => document.getElementById(id);
+function el(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) if (v !== false && v != null) e.setAttribute(k, v === true ? "" : v);
+  e.append(...kids.filter((x) => x != null));
+  return e;
+}
+const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+let local = {}, pending = {}, db = null, dbState = "wait", storeOk = true, timer = 0;
+try { const x = JSON.parse(localStorage.getItem(KEY) || "{}"); local = x.local || {}; pending = x.pending || {}; } catch (e) { storeOk = false; }
+function keep() { try { localStorage.setItem(KEY, JSON.stringify({ local, pending })); } catch (e) { storeOk = false; } }
+// 絵を描き直すと指紋（sha）が変わり、前の答えは使わない
+const answerOf = (it) => { const a = local[it.k]; return a && a.sha === it.sha ? a : null; };
+
+function status() {
+  const s = $("save"), n = Object.keys(pending).length;
+  let text = "押すと保存します", bad = false;
+  if (dbState === "wait") text = "保存先に接続中…";
+  else if (n && !db) { text = `まだ送れていない答えが ${n} 件あります${storeOk ? "（このスマホに置いてあります）" : "。この画面を閉じると消えます"}`; bad = true; }
+  else if (!db) { text = "保存先につながっていません（答えはこのスマホに置きます）"; bad = true; }
+  else if (n) text = `送信中…（${n} 件）`;
+  else if (Object.keys(local).length) text = "保存しました";
+  s.textContent = text; s.className = "save" + (bad ? " ng" : "");
+  const drawn = ITEMS.filter((it) => it.svg);
+  const yes = drawn.filter((it) => (answerOf(it) || {}).v === "ok").length;
+  const ng = drawn.filter((it) => (answerOf(it) || {}).v === "ng").length;
+  $("count").textContent = `${drawn.length} 枚のうち　はい ${yes}・直す ${ng}`;
+  const left = drawn.length - yes - ng;
+  $("rest").disabled = !left;
+  $("rest").textContent = left ? `まだ押していない ${left} 枚を、すべて「はい」にする` : "すべての絵に答えました";
+}
+let sending = false;
+async function send() {
+  if (!db || sending) { status(); return; }
+  sending = true; status();
+  try {
+    for (const k of Object.keys(pending)) {
+      const doc = pending[k];
+      await db.doc("pictures/" + k).set(doc);
+      if (pending[k] === doc) delete pending[k];
+      keep(); status();
+    }
+  } catch (e) { clearTimeout(timer); timer = setTimeout(send, 15000); }
+  sending = false; status();
+  if (Object.keys(pending).length && !timer) send();
+}
+function say(it, v, note) {
+  const doc = { k: it.k, n: it.n, sha: it.sha, v, note: note || "", at: Date.now() };
+  local[it.k] = doc; pending[it.k] = doc; keep(); it.draw(); send();
+}
+
+function replay(svg) { svg.setCurrentTime(0); svg.unpauseAnimations(); }
+const seen = new IntersectionObserver((list) => {
+  for (const x of list) {
+    const svg = x.target.querySelector("svg");
+    if (!svg) continue;
+    if (x.isIntersecting && !still) replay(svg); else svg.pauseAnimations();
+  }
+}, { threshold: 0.6 });
+
+const main = $("main");
+let chapter = "";
+for (const it of ITEMS) {
+  if (it.chapter !== chapter) { chapter = it.chapter; main.append(el("h2", {}, chapter)); }
+  const pic = el("div", { class: "pic", role: "img", "aria-label": it.title || `${it.n} 枚目の絵` });
+  if (it.svg) {
+    pic.innerHTML = it.svg;
+    if (it.moves) {
+      const b = el("button", { class: "again", type: "button" }, still ? "動かす" : "もう一度動かす");
+      b.addEventListener("click", () => replay(pic.querySelector("svg")));
+      pic.append(b);
+      seen.observe(pic);
+    }
+  } else pic.append(el("p", {}, it.issues.join("／")));
+  const yes = el("button", { class: "yes", type: "button" }, "はい");
+  const fix = el("button", { class: "fix", type: "button" }, "直す");
+  const memo = el("textarea", { rows: 2 });
+  const label = el("label", { class: "memo", hidden: true }, "どう直すか", memo);
+  it.draw = () => {
+    const a = answerOf(it);
+    yes.setAttribute("aria-pressed", String(!!a && a.v === "ok"));
+    fix.setAttribute("aria-pressed", String(!!a && a.v === "ng"));
+    label.hidden = !(a && a.v === "ng");
+    if (a && document.activeElement !== memo) memo.value = a.note || "";
+  };
+  yes.addEventListener("click", () => say(it, "ok", ""));
+  fix.addEventListener("click", () => { say(it, "ng", memo.value.trim()); memo.focus(); });
+  memo.addEventListener("change", () => say(it, "ng", memo.value.trim()));
+  main.append(el("section", { class: "shot" },
+    pic,
+    el("span", { class: "no" }, `${it.n} 枚目（約 ${Math.round(it.seconds)} 秒）${it.title ? "　" + it.title : ""}`),
+    it.before ? el("p", { class: "before" }, "すぐ前に、文字の画面と一緒に読む語り：" + it.before) : null,
+    el("p", { class: "say" }, it.text),
+    it.svg ? el("div", { class: "choose" }, yes, fix) : null,
+    it.svg ? label : null,
+  ));
+  it.draw();
+}
+const rest = el("button", { id: "rest", type: "button" });
+rest.addEventListener("click", () => {
+  for (const it of ITEMS) if (it.svg && !answerOf(it)) say(it, "ok", "");
+});
+main.append(el("div", { class: "all" }, rest));
+status();
+
+function merge(snap) {
+  const list = Array.isArray(snap) ? snap : (snap && (snap.docs || snap.documents || snap.items)) || [];
+  for (const d of list) {
+    const x = typeof d.data === "function" ? d.data() : (d.data || d);
+    if (!x || typeof x.k !== "string") continue;
+    const have = local[x.k];
+    if (have && (have.at || 0) >= (x.at || 0)) continue;
+    local[x.k] = x; delete pending[x.k];
+  }
+  keep(); ITEMS.forEach((it) => it.draw()); status();
+}
+window.addEventListener("online", () => send());
+(async () => {
+  try { db = window.claude && window.claude.use ? await window.claude.use("db") : null; } catch (e) { db = null; }
+  dbState = db ? "ok" : "none"; status();
+  if (!db) return;
+  const col = db.collection("pictures");
+  try {
+    if (typeof col.onSnapshot === "function") col.onSnapshot(merge, () => status());
+    else if (typeof col.get === "function") merge(await col.get());
+  } catch (e) { status(); }
+  send();
+})();
+</script>
+</body>
+</html>

@@ -10,6 +10,7 @@
 - 数字の 2 章で、語りが数を読まなかった統計も、画面と説明欄に必ず出す（unread_units。語りで読む数は
   3〜4 個にし、ほかは画面に回す。2026-12-28 オーナー「はい」）。
 - 例え話の人物の断りは画面に出さない。
+- 対処法の章：答えには問いを、提案には答えを添えて、1 枚で何の話か分かるように出す。
 - 回の問い：答えをまとめる章と、はじめの章（入り方が「回の問いから」の回だけ、問いの記号を
   使える）の {{question}} は「問い：」を付けて画面に出す。はじめの章の問いの続き {{question2}} は、
   そのすぐ下の行に見出しを付けずに出す。
@@ -21,7 +22,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from koten.script.placeholders import SENJIN_KINDS, STAT_KINDS, marks
+from koten.script.placeholders import PROPOSAL_KINDS, SENJIN_KINDS, STAT_KINDS, marks
 from koten.script.s_listener import is_listener
 from koten.script.s_marks import endpoints, mark
 from koten.stats.keys import KeyFormatError, parse_key
@@ -37,6 +38,7 @@ QUESTION_HEAD = "問い："
 # 答えの画面には、答えに頭を付け、問いも一緒に出す（2026-12-20 オーナー「画面上でもその画面さえ
 # 見れば大体言っていることが分かるようにしてほしい」）
 ANSWER_HEAD = "答え："
+PROPOSAL_HEAD = "提案："  # 提案の文は長いので、語りが読むあいだ、答えと一緒に画面にも出す
 QUESTION_ROLES = ("recap", "opening")  # 問いの記号を画面の項目にする章
 STATS_ROLES = ("stats_past", "stats_now")  # 数を読まなかった統計も画面に出す章
 # 語りで話した研究を拾う記号（研究の画面の項目と説明欄の行のもと）
@@ -232,6 +234,9 @@ def screen_items(chapter: dict[str, Any], data: EpisodeData) -> list[dict[str, s
             if kind == "answer":
                 add(sid, "thesis", f"{QUESTION_HEAD}{mark('question', k)}", once=f"answer-q:{k}")
                 add(sid, "thesis", f"{ANSWER_HEAD}{mark('answer', k)}")
+            elif kind in PROPOSAL_KINDS:
+                add(sid, "thesis", f"{ANSWER_HEAD}{mark('answer', k)}", once=f"proposal-a:{k}")
+                add(sid, "thesis", f"{PROPOSAL_HEAD}{mark(kind, k)}")
             elif kind == "question" and role in QUESTION_ROLES:
                 add(sid, "thesis", f"{QUESTION_HEAD}{mark('question', k)}")
             elif kind == "question2" and role == "opening":

@@ -1157,6 +1157,7 @@ _SHORT_BASE_SHOWN = {
     "series": (("名前", "label"), ("単位", "unit")),
     "stat": (("名前", "label"), ("単位", "unit")),
     "senjin": (("人", "person_ja"), ("行い", "text_ja")),
+    "proposal": (("元の文", "text"),),
 }
 
 

@@ -204,7 +204,7 @@ def _drop_repeats(beats: Sequence[Beat], got: Sequence[str | None]) -> list[str 
     return out
 
 
-def _fill_gaps(beats: Sequence[Beat], got: Sequence[str | None], scenes: list[Scene]) -> list[str]:
+def fill_gaps(beats: Sequence[Beat], got: Sequence[str | None], scenes: list[Scene]) -> list[str]:
     """空いた区切りに絵を当てる。どの絵も、出るのは 1 か所だけにする。
 
     順に、すぐ前の絵を続ける（合わせて MAX_STRETCH 秒まで）、まだ出ていない、どの語りにも合う絵、
@@ -308,7 +308,7 @@ def choose_scenes(
                 f"- {x}" for x in (*bad, *soft)
             )
     kept = _drop_repeats(beats, best)
-    return Choice(_fill_gaps(beats, kept, scenes), kept.count(None), problems, None not in best)
+    return Choice(fill_gaps(beats, kept, scenes), kept.count(None), problems, None not in best)
 
 
 def choice_key(beats: Sequence[Beat], scenes: Sequence[Scene], persona: str, model: str) -> str:
