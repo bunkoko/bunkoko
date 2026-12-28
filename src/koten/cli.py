@@ -1366,6 +1366,30 @@ def _plan_senjin(config_dir: Path, result: dict) -> dict:
     }
 
 
+def _echo_saying(config_dir: Path, result: dict) -> None:
+    """企画の名言の行（どの章の始めに置くか）。名言の無い企画は出さない。"""
+    from koten.plan.targets import read_targets
+    from koten.sayings import read_sayings
+
+    ch = next((c for c in result["chapters"] if c.get("saying_id")), None)
+    if ch is None:
+        return
+    keys = [t.target_id for t in read_targets(config_dir).targets]
+    rows = {s.saying_id: s for s in read_sayings(config_dir, target_ids=keys)}
+    s = rows.get(ch["saying_id"])
+    if s is None:
+        text = f"{ch['saying_id']}（台帳に無い）"
+    else:
+        text = f"「{s.inline}」（{s.source_ja}）"
+    where = {
+        "opening": "動画の始め",
+        "coping_work": "仕事のやり方の答えの章の始め",
+        "coping": "気持ちの面の答えの章の始め",
+        "coping_extra": "もう一つの答えの章の始め",
+    }.get(ch["role"], ch["role"])
+    typer.echo(f"  名言：{text}　置く所：{where}")
+
+
 def _echo_thesis(conn, result: dict, senjin: dict | None = None) -> None:
     """形式 S の企画の 4 行（設計 §6.7。回の章の順：問い → 研究とその強さ → 提案とその根拠 →
     この場面が見せること。R2-46）。研究の強さは SSD の研究の表から（strength_label）。
@@ -1466,7 +1490,9 @@ def _echo_thesis(conn, result: dict, senjin: dict | None = None) -> None:
         if "senjin_id" not in c:  # 版 1.4 の企画
             return
         if (sid := c["senjin_id"]) is None:
-            if other := used_by_other(role):  # 1 つの行は 1 回に 1 度（台帳に無いのではない）
+            if c.get("saying_id"):
+                text = "なし（この章は名言から始めるので、昔の人の話は置かない）"
+            elif other := used_by_other(role):  # 1 つの行は 1 回に 1 度（台帳に無いのではない）
                 text = f"なし（オーナーが確かめた行は{other}の章で使った）"
             elif other := same_person_in(role):
                 text = f"なし（オーナーが確かめた行の人は{other}の章で出る。同じ人は1回に1度）"
@@ -1664,6 +1690,7 @@ def plan(
             from koten.plan.layout import layout_line
 
             typer.echo(f"  {layout_line(layout)}")
+        _echo_saying(s.config_dir, result)
         _echo_thesis(p.conn, result, senjin=_plan_senjin(s.config_dir, result))
         for note in result.get("notes") or []:
             typer.secho(f"  ※{note}", fg="yellow")
@@ -2042,6 +2069,7 @@ def script(
     from koten.llm import LLMError, make_llm
     from koten.plan.persona import PersonaError
     from koten.plan.targets import TargetsError
+    from koten.sayings import SayingsError
     from koten.script import gates
     from koten.script.data import EpisodeData
     from koten.script.run import ScriptStateError, render, run_script
@@ -2071,7 +2099,7 @@ def script(
             data = EpisodeData.load(
                 conn, s.ssd_root, episode, config_dir=s.config_dir if s_episode else None
             )
-        except (ShortLinesError, SenjinError, TargetsError, PersonaError) as e:
+        except (ShortLinesError, SenjinError, SayingsError, TargetsError, PersonaError) as e:
             typer.secho(f"台帳を読めない：{e}", fg="red", err=True)
             raise typer.Exit(2) from e
         typer.echo(f"状態：{row['state']}（{row['state_msg']}）")
@@ -2099,6 +2127,8 @@ def script(
             return
         for x in data.senjin_issues:
             typer.secho(f"※先人 {x}", fg="yellow")
+        for x in data.saying_issues:
+            typer.secho(f"※名言 {x}", fg="yellow")
         if problems := short_problems(data):
             for x in problems:
                 typer.secho(f"※{x}", fg="yellow")
@@ -4281,6 +4311,7 @@ def _episode_claims(s: Settings, episode: str, *, everything: bool = True):
     from koten.db import connect
     from koten.plan.persona import PersonaError
     from koten.plan.targets import TargetsError
+    from koten.sayings import SayingsError
     from koten.script import gates
     from koten.script.data import EpisodeData
     from koten.senjin import SenjinError
@@ -4296,7 +4327,7 @@ def _episode_claims(s: Settings, episode: str, *, everything: bool = True):
     script = json.loads(row["script_json"])
     try:
         data = EpisodeData.load(conn, s.ssd_root, episode, config_dir=s.config_dir)
-    except (ShortLinesError, SenjinError, TargetsError, PersonaError) as e:  # 形式 S の台帳
+    except (ShortLinesError, SenjinError, SayingsError, TargetsError, PersonaError) as e:
         typer.secho(f"台帳を読めない：{e}", fg="red", err=True)
         raise typer.Exit(2) from e
     resolver = gates.resolver_for(data, script)
@@ -4900,6 +4931,7 @@ def _media_errors() -> tuple[type[Exception], ...]:
     from koten.publish_kit.kit import DescriptionError
     from koten.render.ffmpeg import RenderError
     from koten.review.actions import ReviewError
+    from koten.sayings import SayingsError
     from koten.script.placeholders import UnresolvedPlaceholder
     from koten.senjin import SenjinError
     from koten.shortlines import ShortLinesError
@@ -4919,6 +4951,7 @@ def _media_errors() -> tuple[type[Exception], ...]:
         UnresolvedPlaceholder,  # 台本のあとで統計・事実が使えなくなった
         ShortLinesError,  # 形式 S の台帳（短い言い方・先人・的）を読めない
         SenjinError,
+        SayingsError,
         TargetsError,
         ValueError,  # config/readings.csv の書き方など
     )
@@ -5222,6 +5255,7 @@ def episode_visuals_cmd(
     from koten.db import connect
     from koten.plan.persona import PersonaError
     from koten.plan.targets import TargetsError
+    from koten.sayings import SayingsError
     from koten.script import gates
     from koten.script.data import EpisodeData
     from koten.script.visuals import count_photos, episode_visuals
@@ -5253,7 +5287,7 @@ def episode_visuals_cmd(
     for r in rows:
         try:
             data = EpisodeData.load(conn, s.ssd_root, r["episode_id"], config_dir=s.config_dir)
-        except (ShortLinesError, SenjinError, TargetsError, PersonaError) as e:
+        except (ShortLinesError, SenjinError, SayingsError, TargetsError, PersonaError) as e:
             typer.secho(f"{r['episode_id']}：台帳を読めない：{e}", fg="red", err=True)
             raise typer.Exit(1) from e
         script = json.loads(r["script_json"])

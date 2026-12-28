@@ -20,6 +20,7 @@ from koten.index.build import cache_path
 from koten.plan.persona import load_personas
 from koten.ref.store import load_refs, load_renderings
 from koten.ref.texts import USABLE_STATUS
+from koten.sayings import Saying, read_sayings, saying_sha
 from koten.senjin import Senjin, read_senjin, senjin_sha
 from koten.shiyaku.store import Reading, reading_for, usable_text
 from koten.shortlines import ShortLine, short_todo, usable_lines
@@ -126,6 +127,32 @@ def load_plan_senjin(plan: dict[str, Any], config_dir: Path) -> tuple[dict[str, 
     return found, issues
 
 
+def load_plan_sayings(
+    plan: dict[str, Any], config_dir: Path
+) -> tuple[dict[str, Saying], list[str]]:
+    """企画の章の始めに置く名言（章の saying_id）の、今の台帳の行と問題（load_plan_senjin と同じ
+    決まり：オーナーの印が無い行は使わない。企画のあとで変わった行は、今の行を使って知らせる）。"""
+    from koten.plan.targets import read_targets
+
+    ids = list(dict.fromkeys(c["saying_id"] for c in plan["chapters"] if c.get("saying_id")))
+    if not ids:
+        return {}, []
+    keys = [t.target_id for t in read_targets(config_dir).targets]
+    rows = {m.saying_id: m for m in read_sayings(config_dir, target_ids=keys)}
+    found, issues = {}, []
+    for sid in ids:
+        m = rows.get(sid)
+        if m is None:
+            issues.append(f"{sid}：名言の台帳に無い（この章は名言なしで書く）")
+        elif not m.owner_ok():
+            issues.append(f"{sid}：オーナーの確かめ済みでない（この章は名言なしで書く）")
+        else:
+            if (plan.get("saying") or {}).get(sid) not in (None, saying_sha(m)):
+                issues.append(f"{sid}：企画のあとで名言の行が変わった（今の行を使う）")
+            found[sid] = m
+    return found, issues
+
+
 def load_plan_story(
     conn: sqlite3.Connection, plan: dict[str, Any]
 ) -> tuple[dict[str, StoryRow], list[str]]:
@@ -192,6 +219,9 @@ class EpisodeData:
     short_missing: list[dict[str, str]] = field(default_factory=list)
     senjin: dict[str, Senjin] = field(default_factory=dict)
     senjin_issues: list[str] = field(default_factory=list)
+    # 形式 S：企画の章の始めに置く名言の行（オーナーが確かめた行だけ）と、使えない・変わった行
+    sayings: dict[str, Saying] = field(default_factory=dict)
+    saying_issues: list[str] = field(default_factory=list)
     targets: dict[str, dict[str, Any]] = field(default_factory=dict)
     target_issues: list[str] = field(default_factory=list)  # 企画のあとで変わった・無くなった的
     # 例え話の人物の台帳の呼び名（企画に persona がある形式 S の回。検査がほかの呼び名を止める）
@@ -327,12 +357,14 @@ class EpisodeData:
                 readings[cid] = r
         story, story_issues = load_plan_story(conn, plan) if plan.get("format") == "S" else ({}, [])
         short, short_missing, senjin, senjin_issues, targets = {}, [], {}, [], {}
+        sayings, saying_issues = {}, []
         target_issues: list[str] = []
         persona_names: list[str] = []
         if config_dir is not None and plan.get("format") == "S":
             short = usable_lines(config_dir)
             short_missing = short_todo(plan, config_dir)
             senjin, senjin_issues = load_plan_senjin(plan, config_dir)
+            sayings, saying_issues = load_plan_sayings(plan, config_dir)
             targets = plan_targets(plan)
             target_issues = plan_target_issues(plan, config_dir)
             if plan.get("persona"):  # 台帳が読めなければ PersonaError（ほかの台帳と同じに断る）
@@ -360,6 +392,8 @@ class EpisodeData:
             short_missing=short_missing,
             senjin=senjin,
             senjin_issues=senjin_issues,
+            sayings=sayings,
+            saying_issues=saying_issues,
             targets=targets,
             target_issues=target_issues,
             persona_names=persona_names,

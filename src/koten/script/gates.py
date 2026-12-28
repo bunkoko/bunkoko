@@ -669,6 +669,7 @@ def resolver_for(data: EpisodeData, script: dict[str, Any] | None = None) -> Res
         data.targets,
         plain_facts=data.plan.get("format") == "S",
         story=data.story,
+        sayings=data.sayings,
     )
 
 
@@ -1040,6 +1041,11 @@ def g2_license(data: EpisodeData) -> dict[str, Any]:
                 issues += [x for x in data.reading_issues if x.startswith(s["candidate_id"])]
         elif (c.get("lang") or "ja") != "ja":
             issues.append(f"{s['candidate_id']}：外国語の一節には訳が要る（R5）")
+    issues += [
+        f"{sid}：名言のライセンス {m.license} は使えない（R1）"
+        for sid, m in data.sayings.items()
+        if not is_usable(m.license)
+    ]
     return _gate(issues)
 
 

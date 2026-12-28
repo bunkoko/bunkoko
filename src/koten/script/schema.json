@@ -68,7 +68,7 @@
                  "else": {"required": ["visual"]}},
                 {"if": {"properties": {"kind": {"const": "quote"}}},
                  "then": {"required": ["read_as"],
-                          "properties": {"text": {"pattern": "^\\{\\{quote(_ja)?:[^{}]+\\}\\}$"}}}},
+                          "properties": {"text": {"pattern": "^\\{\\{(quote(_ja)?|saying):[^{}]+\\}\\}$"}}}},
                 {"if": {"properties": {"kind": {"const": "quote"}, "text": {"pattern": "^\\{\\{quote_ja:"}}},
                  "then": {"required": ["translation"]}},
                 {"if": {"properties": {"kind": {"const": "stat"}}},

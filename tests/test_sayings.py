@@ -32,19 +32,25 @@ BODY = "　山路を登りながら、こう考えた。\n　智に働けば角�
 
 def saying(n: int = 1, **kw) -> Saying:
     base = Saying(
-        saying_id=f"SY-soseki-{n}",
+        saying_id=f"MG-soseki-{n}",
         targets=("work_overload",),
         themes=("仕事の量",),
         person_ja="夏目漱石",
-        person_id="aozora:person:148",
+        person_id="aozora:person:000148",
+        form="文",
         text_ja="とかくに人の世は住みにくい。",
+        reading_ja="",
         meaning_ja="人の世は、とにかく暮らしにくいものだ",
+        gloss_ja="",
         about_ja="夏目漱石が1906年に発表した小説『草枕』の、はじめに出てくる言葉だ。",
         source_ja="夏目漱石『草枕』（1906年）",
         source_title="草枕",
         source_where="一",
+        author_ja="夏目漱石",
+        translator_ja="",
+        base_book="夏目漱石全集3、ちくま文庫、筑摩書房、1987（昭和62）年12月1日",
         first_pub="「新小説」1906（明治39）年9月",
-        work_id="aozora:work:000776",
+        work_id="aozora:000776",
         source_url="https://www.aozora.gr.jp/cards/000148/card776.html",
         license="PD_JP",
         evidence="青空文庫の本文の「一」で、一字ずつ合うことを確かめた。",
@@ -62,6 +68,11 @@ def config(tmp_path):
     for name in ("themes.yaml", "blocked_keywords.yaml"):
         shutil.copy(CONFIG / name, tmp_path / name)
     return tmp_path
+
+
+def test_the_example_is_what_follows_the_head_in_the_note():
+    assert saying(note="オーナーに見せる。例：こう続ける。").example == "こう続ける。"
+    assert saying(note="調べ中").example == ""
 
 
 def problems(config, *rows) -> str:
@@ -83,7 +94,7 @@ def test_no_file_is_an_empty_list_and_rows_round_trip(config):
 @pytest.mark.parametrize(
     ("change", "message"),
     [
-        ({"saying_id": "soseki"}, "SY- で始まる"),
+        ({"saying_id": "soseki"}, "MG- で始まる"),
         ({"targets": (), "themes": ()}, "targets か themes"),
         ({"targets": ("nothing",)}, "的の一覧に無い鍵"),
         ({"themes": ("天気",)}, "テーマの一覧"),
@@ -99,6 +110,11 @@ def test_no_file_is_an_empty_list_and_rows_round_trip(config):
         ({"about_ja": "夏目漱石が1907年に発表した小説『草枕』の言葉だ。"}, "初出の欄"),
         ({"about_ja": "夏目漱石が39歳で書いた小説『草枕』の言葉だ。"}, "初出の欄"),
         ({"about_ja": "夏目漱石が書いた小説の、はじめの言葉だ。"}, "作品の題"),
+        ({"about_ja": "夏目漱石の小説『坊っちゃん』の言葉だ。"}, "『坊っちゃん』が、作品の題"),
+        ({"form": "名言"}, "form は"),
+        ({"form": ""}, "form は"),
+        ({"text_ja": "花を買ひ来て妻としたしむ。"}, "reading_ja"),
+        ({"reading_ja": "あ" * 161}, "160字まで"),
         ({"about_ja": "夏目漱石の小説『草枕』の言葉です。"}, "です・ます"),
         ({"source_ja": "『草枕』"}, "source_ja に"),
         ({"license": "COPYRIGHTED"}, "R1"),
@@ -127,8 +143,8 @@ def test_owner_mark_falls_off_when_words_or_source_change():
         assert not replace(s, **change).owner_ok()
     assert not replace(s, checked_by="Claude（オーナーが任せた）").owner_ok()
     assert not saying().owner_ok()  # まだの行
-    with pytest.raises(SayingsError, match="台帳に無い：SY-none"):
-        accept_sayings([s], ["SY-none"], day="2026-12-28")
+    with pytest.raises(SayingsError, match="台帳に無い：MG-none"):
+        accept_sayings([s], ["MG-none"], day="2026-12-28")
 
 
 def test_words_are_checked_letter_by_letter_against_the_book():
@@ -138,12 +154,51 @@ def test_words_are_checked_letter_by_letter_against_the_book():
     )
 
 
+def poem(**kw) -> Saying:
+    base = saying(
+        9,
+        person_ja="石川啄木",
+        person_id="aozora:person:000153",
+        form="詩歌",
+        text_ja="はたらけど／はたらけど猶わが生活楽にならざり／ぢっと手を見る",
+        reading_ja="はたらけど、はたらけど、なおわがくらし、らくにならざり。じっと手を見る。",
+        about_ja="石川啄木が1910年に出した歌集『一握の砂』の歌だ。",
+        source_ja="石川啄木『一握の砂』（1910年）",
+        source_title="一握の砂",
+        first_pub="「一握の砂」東雲堂書店、1910（明治43）年12月1日",
+        work_id="aozora:000816",
+    )
+    return replace(base, **kw)
+
+
+def test_a_poem_keeps_its_lines_on_screen_and_has_its_own_reading(config):
+    write_sayings(config, [poem()])
+    assert read_sayings(config, target_ids=TARGETS) == [poem()]
+    assert poem().shown.splitlines()[1] == "はたらけど猶わが生活楽にならざり"
+    assert poem().inline == "はたらけど　はたらけど猶わが生活楽にならざり　ぢっと手を見る"
+    assert poem().spoken == poem().reading_ja
+    assert saying().shown == saying().spoken == saying().text_ja  # 今の仮名の文は、同じ字を読む
+    assert "reading_ja" in problems(config, poem(reading_ja=""))
+    assert not poem(about_ja="石川啄木が詠んだ歌だ。").owner_ok()  # 題の無い一文も書ける
+    write_sayings(config, [poem(about_ja="石川啄木が、働く自分を詠んだ歌だ。")])
+    assert len(read_sayings(config, target_ids=TARGETS)) == 1
+
+
+def test_a_poem_is_compared_line_by_line_with_the_book():
+    body = (
+        "かなしくもあるか\n\n　はたらけど\nはたらけど猶わが生活楽にならざり\n　　ぢっと手を見る\n"
+    )
+    assert check_text(poem(), body) is None
+    cut = poem(text_ja="はたらけど猶わが生活楽に／ぢっと手を見る")
+    assert "一字ずつは見つからない" in check_text(cut, body)  # 行の途中で切った形は合わない
+
+
 def test_only_checked_rows_by_other_people_are_usable():
-    rows = [saying(1), ok(2), ok(3, person_ja="芥川龍之介", person_id="aozora:person:879")]
-    assert [s.saying_id for s in usable(rows)] == ["SY-soseki-2", "SY-soseki-3"]
-    assert [s.saying_id for s in usable(rows, people=["夏目漱石"])] == ["SY-soseki-3"]
-    assert [s.saying_id for s in usable(rows, people=["aozora:person:879"])] == ["SY-soseki-2"]
-    assert usable(rows, works=["aozora:work:000776"]) == []
+    rows = [saying(1), ok(2), ok(3, person_ja="芥川龍之介", person_id="aozora:person:000879")]
+    assert [s.saying_id for s in usable(rows)] == ["MG-soseki-2", "MG-soseki-3"]
+    assert [s.saying_id for s in usable(rows, people=["夏目漱石"])] == ["MG-soseki-3"]
+    assert [s.saying_id for s in usable(rows, people=["aozora:person:000879"])] == ["MG-soseki-2"]
+    assert usable(rows, works=["aozora:000776"]) == []
 
 
 def test_choose_prefers_unused_then_target_then_ledger_order():
@@ -155,7 +210,8 @@ def test_choose_prefers_unused_then_target_then_ledger_order():
     assert choose_saying(rows, "work_overload", themes) is b
     assert choose_saying(rows, "work_overload", themes, recent=[b.saying_id]) is c
     assert choose_saying(rows, "work_overload", themes, recent=[b.saying_id, c.saying_id]) is a
-    assert choose_saying(rows, "work_overload", themes, recent=[s.saying_id for s in rows]) is b
+    # どれも使っていれば、使ったのがいちばん古い行（recent は新しい順）
+    assert choose_saying(rows, "work_overload", themes, recent=[s.saying_id for s in rows]) is c
     assert choose_saying(rows, None, ["孤独"]) is None and choose_saying([], None, themes) is None
 
 
@@ -171,7 +227,7 @@ def test_topic_saying_goes_to_a_chapter_without_a_person_first():
     ]
     assert choose_topic(by_target, sides) == ("coping_work", by_target[0])
     assert choose_topic(by_target, sides, empty=["coping"]) == ("coping", by_target[1])
-    assert choose_topic(by_target, sides, recent=["SY-soseki-1"]) == ("coping", by_target[1])
+    assert choose_topic(by_target, sides, recent=["MG-soseki-1"]) == ("coping", by_target[1])
     shared = [ok(3, targets=("work_overload", "overload_mind"), themes=())]
     assert choose_topic(shared, sides) == ("coping", shared[0])  # 同じなら後ろの章
     assert choose_topic([ok(4, targets=(), themes=("孤独",))], sides) is None

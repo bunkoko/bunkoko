@@ -1,6 +1,6 @@
 """名言の台帳の行を、青空文庫の一覧と本文で確かめ直す（koten sayings check）。
 
-- 作品の番号・人・初出が、青空文庫の一覧と合うか
+- 作品の番号・人・初出・底本が、青空文庫の一覧と合うか
 - 権利を license.py で判定し直して、台帳の判定と同じか（R1・R3・R4。訳した人の没年も見る）
 - 言葉が本文に一字ずつあるか
 """
@@ -21,7 +21,8 @@ from koten.ingest.review import AozoraReview
 from koten.license import may_store_text
 from koten.net import Fetcher
 from koten.normalize.aozora import parse, read_zip_text
-from koten.sayings import WORK_ID, Saying, check_text
+from koten.sayings import NAME_BREAK, WORK_ID, Saying, check_text
+from koten.voice.reading import modernize
 
 
 def work_text(w: AozoraWork, fetcher: Fetcher, base_url: str | None = None) -> str | None:
@@ -34,6 +35,11 @@ def work_text(w: AozoraWork, fetcher: Fetcher, base_url: str | None = None) -> s
     if not path.exists():
         path, _ = fetcher.fetch(mirror_url(w.text_url, base_url or AOZORA_SITE), rel)
     return parse(read_zip_text(path)).text_orig
+
+
+def _letters(name: str) -> list[str]:
+    """名前の字（並びと「・」は見ない。一覧は外国の人の姓と名が逆で、「龍」が「竜」になる）。"""
+    return sorted(modernize(name).replace("・", ""))
 
 
 def check_sources(
@@ -53,11 +59,19 @@ def check_sources(
         found = []
         if w.title != s.source_title:
             found.append(f"作品の題が違う（一覧は『{w.title}』）")
-        authors = {f"aozora:person:{int(p['person_id'])}" for p in w.persons}
+        authors = {f"aozora:person:{p['person_id']}" for p in w.persons}
         if s.person_id and s.person_id not in authors:
             found.append(f"人の番号が、この作品の人ではない（{s.person_id}）")
-        if s.first_pub != w.first_pub:
-            found.append(f"初出が違う（一覧は「{w.first_pub or '空'}」）")
+        for label, mine, theirs in (
+            ("初出", s.first_pub, w.first_pub),
+            ("底本", s.base_book, w.base_book),
+            ("訳した人", s.translator_ja, NAME_BREAK.join(w.names("translator"))),
+        ):
+            if mine != theirs:
+                found.append(f"{label}が違う（一覧は「{theirs or '空'}」）")
+        writers = w.names("author")
+        if not any(_letters(s.author_ja) == _letters(n) for n in writers):
+            found.append(f"書いた人が違う（一覧は「{'・'.join(writers)}」）")
         lic, why = judge_license(w, review)
         if str(lic) != s.license:
             found.append(f"権利の判定が違う（いまの判定は {lic}：{why}）")

@@ -31,6 +31,9 @@
   発表した所・人・年（台帳の所属・著者・年からコードが作る。「…が、2025年に発表した」）
 - {{senjin:<SJ-…>}}・{{senjin_name:<SJ-…>}}・{{senjin_who:<SJ-…>}}・{{senjin_src:<SJ-…>}}
   先人のしたこと・名前・どんな人か（短い言い方）・出典
+- {{saying:<MG-…>}}・{{saying_about:<MG-…>}}・{{saying_src:<MG-…>}}
+  昔の人の言葉（名言の台帳 config/sayings.csv。声は確かめた読みで読む）・それが誰の、いつの、何の
+  言葉かの一文・出典。言葉は、章の始めの、記号だけの段落に置く
 - {{question:<的>}}・{{question2:<的>}}・{{answer:<的>}}・{{proposal:<的>}}
   的の一覧（回の企画の thesis）の問い（前半・後半）・答え・提案
 - {{proposal_say:<的>}}
@@ -53,6 +56,7 @@ from koten.stats.series import norm_unit, to_decimal
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+    from koten.sayings import Saying
     from koten.senjin import Senjin
     from koten.shortlines import ShortLine
     from koten.story.ledger import StoryRow
@@ -62,6 +66,7 @@ PLACEHOLDER = re.compile(
     r"|stat_src|worry|fact|def|def_src|interp|interp_src"
     r"|finding|finding_src|finding_pop|finding_limits|finding_say|finding_pop_point"
     r"|finding_limits_point|finding_how|finding_by|senjin|senjin_name|senjin_who|senjin_src"
+    r"|saying|saying_about|saying_src"
     r"|question|question2|answer|proposal|proposal_say|synopsis|scene)"
     r":([^{}]+?)\}\}"
 )
@@ -75,6 +80,7 @@ FINDING_SAY_KINDS = (
 )
 FINDING_KINDS = ("finding", "finding_src", "finding_pop", "finding_limits", *FINDING_SAY_KINDS)
 SENJIN_KINDS = ("senjin", "senjin_name", "senjin_who", "senjin_src")
+SAYING_KINDS = ("saying", "saying_about", "saying_src")  # 昔の人の言葉（名言の台帳）
 PROPOSAL_KINDS = ("proposal", "proposal_say")  # 提案の文と、短い文に分けた言い方
 THESIS_KINDS = ("question", "question2", "answer", *PROPOSAL_KINDS)
 STORY_KINDS = ("synopsis", "scene")  # あらすじ・人物の状況（種類の名前は台帳の行の part と同じ）
@@ -84,6 +90,7 @@ S_ONLY_KINDS = (
     *(k for k in STAT_KINDS if k != "stat"),
     *FINDING_SAY_KINDS,
     *SENJIN_KINDS,
+    *SAYING_KINDS,
     *THESIS_KINDS,
     *STORY_KINDS,
 )
@@ -127,6 +134,11 @@ def stat_keys(text: str) -> list[str]:
     """文の中の統計の記号（{{stat:…}}）。差し込みと同じに前後の空白を取り、出てきた順・重ねない。"""
     keys = (m.group(2).strip() for m in PLACEHOLDER.finditer(text) if m.group(1) == "stat")
     return list(dict.fromkeys(keys))
+
+
+def is_saying(seg: dict[str, Any]) -> bool:
+    """昔の人の短い言葉（名言）の段落か（kind が quote で、記号が {{saying:ID}} の段）。"""
+    return seg.get("kind") == "quote" and (seg.get("text") or "").startswith("{{saying:")
 
 
 def marks(text: str) -> list[tuple[str, str]]:
@@ -354,6 +366,7 @@ class Resolver:
         targets: dict[str, dict[str, Any]] | None = None,
         plain_facts: bool = False,
         story: Mapping[str, StoryRow] | None = None,
+        sayings: Mapping[str, Saying] | None = None,
     ):
         self.candidates = candidates
         self.stats = stats
@@ -373,6 +386,8 @@ class Resolver:
         self.plain_facts = plain_facts
         # 形式 S：企画の物語の章のあらすじ・人物の状況の行（ID → 行。使える行だけ。段3-4）
         self.story = story or {}
+        # 形式 S：企画の章の始めに置く名言の行（ID → 行。オーナーが確かめた行だけ）
+        self.sayings = sayings or {}
 
     def value(self, kind: str, key: str) -> str:
         return self._value(kind, key, speech=False)
@@ -426,6 +441,13 @@ class Resolver:
             return {"senjin": s.text_ja, "senjin_name": s.person_ja, "senjin_src": s.source_ja}[
                 kind
             ]
+        if kind in SAYING_KINDS:
+            m = self.sayings.get(key)
+            if m is None:
+                raise UnresolvedPlaceholder(f"{{{{{kind}:{key}}}}}：この回の企画に無い名言の行")
+            if kind == "saying":
+                return m.spoken if speech else m.inline
+            return m.about_ja if kind == "saying_about" else m.source_ja
         if kind in STORY_KINDS:
             row = self.story.get(key)
             if row is None or row.part != kind or row.empty or not row.usable:
@@ -549,8 +571,9 @@ class Resolver:
         """読み上げる文（VOICEVOX に渡す）。
 
         {{def:}}・{{interp:}} は語釈・解釈の読み（reading）、{{quote_ja:}} は古い日本語訳の読み
-        （Reading.speech）を差し込む。人が確かめたかなで、VOICEVOX が文語・カタカナを読み違えない
-        ようにする（docs/ref_sources.md）。読みが無ければ画面と同じ本文。ほかは resolve と同じ。
+        （Reading.speech）、{{saying:}} は名言の読み（reading_ja）を差し込む。人が確かめたかなで、
+        VOICEVOX が文語・カタカナを読み違えないようにする（docs/ref_sources.md）。読みが無ければ
+        画面と同じ本文。ほかは resolve と同じ。
         """
         return self._sub(text, speech=True)
 

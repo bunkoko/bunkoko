@@ -17,11 +17,11 @@ from koten.plan.layout import (
 )
 
 
-def rotate(n, *, question):
+def rotate(n, *, question, saying=False):
     """前の結果を recent の頭に足しながら n 回選ぶ（選んだ順）。"""
     recent, out = [], []
     for _ in range(n):
-        lay = choose_layout(recent, question=question)
+        lay = choose_layout(recent, question=question, saying=saying)
         out.append(lay)
         recent.insert(0, lay)
     return out
@@ -40,7 +40,16 @@ def test_twelve_episodes_never_repeat_the_last_opening_or_order():
     for a, b in zip(got, got[1:], strict=False):
         assert a["opening"] != b["opening"] and a["order"] != b["order"], (a, b)
     first = {(x["opening"], x["order"]) for x in got[:6]}
-    assert first == set(LAYOUTS)  # はじめの 6 回は 6 通り全部（重ならない）
+    # はじめの 6 回は、「名言から」のほかの 6 通り全部（重ならない）
+    assert first == {lay for lay in LAYOUTS if lay[0] != "saying"}
+
+
+def test_with_a_quotation_every_opening_comes_round():
+    got = rotate(16, question=True, saying=True)
+    for a, b in zip(got, got[1:], strict=False):
+        assert a["opening"] != b["opening"] and a["order"] != b["order"], (a, b)
+    assert got[1]["opening"] == "saying"  # 名言のある回は、2 回目に「名言から」が来る
+    assert {(x["opening"], x["order"]) for x in got[:8]} == set(LAYOUTS)  # はじめの 8 回で 8 通り
 
 
 def test_no_question_opening_without_a_question():
@@ -57,6 +66,9 @@ def test_choose_opening_for_old_plans():
     recent = [{"opening": "scene", "order": "now_first"}, None]
     assert choose_opening(recent, question=True)["opening"] == "question"
     assert choose_opening(recent, question=False)["opening"] == "numbers"
+    # 名言の無い前の企画に書き足すので、「名言から」は選ばない
+    used = [{"opening": o, "order": "past_first"} for o in ("question", "scene", "numbers")]
+    assert choose_opening(used, question=True)["opening"] == "numbers"
 
 
 def test_normalize_layout():

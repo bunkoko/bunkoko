@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from koten.llm import ChatLLM, fill, load_prompt, parse_json_object
-from koten.plan.layout import layout_line, normalize_layout
+from koten.plan.layout import layout_line
 from koten.plan.persona import persona_line
 from koten.script.gates import resolver_for
 from koten.script.placeholders import PLACEHOLDER, UnresolvedPlaceholder
@@ -30,7 +30,9 @@ from koten.script.s_marks import (
     allowed_marks,
     episode_answers,
     episode_proposals,
+    layout_of,
     mark,
+    saying_of,
     sentences,
     stat_keys_for,
     story_marks,
@@ -75,7 +77,14 @@ LISTENER_PROBLEMS = {
     "listener_claim": "猫が、説明・数・研究・提案・事実・評価を言っている",
     "listener_off": "猫の言葉が置き場所に合わない・前を指す・長い",
 }
-PROBLEMS = {**BASE_PROBLEMS, **LISTENER_PROBLEMS}
+# 昔の人の言葉（名言）から始まる章の、語りの文にだけ付く問題（判定役の schema は写しに足す）
+SAYING_PROBLEMS = {
+    "saying_overreach": (
+        "章のはじめの昔の人の言葉の意味を変えているか、言葉に無いことを、その人の考えや経歴のように"
+        "言っている"
+    ),
+}
+PROBLEMS = {**BASE_PROBLEMS, **LISTENER_PROBLEMS, **SAYING_PROBLEMS}
 S_JUDGE_SCHEMA = {
     "type": "object",
     "properties": {
@@ -112,16 +121,23 @@ S_LISTENER_JUDGE_NOTE = (
     "（語りの問題の鍵は使わず、listener_claim にしてください）。"
     "語り手の文には、この 2 つを付けないでください。"
 )
+# 名言から始まる章だけ、user の文の後ろにつなぐ
+S_SAYING_JUDGE_NOTE = (
+    "\n\nこの章は、昔の人の言葉「{text}」から始まります（番号つきの文の前に、画面と声に出ます）。"
+    "言葉の意味は「{meaning}」です。番号つきの文について、次も見てください。\n"
+    "- saying_overreach：この言葉の意味を変えている。または、この言葉に無いことを、言った人の考え・"
+    "気持ち・経歴のように言っている。言葉から受け取ったことを、今の私たちの話として言うのはよい。"
+)
 NO_ANSWER = f"{JUDGE}判定役の答えを読めなかった"
 EXTRA_KINDS = ("finding_pop", "finding_limits")  # 研究の全文のほかに見せる調べた人・限界
 PROPOSAL_ROLES = ("ending", "story")  # 一覧に回の提案を載せる章（提案の記号は置けない章）
 
 
-def _listener_schema() -> dict[str, Any]:
-    """猫の文のある章の schema：S_JUDGE_SCHEMA の写しに listener_* を足す（元は変えない）。"""
+def _schema_with(problems: dict[str, str]) -> dict[str, Any]:
+    """章にだけ付く問題（猫の文・名言）を足した schema：S_JUDGE_SCHEMA の写し（元は変えない）。"""
     schema = copy.deepcopy(S_JUDGE_SCHEMA)
     items = schema["properties"]["sentences"]["items"]["properties"]["problems"]["items"]
-    items["enum"] = [*items["enum"], *LISTENER_PROBLEMS]
+    items["enum"] = [*items["enum"], *problems]
     return schema
 
 
@@ -169,7 +185,7 @@ def s_verdict(
                         p = "listener_claim"
                     if p in LISTENER_PROBLEMS:
                         answers.setdefault(n, []).append(p)
-                elif p in BASE_PROBLEMS:
+                elif p in BASE_PROBLEMS or p in SAYING_PROBLEMS:
                     answers.setdefault(n, []).append(p)
             answers.setdefault(n, [])
     issues: list[str] = []
@@ -251,16 +267,21 @@ class SJudge:
             role=ch.get("role") or "",
             persona=persona_line(persona_of(data)),
             # 「この回の入り方：」の行に続けるので、layout_line の頭の「入り方：」は重ねない
-            layout=layout_line(normalize_layout(data.plan.get("layout"))).removeprefix("入り方："),
+            layout=layout_line(layout_of(data)).removeprefix("入り方："),
             marks=self._listing(ch, data, resolver),
             original=self._original(ch, data),
             previous=tail_cut(previous_text) or NO_PREVIOUS,
             sentences=numbered,
         )
-        schema = S_JUDGE_SCHEMA
+        extra: dict[str, str] = {}
+        if sid := saying_of(ch, data):
+            row = data.sayings[sid]
+            user += fill(S_SAYING_JUDGE_NOTE, text=row.inline, meaning=row.meaning_ja)
+            extra |= SAYING_PROBLEMS
         if listener:
             user += S_LISTENER_JUDGE_NOTE
-            schema = _listener_schema()
+            extra |= LISTENER_PROBLEMS
+        schema = _schema_with(extra) if extra else S_JUDGE_SCHEMA
         for _ in range(TRIES):
             try:
                 got = parse_json_object(self.llm.complete(system, user, schema))

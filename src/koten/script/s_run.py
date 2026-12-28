@@ -50,8 +50,10 @@ from koten.plan.persona import (
 )
 from koten.plan.planner import ACTIVE_STATES
 from koten.plan.targets import TargetsError
+from koten.sayings import SayingsError
 from koten.script import gates
 from koten.script.data import EpisodeData
+from koten.script.placeholders import is_saying
 from koten.script.run import (
     ScriptResult,
     ScriptStateError,
@@ -324,7 +326,7 @@ def run_s_script(
     # 2. データと、LLM を呼ぶ前のゲート（今の A〜D と同じ）
     try:
         data = EpisodeData.load(conn, ssd_root, episode_id, config_dir=config_dir)
-    except (ShortLinesError, SenjinError, TargetsError, PersonaError) as e:
+    except (ShortLinesError, SenjinError, SayingsError, TargetsError, PersonaError) as e:
         return error(f"台帳を読めない：{e}")
     if msg := _early_gates(conn, data, categories, verification, work_episodes, author_episodes):
         return error(msg)
@@ -353,6 +355,10 @@ def run_s_script(
         log(f"  先人の注：{x}")
     if data.senjin_issues:
         log(f"  （{SENJIN_HINT}）")
+    for x in data.saying_issues:
+        log(f"  名言の注：{x}")
+    if data.saying_issues:
+        verification["saying"] = {"issues": list(data.saying_issues)}
     verification["senjin"] = {
         "issues": list(data.senjin_issues),
         **({"hint": SENJIN_HINT} if data.senjin_issues else {}),
@@ -555,7 +561,8 @@ def render_s(script: dict[str, Any], data: EpisodeData) -> list[str]:
                 continue  # 見出しは上の行
             text = r(seg["text"])
             if seg["kind"] == "quote":
-                lines.append(f"  【物語の一節】「{text}」")
+                what = "昔の人の言葉" if is_saying(seg) else "物語の一節"
+                lines.append(f"  【{what}】「{text}」")
             elif is_listener(seg):
                 lines.append(f"  {CAT_PREFIX}{text}")
             else:

@@ -68,6 +68,7 @@ from koten.script.s_listener import is_listener
 from koten.script.s_marks import (
     BRACKETS,
     COUNT_WORDS,
+    SAYING_TOLD,
     Sentence,
     allowed_marks,
     answer_chapter_ids,
@@ -76,6 +77,7 @@ from koten.script.s_marks import (
     mark,
     needs,
     proposal_kind,
+    saying_of,
     sentences,
 )
 from koten.shortlines import CHANGE_WORDS
@@ -182,6 +184,8 @@ COPY_KINDS = {  # 書き写しを見る記号の文
     "finding_say": "研究の短い一文",
     "senjin": "昔の人の行い",
     "senjin_who": "昔の人の「どんな人か」",
+    "saying": "昔の人の言葉",
+    "saying_about": "誰の言葉か",
     "synopsis": "あらすじ",
     "scene": "人物の状況",
 }
@@ -422,6 +426,7 @@ def _copy_sources(data: EpisodeData, resolver: Resolver) -> list[tuple[str, str,
     pairs = [(k, t) for t in data.targets for k in THESIS_KINDS]
     pairs += [("finding_say", f) for f in dict.fromkeys(finding_ids)]
     pairs += [(k, sid) for sid in data.senjin for k in ("senjin", "senjin_who")]
+    pairs += [(k, sid) for sid in data.sayings for k in SAYING_TOLD]
     pairs += [(row.part, rid) for rid, row in data.story.items()]
     out = []
     for kind, key in pairs:
@@ -496,10 +501,12 @@ def _title_issues(chapter: dict[str, Any], names: list[str]) -> list[str]:
 
 def _typed_names(data: EpisodeData) -> list[str]:
     """記号で入れる名前（AI の文に直接書かない）：A〜D の G1 と同じ著者名・訳者名・『作品名』
-    （gates._names。1 字の名前は普通の語と区別できないので除く）と、台本で読む先人の名前（同じく
-    2 字から）。"""
-    senjin = {r.person_ja for r in data.senjin.values() if len(r.person_ja or "") >= 2}
-    return sorted(_names(data) | senjin)
+    （gates._names。1 字の名前は普通の語と区別できないので除く）と、台本で読む先人と、名言を言った
+    人の名前（同じく 2 字から）・名言の『作品名』。"""
+    rows = [*data.senjin.values(), *data.sayings.values()]
+    people = {r.person_ja for r in rows if len(r.person_ja or "") >= 2}
+    books = {f"『{m.source_title}』" for m in data.sayings.values()}
+    return sorted(_names(data) | people | books)
 
 
 def _name_issues(
@@ -513,7 +520,8 @@ def _name_issues(
         if n in s.ai:
             out.append(
                 f"{CHECK}名前：「{n}」を直接書かない（作品名・書いた人・昔の人の名前は "
-                f"{{{{title:…}}}}・{{{{author:…}}}}・{{{{senjin_name:…}}}} の記号で入れる）{q}"
+                f"{{{{title:…}}}}・{{{{author:…}}}}・{{{{senjin_name:…}}}} の記号で入れる。"
+                f"章のはじめの言葉を言った人の名前は {{{{saying_about:…}}}} の文に入っている）{q}"
             )
     here = facts | {key.partition(".")[0].strip() for kind, key in s.marks if kind == "fact"}
     out += [f"{CHECK}{x}{q}" for x in fact_leaks(s.raw, data, passage, here)]
@@ -909,6 +917,35 @@ def _story_after_issues(text: str) -> list[str]:
     ]
 
 
+def _saying_issues(ch: dict[str, Any], body: list[dict[str, Any]], data: EpisodeData) -> list[str]:
+    """昔の人の言葉の置き方：言葉は、章のはじめの段落に記号だけで一度。誰の言葉かの記号は、すぐ次の
+    段落の頭に一度（「、」「と」で続けない）。記号が無いのは、要る記号の検査が見る。"""
+    sid = saying_of(ch, data)
+    if sid is None:
+        return []
+    texts = [(seg.get("text") or "").strip() for seg in body]
+
+    def places(kind: str) -> list[int]:
+        return [i for i, t in enumerate(texts) for m in marks(t) if m == (kind, sid)]
+
+    out = []
+    said, about = mark("saying", sid), mark("saying_about", sid)
+    if (at := places("saying")) and (at != [0] or not PLACEHOLDER.fullmatch(texts[0])):
+        out.append(
+            f"{CHECK}昔の人の言葉：{said} は、章のはじめの段落に、記号だけで一度だけ置く（前後に"
+            "言葉を足さない）"
+        )
+    if at := places("saying_about"):
+        first = PLACEHOLDER.match(texts[at[0]])
+        alone = first and marks(first.group(0)) == [("saying_about", sid)]
+        if at != [1] or not alone or SAY_CONTINUES.match(texts[1], first.end()):
+            out.append(
+                f"{CHECK}昔の人の言葉：{about} は「。」で終わる一文なので、言葉のすぐ次の段落の頭に"
+                "一度だけ置き、あとは新しい文にする"
+            )
+    return out
+
+
 def _story_order_issues(body: list[dict[str, Any]]) -> list[str]:
     """物語の章の順：最初のあらすじ → 最初の人物の状況 → 一節の段落。"""
     seq = [kind for seg in body for kind, _ in marks(seg.get("text") or "")]
@@ -1130,6 +1167,7 @@ def s_chapter_issues(
         issues += listener_issues(cat, data, names)
     issues += _repeat_issues(chapter, previous, resolver)
     issues += _opinion_repeat_issues(chapter, previous, resolver)
+    issues += _saying_issues(ch, body, data)
     issues += _need_issues(ch, data, body)
     issues += _signpost_issues(ch, data, ai_texts)
     if role == "stats_now":

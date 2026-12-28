@@ -16,7 +16,8 @@
   種類は後ろに回し、問いの言い回しと確かめ方の形は順に使う。例え話の人物は台帳
   （config/personas.yaml）から、最近の回と違う人を選ぶ（koten.plan.persona。2026-12-20 オーナー）。
   はじめの章の入り方と数字の 2 つの章の順も、直前の回と違うものを選ぶ（koten.plan.layout。
-  2026-12-20 オーナー 質問2）
+  2026-12-20 オーナー 質問2）。オーナーが確かめた名言（config/sayings.csv）のうち回の答えに合う
+  ものを 1 つ、動画の始めか、答えの章 1 つの始めに置く（_place_saying。2026-12-28 オーナー）
 """
 
 from __future__ import annotations
@@ -78,6 +79,15 @@ from koten.retrieve.search import (
     context_window,
     hybrid_search,
     transform_query,
+)
+from koten.sayings import (
+    Saying,
+    SayingsError,
+    choose_saying,
+    choose_topic,
+    read_sayings,
+    saying_sha,
+    usable,
 )
 from koten.script.placeholders import short_section
 from koten.senjin import Senjin, SenjinError, assign_senjin, read_senjin, senjin_sha
@@ -754,8 +764,13 @@ class Planner:
 
         はじめの章の入り方と数字の 2 つの章の順（layout）は、章を組む前に、最近の形式 S の企画の
         layout から直前と違うものを選ぶ（koten.plan.layout.choose_layout。回の問いの無い企画は
-        「回の問いから」を選ばない）。今→昔なら stats_now の章を stats_past の章の前に置いてから章の
-        ID を振る。"""
+        「回の問いから」を、合う名言の無い企画は「名言から」を選ばない）。今→昔なら stats_now の章を
+        stats_past の章の前に置いてから章の ID を振る。
+
+        名言（2026-12-28 オーナー）は 1 本に 1 つまで：入り方が「名言から」ならはじめの章に、ほかの
+        入り方なら答えの章 1 つに saying_id を書き、回に saying（行の sha）を書く。答えの章に置く
+        ときは、その章の昔の人の話の代わりにする（_place_saying）。合う名言が無ければ、どちらの鍵も
+        書かない（今までと同じ企画）。"""
         _, key = parse_question(question)  # 形の違う --question は、LLM を呼ぶ前に断る
         q = self.queries(worry)
         blocked = load_blocked_keywords(self.config_dir)
@@ -832,11 +847,9 @@ class Planner:
                     notes.append(note)
         # 先人は物語より前に、対処法の章の順（仕事面 → 気持ちの面 → もう一つ）に選ぶ（同じ行・同じ人
         # は 1 回に 1 度。§6.4）
-        senjin = self._pick_senjin(
-            targets, {"coping_work": work, "coping": target, "coping_extra": extra}, recent
-        )
+        sides = {"coping_work": work, "coping": target, "coping_extra": extra}
+        senjin = self._pick_senjin(targets, sides, recent)
         chosen = [x for x in senjin.values() if x is not None]
-        notes += senjin_notes(self.conn, chosen)
         ex_works, ex_people = self._senjin_story_excludes(chosen)
         sq = self.story_queries(worry, line, target)
         pick, by_llm = self.story_pick(
@@ -849,14 +862,32 @@ class Planner:
             exclude_author_ids=ex_people,
         )
         story_ids = story_ids_for(self.conn, self._row(pick))
+        said, said_before = self._sayings(targets, chosen, pick)
+        first = choose_saying(said, target.target_id, q.themes, recent=said_before)
         # 入り方と数字の章の順（2026-12-20 オーナー 質問2）：直前の形式 S の回と違うもの
         try:
             layout = choose_layout(
                 [p.get("layout") for p in self._recent_plans() if p.get("format") == "S"],
                 question=has_question({"thesis": thesis}),
+                saying=first is not None,
             )
         except LayoutError as e:  # 前の企画の layout が壊れている
             raise PlanError(f"前の回の企画の入り方が読めません：{e}") from e
+        # 名言を置く章（1 本に 1 つまで）。答えの章に置くときは、その章の昔の人の
+        # 話の代わりにする
+        if layout["opening"] == "saying":
+            place = ("opening", first) if first else None
+        else:
+            place = choose_topic(
+                said,
+                [(role, t.target_id, t.themes) for role, t in sides.items() if t is not None],
+                empty=[role for role, x in senjin.items() if x is None],
+                recent=said_before,
+            )
+        if place is not None and place[0] in senjin:
+            senjin[place[0]] = None
+            chosen = [x for x in senjin.values() if x is not None]
+        notes += senjin_notes(self.conn, chosen)
         chapters = self._chapters_s(
             [worry],
             line,
@@ -872,6 +903,7 @@ class Planner:
             extra_basis=extra_basis,
             study_heading=heading,
             senjin_ids={role: x.senjin_id if x else None for role, x in senjin.items()},
+            saying_ids={place[0]: place[1].saying_id} if place else None,
             layout=layout,
         )
         if not by_llm:
@@ -906,6 +938,8 @@ class Planner:
         # 入り方と数字の章の順（persona と同じく版を上げない任意の鍵。無い企画は koten script が
         # 入り方だけ選んで書き足す）
         plan["layout"] = layout
+        if place:  # 名言の行の指紋（任意の鍵。台本のときに変わっていれば知らせる。senjin と同じ）
+            plan["saying"] = {place[1].saying_id: saying_sha(place[1])}
         return plan
 
     def _pick_target(
@@ -1006,6 +1040,31 @@ class Planner:
         }
         roles = [(role, t.target_id) for role, t in sides.items() if t is not None]
         return assign_senjin(rows, roles, recent=used)
+
+    def _sayings(
+        self, targets: Targets, senjin: Iterable[Senjin], pick: Mapping[str, Any]
+    ) -> tuple[list[Saying], list[str]]:
+        """この回で使える名言（オーナーが確かめた行。台帳の順）と、前の回の名言の ID（新しい順）。
+
+        同じ回の昔の人・物語の作者と同じ人の言葉と、物語と同じ作品の言葉は除く（1 本に同じ人が 2 度
+        出ない）。直近 work_episodes 回で使った言葉も除く（作品の再使用間隔と同じ）。台帳が無ければ
+        空。台帳に問題があれば PlanError。"""
+        try:
+            rows = read_sayings(self.config_dir, target_ids=[t.target_id for t in targets.targets])
+        except SayingsError as e:
+            raise PlanError(f"名言の台帳に問題がある（{e}）") from e
+        story = self._row(pick)
+        rows_s = list(senjin)
+        ids = [x.person_id for x in rows_s if x.person_id] + list(story.get("author_ids") or [])
+        names = [x.person_ja for x in rows_s] + list(story.get("author_names") or [])
+        before = [k for p in self._recent_plans() for k in p.get("saying") or {}]
+        lately = {
+            k for p in self._recent_plans(self.cfg.work_episodes) for k in p.get("saying") or {}
+        }
+        ok = usable(
+            rows, people=[*self._with_aliases(ids), *names], works=[str(story.get("work_id") or "")]
+        )
+        return [s for s in ok if s.saying_id not in lately], before
 
     def _senjin_story_excludes(self, rows: Iterable[Senjin]) -> tuple[list[str], list[str]]:
         """先人の行の作品と人（同じ回の物語の候補から外す。2本立ての設計 §6.4）：作品は
@@ -1369,6 +1428,7 @@ class Planner:
         extra_basis: Basis | None = None,
         study_heading: str | None = None,
         senjin_ids: Mapping[str, str | None] | None = None,
+        saying_ids: Mapping[str, str] | None = None,
         story_ids: StoryIds | None = None,
         layout: Mapping[str, str] | None = None,
     ) -> list[dict[str, Any]]:
@@ -1384,7 +1444,8 @@ class Planner:
         §6.3）。3 つ目の章（coping_extra。extra と extra_basis があるときだけ）も、前の対処法の章で
         読む研究を外す。recap（答えをまとめる章）は target_ids に対処法の章の型の鍵を章の順に持つ。
         対処法の章（coping_work・coping・coping_extra）には target_id と senjin_id（senjin_ids の
-        章の役の先人の行。無ければ None。§6.5）を持たせる。物語の章は人の一言の枠を持つ（summary の
+        章の役の先人の行。無ければ None。§6.5）を持たせる。名言から始める章（saying_ids の章の役）に
+        だけ saying_id を持たせる。物語の章は人の一言の枠を持つ（summary の
         章は無い）。秒は s_range の範囲で s_total_sec の合計（11〜13 分）にそろえ、届かない分は
         統計の 2 章と対処法の章に回す（R2-38）。範囲の下の端の和が合計を超える回は、統計の 2 章を
         下の端より短くせず、合計を超えてよい（2本立ての設計 §6.1）。layout の order が now_first
@@ -1450,6 +1511,8 @@ class Planner:
                 read |= set(ch["finding_ids"])
             if role in SENJIN_ROLES:
                 ch["senjin_id"] = (senjin_ids or {}).get(role)  # 先人の行（無ければ None。§6.5）
+            if saying_id := (saying_ids or {}).get(role):
+                ch["saying_id"] = saying_id  # この章は名言から始める（任意の鍵）
             ch["target_sec"] = list(s_range(spec, ch, study=bool(study)))
             if role == "story":
                 # 背景の事実を付け、付けば fact_sec を足す（s_range は事実を付ける前なので足さない）

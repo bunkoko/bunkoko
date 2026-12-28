@@ -16,12 +16,6 @@ from koten.sayings import Saying, SayingsError, accept_sayings, saying_sha
 
 TEMPLATE = Path(__file__).with_name("sayings_page.html")
 ITEMS_MARK = "/*ITEMS*/[]"
-EXAMPLE_HEAD = "例："  # note のこの続きは、言葉のあとの語りの例としてページに出す
-
-
-def _example(note: str) -> str:
-    head, found, rest = note.partition(EXAMPLE_HEAD)
-    return rest.strip() if found else ""
 
 
 def sayings_page(rows: Sequence[Saying], worries: Mapping[str, str]) -> str:
@@ -30,13 +24,14 @@ def sayings_page(rows: Sequence[Saying], worries: Mapping[str, str]) -> str:
         {
             "k": s.saying_id,
             "sha": saying_sha(s),
-            "text": s.text_ja,
+            "text": s.shown,
             "about": s.about_ja,
             "source": s.source_ja,
             "where": s.source_where,
             "url": s.source_url,
             "meaning": s.meaning_ja,
-            "example": _example(s.note),
+            "gloss": s.gloss_ja,
+            "example": s.example,
             "worries": [worries.get(t, t) for t in s.targets] or list(s.themes),
             "ok": s.owner_ok(),
         }

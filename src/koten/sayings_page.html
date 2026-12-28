@@ -47,6 +47,7 @@ main > * { min-width: 0; }
 }
 .words { writing-mode: vertical-rl; max-height: 100%; font-size: 3.75cqw; line-height: 1.9; letter-spacing: .1em; line-break: strict; word-break: auto-phrase; margin: 0; }
 .words span { display: inline-block; max-height: 100%; }
+.gloss { writing-mode: vertical-rl; height: 100%; text-align: end; font-size: 1.4cqw; line-height: 1.6; letter-spacing: .06em; color: #c4b58e; margin: 0; }
 .from { writing-mode: vertical-rl; height: 100%; text-align: end; font-size: 1.8cqw; line-height: 1.7; letter-spacing: .08em; padding-right: 2.6cqw; border-right: 1px solid rgba(196, 181, 142, .38); margin: 0; }
 .about { margin: 0; font-size: 17px; overflow-wrap: anywhere; }
 .about + .about { margin-top: 0; }
@@ -113,6 +114,7 @@ function status() {
 let sending = false;
 async function send() {
   if (!db || sending) { status(); return; }
+  clearTimeout(timer); timer = 0;  // 前の「あとで送る」の印が残ると、次の答えが送られない
   sending = true; status();
   try {
     for (const k of Object.keys(pending)) {
@@ -134,7 +136,8 @@ const parts = (t) => t.match(/[^、。！？　]*[、。！？　]+[」』）]*|
 
 const main = $("main");
 ITEMS.forEach((it, i) => {
-  const words = el("p", { class: "words" }, ...parts(it.text).map((x) => el("span", {}, x)));
+  const words = el("p", { class: "words" }, ...it.text.split("\n").flatMap((line, n) =>
+    [...(n ? [el("br", {})] : []), ...parts(line).map((x) => el("span", {}, x))]));
   const yes = el("button", { class: "yes", type: "button" }, "はい");
   const fix = el("button", { class: "fix", type: "button" }, "使わない");
   const memo = el("textarea", { rows: 2 });
@@ -148,11 +151,12 @@ ITEMS.forEach((it, i) => {
   };
   yes.addEventListener("click", () => say(it, "ok", ""));
   fix.addEventListener("click", () => say(it, "ng", memo.value.trim()));
-  memo.addEventListener("change", () => say(it, "ng", memo.value.trim()));
+  memo.addEventListener("input", () => say(it, "ng", memo.value.trim()));
   const row = (k, v) => (v ? [el("dt", {}, k), el("dd", {}, v)] : []);
   main.append(el("section", { class: "one" },
     el("span", { class: "no" }, `${i + 1} 番目`),
-    el("div", { class: "shot" }, el("div", { class: "screen" }, words, el("p", { class: "from" }, it.source))),
+    el("div", { class: "shot" }, el("div", { class: "screen" }, words, el("p", { class: "from" }, it.source),
+      ...(it.gloss ? [el("p", { class: "gloss" }, it.gloss)] : []))),
     el("p", { class: "about" }, it.about),
     el("dl", {},
       ...row("意味", it.meaning),

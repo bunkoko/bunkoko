@@ -7,6 +7,8 @@
   （``finding_pop_point``・``finding_limits_point``）と出典をその下に小さく出す。全文
   （``finding``・``finding_pop``・``finding_limits``）は説明欄に必ず出す。
 - 昔の人：画面には、名前とどんな人か・したこと・出典を出す。
+- 昔の人の短い言葉（名言）：画面は引用カード（言葉と出典）。説明欄は「この動画で読んだ古典」に、
+  物語の一節と同じ形で作品・底本・URL を出す（koten.media.prepare）。
 - 統計：出典は画面、正確な文（``stat``）と区切りの断り（企画の storyline の breaks の文）は
   説明欄。区切りの年の断り（答えの screen_year_notes）は画面のカードにも添える。
 - 数字の 2 章で、語りが数を読まなかった統計も、画面と説明欄に必ず出す（unread_units。語りで読む数は
@@ -252,11 +254,14 @@ def screen_items(chapter: dict[str, Any], data: EpisodeData) -> list[dict[str, s
             elif kind == "synopsis" and role == "story" and cands:
                 add(sid, "story", _work(cands[0]))  # 一節の段落の同じ項目は重ねない
         if seg.get("kind") == "quote":
-            quote_seg = quote_seg or sid
+            if any(kind == "quote" for kind, _ in found):
+                quote_seg = quote_seg or sid
             for kind, k in found:
                 if kind == "quote":
                     add(sid, "story", _work(k))
                     add(sid, "source", f"{SOURCE_HEAD}{mark('source', k)}")
+                elif kind == "saying":
+                    add(sid, "source", f"{SOURCE_HEAD}{mark('saying_src', k)}")
     if stat_src:
         src = "・".join(dict.fromkeys(stat_src))
         items.append({"seg_id": last_stat_seg, "kind": "source", "text": f"{SOURCE_HEAD}{src}"})

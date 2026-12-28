@@ -290,6 +290,7 @@ class ClassicSource:
     url: str = ""  # 青空文庫の図書カードなど
     license: str = ""  # PD_JP・CC0・CC_BY …
     label: str = ""  # 訳の表示（「試訳」「ロングの英訳（1862）」）
+    place: str = ""  # 作品の中の場所（章の名前でない言い方。かぎかっこを付けずに出す）
 
 
 @dataclass

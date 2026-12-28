@@ -1,7 +1,8 @@
 """形式 S の画面の文字（章の screen の層）から、カードの中身を作る（段3-3）。
 
 - 章の頭（transition）は章タイトルのカード、一節の段落は引用カード（同じ段落の事実の項目は
-  一節の下の小さい補足 note）。作り方は A〜D の card_specs と同じ部品（prepare.py）
+  一節の下の小さい補足 note）。作り方は A〜D の card_specs と同じ部品（prepare.py）。昔の人の
+  短い言葉（名言）の段落も引用カード
 - 数字の項目（stat）が 1 つだけで、ほかが出典（source）だけの段落は、今の統計のカード（比べる記号は
   折れ線、1 点は chart）。見出しは確かめた短い言い方（{{stat_name:鍵}}）
 - それ以外で項目のある段落は、項目を層の順に並べた文字のカード（screen_card）
@@ -17,10 +18,11 @@ from typing import Any
 from koten.media.model import CardSpec
 from koten.media.prepare import (
     quote_card_spec,
+    saying_card_spec,
     stat_card_spec,
     title_card_spec,
 )
-from koten.script.placeholders import Resolver, UnresolvedPlaceholder, marks
+from koten.script.placeholders import Resolver, UnresolvedPlaceholder, is_saying, marks
 from koten.script.s_layers import SOURCE_HEAD
 from koten.script.s_marks import endpoints
 
@@ -91,6 +93,12 @@ def s_card_specs(
                 note = "　".join(resolver.resolve(i["text"]) for i in items if i["kind"] == "fact")
                 out.append(quote_card_spec(seg, resolver.candidates[visual["ref"]], note))
                 unused = [i for i in items if i["kind"] not in ("fact", "story", "source")]
+            elif is_saying(seg):
+                row = resolver.sayings.get(visual.get("ref") or "")
+                if row is None:  # 止める文は、語りの記号と同じ
+                    resolver.resolve(seg["text"])
+                out.append(saying_card_spec(seg, row))
+                unused = [i for i in items if i["kind"] != "source"]  # 出典はカードに出る
             else:
                 unused = []
                 if items:
@@ -119,10 +127,7 @@ def s_chart_answers(script: dict[str, Any], resolver: Resolver) -> list[dict[str
     for ch in script["chapters"]:
         for seg in ch["segments"]:
             items = screen.get(seg["seg_id"], [])
-            if seg["kind"] == "transition" or (
-                (seg.get("visual") or {}).get("type") == "quote_card"
-                and (seg.get("visual") or {}).get("ref") in resolver.candidates
-            ):
+            if seg["kind"] in ("transition", "quote"):
                 continue
             if (text := _single_stat(items)) is not None:
                 out.append(_stat_answer(text, resolver)[0])
@@ -166,9 +171,7 @@ def _own_source(named: list[dict[str, str]], resolver: Resolver) -> str:
     return f"{SOURCE_HEAD}{'・'.join(keys)}" if keys else ""
 
 
-def _warn(
-    warnings: list[str] | None, sid: str, item: dict[str, str], resolver: Resolver
-) -> None:
+def _warn(warnings: list[str] | None, sid: str, item: dict[str, str], resolver: Resolver) -> None:
     if warnings is None:
         return
     try:

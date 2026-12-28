@@ -85,6 +85,7 @@ def load_episode(
     """回を読む。config_dir を渡すと、形式 S の回は短い言い方・先人・的の台帳も読む。"""
     from koten.plan.persona import PersonaError
     from koten.plan.targets import TargetsError
+    from koten.sayings import SayingsError
     from koten.script import gates
     from koten.script.data import EpisodeData
     from koten.senjin import SenjinError
@@ -111,7 +112,7 @@ def load_episode(
         if config_dir is None:
             raise ProduceError(f"台帳を読めない：{e}") from e
         raise ProduceError(ledger_read_error(config_dir, e)) from e
-    except (ShortLinesError, SenjinError, PersonaError) as e:
+    except (ShortLinesError, SenjinError, SayingsError, PersonaError) as e:
         raise ProduceError(f"台帳を読めない：{e}") from e
     return Episode(
         episode_id,
@@ -176,7 +177,7 @@ def photos_dir(s: Settings) -> Path:
 
 
 def dictionary_words(conn: sqlite3.Connection, ep: Episode) -> list[tuple[str, str]]:
-    """読み上げの辞書に入れる語：この回の一節の作品名と、著者・訳者の名前（書誌に読みがあるもの）。
+    """読み上げの辞書に入れる語：この回の一節と名言の、作品名と著者・訳者の名前（書誌に読みがあるもの）。
 
     旧字体の名前（芥川龍之介）は、読み上げで新字体（芥川竜之介）に直した形でも引けるよう両方入れる。
     """
@@ -189,14 +190,18 @@ def dictionary_words(conn: sqlite3.Connection, ep: Episode) -> list[tuple[str, s
         for form in dict.fromkeys([surface, modernize(surface)]):
             words.setdefault(form, yomi)
 
-    for cid in ids["quotes"]:
-        c = ep.resolver.candidates.get(cid) or {}
+    found = [ep.resolver.candidates.get(cid) or {} for cid in ids["quotes"]]
+    rows = [(c.get("work_id"), c.get("author_ids"), c.get("translator_ids")) for c in found]
+    # 名言：作品の名前と、言葉を言った人の名前を、すぐ次の段落で読む
+    said = [ep.resolver.sayings[m] for m in ids["sayings"] if m in ep.resolver.sayings]
+    rows += [(m.work_id, [m.person_id] if m.person_id else [], []) for m in said]
+    for work_id, authors, translators in rows:
         w = conn.execute(
-            "SELECT title, title_yomi FROM works_meta WHERE work_id = ?", (c.get("work_id"),)
+            "SELECT title, title_yomi FROM works_meta WHERE work_id = ?", (work_id,)
         ).fetchone()
         if w and w["title"] and w["title_yomi"]:
             add(w["title"], w["title_yomi"])
-        for pid in [*(c.get("author_ids") or []), *(c.get("translator_ids") or [])]:
+        for pid in [*(authors or []), *(translators or [])]:
             p = conn.execute(
                 "SELECT name, name_yomi FROM persons WHERE person_id = ?", (pid,)
             ).fetchone()
@@ -978,6 +983,7 @@ def blockers_for(
     blockers += s_ledger_problems(ep)
     if ep.script.get("format") == "S":
         warnings += [f"先人：{x}" for x in ep.data.senjin_issues]
+        warnings += [f"名言：{x}" for x in ep.data.saying_issues]
         warnings += [f"的：{x}" for x in ep.data.target_issues]
         warnings += [f"章の長さ：{x}" for x in (ep.verification.get("G7") or {}).get("notes") or []]
     # あらすじ・人物の状況の行の問題。文が変わっただけ（企画のあとで）なら注意、ほかは止め
@@ -1271,7 +1277,9 @@ def step_review(
         for seg in ch.segments:
             if seg.kind != "quote":
                 continue
-            c = ep.resolver.candidates.get((seg.visual or {}).get("ref")) or {}
+            ref = (seg.visual or {}).get("ref")
+            c = ep.resolver.candidates.get(ref) or {}
+            said = ep.resolver.sayings.get(ref)  # 昔の人の言葉（名言）
             quotes.append(
                 {
                     "seg_id": seg.seg_id,
@@ -1281,8 +1289,8 @@ def step_review(
                     # 読みを直すときの key（この回の段落）と、読み上げた文の指紋
                     "key": f"{episode_id}:{seg.seg_id}",
                     "sha": text_sha(seg.display),
-                    "source": format_source(c) if c else "",
-                    "license": c.get("license") or "",
+                    "source": format_source(c) if c else said.source_ja if said else "",
+                    "license": c.get("license") or (said.license if said else ""),
                 }
             )
     kit = _kit(s, ep, conn)
@@ -1291,7 +1299,7 @@ def step_review(
         head = f"{c.authors}『{c.title}』"
         head += f"（{c.translator}訳）" if c.translator else ""
         head += f"「{c.section}」" if c.section else ""
-        text = "　".join(x for x in (head, c.base_book, c.url, c.label) if x)
+        text = "　".join(x for x in (head, c.place, c.base_book, c.url, c.label) if x)
         sources.append({"kind": "古典", "text": text, "license": c.license})
     sources += [{"kind": "調査・データ", "text": t, "license": ""} for t in kit.data_sources]
     sources += [

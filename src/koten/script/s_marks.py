@@ -13,7 +13,10 @@
 はじめの章で使える記号・要る記号は、企画の入り方（layout の opening。koten.plan.layout。無い企画は
 今までの「数字から」）で変わる：数字から＝統計の名前と動き（要る）、人の一場面から＝統計の名前と
 動き（要らない。人物の呼び名は s_checks が見る）、回の問いから＝統計の名前と動きに回の問いの記号を
-足す（問いが要る。答え・提案は使えない）。
+足す（問いが要る。答え・提案は使えない）、名言から＝昔の人の言葉と、誰の言葉か（どちらも要る。統計の
+名前と動きは使ってよい）。名言の行が使えなくなった回は「数字から」で書く（layout_of）。
+
+企画が名言を置いた対処法の章（saying_id。saying_of）も、昔の人の言葉と、誰の言葉かの記号が要る。
 
 数字の 2 章で、語りが数まで読むのは頭の統計 1 つ（lead_stat。今の数字の章は、あと 1 つまで読んで
 よい）。ほかの統計の数・年・出典は、画面と説明欄に出す（s_layers.stat_units）。
@@ -32,7 +35,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from koten.findings import published_by
-from koten.plan.layout import normalize_layout
+from koten.plan.layout import LEGACY, normalize_layout
 from koten.plan.planner import COPING_ROLES
 from koten.script.placeholders import (
     PLACEHOLDER,
@@ -54,6 +57,8 @@ SENTENCE_MARKS = (
     "finding_how",
     "senjin",
     "senjin_who",
+    "saying",
+    "saying_about",
     "synopsis",
     "scene",
     "proposal_say",
@@ -62,6 +67,7 @@ TERMINATORS = "。！？"
 CLOSERS = "」』）)"  # 文の終わりの「。」のあとに付く閉じ括弧は、前の文に付ける
 BRACKETS = {"「": "」", "『": "』"}  # この括弧の中では文を切らない（例え話の会話）
 SENJIN_KINDS_ALLOWED = ("senjin", "senjin_name", "senjin_who", "senjin_src")
+SAYING_TOLD = ("saying", "saying_about")  # 語りで使う名言の記号（出典は画面と説明欄に出る）
 
 
 @dataclass(frozen=True)
@@ -206,9 +212,21 @@ def _main_target(plan: dict[str, Any]) -> str | None:
     return (plan.get("thesis") or {}).get("target_id") or None
 
 
-def opening_of(plan: dict[str, Any]) -> str:
-    """企画の入り方（layout の opening。layout の無い企画は numbers）。"""
-    return normalize_layout(plan.get("layout"))["opening"]
+def saying_of(chapter: dict[str, Any], data: EpisodeData) -> str | None:
+    """章の始めに置く名言の ID。使える行（data.sayings）でなければ None（名言の無い章と同じ）。"""
+    sid = chapter.get("saying_id")
+    return sid if sid and sid in data.sayings else None
+
+
+def layout_of(data: EpisodeData) -> dict[str, str]:
+    """回の入り方と順（企画の layout。無い企画は今までの形）。「名言から」の回で、はじめの章の名言が
+    使えなくなっていれば（オーナーの印が外れた・台帳から消えた）、入り方は「数字から」にする。"""
+    layout = normalize_layout(data.plan.get("layout"))
+    if layout["opening"] == "saying":
+        first = next((c for c in data.plan["chapters"] if c.get("role") == "opening"), {})
+        if saying_of(first, data) is None:
+            layout["opening"] = LEGACY["opening"]
+    return layout
 
 
 def _has_second(tid: str, data: EpisodeData) -> bool:
@@ -220,7 +238,7 @@ def _opening_questions(data: EpisodeData) -> list[tuple[str, str]]:
     """「回の問いから」の回のはじめの章の問いの記号：回の問いの的の question と、後半の問いがあれば
     question2。答え・提案は入れない（答えはまだ言わない）。回の問いの無い企画は空。"""
     main = _main_target(data.plan)
-    if not main or opening_of(data.plan) != "question":
+    if not main or layout_of(data)["opening"] != "question":
         return []
     return [("question", main)] + ([("question2", main)] if _has_second(main, data) else [])
 
@@ -267,11 +285,18 @@ def story_marks(chapter: dict[str, Any], data: EpisodeData) -> list[tuple[str, s
     return out
 
 
+def _saying_marks(chapter: dict[str, Any], data: EpisodeData) -> list[tuple[str, str]]:
+    sid = saying_of(chapter, data)
+    return [(kind, sid) for kind in SAYING_TOLD] if sid else []
+
+
 def _allowed_pairs(chapter: dict[str, Any], data: EpisodeData) -> list[tuple[str, str]]:
     role = chapter.get("role")
     plan = data.plan
     pairs: list[tuple[str, str]] = []
     if role == "opening":
+        if layout_of(data)["opening"] == "saying":
+            pairs += _saying_marks(chapter, data)
         pairs += _opening_marks(chapter, data) + _opening_questions(data)
     elif role == "stats_past":
         pairs += _past_marks(chapter, data)
@@ -282,6 +307,7 @@ def _allowed_pairs(chapter: dict[str, Any], data: EpisodeData) -> list[tuple[str
         for fid in chapter.get("finding_ids") or []:
             pairs += [(k, fid) for k in finding_kinds(fid, data)]
     elif role in COPING_ROLES:
+        pairs += _saying_marks(chapter, data)
         tid = chapter.get("target_id")
         if tid:
             kinds = ("question", "question2", "answer", proposal_kind(tid, data))
@@ -323,13 +349,35 @@ def allowed_marks(chapter: dict[str, Any], data: EpisodeData) -> dict[str, str]:
     return out
 
 
+def _saying_needs(chapter: dict[str, Any], data: EpisodeData) -> list[Need]:
+    """名言から始める章の要る記号（名言の無い章は空）。"""
+    sid = saying_of(chapter, data)
+    if sid is None:
+        return []
+    return [
+        Need(
+            ("saying",),
+            sid,
+            f"昔の人の言葉（{mark('saying', sid)}）を、章のはじめの段落に、記号だけで置く",
+        ),
+        Need(
+            ("saying_about",),
+            sid,
+            f"誰の言葉か（{mark('saying_about', sid)}）で、次の段落を始める",
+        ),
+    ]
+
+
 def _opening_needs(chapter: dict[str, Any], data: EpisodeData) -> list[Need]:
     """はじめの章の要る記号（入り方ごと）。人の一場面から＝無し（人物の呼び名は s_checks が見る）、
+    名言から＝昔の人の言葉と、誰の言葉か、
     回の問いから＝回の問い（後半の問いがあれば続きも。回の問いの無い企画は数字からと同じ）、
     数字から＝統計の名前と動き（動きの記号が無ければ名前）。"""
-    opening = opening_of(data.plan)
+    opening = layout_of(data)["opening"]
     if opening == "scene":
         return []
+    if opening == "saying":
+        return _saying_needs(chapter, data)
     if questions := _opening_questions(data):
         main = questions[0][1]
         out = [
@@ -384,6 +432,7 @@ def needs(chapter: dict[str, Any], data: EpisodeData) -> list[Need]:
     elif role in COPING_ROLES:
         # 問い（question・question2）は使ってよいが、要らない（答えから入ってよい。問いは画面の
         # 答えのカードに出る。2026-12-28 オーナーが「はい」と言った見本の話し方）
+        out += _saying_needs(chapter, data)
         tid = chapter.get("target_id")
         if tid:
             say = proposal_kind(tid, data)

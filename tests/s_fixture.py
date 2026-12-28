@@ -20,6 +20,7 @@ from koten.config import DEFAULT_CONFIG_DIR, REPO_ROOT, Settings, load_settings
 from koten.db import AI_CHECKER, HUMAN_CHECKER, STATS_COLUMNS, connect, load_series, load_stats
 from koten.findings import COLUMNS, FINDINGS_FILE, build_findings, read_findings
 from koten.plan.targets import TARGETS_FILE, Question, Target, Tested, target_sha
+from koten.sayings import write_sayings
 from koten.senjin import SENJIN_COLUMNS, SENJIN_FILE
 from koten.stats.series import (
     POINTS_COLUMNS,
@@ -266,7 +267,8 @@ def config_copy(tmp_path: Path) -> Path:
     """DEFAULT_CONFIG_DIR の写し（tmp_path / "repo" / "config"。隣に prompts の写し）。
 
     findings.csv は S_FINDINGS、coping_targets.yaml は [T_AFTER, T_OTHER, T_LONELY]（t_after は
-    オーナーの印）、senjin.csv は列の行だけ（実の台帳の行は試しの的の鍵に合わない）。
+    オーナーの印）、senjin.csv と sayings.csv は列の行だけ（実の台帳の行は試しの的の鍵に
+    合わない）。
     返すのは config の Path。settings は settings_in でこの写しに置く。
     """
     repo = tmp_path / "repo"
@@ -277,6 +279,7 @@ def config_copy(tmp_path: Path) -> Path:
     write_targets(config_dir, [T_AFTER, T_OTHER, T_LONELY], owner=["t_after"])
     with (config_dir / SENJIN_FILE).open("w", encoding="utf-8", newline="") as f:
         csv.DictWriter(f, fieldnames=list(SENJIN_COLUMNS)).writeheader()
+    write_sayings(config_dir, [])
     for name in LEDGERS_HEADER_ONLY:
         header_only(config_dir / name)
     return config_dir

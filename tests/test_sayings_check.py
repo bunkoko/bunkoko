@@ -38,7 +38,7 @@ def work(**kw) -> AozoraWork:
         "work_copyright": "なし",
         "card_url": "https://www.aozora.gr.jp/cards/000148/card776.html",
         "text_url": "https://www.aozora.gr.jp/cards/000148/files/776_ruby_6020.zip",
-        "base_book": "",
+        "base_book": "夏目漱石全集3、ちくま文庫、筑摩書房、1987（昭和62）年12月1日",
         "first_pub": "「新小説」1906（明治39）年9月",
         "persons": [SOSEKI],
     }
@@ -59,15 +59,25 @@ def test_a_row_that_matches_the_book_has_no_problem():
         ({}, None, BODY, "一覧に無い作品"),
         ({"text_ja": "とかくこの世は住みにくい。"}, {}, BODY, "一字ずつは見つからない"),
         ({}, {"title": "坊っちゃん"}, BODY, "作品の題が違う"),
-        ({"person_id": "aozora:person:879"}, {}, BODY, "人の番号"),
+        ({"person_id": "aozora:person:000879"}, {}, BODY, "人の番号"),
         ({}, {"first_pub": "1907（明治40）年"}, BODY, "初出が違う"),
+        ({"base_book": "漱石全集"}, {}, BODY, "底本が違う"),
+        ({"author_ja": "森鴎外"}, {}, BODY, "書いた人が違う"),
+        ({"translator_ja": "訳した人"}, {}, BODY, "訳した人が違う"),
         ({"license": "CC0"}, {}, BODY, "権利の判定が違う"),
         ({}, {}, None, "本文のファイルが"),
     ],
 )
 def test_a_row_that_differs_from_the_list_or_the_book_is_named(row, w, body, message):
     found = check(saying(**row), None if w is None else work(**w), body)
-    assert any(message in x and x.startswith("SY-soseki-1：") for x in found), found
+    assert any(message in x and x.startswith("MG-soseki-1：") for x in found), found
+
+
+def test_the_list_writes_foreign_names_the_other_way_round():
+    """一覧は、外国の人の姓と名が逆で、「龍」が「竜」。台帳はふつうの書き方でよい。"""
+    for listed, mine in (("カフカフランツ", "フランツ・カフカ"), ("坂本竜馬", "坂本龍馬")):
+        w = work(persons=[{**SOSEKI, "name": listed}])
+        assert check(saying(author_ja=mine), w) == []
 
 
 def test_a_protected_translation_is_never_read():
@@ -88,24 +98,25 @@ def test_page_shows_the_words_and_the_worry_and_escapes():
     assert "こう続ける。" in html and "調べ。" not in html
     assert html.count("</script>") == 1  # 差し込んだ文で <script> が閉じない
     assert saying_sha(row) in html
+    assert 'memo.addEventListener("input"' in html  # 書き込みは、押し終える前でも残る
 
 
 def test_answers_mark_only_the_rows_said_yes_and_unchanged():
     a, b, c = (saying(i, text_ja=f"{i}番目の言葉は、こう続いていた。") for i in (1, 2, 3))
     old = saying_sha(replace(c, text_ja="前の言葉である。"))
     answers = {
-        "SY-soseki-1": {"data": {"k": "SY-soseki-1", "sha": saying_sha(a), "v": "ok"}},
-        "SY-soseki-2": {"k": "SY-soseki-2", "sha": saying_sha(b), "v": "ng", "note": "むずかしい"},
-        "SY-soseki-3": {"k": "SY-soseki-3", "sha": old, "v": "ok"},
+        "MG-soseki-1": {"data": {"k": "MG-soseki-1", "sha": saying_sha(a), "v": "ok"}},
+        "MG-soseki-2": {"k": "MG-soseki-2", "sha": saying_sha(b), "v": "ng", "note": "むずかしい"},
+        "MG-soseki-3": {"k": "MG-soseki-3", "sha": old, "v": "ok"},
     }
     rows, yes, notes = accept_answers([a, b, c], answers, day="2026-12-28")
-    assert yes == ["SY-soseki-1"] and [r.owner_ok() for r in rows] == [True, False, False]
+    assert yes == ["MG-soseki-1"] and [r.owner_ok() for r in rows] == [True, False, False]
     assert notes == [
-        "SY-soseki-2：使わない　むずかしい",
-        "SY-soseki-3：答えたあとで直した行なので、もう一度確かめる",
+        "MG-soseki-2：使わない　むずかしい",
+        "MG-soseki-3：答えたあとで直した行なので、もう一度確かめる",
     ]
     with pytest.raises(SayingsError, match="無い行の答え"):
-        accept_answers([a], [{"k": "SY-x", "sha": "", "v": "ok"}], day="2026-12-28")
+        accept_answers([a], [{"k": "MG-x", "sha": "", "v": "ok"}], day="2026-12-28")
 
 
 @pytest.fixture
@@ -120,7 +131,7 @@ def config(tmp_path, settings_file):
 def test_commands_list_page_and_accept(config, tmp_path):
     conf, ids, st = config
     r = RUN.invoke(app, ["sayings", "list", *st])
-    assert r.exit_code == 0 and f"△ SY-soseki-1［{ids[0]}］とかくに人の世は" in r.output, r.output
+    assert r.exit_code == 0 and f"△ MG-soseki-1［{ids[0]}］とかくに人の世は" in r.output, r.output
     r = RUN.invoke(app, ["sayings", "page", "--out", str(tmp_path / "page"), *st])
     assert r.exit_code == 0 and (tmp_path / "page" / "index.html").exists(), r.output
     assert RUN.invoke(app, ["sayings", "accept", *st]).exit_code == 2  # どちらも渡していない
@@ -130,8 +141,8 @@ def test_commands_list_page_and_accept(config, tmp_path):
     r = RUN.invoke(app, ["sayings", "accept", "--from", str(answers), *st])
     assert r.exit_code == 0 and "1 個の言葉に" in r.output, r.output
     assert read_sayings(conf, target_ids=ids)[0].owner_ok()
-    assert "○ SY-soseki-1" in RUN.invoke(app, ["sayings", "list", *st]).output
-    r = RUN.invoke(app, ["sayings", "accept", "--id", "SY-none", *st])
+    assert "○ MG-soseki-1" in RUN.invoke(app, ["sayings", "list", *st]).output
+    r = RUN.invoke(app, ["sayings", "accept", "--id", "MG-none", *st])
     assert r.exit_code == 2 and "台帳に無い" in r.output
 
 

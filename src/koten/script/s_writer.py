@@ -31,7 +31,7 @@ from pathlib import Path
 from typing import Any
 
 from koten.llm import ChatLLM, fill, load_prompt, parse_json_object
-from koten.plan.layout import layout_line, normalize_layout
+from koten.plan.layout import layout_line
 from koten.plan.persona import persona_line
 from koten.plan.planner import COPING_ROLES, STATS_ROLES
 from koten.script.data import EpisodeData
@@ -53,10 +53,12 @@ from koten.script.s_marks import (
     episode_answers,
     episode_proposals,
     how_ready,
+    layout_of,
     lead_stat,
     mark,
     needs,
     proposal_kind,
+    saying_of,
     story_marks,
 )
 from koten.script.writer import ScriptConfig, _cut, featured_books, read_as
@@ -156,6 +158,21 @@ _COPING = (
     + OWN_SCENES
     + "確かめ方の文（「試した日と試さない日で比べてほしい」）と、「試してみてほしい」の呼びかけは"
     "書かない。\n"
+)
+
+# 昔の人の短い言葉（名言。企画の saying_id）から始める章の、始めの二つの段落
+_SAYING_BODY = (
+    "- 言葉：章のはじめの段落に、昔の人の言葉の記号 {{saying:ID}} だけを置く（前後に言葉を足さ"
+    "ない。言葉と出典は画面に出る）。\n"
+    "- 誰の言葉か：次の段落を、記号 {{saying_about:ID}} で始める。続けて、その言葉が今の私たちの"
+    "何に当てはまるかを、一つか二つの短い文で言う（手本：「そう言いたくなる日は、今の私たちにもある。」"
+    "）。材料の「言葉の意味」から外れない。言った人の経歴・気持ち・ほかの言葉を足さない。この言葉を、"
+    "あとの段落で言い直さない。\n"
+)
+_SAYING_COPING = (
+    "この章は、昔の人の短い言葉から始める。\n"
+    + _SAYING_BODY
+    + "そのあとの段落で、この章の答えにつなげる。\n"
 )
 
 # 対処法の章の、提案の話し方（s_marks.proposal_kind で選ぶ）：短い文に分けた言い方があるか、無いか
@@ -422,6 +439,21 @@ S_OPENING_GUIDES = {
         "ない）。\n" + _OPENING_RULES + _OPENING_NO_PERSONA
     ),
 }
+S_OPENING_GUIDES["saying"] = (
+    "つかみ（最初の四十秒から一分ほど）。昔の人の短い言葉から入り、見る人の今日につなげる。"
+    "段落を四つに分ける。\n"
+    + _SAYING_BODY
+    + "- 身近な場面：段落を変え、その言葉が当てはまる、この回の悩みの場面を、二つか三つの短い文で"
+    "描く。主語は「私たち」にする（手本：「夕方になっても、やることを書いた紙の下半分は、手つかずの"
+    "まま残っている。そういう日、私たちはつい、自分の仕事が遅いせいだと思う。」）。"
+    + OTHER_SCENES
+    + "\n- 道しるべ："
+    + _OPENING_SIGNPOST
+    + "\n"
+    + _OPENING_RULES
+    + "統計の名前の記号は使ってよいが、無くてよい。問い・答えの記号は使わない。"
+    + _OPENING_NO_PERSONA
+)
 # 今を見てから昔と比べる回（now_first）の昔と比べる章の書き方（いまの数字の章は、入り方と順で
 # stats_now_guide が組む）
 S_NOW_FIRST_GUIDES = {
@@ -488,6 +520,8 @@ MARK_NAMES = {
     "senjin_name": "昔の人の名前",
     "senjin_who": "昔の人がどんな人か",
     "senjin_src": "昔の人の話の出典。画面に出るので、語りで言わなくてよい",
+    "saying": "昔の人の言葉。この記号だけの段落を、章のはじめに一度だけ置く",
+    "saying_about": "誰の、何の言葉か。言葉のすぐ次の段落を、この記号で始める",
     "question": "問い",
     "question2": "問いの続き",
     "answer": "答え",
@@ -662,7 +696,7 @@ class SWriter:
             worries="\n".join(f"- {w['worry_id']}：{w['text']}" for w in data.plan["worries"]),
             persona=persona_line(persona_of(data)),
             # 「この回の入り方：」の行に続けるので、layout_line の頭の「入り方：」は重ねない
-            layout=layout_line(normalize_layout(data.plan.get("layout"))).removeprefix("入り方："),
+            layout=layout_line(layout_of(data)).removeprefix("入り方："),
             outline=_outline(data.plan, chapter, previous),
             chapter_id=chapter["chapter_id"],
             role=role,
@@ -690,9 +724,10 @@ class SWriter:
         slots: tuple[str, ...] = (),
         take_chapter: bool = False,
     ) -> dict[str, Any]:
-        """段落の並びを台本の章にする。段落がちょうど {{quote:候補}} なら物語の原文（quote）、ほかは
-        語り（一節の read_as は候補の仮名づかい）。画面は段落の記号のうち、最初の統計・研究・
-        事実の記号の種類で決める（無ければ photo）。"""
+        """段落の並びを台本の章にする。段落がちょうど {{quote:候補}} なら物語の原文、{{saying:ID}}
+        なら昔の人の言葉（どちらも quote の段で、引用の画面。一節の read_as は候補の仮名づかい、
+        言葉は台帳の読みがある）、ほかは語り。画面は段落の記号のうち、最初の統計・研究・事実の
+        記号の種類で決める（無ければ photo）。"""
         cid, role = chapter["chapter_id"], chapter["role"]
         title = _cut(str(raw.get("title") or "").strip(), TITLE_CUT)
         title = title or S_ROLE_TITLES.get(role, "章")
@@ -706,13 +741,14 @@ class SWriter:
             if not text:
                 continue
             m = PLACEHOLDER.fullmatch(text)
-            if m and m.group(1) == "quote":
+            if m and m.group(1) in ("quote", "saying"):
                 ref = m.group(2).strip()
+                said = m.group(1) == "saying"
                 segs.append(
                     {
                         "kind": "quote",
                         "text": text,
-                        "read_as": read_as((candidates or {}).get(ref, {})),
+                        "read_as": "original" if said else read_as((candidates or {}).get(ref, {})),
                         "visual": {"type": "quote_card", "ref": ref},
                     }
                 )
@@ -803,8 +839,10 @@ def _guide(chapter: dict[str, Any], data: EpisodeData) -> str:
     どちらも無ければ段3-4 より前と同じ文）。"""
     role = chapter["role"]
     if role != "story":
-        layout = normalize_layout(data.plan.get("layout"))  # 無い企画は今までの形
-        return with_persona(layout_guide(role, layout), data, chapter)
+        guide = layout_guide(role, layout_of(data))
+        if role in COPING_ROLES and saying_of(chapter, data):
+            guide = _SAYING_COPING + guide
+        return with_persona(guide, data, chapter)
     kinds = {kind for kind, _ in story_marks(chapter, data)}
     if not kinds:
         return with_persona(STORY_GUIDE_WITHOUT_ROWS, data)
@@ -850,7 +888,7 @@ def _notes(chapter: dict[str, Any], data: EpisodeData) -> str:
     章の番号と昔の人・物語の作品と文脈・おわりの章の提案）。"""
     role = chapter["role"]
     if role == "opening":
-        lines = _opening_notes(data)
+        lines = _saying_notes(chapter, data) + _opening_notes(data)
     elif role in STATS_ROLES:
         lines = _stats_notes(chapter, data)
     elif role == "study":
@@ -868,6 +906,20 @@ def _notes(chapter: dict[str, Any], data: EpisodeData) -> str:
     return "\n".join(lines) or "（なし）"
 
 
+def _saying_notes(chapter: dict[str, Any], data: EpisodeData) -> list[str]:
+    """名言から始める章の材料：言葉の意味と、続きの例（台帳の note の「例：」）。"""
+    sid = saying_of(chapter, data)
+    if sid is None:
+        return []
+    row = data.sayings[sid]
+    lines = [f"- 章のはじめの言葉：「{row.inline}」。言葉の意味：{row.meaning_ja}。"]
+    if row.example:
+        lines.append(
+            f"- 言葉のあとの続きの例：「{row.example}」。考え方の参考にし、文はそのまま写さない。"
+        )
+    return lines
+
+
 def _opening_notes(data: EpisodeData) -> list[str]:
     """はじめの章の材料：答えの数と、回の問い（問いの記号が使えない入り方では、自分の言葉で言う）。"""
     n = len(answer_chapter_ids(data))
@@ -880,8 +932,7 @@ def _opening_notes(data: EpisodeData) -> list[str]:
     else:
         lines.append(f"- 答えの数は言わず、章の終わりは「{answers_line(data)}」のように言う。")
     main = (data.plan.get("thesis") or {}).get("target_id")
-    layout = normalize_layout(data.plan.get("layout"))
-    if main and layout["opening"] != "question":
+    if main and layout_of(data)["opening"] != "question":
         resolver = resolver_for(data)
         parts = [_resolved(mark(k, main), resolver) for k in ("question", "question2")]
         text = "。".join(p for p in parts if p and "{{" not in p)
@@ -937,7 +988,7 @@ def _finding_notes(chapter: dict[str, Any], data: EpisodeData) -> list[str]:
 def _coping_notes(chapter: dict[str, Any], data: EpisodeData) -> list[str]:
     basis = chapter.get("basis") or {}
     why, tested = basis.get("why"), basis.get("tested")
-    lines = []
+    lines = _saying_notes(chapter, data)
     order, no = answer_chapter_ids(data), answer_no(chapter, data)
     if no != "私の答え":
         last = "「最後の答え」と言ってもよい。" if chapter["chapter_id"] == order[-1] else ""
@@ -969,6 +1020,10 @@ def _coping_notes(chapter: dict[str, Any], data: EpisodeData) -> list[str]:
         lines.append(
             f"- 昔の人の話（{{{{senjin_name:{sid}}}}}）を入れる。前置きしてから、名前と"
             "「どんな人か」を出す。したことの記号は文の頭に置く。"
+        )
+    elif saying_of(chapter, data):
+        lines.append(
+            "- この章の昔の人は、章のはじめの言葉を言った人だけ。ほかの昔の人の話はしない。"
         )
     else:
         lines.append("- この章に昔の人の話は無い。昔の人を自分で出さない。")

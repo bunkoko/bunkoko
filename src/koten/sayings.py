@@ -4,8 +4,10 @@
 2026-12-28 オーナー：「偉人の名言なども引用、話題の最初の言葉などにしたい」、仕組みを作ることに
 「はい」。
 
-- 言葉（text_ja）は、本人の書いた本（青空文庫の本文）に一字ずつ合う、一続きの文だけ。照らし
-  合わせは check_text（uv run koten sayings check）
+- 言葉（text_ja）は、本（青空文庫の本文）に一字ずつ合う、一続きの文だけ。照らし合わせは
+  check_text（uv run koten sayings check）
+- 短歌・俳句・詩（form が「詩歌」）は、本文の行のまま。行の区切りは「／」で書き、画面では改行する
+- 詩歌と、旧仮名・旧字の言葉は、声の読み（reading_ja）を必ず書く。画面は本文の字のまま
 - 権利は license.py で判定して使えるものだけ（R1・R5。訳した人の没年も見る）
 - 誰の何の言葉か（about_ja）は 1 文。人の名前を必ず入れ、年は初出の欄にある年だけ
 - 使えるのは、オーナーが「はい」と押した行だけ（checked_by がオーナーで、印のあとで言葉・出典が
@@ -31,6 +33,7 @@ from koten.findings import read_blocked
 from koten.license import License, is_usable
 from koten.plan.targets import EFFECT_WORDS, POLITE_END, RESEARCH_WORDS
 from koten.senjin import wikipedia_problems
+from koten.voice.reading import modernize
 from koten.worries.master import keyword_block
 
 SAYINGS_FILE = "sayings.csv"
@@ -40,12 +43,18 @@ COLUMNS = (
     "themes",
     "person_ja",
     "person_id",
+    "form",
     "text_ja",
+    "reading_ja",
     "meaning_ja",
+    "gloss_ja",
     "about_ja",
     "source_ja",
     "source_title",
     "source_where",
+    "author_ja",
+    "translator_ja",
+    "base_book",
     "first_pub",
     "work_id",
     "source_url",
@@ -58,13 +67,20 @@ COLUMNS = (
     "note",
 )
 LISTS = ("targets", "themes")
-ID = re.compile(r"SY-[0-9a-z][0-9a-z-]*$")
-WORK_ID = re.compile(r"aozora:work:(\d+)$")
-PERSON_ID = re.compile(r"aozora:person:\d+$")
+EXAMPLE_HEAD = "例："  # note のこの続きは、言葉のあとの語りの例（確かめるページと書き手に見せる）
+ID = re.compile(r"MG-[0-9a-z][0-9a-z-]*$")
+# 作品と人の ID は、DB と同じ形（作品 aozora:000776・人 aozora:person:000148）
+WORK_ID = re.compile(r"aozora:(\d{6})$")
+PERSON_ID = re.compile(r"aozora:person:\d{6}$")
 STATUSES = ("verified", "draft")
+PROSE, VERSE = "文", "詩歌"
+VERSE_BREAK = "／"  # 詩歌の行の区切り（画面では改行する）
+NAME_BREAK = "・"  # 書いた人・訳した人が 2 人以上のときの区切り
 TEXT_MIN, TEXT_MAX = 8, 90
+READING_MAX = 160
 ABOUT_MIN, ABOUT_MAX = 12, 80
 MEANING_MAX = 80
+GLOSS_MAX = 60
 SOURCE_MAX = 60
 EVIDENCE_MAX = 200
 SENTENCE_END = re.compile(r"[。！？」』…]$")
@@ -86,12 +102,18 @@ class Saying:
     themes: tuple[str, ...]
     person_ja: str
     person_id: str
+    form: str
     text_ja: str
+    reading_ja: str
     meaning_ja: str
+    gloss_ja: str
     about_ja: str
     source_ja: str
     source_title: str
     source_where: str
+    author_ja: str
+    translator_ja: str
+    base_book: str
     first_pub: str
     work_id: str
     source_url: str
@@ -102,6 +124,29 @@ class Saying:
     checked_at: str = ""
     checked_sha: str = ""
     note: str = ""
+
+    @property
+    def example(self) -> str:
+        """言葉のあとの語りの例（note の「例：」の続き。無ければ空）。"""
+        return self.note.partition(EXAMPLE_HEAD)[2].strip()
+
+    @property
+    def shown(self) -> str:
+        """引用の画面に出す字（詩歌の行の区切りは改行）。"""
+        return self._lines("\n")
+
+    @property
+    def inline(self) -> str:
+        """1 行で出す字（字幕・台本の一覧・説明欄。詩歌の行の区切りは全角の空白）。"""
+        return self._lines("　")
+
+    @property
+    def spoken(self) -> str:
+        """声で読む文。読みの無い行は本文のまま（詩歌と旧仮名の行には、必ず読みがある）。"""
+        return self.reading_ja or self.text_ja
+
+    def _lines(self, sep: str) -> str:
+        return self.text_ja.replace(VERSE_BREAK, sep) if self.form == VERSE else self.text_ja
 
     def owner_ok(self) -> bool:
         """使ってよい行か：verified で、オーナーの印のあとで言葉・出典が変わっていない。"""
@@ -139,7 +184,10 @@ def _about_problems(s: Saying) -> list[str]:
         out.append("about_ja は「。」で終わる 1 文にする")
     if s.person_ja not in about:
         out.append("about_ja に person_ja（人の名前）を入れる")
-    if s.source_title and f"『{s.source_title}』" not in about:
+    titles = re.findall("『([^』]+)』", about)
+    if bad := [t for t in titles if t not in s.source_title]:
+        out.append(f"about_ja の『{bad[0]}』が、作品の題（source_title）に無い")
+    if s.form == PROSE and not titles:
         out.append("about_ja に『作品の題』（source_title）を入れる")
     if POLITE_END.search(about.rstrip("。")):
         out.append("about_ja を、です・ますで終えない")
@@ -162,7 +210,7 @@ def row_problems(
     """1 行の問題（決まりに合えば空）。"""
     out = []
     if not ID.match(s.saying_id):
-        out.append(f"saying_id は SY- で始まる形にする（{s.saying_id}）")
+        out.append(f"saying_id は MG- で始まる形にする（{s.saying_id}）")
     if not s.targets and not s.themes:
         out.append("targets か themes を 1 つ以上書く")
     if bad := [t for t in s.targets if t not in target_ids]:
@@ -172,24 +220,38 @@ def row_problems(
     if not s.person_ja:
         out.append("person_ja が空")
     if s.person_id and not PERSON_ID.match(s.person_id):
-        out.append(f"person_id は aozora:person:数字 の形（{s.person_id}）")
+        out.append(f"person_id は aozora:person:6桁の数字 の形（{s.person_id}）")
     if not WORK_ID.match(s.work_id):
-        out.append(f"work_id は aozora:work:数字 の形（{s.work_id}）")
+        out.append(f"work_id は aozora:6桁の数字 の形（{s.work_id}）")
+    if s.form not in (PROSE, VERSE):
+        out.append(f"form は {PROSE} か {VERSE}（{s.form or '空'}）")
     if not TEXT_MIN <= len(s.text_ja) <= TEXT_MAX:
         out.append(f"text_ja は {TEXT_MIN}〜{TEXT_MAX}字（いま {len(s.text_ja)}字）")
-    if not SENTENCE_END.search(s.text_ja) or "\n" in s.text_ja:
+    if "\n" in s.text_ja or (s.form != VERSE and not SENTENCE_END.search(s.text_ja)):
         out.append("text_ja は、文の終わりまでの一続きの文にする（途中で切らない・改行しない）")
+    if len(s.reading_ja) > READING_MAX:
+        out.append(f"reading_ja は {READING_MAX}字まで（いま {len(s.reading_ja)}字）")
+    elif not s.reading_ja and (s.form == VERSE or modernize(s.text_ja) != s.text_ja):
+        out.append("詩歌と、旧仮名・旧字・踊り字の言葉には、reading_ja（声の読み）を書く")
     if re.search(r"[…‥]{2,}.*[…‥]{2,}|（中略）|（略）|［", s.text_ja):
         out.append("text_ja の途中を省かない")
     if found := keyword_block(s.text_ja, dict(blocked)):
         out.append(f"text_ja に除外カテゴリの言葉（「{found[1]}」。{found[0]}）がある")
     if not s.meaning_ja or len(s.meaning_ja) > MEANING_MAX:
         out.append(f"meaning_ja（今の言葉での意味）は 1〜{MEANING_MAX}字")
+    if len(s.gloss_ja) > GLOSS_MAX:
+        out.append(f"gloss_ja（画面に添える今の言葉）が長い（{GLOSS_MAX}字まで）")
     out += _about_problems(s)
     if not s.source_ja or len(s.source_ja) > SOURCE_MAX:
         out.append(f"source_ja（画面の出典）は 1〜{SOURCE_MAX}字")
     elif s.person_ja not in s.source_ja:
         out.append("source_ja に person_ja（人の名前）を入れる")
+    elif miss := [t for t in s.translator_ja.split(NAME_BREAK) if t and t not in s.source_ja]:
+        out.append(f"source_ja に訳した人（{miss[0]}）を入れる")
+    if not s.author_ja:
+        out.append("author_ja（作品を書いた人）が空")
+    if not s.base_book:
+        out.append("base_book（青空文庫の底本）が空")
     if s.license not in set(License) or not is_usable(s.license):
         out.append(f"license は、画面に原文を出せるもの（R1）だけ（{s.license or '空'}）")
     out += wikipedia_problems(s.source_url, s.evidence)
@@ -262,10 +324,21 @@ def accept_sayings(rows: Sequence[Saying], ids: Collection[str], *, day: str) ->
 
 def check_text(s: Saying, body: str) -> str | None:
     """言葉が本文（青空文庫の本文から、ふりがなと注記を除いたもの）に一字ずつ合うか。合わなければ
-    問題の文。"""
-    if s.text_ja in body:
+    問題の文。詩歌は、続いた行のまるごとと比べる（行の頭と終わりの空白は見ない）。"""
+    if s.form == VERSE:
+        lines = [line.strip() for line in body.splitlines()]
+        want = s.text_ja.split(VERSE_BREAK)
+        found = any(lines[i : i + len(want)] == want for i in range(len(lines)))
+    else:
+        found = s.text_ja in body
+    if found:
         return None
     return f"{s.saying_id}：『{s.source_title}』の本文に、この言葉が一字ずつは見つからない"
+
+
+def _use_rank(recent: Sequence[str], saying_id: str) -> tuple[int, int]:
+    """使っていない行が先、次に、使ったのが古い行（recent は使った順で、新しい順）。"""
+    return (1, -recent.index(saying_id)) if saying_id in recent else (0, 0)
 
 
 def _fit(s: Saying, target_id: str | None, themes: Collection[str]) -> int | None:
@@ -295,11 +368,12 @@ def choose_saying(
     target_id: str | None,
     themes: Collection[str],
     *,
-    recent: Collection[str] = (),
+    recent: Sequence[str] = (),
 ) -> Saying | None:
-    """的（無ければテーマ）に合う行を 1 つ。最近の回で使っていない行 → 的に合う行 → 台帳の順。"""
+    """的（無ければテーマ）に合う行を 1 つ。使っていない行（recent は使った行の ID。新しい順。全部
+    使っていれば、使ったのが古い行）→ 的に合う行 → 台帳の順。"""
     found = [
-        ((s.saying_id in recent, fit, i), s)
+        ((_use_rank(recent, s.saying_id), fit, i), s)
         for i, s in enumerate(rows)
         if (fit := _fit(s, target_id, themes)) is not None
     ]
@@ -311,11 +385,11 @@ def choose_topic(
     sides: Sequence[tuple[str, str, Collection[str]]],
     *,
     empty: Collection[str] = (),
-    recent: Collection[str] = (),
+    recent: Sequence[str] = (),
 ) -> tuple[str, Saying] | None:
     """答えの章（sides：章の役・的・的のテーマ。章の順）のうち、名言から始める章を 1 つ選ぶ。
 
-    昔の人の話の無い章（empty）を先に、次に、最近使っていない・的に合う・台帳の順で良い名言の
+    昔の人の話の無い章（empty）を先に、次に、使っていない・的に合う・台帳の順で良い名言の
     ある章。同じなら後ろの章（はじめの章から遠いほう）。合う名言が無ければ None。"""
     best = None
     for at, (role, target_id, themes) in enumerate(sides):
@@ -323,7 +397,7 @@ def choose_topic(
         if s is None:
             continue
         fit = _fit(s, target_id, themes)
-        key = (role not in empty, s.saying_id in recent, fit, rows.index(s), -at)
+        key = (role not in empty, _use_rank(recent, s.saying_id), fit, rows.index(s), -at)
         if best is None or key < best[0]:
             best = (key, role, s)
     return (best[1], best[2]) if best else None

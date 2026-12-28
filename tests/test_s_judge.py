@@ -162,7 +162,11 @@ def test_verdict_ignores_unknown_problem_and_formats_all():
 def test_problems_match_schema():
     items = S_JUDGE_SCHEMA["properties"]["sentences"]["items"]["properties"]["problems"]["items"]
     assert set(items["enum"]) == set(BASE_PROBLEMS) and len(BASE_PROBLEMS) == 15
-    assert set(PROBLEMS) - set(BASE_PROBLEMS) == {"listener_claim", "listener_off"}
+    assert set(PROBLEMS) - set(BASE_PROBLEMS) == {
+        "listener_claim",
+        "listener_off",
+        "saying_overreach",
+    }
 
 
 @pytest.mark.parametrize(

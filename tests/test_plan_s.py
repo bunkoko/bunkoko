@@ -44,6 +44,7 @@ from koten.plan.planner import (
 )
 from koten.plan.targets import Basis, read_targets, target_sha
 from koten.ref.texts import load_canon
+from koten.sayings import saying_sha, write_sayings
 from koten.script.data import EpisodeData
 from koten.script.run import schema_errors
 from koten.senjin import SENJIN_FILE, Senjin, read_senjin, senjin_sha
@@ -63,6 +64,8 @@ from tests.s_fixture import (
 )
 from tests.s_fixture import s_env as make_s_env
 from tests.test_plan import NOW, make_planner
+from tests.test_sayings import ok as ok_saying
+from tests.test_sayings import saying as saying_row
 from tests.test_senjin import GOOD as SJ_GOOD
 from tests.test_senjin import write_senjin
 
@@ -1157,8 +1160,7 @@ def test_dry_run_lines_two_part(s_env, monkeypatch):  # 2本立ての設計 §6.
     tried = "テスト大学が、組に分けて試した実験（2019年）。手：考え方（マインドセット）"
     differs = "違う結果 なし（台帳に当たる行が無い。§6.6）"
     assert (
-        f"  研究とその強さ（仕事面）：なぜ なし／試した方法 FN-w-try（{tried}）"
-        f"／{differs}\n"
+        f"  研究とその強さ（仕事面）：なぜ なし／試した方法 FN-w-try（{tried}）／{differs}\n"
     ) in out
     assert (
         f"  研究とその強さ（気持ちの面）：なぜ なし／試した方法 FN-m-try（{tried}）"
@@ -1861,9 +1863,9 @@ def test_a_plan_without_a_question_never_opens_with_the_question(s_env, monkeypa
     seen = []
     real = planner_mod.choose_layout
 
-    def spy(recent, *, question):
+    def spy(recent, *, question, saying):
         seen.append(question)
-        return real(recent, question=question)
+        return real(recent, question=question, saying=saying)
 
     monkeypatch.setattr(planner_mod, "choose_layout", spy)
     p = make_planner(s_env, cfg=S_CFG)
@@ -1879,6 +1881,100 @@ def test_a_plan_without_a_question_never_opens_with_the_question(s_env, monkeypa
         openings.append(plan["layout"]["opening"])
         p.save(plan, now=NOW)
     assert seen[1:] == [False] * 4 and "question" not in openings
+
+
+def owned_saying(n, person=None, make=ok_saying, **kw):
+    """オーナーの印のある名言の行（tests/test_sayings.py の ok に kw を当てる）。人は行ごとに別。"""
+    who = person or f"言葉の人{'〇甲乙丙'[n]}"  # about_ja の算用数字は、初出の年だけ
+    return make(
+        n,
+        **{
+            "person_ja": who,
+            "person_id": "",
+            "about_ja": f"{who}の小説『草枕』の、はじめに出てくる言葉だ。",
+            "source_ja": f"{who}『草枕』",
+            **kw,
+        },
+    )
+
+
+def saying_chapters(plan) -> dict[str, str]:
+    return {c["role"]: c["saying_id"] for c in plan["chapters"] if "saying_id" in c}
+
+
+def test_a_quotation_opens_an_answer_chapter_or_the_video(s_env):  # 2026-12-28 オーナー 質問4
+    """名言は 1 本に 1 つ。入り方が「名言から」の回は動画の始め、ほかの回は答えの章 1 つの始めに
+    置き、その章では昔の人の話を置かない。"""
+    write_senjin(
+        s_env.config_dir,
+        owned(senjin_id="SJ-after-test", targets="t_after", person_ja="先人甲"),
+        owned(senjin_id="SJ-other-test", targets="t_other", person_ja="先人乙"),
+    )
+    p = make_planner(s_env, cfg=S_CFG)
+    before = p.plan("S", worry_id="W0007", now=NOW)
+    assert saying_chapters(before) == {} and "saying" not in before  # 台帳が無い回は今までと同じ
+    a = owned_saying(1, targets=("t_after",), themes=())
+    b = owned_saying(2, targets=("t_other",), themes=())
+    c = owned_saying(3, targets=("t_after",), themes=())
+    write_sayings(s_env.config_dir, [a, b, c])
+    first = p.plan("S", worry_id="W0007", now=NOW, force=True)
+    assert first["layout"]["opening"] == "numbers"
+    (role, sid), *more = saying_chapters(first).items()
+    assert not more and role in ("coping", "coping_extra")
+    row = next(x for x in (a, b, c) if x.saying_id == sid)
+    assert first["saying"] == {sid: saying_sha(row)}
+    # その章の昔の人の話は外れ、ほかの章の話は残る（企画の senjin の印からも外れる）
+    assert chapter_of(first, role)["senjin_id"] is None
+    left = {c["senjin_id"] for c in first["chapters"] if c.get("senjin_id")}
+    assert len(left) == 1 and set(first["senjin"]) == left
+    p.save(first, now=NOW)
+    second = p.plan("S", worry_id="W0007", now=NOW, force=True)
+    assert second["layout"]["opening"] == "saying"
+    # はじめの章は、回の問いの的（t_after）に合う、まだ使っていない言葉。答えの章の昔の人は残る
+    ((role2, sid2),) = saying_chapters(second).items()
+    assert role2 == "opening" and sid2 in {a.saying_id, c.saying_id} - {sid}
+    assert len([1 for x in second["chapters"] if x.get("senjin_id")]) == 2
+    # 的に合う言葉をどれも使ったばかりの回は、「名言から」を飛ばす
+    p.save(second, now=NOW)
+    write_sayings(s_env.config_dir, [x for x in (a, c)])
+    third = p.plan("S", worry_id="W0007", now=NOW, force=True)
+    assert third["layout"]["opening"] not in ("saying", "numbers") and "saying" not in third
+
+
+def test_quotations_of_the_story_author_and_the_same_person_are_left_out(s_env):
+    story = make_planner(s_env, cfg=S_CFG).plan("S", worry_id="W0007", now=NOW)["selection"][0]
+    write_senjin(
+        s_env.config_dir,
+        owned(senjin_id="SJ-after-test", targets="t_after", person_ja="先人甲"),
+    )
+    both = {"targets": ("t_after", "t_other"), "themes": ()}
+    write_sayings(
+        s_env.config_dir,
+        [
+            owned_saying(1, "先人甲", **both),  # 同じ回の昔の人
+            owned_saying(2, story["authors"][0], **both),  # 物語の作者
+            owned_saying(3, make=saying_row, **both),  # オーナーの印が無い
+        ],
+    )
+    plan = make_planner(s_env, cfg=S_CFG).plan("S", worry_id="W0007", now=NOW, force=True)
+    assert plan["selection"][0]["authors"] == story["authors"]
+    assert saying_chapters(plan) == {}
+
+
+def test_a_broken_quotation_ledger_is_a_plan_error(s_env):
+    write_sayings(s_env.config_dir, [owned_saying(1, text_ja="短い。")])
+    with pytest.raises(PlanError, match="名言の台帳に問題がある"):
+        make_planner(s_env, cfg=S_CFG).plan("S", worry_id="W0007", now=NOW)
+
+
+def test_dry_run_shows_the_quotation(s_env, monkeypatch):
+    write_sayings(s_env.config_dir, [owned_saying(1, targets=("t_after",), themes=())])
+    st = cli_args(s_env.path, monkeypatch)
+    r = CliRunner().invoke(app, ["plan", "--worry", "W0007", "--dry-run", *st])
+    assert r.exit_code == 0, r.output
+    words = "「1番目の言葉は、こう続いていた。」（言葉の人甲『草枕』）"
+    assert f"  名言：{words}　置く所：気持ちの面の答えの章の始め\n" in r.output
+    assert "なし（この章は名言から始めるので、昔の人の話は置かない）" in r.output
 
 
 def test_broken_layout_in_an_earlier_plan_is_a_plan_error(s_env):

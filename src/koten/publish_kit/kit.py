@@ -245,7 +245,7 @@ def _section(heading: str, lines: list[str]) -> list[str]:
 
 
 def _classic_line(c: ClassicSource) -> str:
-    """読んだ古典の1行：著者『作品』（訳者訳）「章」（訳の表示）　底本：…　URL　ライセンス。"""
+    """読んだ古典の1行：著者『作品』（訳者訳）「章」（訳の表示）　場所　底本：…　URL　権利。"""
     translator, section, label = _one_line(c.translator), _one_line(c.section), _one_line(c.label)
     head = f"{_one_line(c.authors)}『{_one_line(c.title)}』"
     if translator:
@@ -255,7 +255,13 @@ def _classic_line(c: ClassicSource) -> str:
     if label:
         head += label if label.startswith("（") else f"（{label}）"
     base = _one_line(c.base_book)
-    parts = [head, f"底本：{base}" if base else "", _one_line(c.url), _license_text(c)]
+    parts = [
+        head,
+        _one_line(c.place),
+        f"底本：{base}" if base else "",
+        _one_line(c.url),
+        _license_text(c),
+    ]
     return "・" + "　".join(p for p in parts if p)
 
 
