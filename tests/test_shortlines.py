@@ -17,6 +17,7 @@ from koten.shortlines import (
 )
 from tests.short_fixture import (
     FINDING_ROW,
+    HOW_ROW,
     SENJIN_ROW,
     SERIES_ROW,
     STAT_ROW,
@@ -34,9 +35,11 @@ def test_owner_row_reads_and_is_usable(short_conf):
 
 
 def test_all_kinds_are_readable(short_conf):
-    write_short(short_conf, [owner_row(r) for r in (FINDING_ROW, SERIES_ROW, STAT_ROW, SENJIN_ROW)])
+    rows = (FINDING_ROW, HOW_ROW, SERIES_ROW, STAT_ROW, SENJIN_ROW)
+    write_short(short_conf, [owner_row(r) for r in rows])
     assert set(usable_lines(short_conf)) == {
         "finding:FN-x",
+        "finding_how:FN-x",
         "series:sx_series",
         "stat:st_x",
         "senjin:SJ-x",
@@ -144,6 +147,39 @@ def test_finding_row_problems(short_conf, patch, words):
         read_short_lines(short_conf)
 
 
+@pytest.mark.parametrize(
+    "patch, words",
+    [
+        # 誰に何をしたかの 1 文で、「研究がある。」「実験がある。」などで終える
+        ({"say_ja": "オランダで働く86人に、毎晩その日のことをたずねた。"}, "で終える"),
+        (
+            {"say_ja": "オランダで働く86人を調べた。毎晩その日のことをたずねた研究がある。"},
+            "1文で書く",
+        ),
+        ({"say_ja": "働く人の研究がある。"}, "20〜90字"),
+        ({"say_ja": "オランダで働く120人に、毎晩たずねた研究がある。"}, "元の行に無い数字（120）"),
+        ({"pop_point_ja": "オランダの働く人86人"}, "pop_point_ja は finding の行だけ"),
+    ],
+)
+def test_finding_how_row_problems(short_conf, patch, words):
+    write_short(short_conf, [{**owner_row(HOW_ROW), **patch}])
+    with pytest.raises(ShortLinesError, match=re.escape(words)):
+        read_short_lines(short_conf)
+
+
+@pytest.mark.parametrize("end", ["研究", "実験", "調査", "分析"])
+def test_finding_how_row_may_end_with_the_kind_of_study(short_conf, end):
+    text = f"オランダで働く86人に、5日間、毎晩その日のことをたずねた{end}がある。"
+    write_short(short_conf, [owner_row({**HOW_ROW, "say_ja": text})])
+    assert usable_lines(short_conf)["finding_how:FN-x"].say_ja == text
+
+
+def test_finding_how_row_is_stale_when_the_study_row_changes(short_conf):
+    write_short(short_conf, [owner_row(HOW_ROW)])
+    edit_finding(short_conf, "FN-x", population_ja="オランダの働く人80人")
+    assert usable_lines(short_conf) == {}
+
+
 def test_finding_long_pop_point_triggers_only_the_length_problem(short_conf):
     text = "オランダの働く人86人に、5日間、毎晩、仕事のあとに尋ねたものを集めて分けて見たもの"
     assert len(text) > 40
@@ -187,7 +223,11 @@ def test_excluded_category_word_is_a_problem(short_conf):
         (SENJIN_ROW, {"evidence": ""}, "evidence が空"),
         (SENJIN_ROW, {"who_ja": "研究でも知られた皇帝だ。"}, "研究と調査の言葉"),
         (SENJIN_ROW, {"who_ja": "古代ローマの皇帝で、手記を書き続けた人だ"}, "「。」で終える"),
-        (SENJIN_ROW, {"say_ja": "古代ローマの皇帝"}, "say_ja は finding・series・stat の行だけ"),
+        (
+            SENJIN_ROW,
+            {"say_ja": "古代ローマの皇帝"},
+            "say_ja は finding・finding_how・series・stat の行だけ",
+        ),
         (SERIES_ROW, {"pop_point_ja": "どこか"}, "pop_point_ja は finding の行だけ"),
     ],
 )
@@ -335,8 +375,10 @@ def test_needed_refs_dedup_kinds():
         ("series", "lfs_long_hours"),
         ("stat", "anzen_r7_amount"),
         ("finding", "FN-a"),
+        ("finding_how", "FN-a"),
         ("senjin", "SJ-x"),
         ("finding", "FN-b"),
+        ("finding_how", "FN-b"),
     ]
     assert needed_refs({}) == []  # 章の無い企画（古い版）
 
@@ -358,9 +400,10 @@ def test_todo_lists_missing_and_stale(short_conf):
     got = short_todo(plan, short_conf)
     assert [(g["short_id"], g["state"]) for g in got] == [
         ("finding:FN-x", "stale"),
+        ("finding_how:FN-x", "missing"),
         ("senjin:SJ-x", "missing"),
     ]
-    assert got[1] == {
+    assert got[2] == {
         "short_id": "senjin:SJ-x", "kind": "senjin", "ref_id": "SJ-x", "state": "missing",
     }  # fmt: skip
 
@@ -368,10 +411,13 @@ def test_todo_lists_missing_and_stale(short_conf):
 def test_todo_is_empty_when_all_ok_and_unknown_ref_is_missing(short_conf):
     from koten.shortlines import short_todo
 
-    write_short(short_conf, [owner_row(FINDING_ROW)])
+    write_short(short_conf, [owner_row(FINDING_ROW), owner_row(HOW_ROW)])
     assert short_todo({"chapters": [{"finding_ids": ["FN-x"]}]}, short_conf) == []
     got = short_todo({"chapters": [{"finding_ids": ["FN-none"]}]}, short_conf)
-    assert [(g["short_id"], g["state"]) for g in got] == [("finding:FN-none", "no_base")]
+    assert [(g["short_id"], g["state"]) for g in got] == [
+        ("finding:FN-none", "no_base"),
+        ("finding_how:FN-none", "no_base"),
+    ]
 
 
 def test_limits_point_allows_up_to_80_chars(short_conf):

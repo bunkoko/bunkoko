@@ -95,6 +95,7 @@ from koten.senjin import (
 from koten.shortlines import (
     KIND_JA,
     KINDS,
+    OPTIONAL_KINDS,
     SHORT_COLUMNS,
     SHORT_FILE,
     TEXT_FIELDS,
@@ -1152,6 +1153,7 @@ def page_items(
 # 元の行（今の台帳）のうち、カードに見せる欄：kind → [(ラベル, 列)]
 _SHORT_BASE_SHOWN = {
     "finding": (("元の文", "claim_ja"), ("調べた人", "population_ja"), ("限界", "limits_ja")),
+    "finding_how": (("調べた人", "population_ja"), ("元の文", "claim_ja"), ("限界", "limits_ja")),
     "series": (("名前", "label"), ("単位", "unit")),
     "stat": (("名前", "label"), ("単位", "unit")),
     "senjin": (("人", "person_ja"), ("行い", "text_ja")),
@@ -2507,7 +2509,7 @@ def todo_drafts(
         sid = str(x.get("short_id", "") if isinstance(x, dict) else x).strip()
         if sid in draft_short:
             short.append(draft_short[sid])
-        else:
+        elif sid.partition(":")[0] not in OPTIONAL_KINDS:  # 無くても台本を書ける行は、待たない
             undrafted.append(sid)
     from koten.sources.fact_cards import fact_todo_rows
 

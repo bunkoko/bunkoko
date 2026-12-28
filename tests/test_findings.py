@@ -15,6 +15,7 @@ from koten.findings import (
     finding_shas,
     findings_for,
     load_findings,
+    published_by,
     read_findings,
 )
 from koten.script import gates
@@ -195,6 +196,46 @@ def test_read_findings_rules(tmp_path):
     write(tmp_path, {**GOOD, "status": "draft", "verified_from": "abstract"})
     (d,) = read_findings(tmp_path)
     assert not d.usable
+
+
+@pytest.mark.parametrize(
+    "vals,want",
+    [
+        (
+            {"affiliation_ja": "エラスムス大学ロッテルダムなど", "authors_ja": "デルクスら"},
+            "エラスムス大学ロッテルダムなどのデルクスらが、2019年に発表した",
+        ),
+        # 所属に付いた国の名前は前に出す
+        (
+            {"affiliation_ja": "西南大学（中国）", "authors_ja": "レイら"},
+            "中国の西南大学のレイらが、2019年に発表した",
+        ),
+        (
+            {"affiliation_ja": "コムサッツ大学（パキスタン）など", "authors_ja": "ハイダーら"},
+            "パキスタンのコムサッツ大学などのハイダーらが、2019年に発表した",
+        ),
+        # 表記の確かめのメモは読まない
+        (
+            {"affiliation_ja": "大阪大学など", "authors_ja": "大工泰裕ら（漢字表記は要確認）"},
+            "大阪大学などの大工泰裕らが、2019年に発表した",
+        ),
+        ({"affiliation_ja": "", "authors_ja": "ホートンら"}, "ホートンらが、2019年に発表した"),
+        ({"authors_ja": ""}, "ミシガン大学の研究者が、2019年に発表した"),
+        ({"affiliation_ja": "", "authors_ja": ""}, ""),
+        ({"authors_ja": "デルクスら", "year": ""}, ""),
+    ],
+)
+def test_published_by_names_the_place_the_people_and_the_year(vals, want):
+    """研究を三つの短い文で話すときの二つ目の文（{{finding_by:ID}}）。無い欄は飛ばす。"""
+    assert published_by({**GOOD, **vals}) == want
+
+
+def test_published_by_reads_every_row_of_the_ledger():
+    """今の台帳のどの行でも、括弧や確かめのメモを読まない文になる。"""
+    for f in read_findings(DEFAULT_CONFIG_DIR):
+        text = published_by(vars(f))
+        assert text.endswith("年に発表した"), f.finding_id
+        assert not re.search(r"[（）]|要確認", text), text
 
 
 def test_delegated_verified_rows_need_an_open_license(tmp_path):

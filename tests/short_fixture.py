@@ -1,6 +1,7 @@
 """短い言い方の台帳（config/short_lines.csv）のテスト用の config（tmp）と行の作り方。
 
 元の行は 4 つの台帳に 1 行ずつ（研究 FN-x・数字の系列 sx_series・数字 st_x・先人 SJ-x）。
+研究の行からは、短い言い方の行が 2 つできる（finding と、「誰に何をしたか」の finding_how）。
 tests/test_shortlines.py と tests/test_sources.py などが同じものを使う。
 """
 
@@ -47,6 +48,7 @@ SENJIN_BASE = {
 }
 BASES = {
     "finding": (FINDING_BASE, "FN-x"),
+    "finding_how": (FINDING_BASE, "FN-x"),
     "series": (SERIES_BASE, "sx_series"),
     "stat": (STAT_BASE, "st_x"),
     "senjin": (SENJIN_BASE, "SJ-x"),
@@ -66,6 +68,10 @@ FINDING_ROW = _short(
     say_ja="やり終えたと思えなかった日ほど、その晩に仕事から気持ちを切り離しにくい傾向があった。",
     pop_point_ja="オランダの働く人86人に尋ねたもの",
     limits_point_ja="5日間だけで、どちらが先かは分からない",
+)
+HOW_ROW = _short(
+    "finding_how",
+    say_ja="オランダで働く86人に、5日間、毎晩その日のことをたずねた研究がある。",
 )
 SERIES_ROW = _short("series", say_ja="週60時間以上働いた人の割合")
 STAT_ROW = _short("stat", say_ja="週60時間以上働く人の割合")

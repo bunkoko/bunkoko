@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 
@@ -79,27 +80,22 @@ STUDY2 = "\n{{finding_src:FN-s-study2}}の研究によると、{{finding_say:FN-
 COPING_PRE = (
     "{{question:t_after}}。{{question2:t_after}}。\n"
     "{{finding_src:FN-s-why}}の研究によると、{{finding_say:FN-s-why}}\n"
-    "私の答えはこうだ。{{answer:t_after}}。\n"
+    "一つ目の答えはこうだ。{{answer:t_after}}。\n"
     "ここで、{{senjin_name:SJ-m}}という人の話をしよう。{{senjin_who:SJ-m}}"
     "{{senjin:SJ-m}}\n"
     "{{finding_src:FN-s-try}}の研究によると、{{finding_say:FN-s-try}}"
 )
 PROPOSAL = "{{proposal:t_after}}のは、どうだろうか。"
-PAST_LEAVE = (
-    "{{stat_name:s_leave@2015~2025}}は、{{stat_year:s_leave@2015}}の{{stat_value:s_leave@2015}}"
-    "から、{{stat_year:s_leave@2025}}には{{stat_value:s_leave@2025}}に"
-    "{{stat_move:s_leave@2015~2025}}。"
-)
-NOW_REST = (
-    "\n{{stat_name:s_week@2025}}は{{stat_value:s_week@2025}}、"
-    "{{stat_name:s_over@2025}}は{{stat_value:s_over@2025}}だ。"
-)
+# 頭の統計（s_long@2018~2025）のほかの、昔と比べる統計は、名前と動きだけを読む
+PAST_LEAVE = "{{stat_name:s_leave@2015~2025}}は{{stat_move:s_leave@2015~2025}}。"
+NOW_REST = "\n{{stat_name:s_week@2025}}は{{stat_value:s_week@2025}}だ。"  # 数を読む統計は 2 つまで
+SIGNPOST = "\n私の答えを二つ、順番に話していく。"  # 企画の対処法の章は 2 つ
 
 GOOD = {  # 役 → 段落（通すべき文は見本 5 版の語りから）
     "opening": (
         "{{stat_name:s_long@2018~2025}}は{{stat_move:s_long@2018~2025}}。\n"
         "それなのに、なぜ仕事が終わらないと感じるのか。数字は、このあと一つずつ見ていく。"
-        "今回は、ある物流会社の事務員の一日を思い浮かべながら考える。"
+        "今回は、ある物流会社の事務員の一日を思い浮かべながら考える。" + SIGNPOST
     ),
     "stats_past": (
         "まず、時間の数字から見る。{{stat_name:s_long@2018~2025}}は、{{stat_year:s_long@2018}}の"
@@ -116,7 +112,7 @@ GOOD = {  # 役 → 段落（通すべき文は見本 5 版の語りから）
     "study": "{{finding_src:FN-s-study1}}の研究によると、{{finding_say:FN-s-study1}}" + STUDY2,
     "coping": COPING_PRE + "\n" + PROPOSAL,
     "coping_extra": (
-        "{{question:t_other}}。{{question2:t_other}}。\n答えはこうだ。{{answer:t_other}}。\n"
+        "{{question:t_other}}。{{question2:t_other}}。\n二つ目の答えはこうだ。{{answer:t_other}}。\n"
         "私なら、{{proposal:t_other}}ようにしてみたい。"
     ),
     "recap": (
@@ -169,7 +165,8 @@ BAD = [  # (役, 段落, 問題に含まれる言葉)。止めるべき文は 1�
     ("coping", COPING_PRE + "\n{{proposal:t_after}}。こうすれば、気持ちが楽になる。", "効き目"),
     (
         "coping",
-        "{{finding_src:FN-s-why}}の研究によると、{{finding_say:FN-s-why}}\n{{answer:t_after}}。\n"
+        "{{finding_src:FN-s-why}}の研究によると、{{finding_say:FN-s-why}}\n"
+        "一つ目の答えはこうだ。{{answer:t_after}}。\n"
         "{{senjin_name:SJ-m}}という人だ。{{senjin_who:SJ-m}}{{senjin:SJ-m}}\n"
         "{{finding_src:FN-s-try}}の研究によると、{{finding_say:FN-s-try}}\n"
         "{{proposal:t_after}}。\n{{question:t_after}}。{{question2:t_after}}。",
@@ -225,6 +222,7 @@ def test_opening_with_numbers_fails(s_data):
     text = (
         "{{stat_name:s_long@2018~2025}}は、{{stat_year:s_long@2018}}には"
         "{{stat_value:s_long@2018}}だった。\nそれなのに、なぜ仕事が終わらないと感じるのか。"
+        + SIGNPOST
     )
     issues = s_chapter_issues(chapter_with(s_data, "opening", text), s_data)
     assert heads(issues) == {"記号", "要る記号"}
@@ -354,13 +352,14 @@ EXTRA = [  # (役, 段落, 決まりの頭)。どれも GOOD に 1 つだけ足�
         "coping",
         "{{question:t_after}}。{{question2:t_after}}。\n{{finding_src:FN-s-why}}の研究によると、"
         "{{finding_say:FN-s-why}}\n"
-        "{{answer:t_after}}。\n{{senjin_name:SJ-m}}という人だ。{{senjin_who:SJ-m}}"
+        "一つ目の答えはこうだ。{{answer:t_after}}。\n"
+        "{{senjin_name:SJ-m}}という人だ。{{senjin_who:SJ-m}}"
         "{{senjin:SJ-m}}\n" + PROPOSAL + "\n"
         "{{finding_src:FN-s-try}}の研究によると、{{finding_say:FN-s-try}}",
         "順",
     ),
     # 11 研究の所
-    ("study", GOOD["study"] + "\n私は、これを大事な話だと思う。", "研究の所"),
+    ("study", GOOD["study"] + "私は、これを大事な話だと思う。", "研究の所"),
     (
         "coping",
         GOOD["coping"].replace(
@@ -414,8 +413,9 @@ def test_unresolvable_mark_is_an_issue(s_data):
         # 統計の記号の無い段落の「今も」・提案の記号の無い段落の「眠り」
         ("stats_now", GOOD["stats_now"] + "\nAさんは、今も机に向かっている。"),
         ("coping", GOOD["coping"] + "\nAさんは、その夜はよく眠りについた。"),
-        # 対処法の章の研究の無い段落の「私は」
+        # 研究の無い段落の「私は」（対処法の章も、研究の章も）
         ("coping", GOOD["coping"] + "\n私は、この方法がいいと思う。"),
+        ("study", GOOD["study"] + "\n私は、これを大事な話だと思う。"),
     ],
 )
 def test_allowed_exceptions_pass(s_data, role, text):
@@ -801,6 +801,170 @@ def test_opinion_end_dewanaika_repeat_across_chapters(s_data):
     assert len(issues) == 1 and "のではないか" in issues[0]
 
 
+def test_opinion_end_may_come_back_after_a_chapter_but_only_twice(s_data):
+    """同じ形の文末は、回で 2 回まで。間に 1 章あれば、もう 1 回だけ使える。"""
+    one = ["遅くないと私は思う。", "切り上げてよいのではないか。"]
+    assert _opinion(s_data, one, "記録は判決ではないと私は思う。") == []
+    two = ["遅くないと私は思う。", "切り上げてよいと私は思う。", "切り上げてよいのではないか。"]
+    issues = _opinion(s_data, two, "記録は判決ではないと私は思う。")
+    assert len(issues) == 1 and "前の章までに 2 回使った" in issues[0]
+
+
+def test_maybe_sentences_have_a_limit(s_data):
+    """「〜かもしれない」で終わる文は、章で 2 回・回で 5 回まで。"""
+    one = "遅くてもよいのかもしれない。"
+    assert _opinion(s_data, [], one + one) == []
+    issues = _opinion(s_data, [], one * 3)
+    assert len(issues) == 1 and "この章で 3 回" in issues[0]
+    issues = _opinion(s_data, [one * 2, one * 2], one * 2)
+    assert len(issues) == 1 and "回で 6 回" in issues[0]
+    assert _opinion(s_data, [one * 2, one * 2], one) == []
+    assert _opinion(s_data, [one * 5], "記録は、朝に見返す。") == []  # この章に無ければ見ない
+
+
+# --- 道しるべ（答えの数と番号。2026-12-28 オーナー） ----------------------------------------------
+
+
+def _sign(data, role, text):
+    issues = s_chapter_issues(chapter_with(data, role, text), data)
+    return [i for i in issues if i.startswith(f"{CHECK}道しるべ")]
+
+
+def test_the_opening_says_how_many_answers_come(s_data):
+    """答えが 2 つ以上の回は、はじめの章で答えの数を言う。数は企画の対処法の章の数。"""
+    assert _sign(s_data, "opening", GOOD["opening"]) == []
+    silent = GOOD["opening"].replace(SIGNPOST, "")
+    issues = _sign(s_data, "opening", silent)
+    assert len(issues) == 1 and "答えの数を言う" in issues[0] and "二つ" in issues[0]
+    wrong = GOOD["opening"].replace("二つ", "三つ")
+    issues = _sign(s_data, "opening", wrong)
+    assert len(issues) == 1 and "答えの数が合わない（「三つ」" in issues[0]
+    # 「答え」と同じ段落に無い数は、答えの数と読まない
+    other = GOOD["opening"] + "\n机の上には、紙が三つに折れて残っている。"
+    assert _sign(s_data, "opening", other) == []
+
+
+def test_each_coping_chapter_says_which_answer_it_is(s_data):
+    for role, right, wrong in (
+        ("coping", "一つ目の答え", "二つ目の答え"),
+        ("coping_extra", "二つ目の答え", "一つ目の答え"),
+    ):
+        assert right in GOOD[role] and _sign(s_data, role, GOOD[role]) == []
+        issues = _sign(s_data, role, GOOD[role].replace(right, wrong))
+        assert len(issues) == 1 and right in issues[0], role
+        issues = _sign(s_data, role, GOOD[role].replace(right, "私の答え"))
+        assert len(issues) == 1 and "何番目かを言う" in issues[0], role
+    # 前の答えを振り返るのはよい。最後の章だけは「最後の答え」でもよい
+    back = GOOD["coping_extra"] + "\n一つ目の答えと合わせて、覚えておきたい。"
+    assert _sign(s_data, "coping_extra", back) == []
+    last = GOOD["coping_extra"].replace("二つ目の答え", "最後の答え")
+    assert _sign(s_data, "coping_extra", last) == []
+    early = _sign(s_data, "coping", GOOD["coping"].replace("一つ目の答え", "最後の答え"))
+    assert len(early) == 1 and "答えの番号が合わない" in early[0]
+
+
+def test_the_recap_may_say_the_number_but_not_a_wrong_one(s_data):
+    assert _sign(s_data, "recap", GOOD["recap"]) == []
+    right = GOOD["recap"].replace("私の答えはこうだ。", "私の答えは二つあった。")
+    assert _sign(s_data, "recap", right) == []
+    assert len(_sign(s_data, "recap", right.replace("二つ", "三つ"))) == 1
+
+
+def test_an_episode_with_one_answer_needs_no_signposts(s_data):
+    chs = [c for c in s_data.plan["chapters"] if c["role"] != "coping_extra"]
+    data = replace(s_data, plan={**s_data.plan, "chapters": chs})
+    assert _sign(data, "opening", GOOD["opening"].replace(SIGNPOST, "")) == []
+    assert _sign(data, "coping", GOOD["coping"].replace("一つ目の答え", "私の答え")) == []
+
+
+# --- 研究を三つの短い文で話す（2026-12-28 オーナー） ----------------------------------------------
+
+THREE = "{{finding_how:FN-s-study1}}{{finding_by:FN-s-study1}}ものだ。{{finding_say:FN-s-study1}}"
+
+
+def three_data(data, **vals):
+    """研究 FN-s-study1 の「誰に何をしたか」の一文が確かめ済みの回。"""
+    say = "オランダで働く人に、毎晩その日のことをたずねた研究がある。"
+    row = {**data.findings["FN-s-study1"], **vals}
+    return replace(
+        data,
+        short={**data.short, "finding_how:FN-s-study1": SimpleNamespace(say_ja=say)},
+        findings={**data.findings, "FN-s-study1": row},
+    )
+
+
+@pytest.mark.parametrize(
+    "text,ok",
+    [
+        (THREE, True),
+        # 三つ目の文の前には、決まった言葉だけを置ける
+        (THREE.replace("ものだ。", "ものだ。それによると、"), True),
+        (THREE.replace("ものだ。", "ものだ。結果はこうだ。"), True),
+        ("夜の話から始めたい。" + THREE, True),
+        (THREE.replace("ものだ。", "ものだ。驚いたことに、"), False),
+        (THREE.replace("ものだ。", "。"), False),
+        # 順が違う・足りない・二度言う
+        (
+            "{{finding_say:FN-s-study1}}{{finding_how:FN-s-study1}}{{finding_by:FN-s-study1}}ものだ。",
+            False,
+        ),
+        (THREE + "\n{{finding_say:FN-s-study1}}", False),
+        # 一つの文の形（出典の記号）は、この研究では使えない
+        ("{{finding_src:FN-s-study1}}の研究によると、{{finding_say:FN-s-study1}}", False),
+    ],
+)
+def test_a_study_told_in_three_sentences(s_data, text, ok):
+    data = three_data(s_data)
+    issues = s_chapter_issues(chapter_with(data, "study", text + STUDY2), data)
+    if ok:
+        assert issues == []
+    else:
+        assert any(i.startswith(f"{CHECK}研究") for i in issues), issues
+
+
+def test_the_everyday_example_after_the_study_is_allowed(s_data):
+    """研究のあとに、段落を変えて身近な例と語り手の考えを書いてよい（研究の記号の無い段落）。"""
+    data = three_data(s_data)
+    after = (
+        "\n思い当たる人もいるだろう。湯船の中で、明日の返事の文を考えている夜がある。\n"
+        "私は、この夜がいちばん長いと思う。"
+    )
+    assert s_chapter_issues(chapter_with(data, "study", THREE + after + STUDY2), data) == []
+
+
+# --- 読む数は 3〜4 個（2026-12-28 オーナー） ------------------------------------------------------
+
+
+def test_stats_now_reads_two_numbers_at_most(s_data):
+    third = "\n{{stat_name:s_over@2025}}は{{stat_value:s_over@2025}}だ。"
+    issues = s_chapter_issues(chapter_with(s_data, "stats_now", GOOD["stats_now"] + third), s_data)
+    assert heads(issues) == {"読む数"} and "2 個まで（今は 3 個）" in issues[0]
+    # 頭の統計 1 つだけでもよい。頭の統計が無いのは止める
+    one = GOOD["stats_now"].replace(NOW_REST, "")
+    assert s_chapter_issues(chapter_with(s_data, "stats_now", one), s_data) == []
+    rest = GOOD["stats_now"].replace("s_stress@2025", "s_over@2025")
+    issues = s_chapter_issues(chapter_with(s_data, "stats_now", rest), s_data)
+    assert heads(issues) == {"要る記号"} and any("s_stress@2025" in i for i in issues)
+
+
+def test_stats_past_reads_only_the_lead_numbers(s_data):
+    """昔と比べる章は、頭の統計だけでよい。ほかの統計の数は、記号が使えない。"""
+    one = GOOD["stats_past"].replace("休みのほうも見てみる。" + PAST_LEAVE + "\n", "")
+    assert "s_leave" not in one
+    assert s_chapter_issues(chapter_with(s_data, "stats_past", one), s_data) == []
+    more = GOOD["stats_past"] + "\n{{stat_value:s_leave@2025}}だ。"
+    assert heads(s_chapter_issues(chapter_with(s_data, "stats_past", more), s_data)) == {"記号"}
+
+
+def test_a_coping_chapter_may_skip_the_question_but_not_its_second_half(s_data):
+    """対処法の章は、答えから入ってよい。問いの前半を読んだら、続き（答えが答える問い）も読む。"""
+    answer_first = GOOD["coping"].replace("{{question:t_after}}。{{question2:t_after}}。\n", "")
+    assert s_chapter_issues(chapter_with(s_data, "coping", answer_first), s_data) == []
+    half = GOOD["coping"].replace("{{question2:t_after}}。", "")
+    issues = s_chapter_issues(chapter_with(s_data, "coping", half), s_data)
+    assert heads(issues) == {"問い"} and "{{question2:t_after}}" in issues[0]
+
+
 def test_opinion_end_dewanaika_then_dodarouka_passes(s_data):
     prev = ["遅くてもよいのではないか。"]
     assert _opinion(s_data, prev, "記録を見返すのは、どうだろうか。") == []
@@ -978,7 +1142,7 @@ def with_layout(data, opening, order="past_first"):
 QUESTION_OPENING = (
     "今回は、この問いから始めたい。{{question:t_after}}。{{question2:t_after}}。\n"
     "数字と、昔の人の言葉と、一つの物語で考えていく。"
-    "今回は、ある物流会社の事務員の一日を思い浮かべながら考える。"
+    "今回は、ある物流会社の事務員の一日を思い浮かべながら考える。" + SIGNPOST
 )
 
 
@@ -1010,6 +1174,7 @@ INTRO = "たとえば、Aさんという物流会社の事務員がいるとし�
 SCENE_OPENING = (
     INTRO
     + "夕方、紙の下のほうは、まだ手つかずのまま残っている。\nこの人だけだろうか。数字で見てみる。"
+    + SIGNPOST
 )
 NOW_NUMBERS = GOOD["stats_now"].rsplit("\n", 1)[0]  # いまの数字の章の、数を読む段落だけ
 # いまの数字の章で、はじめの章の人物に戻る（紹介し直さない）

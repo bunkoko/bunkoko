@@ -557,6 +557,20 @@ def test_used_ids_count_the_s_marks():
     assert ids["findings"] == ["FN-1"]
 
 
+def test_used_ids_count_the_stats_shown_only_on_screen():
+    """形式 S で、語りが数を読まずに画面に出す統計も数える（承認の前の確かめ・出典・クレジットの
+    もと）。数えないと、確かめていない統計が画面に出る。"""
+    from koten.media.prepare import used_ids
+
+    seg = _narr_seg("ch1-s1", "{{stat_name:a@2025}}は{{stat_value:a@2025}}だ。")
+    screen = [
+        {"seg_id": "ch1-s1", "kind": "stat", "text": "{{stat_name:b@2025}}　{{stat_value:b@2025}}"},
+        {"seg_id": "ch1-s1", "kind": "source", "text": "出典：{{stat_src:c@2018~2025}}"},
+    ]
+    script = {"chapters": [{"title": "見出し", "segments": [seg], "screen": screen}]}
+    assert used_ids(script)["stats"] == ["a@2025", "b@2025", "c@2018~2025"]
+
+
 def test_number_hold_only_for_s_stat_screens():
     from koten.media.prepare import prepare_lines
 

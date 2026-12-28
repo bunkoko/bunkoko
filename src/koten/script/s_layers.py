@@ -7,6 +7,8 @@
   （``finding``・``finding_pop``・``finding_limits``）は説明欄に必ず出す。
 - 統計：出典は画面、正確な文（``stat``）と区切りの断り（企画の storyline の breaks の文）は
   説明欄。区切りの年の断り（答えの screen_year_notes）は画面のカードにも添える。
+- 数字の 2 章で、語りが数を読まなかった統計も、画面と説明欄に必ず出す（unread_units。語りで読む数は
+  3〜4 個にし、ほかは画面に回す。2026-12-28 オーナー「はい」）。
 - 例え話の人物の断りは画面に出さない。
 - 回の問い：答えをまとめる章と、はじめの章（入り方が「回の問いから」の回だけ、問いの記号を
   使える）の {{question}} は「問い：」を付けて画面に出す。はじめの章の問いの続き {{question2}} は、
@@ -20,6 +22,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from koten.script.placeholders import SENJIN_KINDS, STAT_KINDS, marks
+from koten.script.s_listener import is_listener
 from koten.script.s_marks import endpoints, mark
 from koten.stats.keys import KeyFormatError, parse_key
 
@@ -35,6 +38,9 @@ QUESTION_HEAD = "問い："
 # 見れば大体言っていることが分かるようにしてほしい」）
 ANSWER_HEAD = "答え："
 QUESTION_ROLES = ("recap", "opening")  # 問いの記号を画面の項目にする章
+STATS_ROLES = ("stats_past", "stats_now")  # 数を読まなかった統計も画面に出す章
+# 語りで話した研究を拾う記号（研究の画面の項目と説明欄の行のもと）
+FINDING_TOLD = ("finding_say", "finding_src", "finding_how", "finding_by")
 SPACE = "　"  # 名前と数のあいだ（全角の空白）
 
 
@@ -88,6 +94,59 @@ def stat_units(chapter: dict[str, Any], text: str, data: EpisodeData) -> list[tu
     return list(dict.fromkeys(out))
 
 
+Unit = tuple[str, str, str]  # stat_units の 1 行
+
+
+def _item_free(text: str, data: EpisodeData) -> bool:
+    """数を読まなかった統計を置ける段落か：画面の項目になる記号が無く、例え話の人物の場面でもない
+    （人物の場面の語りに、関わりの無い数字の画面を重ねない）。"""
+    name = (data.plan.get("persona") or {}).get("name") or ""
+    return not marks(text) and not (name and name in text)
+
+
+def unread_units(chapter: dict[str, Any], data: EpisodeData) -> dict[str, list[Unit]]:
+    """数字の 2 章で、語りが数を読まなかった統計を、どの段落の画面に出すか（seg_id → 行）。
+
+    置く段落は、名前か動きを読んだ段落（数を読んだ段落とは別のとき）、無ければ、数を読んだ最後の
+    段落のすぐあとの、記号も例え話の人物も無い段落（数字を受けた考えの段落。数を読んだ画面の
+    グラフを崩さず、続けて見せる）、それも無ければ、数を読んだ最後の段落（1 つも読んでいなければ
+    最初の段落）。"""
+    if chapter.get("role") not in STATS_ROLES:
+        return {}
+    segs = [s for s in _segments(chapter) if not is_listener(s)]
+    if not segs:
+        return {}
+    read: set[str] = set()  # 数を読んだ統計の鍵（比べる記号は、その 2 つの年の 1 点の鍵も）
+    number_at: list[int] = []  # 数を読んだ段落の番号
+    for n, seg in enumerate(segs):
+        for _kind, _key, ck in stat_units(chapter, seg["text"], data):
+            read |= {ck, *endpoints(ck)}
+            number_at.append(n)
+    last = number_at[-1] if number_at else 0
+    follow = last + 1
+    rest = last
+    if number_at and follow < len(segs) and _item_free(segs[follow]["text"], data):
+        rest = follow
+    out: dict[str, list[Unit]] = {}
+    for key in dict.fromkeys(_plan_chapter(chapter, data).get("stat_ids") or []):
+        if key in read:
+            continue
+        ends = endpoints(key)
+        names = {key, *ends}
+        said = next(
+            (
+                n
+                for n, seg in enumerate(segs)
+                if n not in number_at
+                and any(k in names and kind in STAT_KINDS for kind, k in marks(seg["text"]))
+            ),
+            rest,
+        )
+        unit = ("compare", ends[1], key) if ends else ("point", key, key)
+        out.setdefault(segs[said]["seg_id"], []).append(unit)
+    return out
+
+
 def _stat_lines(kind: str, key: str, ck: str, data: EpisodeData) -> list[str]:
     if kind == "compare":
         e1 = endpoints(ck)[0]
@@ -125,11 +184,12 @@ def screen_items(chapter: dict[str, Any], data: EpisodeData) -> list[dict[str, s
     src_seen: set[tuple[str, str]] = set()  # 画面の出典は同じ調査（調査名・作成者）を 1 度だけ
     last_stat_seg = ""
     quote_seg = ""
+    unread = unread_units(chapter, data)
     cands = _plan_chapter(chapter, data).get("candidate_ids") or chapter.get("sources") or []
     for seg in _segments(chapter):
         sid, text = seg["seg_id"], seg["text"]
         found = marks(text)
-        for kind, key, ck in stat_units(chapter, text, data):
+        for kind, key, ck in stat_units(chapter, text, data) + unread.get(sid, []):
             if (kind, ck) in seen:
                 continue
             seen.add((kind, ck))
@@ -144,7 +204,7 @@ def screen_items(chapter: dict[str, Any], data: EpisodeData) -> list[dict[str, s
                     src_seen.add(pair)
                     stat_src.append(mark("stat_src", ck))
             last_stat_seg = sid
-        for fid in dict.fromkeys(k for kind, k in found if kind in ("finding_say", "finding_src")):
+        for fid in dict.fromkeys(k for kind, k in found if kind in FINDING_TOLD):
             if ("finding", fid) in seen:
                 continue
             seen.add(("finding", fid))
@@ -206,14 +266,14 @@ def description_lines(script: dict[str, Any], data: EpisodeData) -> list[str]:
     breaks = (data.plan.get("storyline") or {}).get("breaks") or []
     lines: list[str] = []
     for chapter in script.get("chapters", []):
+        unread = unread_units(chapter, data)
         for seg in _segments(chapter):
             found = marks(seg["text"])
-            for _kind, _key, ck in stat_units(chapter, seg["text"], data):
+            units = stat_units(chapter, seg["text"], data) + unread.get(seg["seg_id"], [])
+            for _kind, _key, ck in units:
                 lines.append(mark("stat", ck))
                 lines += [b["text"] for b in breaks if ck in (b.get("keys") or [])]
-            for fid in dict.fromkeys(
-                k for kind, k in found if kind in ("finding_say", "finding_src")
-            ):
+            for fid in dict.fromkeys(k for kind, k in found if kind in FINDING_TOLD):
                 lines += [
                     f"{mark('finding_src', fid)}：{mark('finding', fid)}",
                     f"{POP_HEAD}{mark('finding_pop', fid)}",

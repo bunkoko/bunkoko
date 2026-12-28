@@ -8,9 +8,20 @@ from __future__ import annotations
 
 import copy
 from dataclasses import replace
+from types import SimpleNamespace
 
 from koten.script.gates import resolver_for
-from koten.script.s_marks import Need, allowed_marks, needs, sentences, stat_keys_for
+from koten.script.placeholders import UNCHANGED
+from koten.script.s_marks import (
+    Need,
+    allowed_marks,
+    finding_kinds,
+    how_ready,
+    lead_stat,
+    needs,
+    sentences,
+    stat_keys_for,
+)
 from tests.test_placeholders_s import _targets_by_tier, load, planned, s_data, s_env  # noqa: F401
 
 
@@ -70,11 +81,36 @@ def test_stat_needs(s_data):
     got = {(n.kinds, n.key) for n in past}
     assert (("stat_value",), "s_long@2018") in got and (("stat_year",), "s_long@2025") in got
     assert (("stat_value",), "s_long@2018~2025") not in got
+    # 要るのは頭の統計だけ（ほかは、読まなければ画面と説明欄に出る）
+    assert {n.key for n in past} == {"s_long@2018~2025", "s_long@2018", "s_long@2025"}
     now = {(n.kinds, n.key) for n in needs(chapter(s_data, "stats_now"), s_data)}
-    assert now >= {(("stat_name",), "s_week@2025"), (("stat_value",), "s_week@2025")}
+    assert now == {(("stat_name",), "s_stress@2025"), (("stat_value",), "s_stress@2025")}
     assert needs(chapter(s_data, "ending"), s_data) == []
     op = needs(chapter(s_data, "opening"), s_data)
     assert [(n.kinds, n.key) for n in op] == [(("stat_move",), "")]
+
+
+def test_lead_stat_is_the_first_comparison_that_moved(s_data):
+    """昔と比べる章の頭の統計は、いちばん頭の動いた比べる鍵。今の数字の章は頭の鍵。"""
+    past = chapter(s_data, "stats_past")
+    assert lead_stat(past, s_data) == "s_long@2018~2025"
+    assert lead_stat(chapter(s_data, "stats_now"), s_data) == "s_stress@2025"
+    stats = {k: dict(v) for k, v in s_data.stats.items()}
+    stats["s_long@2018~2025"]["move"] = UNCHANGED
+    data = replace(s_data, stats=stats)
+    assert lead_stat(past, data) == "s_leave@2015~2025"
+    stats["s_leave@2015~2025"]["move"] = UNCHANGED
+    assert lead_stat(past, replace(s_data, stats=stats)) == "s_long@2018~2025"
+    assert lead_stat({"role": "stats_past", "stat_ids": []}, s_data) is None
+
+
+def test_only_the_lead_stat_of_the_past_may_be_read_with_numbers(s_data):
+    """昔と比べる章で数と年を読めるのは頭の統計だけ。ほかの統計は、名前と動きだけ。"""
+    allowed = allowed_marks(chapter(s_data, "stats_past"), s_data)
+    assert "{{stat_value:s_long@2018}}" in allowed
+    assert "{{stat_name:s_leave@2015~2025}}" in allowed
+    assert "{{stat_move:s_leave@2015~2025}}" in allowed
+    assert not [m for m in allowed if "s_leave" in m and m.startswith(("{{stat_value", "{{stat_y"))]
 
 
 def test_opening_reads_no_numbers_or_years(s_data):
@@ -107,8 +143,6 @@ def test_opening_needs_a_name_without_compare_keys(s_data):
 def test_opening_offers_only_compare_keys_that_moved(s_data):
     """2 つの数が同じ比べる鍵の動き（「なり、変わらなかった」）は、はじめの章の「名前は動き。」の形
     で読めないので出さない。どの比べる鍵も動かなかったら、名前を入れる。"""
-    from koten.script.placeholders import UNCHANGED
-
     stats = {k: dict(v) for k, v in s_data.stats.items()}
     stats["s_long@2018~2025"]["move"] = UNCHANGED
     data = replace(s_data, stats=stats)
@@ -155,8 +189,6 @@ def test_coping_needs_and_why(s_data):
     ns = needs(chapter(s_data, "coping"), s_data)
     got = {(n.kinds, n.key) for n in ns}
     assert {
-        (("question",), "t_after"),
-        (("question2",), "t_after"),
         (("answer",), "t_after"),
         (("proposal",), "t_after"),
         (("finding_say",), "FN-s-why"),
@@ -168,25 +200,62 @@ def test_coping_needs_and_why(s_data):
     assert answer.why == "答え（{{answer:t_after}}）をこの章の語りに入れる"
     assert "{{finding_say:FN-s-why}}" in allowed_marks(chapter(s_data, "coping"), s_data)
     extra = needs(chapter(s_data, "coping_extra"), s_data)
-    assert {n.key for n in extra} == {"t_other"}  # 先人も研究も無い章は、的の 3 つだけ
+    # 先人も研究も無い章は、答えと提案だけ（問いは使ってよいが、要らない）
+    assert [(n.kinds, n.key) for n in extra] == [
+        (("answer",), "t_other"),
+        (("proposal",), "t_other"),
+    ]
 
 
-def test_coping_needs_the_questions_second_half(s_data):
-    """答えは後半の問い（何ができるのか）への答えなので、対処法の章は問いの続きも読む
-    （Mac の報告 2026-12-16：ch6 が前半だけを読み、後半が抜けた）。"""
+def test_coping_may_start_from_the_answer(s_data):
+    """対処法の章は、問いを読まずに答えから入ってよい（問いは画面の答えのカードに出る）。問いの記号は
+    使える。前半を読んだら後半も読む決まりは、s_checks が見る。"""
     for role, tid in (("coping", "t_after"), ("coping_extra", "t_other")):
-        ns = needs(chapter(s_data, role), s_data)
-        q2 = [n for n in ns if n.kinds == ("question2",)]
-        assert [n.key for n in q2] == [tid]
-        assert f"{{{{question2:{tid}}}}}" in q2[0].why and "すぐあと" in q2[0].why
+        ch = chapter(s_data, role)
+        assert not [n for n in needs(ch, s_data) if n.kinds in (("question",), ("question2",))]
+        allowed = allowed_marks(ch, s_data)
+        assert {f"{{{{question:{tid}}}}}", f"{{{{question2:{tid}}}}}"} <= set(allowed)
 
 
-def test_no_second_half_need_when_the_target_has_none(s_data):
-    import copy
+HOW = "ドイツの学生に、残った仕事と週末の気持ちをたずねた研究がある。"
 
-    data = copy.deepcopy(s_data)
-    data.targets["t_after"]["question_second"] = ""
-    assert not [n for n in needs(chapter(data, "coping"), data) if n.kinds == ("question2",)]
+
+def with_how(data, *fids):
+    """研究の「誰に何をしたか」の一文が確かめ済みの回。"""
+    short = {**data.short, **{f"finding_how:{f}": SimpleNamespace(say_ja=HOW) for f in fids}}
+    return replace(data, short=short)
+
+
+def test_a_study_with_a_checked_how_line_is_told_in_three_sentences(s_data):
+    """調べ方の一文が確かめ済みの研究は、三つの記号（誰に何を・発表した人と年・分かったこと）で話す。
+    出典の記号は使えない（1 つの研究に、どちらか片方の話し方だけ）。"""
+    ch = chapter(s_data, "study")
+    assert finding_kinds("FN-s-study1", s_data) == ("finding_src", "finding_say")
+    data = with_how(s_data, "FN-s-study1")
+    assert how_ready("FN-s-study1", data) and not how_ready("FN-s-study2", data)
+    assert finding_kinds("FN-s-study1", data) == ("finding_how", "finding_by", "finding_say")
+    allowed = allowed_marks(ch, data)
+    assert {m for m in allowed if "study1" in m} == {
+        "{{finding_how:FN-s-study1}}",
+        "{{finding_by:FN-s-study1}}",
+        "{{finding_say:FN-s-study1}}",
+    }
+    assert {m for m in allowed if "study2" in m} == {
+        "{{finding_src:FN-s-study2}}",
+        "{{finding_say:FN-s-study2}}",
+    }
+    got = [(n.kinds[0], n.key) for n in needs(ch, data)]
+    assert got == [
+        ("finding_how", "FN-s-study1"),
+        ("finding_by", "FN-s-study1"),
+        ("finding_say", "FN-s-study1"),
+        ("finding_say", "FN-s-study2"),
+        ("finding_src", "FN-s-study2"),
+    ]
+    # 発表した人と年が台帳に無い研究は、一つの文のまま
+    row = {**data.findings["FN-s-study1"], "year": ""}
+    bare = replace(data, findings={**data.findings, "FN-s-study1": row})
+    assert not how_ready("FN-s-study1", bare)
 
 
 def test_unchecked_senjin_is_not_offered_or_needed(s_data):

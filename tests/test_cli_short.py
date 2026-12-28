@@ -10,7 +10,7 @@ from typer.testing import CliRunner
 from koten.cli import app
 from koten.config import DEFAULT_CONFIG_DIR
 from koten.db import connect
-from tests.short_fixture import FINDING_ROW, make_sconf, owner_row, write_short
+from tests.short_fixture import FINDING_ROW, HOW_ROW, make_sconf, owner_row, write_short
 
 PLAN = {"chapters": [{"role": "study", "finding_ids": ["FN-x"]},
                      {"role": "coping", "finding_ids": [], "senjin_id": "SJ-x"}]}  # fmt: skip
@@ -45,13 +45,18 @@ def test_cli_short_todo_writes_file(tmp_path, settings_file):
     todo = json.loads(out.read_text("utf-8"))
     assert list(todo) == ["episode_id", "made", "short"]
     assert todo["episode_id"] == "E20261209-01"
-    assert [(x["short_id"], x["state"]) for x in todo["short"]] == [("finding:FN-x", "missing")]
+    assert [(x["short_id"], x["state"]) for x in todo["short"]] == [
+        ("finding:FN-x", "missing"),
+        ("finding_how:FN-x", "missing"),
+    ]
     assert "短い言い方を下書きして" in res.output
+    # 研究の「誰に何をしたか」の一文は、無くても台本を書けると分かるように言う
+    assert "うち 1 件（finding_how:FN-x）" in res.output and "無くても台本は書ける" in res.output
 
 
 def test_cli_short_todo_all_ok_writes_nothing(tmp_path, settings_file):
     _setup(tmp_path, settings_file, STUDY_ONLY)
-    write_short(tmp_path, [owner_row(FINDING_ROW)])
+    write_short(tmp_path, [owner_row(FINDING_ROW), owner_row(HOW_ROW)])
     out = tmp_path / "x.json"
     res = _run(settings_file, out)
     assert res.exit_code == 0, res.output

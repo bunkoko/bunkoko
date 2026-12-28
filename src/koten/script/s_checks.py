@@ -7,7 +7,10 @@ Sentence.ai）がそれを持ち込んでいないか、要る記号がそろい
 - s_chapter_issues：1 章の問題（見出し・語りの段落・物語の一節の段落）。前の章を渡すと、前の章と
   同じ言い方で文を終えていないか（繰り返し）も見る。「答えは、」のすぐあとに答えの記号を置いて
   文を終えていないか（答えの文）は、どの章でも見る
-- 考えの言い方の繰り返し：「〜と私は思う」などの文末を、前の章・この章の前の文と同じ形で使わない
+- 考えの言い方の繰り返し：「〜と私は思う」などの同じ形の文末は、回で OPINION_MAX 回まで。同じ章と、
+  すぐ前の章では使わない。「〜かもしれない」にも上限がある
+- 道しるべ：はじめの章で答えの数を言い、対処法の章で「一つ目の答え」のように番号を言う（答えが
+  2 つ以上の回。数と番号が企画と合うかを見る。2026-12-28 オーナーが「はい」と言った見本の話し方）
 - s_script_issues：回をまたぐ決まり（「試してみてほしい」の呼びかけは、回で一度だけ、おわりの章で）
 - 例え話の人物：企画の persona（台帳から回ごとに選んだ人）の呼び名を、人物を初めて出す章（いまの
   数字の章。入り方が「人の一場面から」の回は、はじめの章で出し、いまの数字の章でその人に戻る）で
@@ -23,6 +26,7 @@ docs/superpowers/plans/2026-12-09-stage3-script-v6.md の Task 4 の 1〜15 と�
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Sequence
 from itertools import chain
 from typing import TYPE_CHECKING, Any
@@ -62,8 +66,10 @@ from koten.script.placeholders import (
 from koten.script.s_listener import is_listener
 from koten.script.s_marks import (
     BRACKETS,
+    COUNT_WORDS,
     Sentence,
     allowed_marks,
+    answer_chapter_ids,
     balanced,
     endpoints,
     mark,
@@ -265,6 +271,14 @@ OPINION_ENDS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("のではないだろうか", re.compile(r"の?ではないだろうか$")),
     ("のではないか", re.compile(r"の?ではないか$")),
 )
+OPINION_MAX = 2  # 考えを言う同じ形の文末は、回でこの回数まで
+MAYBE_END = re.compile(r"かも(?:しれ|知れ)ない$")  # 「〜かもしれない」で終わる文
+MAYBE_CHAPTER, MAYBE_EPISODE = 2, 5  # 章で・回で使ってよい数
+# 道しるべ（答えの数と番号）
+ANSWER_COUNT = re.compile(r"([一二三四五])つ(?!目)")
+ANSWER_NUMBER = re.compile(r"([一二三四五])つ目の(?:私の)?答え")
+LAST_ANSWER = "最後の答え"
+NOW_VALUES_MAX = 2  # 今の数字の章で、語りが数を読む統計の数（ほかは画面と説明欄に出る）
 
 
 def _opinion_form(s: Sentence) -> str | None:
@@ -273,38 +287,117 @@ def _opinion_form(s: Sentence) -> str | None:
     return next((name for name, pat in OPINION_ENDS if pat.search(plain)), None)
 
 
+def _narration_sentences(chapter: dict[str, Any], resolver: Resolver) -> list[Sentence]:
+    """章の語りの文（見出し・物語の一節・猫の段は除く）。"""
+    return [
+        s
+        for seg in chapter.get("segments") or []
+        if seg.get("kind") not in ("transition", "quote") and not is_listener(seg)
+        for s in sentences(seg.get("text") or "", resolver)
+    ]
+
+
 def _opinion_repeat_issues(
     chapter: dict[str, Any], previous: Sequence[dict[str, Any]], resolver: Resolver
 ) -> list[str]:
-    """語り手の考えを言う文末（〜と私は思う など）が、前の章・この章の前の文と同じ形でないか。"""
-    used: dict[str, str] = {}  # 形の名前 -> どこで使ったか
-    for p in previous:
-        for seg in p.get("segments") or []:
-            if seg.get("kind") in ("transition", "quote") or is_listener(seg):
-                continue
-            for s in sentences(seg.get("text") or "", resolver):
-                if form := _opinion_form(s):
-                    used.setdefault(form, f"前の章（{p.get('chapter_id')}）")
+    """語り手の考えを言う文末（〜と私は思う など）の同じ形を、この章の前の文・すぐ前の章で使って
+    いないか、回で OPINION_MAX 回を超えないか。「〜かもしれない」は章と回の上限だけを見る。"""
+    earlier = [
+        [f for s in _narration_sentences(p, resolver) if (f := _opinion_form(s))] for p in previous
+    ]
+    counts = Counter(f for forms in earlier for f in forms)
+    last_id = previous[-1].get("chapter_id") if previous else ""
+    last_forms = set(earlier[-1]) if earlier else set()
+    here: set[str] = set()
     issues = []
-    for seg in chapter.get("segments") or []:
-        if seg.get("kind") in ("transition", "quote") or is_listener(seg):
+    for s in _narration_sentences(chapter, resolver):
+        form = _opinion_form(s)
+        if not form:
             continue
-        for s in sentences(seg.get("text") or "", resolver):
-            form = _opinion_form(s)
-            if not form:
-                continue
-            if form in used:
-                issues.append(
-                    f"{CHECK}考えの言い方の繰り返し：「〜{form}」は{used[form]}でも使った。"
-                    "語り手の考えを言う文末は、回の中で同じ形を繰り返さない（「私は」の有る無し、"
-                    "「考える」と「考えている」は同じ形として数える。例え話の人物が思うことなら"
-                    "「〜つもりだ」「〜と決めた」のように書く）。「〜と私は思う」「〜と私は考えている」"
-                    "「〜のではないだろうか」「〜のではないか」「〜のは、どうだろうか」「私なら、〜」のうち、"
-                    f"まだ使っていない言い方にするか、考えの言い方をやめてふつうの文で終える{_q(s.raw)}"
-                )
-            else:
-                used[form] = "この章の前の文"
-    return issues
+        if form in here:
+            where = "この章の前の文でも使った"
+        elif form in last_forms:
+            where = f"前の章（{last_id}）でも使った"
+        elif counts[form] >= OPINION_MAX:
+            where = f"前の章までに {counts[form]} 回使った"
+        else:
+            where = ""
+        here.add(form)
+        if not where:
+            continue
+        issues.append(
+            f"{CHECK}考えの言い方の繰り返し：「〜{form}」は{where}。"
+            f"語り手の考えを言う同じ形の文末は、回で {OPINION_MAX} 回までで、同じ章と続く章では"
+            "使わない（「私は」の有る無し、"
+            "「考える」と「考えている」は同じ形として数える。例え話の人物が思うことなら"
+            "「〜つもりだ」「〜と決めた」のように書く）。「〜と私は思う」「〜と私は考えている」"
+            "「〜のではないだろうか」「〜のではないか」「〜のは、どうだろうか」「私なら、〜」のうち、"
+            f"まだ使っていない言い方にするか、考えの言い方をやめてふつうの文で終える{_q(s.raw)}"
+        )
+    return issues + _maybe_issues(chapter, previous, resolver)
+
+
+def _maybe_count(chapter: dict[str, Any], resolver: Resolver) -> int:
+    return sum(
+        bool(MAYBE_END.search(_outside_brackets(s.ai).rstrip(END_TRIM)))
+        for s in _narration_sentences(chapter, resolver)
+    )
+
+
+def _maybe_issues(
+    chapter: dict[str, Any], previous: Sequence[dict[str, Any]], resolver: Resolver
+) -> list[str]:
+    """「〜かもしれない」で終わる文の数（章で MAYBE_CHAPTER・回で MAYBE_EPISODE まで）。"""
+    n = _maybe_count(chapter, resolver)
+    total = n + sum(_maybe_count(p, resolver) for p in previous)
+    if not n or (n <= MAYBE_CHAPTER and total <= MAYBE_EPISODE):
+        return []
+    return [
+        f"{CHECK}考えの言い方の繰り返し：「〜かもしれない」で終わる文が多い（この章で {n} 回・回で"
+        f" {total} 回。章で {MAYBE_CHAPTER} 回・回で {MAYBE_EPISODE} 回まで）。言い切れることは"
+        "言い切り、ほかの言い方に変える"
+    ]
+
+
+def _signpost_issues(ch: dict[str, Any], data: EpisodeData, ai_texts: Sequence[str]) -> list[str]:
+    """道しるべ：答えが 2 つ以上の回は、はじめの章で答えの数を言い、対処法の章で何番目の答えかを
+    言う。数と番号は企画の対処法の章の数と順に合わせる（答えをまとめる章で言う数も）。"""
+    role, order = ch.get("role"), answer_chapter_ids(data)
+    n = len(order)
+    if n < 2 or n >= len(COUNT_WORDS):
+        return []
+    if role in ("opening", "recap"):
+        said = [m for t in ai_texts if "答え" in t for m in ANSWER_COUNT.findall(t)]
+        if bad := next((w for w in said if w != COUNT_WORDS[n]), None):
+            return [
+                f"{CHECK}道しるべ：答えの数が合わない（「{bad}つ」。この回の答えは"
+                f"{COUNT_WORDS[n]}つ）"
+            ]
+        if role == "opening" and not said:
+            return [
+                f"{CHECK}道しるべ：はじめの章の終わりで、答えの数を言う（「私の答えを"
+                f"{COUNT_WORDS[n]}つ、順番に話していく。」のように。この回の答えは"
+                f"{COUNT_WORDS[n]}つ）"
+            ]
+        return []
+    if role not in COPING_ROLES or ch.get("chapter_id") not in order:
+        return []
+    k = order.index(ch["chapter_id"]) + 1
+    said = [COUNT_WORDS.index(m) for t in ai_texts for m in ANSWER_NUMBER.findall(t)]
+    if k == n and any(LAST_ANSWER in t for t in ai_texts):
+        said.append(k)
+    last = f"か「{LAST_ANSWER}」" if k == n else ""
+    if any(x > k for x in said) or (k != n and any(LAST_ANSWER in t for t in ai_texts)):
+        return [
+            f"{CHECK}道しるべ：答えの番号が合わない（この章は{COUNT_WORDS[k]}つ目の答え。"
+            f"「{COUNT_WORDS[k]}つ目の答え」{last}と言う）"
+        ]
+    if k not in said:
+        return [
+            f"{CHECK}道しるべ：この章の答えが何番目かを言う（「{COUNT_WORDS[k]}つ目の答え」{last}"
+            "という言葉を、答えの記号の前に入れる）"
+        ]
+    return []
 
 
 def _answer_sentence_issues(s: Sentence) -> list[str]:
@@ -606,6 +699,8 @@ def _sentence_issues(
     has_value = bool(kinds & set(VALUE_KINDS))
     # 3 研究：出典と短い一文は同じ鍵で同じ文に。研究の言葉はその文でだけ
     for key in sorted(say - src):
+        if mark("finding_how", key) in allowed:
+            continue  # 三つの短い文で話す研究（_three_issues が見る）
         out.append(
             f"{CHECK}研究：研究の短い一文 {{{{finding_say:{key}}}}} と同じ文に、出典 "
             f"{{{{finding_src:{key}}}}} を置く（「{{{{finding_src:{key}}}}}の研究によると、"
@@ -618,8 +713,8 @@ def _sentence_issues(
         )
     if not pair and (m := RESEARCH_WORD.search(ai) or RESEARCH_CLAIM.search(ai)):
         out.append(
-            f"{CHECK}研究：研究・実験の話（「{m.group(0)}」）は、「{{{{finding_src:ID}}}}の研究に"
-            f"よると、{{{{finding_say:ID}}}}」の文でだけ言う（つなぎの文で研究を出さない）{q}"
+            f"{CHECK}研究：研究・実験の話（「{m.group(0)}」）は、研究の記号の文でだけ言う（つなぎの"
+            f"文で研究を出さない）{q}"
         )
     if m := NEVER_RESEARCH.search(ai):
         out.append(f"{CHECK}研究：「{m.group(0)}」は言わない（1 つの研究で言えることを越える）{q}")
@@ -716,6 +811,36 @@ def _sentence_issues(
     return out
 
 
+def _three_form(key: str) -> str:
+    return f"{mark('finding_how', key)}{mark('finding_by', key)}ものだ。{mark('finding_say', key)}"
+
+
+# 三つ目の文の前に置いてよい言葉（続く研究で同じ調子にならないように）
+THREE_LEADS = ("それによると、", "結果はこうだ。")
+
+
+def _three_issues(text: str, allowed: dict[str, str]) -> list[str]:
+    """3 研究（三つの短い文）：誰に何をしたか・発表した人と年・分かったことの 3 つの記号を、この順で
+    続けて置く（_three_form。三つ目の前に THREE_LEADS の言葉だけを置いてよい）。"""
+    kinds = ("finding_how", "finding_by", "finding_say")
+    ids = [
+        key for kind, key in marks(text) if kind in kinds and mark("finding_how", key) in allowed
+    ]
+    out = []
+    lead = f"(?:{'|'.join(THREE_LEADS)})?"
+    for key in dict.fromkeys(ids):
+        how, by, say = (rf"\{{\{{{kind}:\s*{re.escape(key)}\s*\}}\}}" for kind in kinds)
+        rest, n = re.subn(rf"{how}\s*{by}\s*ものだ。\s*{lead}\s*{say}", "", text)
+        if n == 1 and not any(k in kinds and i == key for k, i in marks(rest)):
+            continue
+        out.append(
+            f"{CHECK}研究：この研究は、三つの短い文で続けて話す（「{_three_form(key)}」の形。三つ目の"
+            f"文の前には「{'」か「'.join(THREE_LEADS)}」だけを置ける。三つの記号のあいだにほかの"
+            f"言葉を入れず、同じ段落に一度だけ置く）{_q(text)}"
+        )
+    return out
+
+
 def _say_issues(text: str) -> list[str]:
     """3 研究：短い一文のすぐあとは、段落の終わりか次の文（「、」「と」「という」で続けない）。
     「」『』で括らない（括弧の中では文が切れず、あとの研究の言葉まで研究の文になる）。"""
@@ -789,7 +914,35 @@ def _need_issues(ch: dict[str, Any], data: EpisodeData, body: list[dict[str, Any
     ]
 
 
-def _order_issues(ch: dict[str, Any], body: list[dict[str, Any]]) -> list[str]:
+def _now_value_issues(body: list[dict[str, Any]]) -> list[str]:
+    """今の数字の章で、語りが数を読む統計は NOW_VALUES_MAX 個まで。"""
+    keys = dict.fromkeys(
+        key for seg in body for kind, key in marks(seg.get("text") or "") if kind == "stat_value"
+    )
+    if len(keys) <= NOW_VALUES_MAX:
+        return []
+    return [
+        f"{CHECK}読む数：この章の語りで数を読む統計は {NOW_VALUES_MAX} 個まで（今は {len(keys)}"
+        " 個）。ほかの数は、プログラムが画面と説明欄に出すので、語りでは読まない"
+    ]
+
+
+def _question_issues(
+    ch: dict[str, Any], data: EpisodeData, seq: list[tuple[str, str]]
+) -> list[str]:
+    """対処法の章で問いの前半を読んだら、後半（何ができるのか）も読む（答えは後半の問いへの答え）。"""
+    tid = ch.get("target_id") or ""
+    second = (data.targets.get(tid) or {}).get("question_second")
+    if ("question", tid) in seq and second and ("question2", tid) not in seq:
+        return [
+            f"{CHECK}問い：問いの前半（{{{{question:{tid}}}}}）を読むなら、すぐあとに続き"
+            f"（{{{{question2:{tid}}}}}）も入れる（答えは後半の問いへの答え）。問いを読まずに、答え"
+            "から入ってもよい"
+        ]
+    return []
+
+
+def _order_issues(ch: dict[str, Any], body: list[dict[str, Any]], data: EpisodeData) -> list[str]:
     """10 順：問い → 答え → 提案。試した研究の短い一文は提案より前。"""
     tid = ch.get("target_id")
     if not tid:
@@ -814,7 +967,7 @@ def _order_issues(ch: dict[str, Any], body: list[dict[str, Any]]) -> list[str]:
             f"{CHECK}順：試した研究の短い一文 {{{{finding_say:{tested}}}}} は、提案 "
             f"{{{{proposal:{tid}}}}} より前に置く"
         )
-    return out
+    return out + _question_issues(ch, data, seq)
 
 
 def _call_count(chapter: dict[str, Any]) -> int:
@@ -928,8 +1081,7 @@ def s_chapter_issues(
                 role,
                 stat_para=bool(here & set(STAT_KINDS)),
                 proposal_para="proposal" in here,
-                research_para=role == "study"
-                or (role in COPING_ROLES and bool(here & set(FINDING_KINDS))),
+                research_para=bool(here & set(FINDING_KINDS)),
                 sources=sources,
                 allowed=allowed,
             )
@@ -945,18 +1097,22 @@ def s_chapter_issues(
                 issues += _persona_issues(s, persona, others)
             ai_texts.append(s.ai)
         issues += _say_issues(text)
+        issues += _three_issues(text, allowed)
         issues += _story_after_issues(text)
     for cat in cats:
         issues += listener_issues(cat, data, names)
     issues += _repeat_issues(chapter, previous, resolver)
     issues += _opinion_repeat_issues(chapter, previous, resolver)
     issues += _need_issues(ch, data, body)
+    issues += _signpost_issues(ch, data, ai_texts)
+    if role == "stats_now":
+        issues += _now_value_issues(body)
     if persona and role == intro:
         issues += _persona_intro_issues(persona, ai_texts, role)
     elif persona and role == "stats_now":  # はじめの章で出した人物に戻る（人の一場面からの回）
         issues += _persona_intro_issues(persona, ai_texts, role, back=True)
     if role in COPING_ROLES:
-        issues += _order_issues(ch, body)
+        issues += _order_issues(ch, body, data)
     if role == "story":
         issues += _story_order_issues(body)
     if role == "ending":

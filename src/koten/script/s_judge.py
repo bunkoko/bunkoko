@@ -1,4 +1,4 @@
-"""形式 S の台本の判定役（prompts/judge_v11.md）。
+"""形式 S の台本の判定役（prompts/judge_v12.md）。
 
 プログラムの検査（s_checks）が止める機械的な問題のあと、意味の問題を LLM に 1 文ずつ見せる：
 提案に無い行いの足し・効き目の約束・研究の言い過ぎと感想・例えの中の数・記号の外の事実・
@@ -6,7 +6,9 @@
 場面の、前の章との食い違い（前の章までの語りと比べる）と、この回の例え話の人物（企画の persona）の
 仕事・暮らしとの食い違い・指すものがあいまいな言い方・はじめの章で答えを先に言うこと（judge_v10。
 2026-12-20 オーナー）・健康・お金・法律・政治の、専門家のような助言（judge_v11。2026-12-27
-オーナー）。system の手本の呼び名と仕事には、この回の人物のものを差し込む。
+オーナー）・語り手の考えに混ざった、確かめていない事実（judge_v12。2026-12-28 オーナーが「はい」と
+言った、考えを増やす話し方に合わせた）。system の手本の呼び名と仕事には、この回の人物のものを
+差し込む。
 どれか 1 つでも返れば、章は書き直しになる（合否はコードが決める）。判定役は [llm.judge]。
 """
 
@@ -49,7 +51,11 @@ BASE_PROBLEMS = {
     "research_overreach": (
         "研究が示していないことを、示したように言っている（研究が物語を確かめたと言うのも）"
     ),
-    "research_opinion": "研究の所に、語り手の感想・評価を足している",
+    "research_opinion": "研究そのものに、語り手の感想・評価を付けている",
+    "unsupported_claim": (
+        "語り手の考えの文が、確かめていない事実（人の体や心の仕組み・会社・世の中・時代）を事実として"
+        "言い切っている（考えだと分かる言い方にするか、見る人が手元で確かめられることに変える）"
+    ),
     "number_confusion": "例えの中の数が、統計と紛れる",
     "fact_unsupported": "人・作品・時代の事実を、記号の外で言っている",
     "parable_unmarked": "例え話の人物を、例え話と分からない形で出している",
@@ -178,7 +184,7 @@ def s_verdict(
 
 
 class SJudge:
-    def __init__(self, llm: ChatLLM, prompts_dir: Path, prompt: str = "judge_v11"):
+    def __init__(self, llm: ChatLLM, prompts_dir: Path, prompt: str = "judge_v12"):
         self.llm = llm
         self.system, self.user_tpl = load_prompt(prompts_dir, prompt)
 

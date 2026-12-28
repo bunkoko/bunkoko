@@ -3468,13 +3468,38 @@ def test_base_number_change_recovers_by_redrafting(shconf):  # C1・R9
     assert [r.short_id for r in read_short_lines(shconf)] == ["finding:FN-x"]
     assert usable_lines(shconf) == {}
     todo = short_todo({"chapters": [{"finding_ids": ["FN-x"]}]}, shconf)
-    assert [(x["short_id"], x["state"]) for x in todo] == [("finding:FN-x", "stale")]
+    assert [(x["short_id"], x["state"]) for x in todo] == [
+        ("finding:FN-x", "stale"),
+        ("finding_how:FN-x", "missing"),
+    ]
     fixed = {**SHORT_FINDING, "pop_point_ja": "オランダの働く人90人に尋ねたもの"}
     data = todo_drafts(_sh_drafts(fixed), {"episode_id": "E1", "short": todo}, shconf)
     items = page_items(data, config_dir=shconf)
     res = merge_checks(data, {items[0]["k"]: _sh_tap()}, shconf)
     assert res.short_added == ["finding:FN-x"]
     assert usable_lines(shconf)["finding:FN-x"].pop_point_ja == fixed["pop_point_ja"]
+
+
+def test_page_waits_only_for_the_short_lines_a_script_cannot_do_without(shconf):
+    """研究の「誰に何をしたか」の一文は、下書きが無くてもページを作れる（台本は書ける）。ほかの短い
+    言い方の下書きが無ければ、今までどおり止まる。下書きがあれば、ページで確かめられる。"""
+    from koten.sources.check import todo_drafts
+    from tests.short_fixture import HOW_ROW
+
+    def lines(*ids):
+        return {"episode_id": "E1", "short": [{"short_id": i, "state": "missing"} for i in ids]}
+
+    both = lines("finding:FN-x", "finding_how:FN-x")
+    assert [d["kind"] for d in todo_drafts(_sh_drafts(SHORT_FINDING), both, shconf)["short"]] == [
+        "finding"
+    ]
+    how = {k: v for k, v in HOW_ROW.items() if k in ("kind", "ref_id", "say_ja")}
+    with pytest.raises(SourcesError, match="finding:FN-x"):
+        todo_drafts(_sh_drafts(how), both, shconf)
+    data = todo_drafts(_sh_drafts(SHORT_FINDING, how), both, shconf)
+    items = page_items(data, config_dir=shconf)
+    res = merge_checks(data, {i["k"]: _sh_tap() for i in items}, shconf)
+    assert sorted(res.short_added) == ["finding:FN-x", "finding_how:FN-x"]
 
 
 def test_short_uses_the_current_base_for_ref_sha(shconf):

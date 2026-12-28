@@ -80,7 +80,7 @@ from koten.script.s_writer import (
 )
 from koten.script.writer import ScriptConfig
 from koten.senjin import SenjinError
-from koten.shortlines import ShortLinesError
+from koten.shortlines import OPTIONAL_KINDS, ShortLinesError
 
 MIN_PLAN_VERSION = "1.6"  # 対処法 3 つと答えをまとめる章のある企画（版 1.6）から台本を作る
 SHORT_TODO = "uv run koten short todo --episode latest"
@@ -117,8 +117,10 @@ def used_short(lines: list[dict[str, str]], senjin: Collection[str]) -> list[dic
 
 def _needed_short(data: EpisodeData) -> list[dict[str, str]]:
     """回に要るのに確かめ済みでない短い言い方。台本で使わない先人の行（オーナーの確かめ済みでない・
-    台帳に無い。Ruling R6・R17）の短い言い方は要らない。"""
-    return used_short(data.short_missing, data.senjin)
+    台帳に無い。Ruling R6・R17）の短い言い方と、無くても台本を書ける種類（OPTIONAL_KINDS。研究の
+    「誰に何をしたか」の一文。無い研究は一つの文で話す）は要らない。"""
+    lines = used_short(data.short_missing, data.senjin)
+    return [m for m in lines if m["kind"] not in OPTIONAL_KINDS]
 
 
 def short_problems(data: EpisodeData) -> list[str]:

@@ -14,7 +14,7 @@ import pytest
 
 from koten.script.placeholders import marks
 from koten.script.run import schema_errors
-from koten.script.s_layers import description_lines, screen_items
+from koten.script.s_layers import description_lines, screen_items, unread_units
 from tests.test_placeholders_s import _targets_by_tier, load, planned, s_data, s_env  # noqa: F401
 from tests.test_s_checks import chapter_with
 from tests.test_s_writer import FakeSLLM, write_all, writer
@@ -202,3 +202,96 @@ def test_question_opening_shows_the_question_on_screen(s_data):
     ch = chapter_with(data, "opening", text)
     items = [(i["kind"], i["text"]) for i in screen_items(ch, data)]
     assert items == [("thesis", "問い：{{question:t_after}}"), ("thesis", "{{question2:t_after}}")]
+
+
+# --- 語りが数を読まなかった統計も、画面と説明欄に出す（2026-12-28 オーナー） ----------------------
+
+LEAVE = (
+    "{{stat_name:s_leave@2025}}　{{stat_value:s_leave@2015}}（{{stat_year:s_leave@2015}}）"
+    "→ {{stat_value:s_leave@2025}}（{{stat_year:s_leave@2025}}）"
+)
+LEAD = (
+    "{{stat_name:s_long@2018~2025}}は、{{stat_year:s_long@2018}}の{{stat_value:s_long@2018}}から、"
+    "{{stat_year:s_long@2025}}には{{stat_value:s_long@2025}}に{{stat_move:s_long@2018~2025}}。"
+)
+
+
+def stat_rows(chapter, data):
+    """画面の数の行（seg_id と、行の頭の統計の名前の記号）。"""
+    return [
+        (i["seg_id"].split("-")[1], i["text"].split("　")[0])
+        for i in screen_items(chapter, data)
+        if i["kind"] == "stat"
+    ]
+
+
+def test_a_stat_told_only_by_its_name_is_shown_there(s_data):
+    """名前と動きだけを読んだ統計の数・年は、その段落の画面に出る。"""
+    text = f"{LEAD}\n休みのほうも見てみる。{{{{stat_name:s_leave@2015~2025}}}}は上がった。"
+    ch = chapter_with(s_data, "stats_past", text)
+    items = screen_items(ch, s_data)
+    assert ("ch1-s3", LEAVE) in [(i["seg_id"], i["text"]) for i in items]
+    unit = ("compare", "s_leave@2025", "s_leave@2015~2025")
+    assert unread_units(ch, s_data) == {"ch1-s3": [unit]}
+
+
+def test_a_stat_never_told_is_shown_on_the_next_plain_paragraph(s_data):
+    """まったく読まなかった統計は、数を読んだ段落のすぐあとの、記号の無い段落の画面に出す（数を
+    読んだ画面のグラフは崩さない）。続く段落が無ければ、数を読んだ段落に出す。"""
+    ch = chapter_with(s_data, "stats_past", LEAD + "\n数字の上では、働き方は昔と同じではない。")
+    assert stat_rows(ch, s_data) == [
+        ("s2", "{{stat_name:s_long@2025}}"),
+        ("s3", "{{stat_name:s_leave@2025}}"),
+    ]
+    alone = chapter_with(s_data, "stats_past", LEAD)
+    assert [seg for seg, _ in stat_rows(alone, s_data)] == ["s2", "s2"]
+
+
+def test_unread_now_stats_are_shown_and_described(s_data):
+    text = (
+        "{{stat_name:s_stress@2025}}は{{stat_value:s_stress@2025}}だ。\n"
+        "ある人の一日を思い浮かべてみる。\n夕方、紙の下のほうは、まだ残っている。"
+    )
+    ch = chapter_with(s_data, "stats_now", text)
+    assert stat_rows(ch, s_data) == [
+        ("s2", "{{stat_name:s_stress@2025}}"),
+        ("s3", "{{stat_name:s_week@2025}}"),
+        ("s3", "{{stat_name:s_over@2025}}"),
+    ]
+    # 出典は、数の項目のある最後の段落に、読まなかった統計の分も
+    src = [i for i in screen_items(ch, s_data) if i["kind"] == "source"]
+    assert [i["seg_id"] for i in src] == ["ch2-s3"]
+    lines = description_lines({"chapters": [ch]}, s_data)
+    assert [x for x in lines if x.startswith("{{stat:")] == [
+        "{{stat:s_stress@2025}}",
+        "{{stat:s_week@2025}}",
+        "{{stat:s_over@2025}}",
+    ]
+
+
+def test_unread_stats_are_not_shown_over_the_persona_scene(s_data):
+    """数を読んだ段落のすぐあとが例え話の人物の場面なら、読まなかった統計は数を読んだ段落に出す
+    （人物の場面の語りに、関わりの無い数字の画面を重ねない）。"""
+    name = s_data.plan["persona"]["name"]
+    text = f"{{{{stat_name:s_stress@2025}}}}は{{{{stat_value:s_stress@2025}}}}だ。\n夕方の{name}。"
+    ch = chapter_with(s_data, "stats_now", text)
+    assert [seg for seg, _ in stat_rows(ch, s_data)] == ["s2", "s2", "s2"]
+
+
+def test_other_chapters_have_no_unread_stats(s_data):
+    ch = chapter_with(s_data, "opening", "{{stat_name:s_long@2018~2025}}は減った。")
+    assert unread_units(ch, s_data) == {}
+    assert unread_units({**ch, "role": "stats_past", "segments": []}, s_data) == {}
+
+
+def test_a_study_told_in_three_sentences_is_on_screen_and_in_the_description(s_data):
+    text = (
+        "{{finding_how:FN-s-study1}}{{finding_by:FN-s-study1}}ものだ。{{finding_say:FN-s-study1}}"
+    )
+    ch = chapter_with(s_data, "study", text)
+    items = [i["text"] for i in screen_items(ch, s_data)]
+    assert "{{finding_src:FN-s-study1}}の研究" in items
+    assert "{{finding_pop_point:FN-s-study1}}" in items
+    assert "{{finding_src:FN-s-study1}}：{{finding:FN-s-study1}}" in description_lines(
+        {"chapters": [ch]}, s_data
+    )

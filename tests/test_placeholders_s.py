@@ -194,7 +194,8 @@ def test_missing_series_short_line_stops_the_name(s_env):
 
 
 def test_all_short_lines_present(s_data):
-    assert s_data.short_missing == []
+    # 無いのは、研究の「誰に何をしたか」の一文だけ（無くても台本は書ける）
+    assert {m["kind"] for m in s_data.short_missing} == {"finding_how"}
     r = resolver_for(s_data)
     for kind, col in (
         ("finding_say", "say_ja"),

@@ -1,4 +1,4 @@
-"""形式 S の判定役（koten.script.s_judge と prompts/judge_v11.md）。
+"""形式 S の判定役（koten.script.s_judge と prompts/judge_v12.md）。
 
 決まりの文は、s_data の企画の例え話の人物（台帳の先頭 P01）を差し込んだ system（SYSTEM）で見る。
 """
@@ -31,7 +31,7 @@ from tests.test_s_checks import GOOD, chapter_with
 PROMPTS = REPO_ROOT / "prompts"
 PERSONA = load_personas(DEFAULT_CONFIG_DIR)[0]  # s_data の企画の例え話の人物（P01）
 NAME = PERSONA["name"]
-RAW_SYSTEM = load_prompt(PROMPTS, "judge_v11")[0]
+RAW_SYSTEM = load_prompt(PROMPTS, "judge_v12")[0]
 SYSTEM = fill(RAW_SYSTEM, persona_name=NAME, persona_job=PERSONA["job"])
 EXTRA = "仕事が終わらない日は、夜まで続くのかもしれない。"
 
@@ -161,7 +161,7 @@ def test_verdict_ignores_unknown_problem_and_formats_all():
 
 def test_problems_match_schema():
     items = S_JUDGE_SCHEMA["properties"]["sentences"]["items"]["properties"]["problems"]["items"]
-    assert set(items["enum"]) == set(BASE_PROBLEMS) and len(BASE_PROBLEMS) == 14
+    assert set(items["enum"]) == set(BASE_PROBLEMS) and len(BASE_PROBLEMS) == 15
     assert set(PROBLEMS) - set(BASE_PROBLEMS) == {"listener_claim", "listener_off"}
 
 
@@ -388,6 +388,11 @@ def test_judge_v10_does_not_call_the_guide_examples_vague():
             "expert_advice",
             "健康・お金・法律・政治の助言をしているか、語り手が専門家や経験者のふりをしている",
         ),
+        (
+            "unsupported_claim",
+            "語り手の考えの文が、確かめていない事実（人の体や心の仕組み・会社・世の中・時代）を事実として"
+            "言い切っている（考えだと分かる言い方にするか、見る人が手元で確かめられることに変える）",
+        ),
     ],
 )
 def test_new_problems_are_issues(s_data, key, words):
@@ -413,16 +418,47 @@ def test_judge_v11_names_expert_advice():
     assert "見る人に勧めずに描くだけの文" in allowed
 
 
-def test_script_defaults_are_v15_and_judge_v11():
+def test_judge_v12_stops_unchecked_facts_but_not_thoughts():
+    """2026-12-28 オーナーが「はい」と言った話し方（語り手の考えを三割ほどに）に合わせる：考えに
+    混ざった、確かめていない事実を止め、考え・身近な例・反対の声への答え・道しるべは止めない。"""
+    claim = next(x for x in SYSTEM.splitlines() if x.startswith("- unsupported_claim："))
+    for word in ("人の体や心の仕組み", "会社", "世の中", "時代の移り変わり"):
+        assert word in claim, word
+    assert "「人の頭は、終わっていないことほど覚えている。」" in claim
+    assert "誰でも手元で確かめられること" in claim
+    assert "考えの言い方を付けても、体や心の仕組みを説明する文" in claim
+    opinion = next(x for x in SYSTEM.splitlines() if x.startswith("- research_opinion："))
+    assert "研究のあとで、私たちの毎日について話す文は、これに当たらない" in opinion
+    allowed = SYSTEM.split("問題としないもの")[1].split("迷うときは")[0]
+    assert "「私たち」で話す、語り手の考えの文" in allowed
+    assert "毎日の場面で思い浮かべる身近な例" in allowed
+    assert "見る人が言いたくなる反対の声を先に言い、認めてから答える文" in allowed
+    assert "はじめの章で答えの数だけを言うのは early_answer にしない" in allowed
+    assert "同じ向きで、動きを短く言い直す文" in allowed
+
+
+def test_the_approved_sample_uses_only_what_the_judge_allows():
+    """判定役が「問題としない」と挙げる文の例は、オーナーが「いい感じ」と言った見本にある文。"""
+    sample = (REPO_ROOT / "docs/research/2026-12-28-script-compare/sample.md").read_text("utf-8")
+    for text in (
+        "思い当たる人もいるだろう。",
+        "私の答えを三つ、順番に話していく。",
+        "一つ目の答えはこうだ。",
+        "長く働く人は減った。",
+    ):
+        assert text in SYSTEM and text in sample, text
+
+
+def test_script_defaults_are_v16_and_judge_v12():
     from koten.config import load_settings
     from koten.script.writer import ScriptConfig
 
-    assert ScriptConfig().s_prompt == "script_v15"
-    assert ScriptConfig().s_judge_prompt == "judge_v11"
+    assert ScriptConfig().s_prompt == "script_v16"
+    assert ScriptConfig().s_judge_prompt == "judge_v12"
     script = load_settings(DEFAULT_CONFIG_DIR / "settings.toml").section("script")
-    assert script["s_prompt"] == "script_v15" and script["s_judge_prompt"] == "judge_v11"
+    assert script["s_prompt"] == "script_v16" and script["s_judge_prompt"] == "judge_v12"
     j = FakeJudge()
-    assert SJudge(j, PROMPTS).system == RAW_SYSTEM  # SJudge の既定も judge_v11
+    assert SJudge(j, PROMPTS).system == RAW_SYSTEM  # SJudge の既定も judge_v12
 
 
 # ---- 聞き手の猫の文（listener）。猫の文を番号つきで見せる ----

@@ -526,9 +526,7 @@ def test_unused_senjin_no_base_is_not_in_the_stop_show_or_todo(s_env, eid, monke
     dest = tmp_path / "short.json"
     todo = CliRunner().invoke(app, ["short", "todo", "--episode", eid, "--out", str(dest), *st])
     assert todo.exit_code == 0, todo.output
-    assert [x["short_id"] for x in json.loads(dest.read_text("utf-8"))["short"]] == [
-        "finding:FN-s-why"
-    ]
+    assert needed_short(dest) == ["finding:FN-s-why"]
 
 
 # --- 最後の見直しの直し（I2・M6・M9） --------------------------------------------------------
@@ -640,28 +638,23 @@ def test_short_todo_skips_senjin_rows_the_owner_has_not_checked(s_env, tmp_path)
     # オーナーが確かめた先人の行（planned の SJ-m）は、今までどおり確かめに出す
     r = CliRunner().invoke(app, ["short", "todo", "--episode", eid, "--out", str(dest), *st])
     assert r.exit_code == 0, r.output
-    assert {x["short_id"] for x in json.loads(dest.read_text("utf-8"))["short"]} == {
-        "finding:FN-s-why",
-        "senjin:SJ-m",
-    }
+    assert set(needed_short(dest)) == {"finding:FN-s-why", "senjin:SJ-m"}
     assert "外しました" not in r.output
     write_senjin(s_env.config_dir, {"senjin_id": "SJ-m", "targets": "t_after"})  # 印の無い行
     assert "senjin:SJ-m" in {m["short_id"] for m in load(s_env, eid).short_missing}
     r = CliRunner().invoke(app, ["short", "todo", "--episode", eid, "--out", str(dest), *st])
     assert r.exit_code == 0, r.output
-    assert [x["short_id"] for x in json.loads(dest.read_text("utf-8"))["short"]] == [
-        "finding:FN-s-why"
-    ]
+    assert needed_short(dest) == ["finding:FN-s-why"]
     assert (
         "先人の行 SJ-m は、オーナーがまだ確かめていないので外しました"
         "（台本でも読みません。確かめるなら uv run koten senjin list）"
     ) in r.output
-    # その行だけが足りないときも、確かめ済みと言う（外したことも言う）
+    # その行だけが足りないとき、台本に要る行は残らない（外したことは言う。残りは、無くてもよい行）
     write_shorts(s_env.config_dir, skip=("senjin:SJ-m",))
     r = CliRunner().invoke(app, ["short", "todo", "--episode", eid, "--out", str(dest), *st])
     assert r.exit_code == 0, r.output
     assert "先人の行 SJ-m は、オーナーがまだ確かめていないので外しました" in r.output
-    assert "どれも確かめ済みです" in r.output
+    assert needed_short(dest) == [] and "無くても台本は書けるが" in r.output
 
 
 # --- 最後の見直しの直し（M6）：仕事面＋気持ちの面＋3 つ目の対処法の回を、本当の企画で ------
@@ -678,19 +671,30 @@ def say(fid):
     return f"{{{{finding_src:{fid}}}}}の研究によると、{{{{finding_say:{fid}}}}}"
 
 
-def plan_paragraphs(ch, prompt, main):
+def needed_short(dest):
+    """short todo が書き出した行のうち、台本に要る行（無くてもよい、研究の調べ方の一文は除く）。"""
+    from koten.shortlines import OPTIONAL_KINDS
+
+    ids = [x["short_id"] for x in json.loads(dest.read_text("utf-8"))["short"]]
+    return [i for i in ids if i.split(":", 1)[0] not in OPTIONAL_KINDS]
+
+
+def plan_paragraphs(ch, prompt, main, plan):
     """企画の章（鍵）から、その章の要る記号をそろえた段落（GOOD と同じ形。統計・物語・おわりの章は
     GOOD のまま）。main は回の問いの的（企画の thesis.target_id。まとめの章はその問いを読む）。"""
-    from tests.test_s_checks import GOOD
+    from koten.script.s_marks import COUNT_WORDS
+    from tests.test_s_checks import GOOD, SIGNPOST
 
     role = ch["role"]
+    answers = [c["chapter_id"] for c in plan["chapters"] if c["role"] in COPING]
     if role in COPING:
+        no = COUNT_WORDS[answers.index(ch["chapter_id"]) + 1]
         t, basis = ch["target_id"], ch.get("basis") or {}
         why, tested = basis.get("why"), basis.get("tested")
         rest = [f for f in ch.get("finding_ids") or [] if f not in (why, tested)]
         paras = [f"{{{{question:{t}}}}}。{{{{question2:{t}}}}}。"]
         paras += [say(f) for f in (why, *rest) if f]
-        paras.append(f"私の答えはこうだ。{{{{answer:{t}}}}}。")
+        paras.append(f"{no}つ目の答えはこうだ。{{{{answer:{t}}}}}。")
         sid = ch.get("senjin_id")
         if sid and "昔の人の話は無い" not in prompt:
             paras.append(
@@ -711,7 +715,10 @@ def plan_paragraphs(ch, prompt, main):
             "ここまでを、まとめておく。",
             line + "".join(f"そして、{{{{answer:{x}}}}}。" for x in more),
         ]
-    return [p for p in GOOD[role].split("\n") if p.strip()]
+    text = GOOD[role]
+    if role == "opening":
+        text = text.replace(SIGNPOST, SIGNPOST.replace("二つ", f"{COUNT_WORDS[len(answers)]}つ"))
+    return [p for p in text.split("\n") if p.strip()]
 
 
 class PlanWriter:
@@ -723,6 +730,7 @@ class PlanWriter:
     def __init__(self, plan):
         self.chapters = {c["chapter_id"]: c for c in plan["chapters"]}
         self.main = plan["thesis"]["target_id"]
+        self.plan = plan
         self.calls: Counter[str] = Counter()
 
     def complete(self, system, user, schema=None):
@@ -732,7 +740,7 @@ class PlanWriter:
         self.calls[cid] += 1
         out = {
             "title": TITLES.get(role, TITLES["coping"]),
-            "paragraphs": plan_paragraphs(self.chapters[cid], user, self.main),
+            "paragraphs": plan_paragraphs(self.chapters[cid], user, self.main, self.plan),
             "episode_title": EPISODE_TITLE if role == "opening" else "",
             "comment_prompt": COMMENT if role == "ending" else "",
         }
@@ -828,9 +836,7 @@ def test_repeated_ending_across_chapters_triggers_a_rewrite(s_env, eid):
     bridge = "これは、今の私たちの一日にも重なるところがある。"
 
     def coping(n):
-        return (
-            GOOD["coping"] + "\n" + (bridge if n == 1 else "Aさんの机の上にも、似た迷いがある。")
-        )
+        return GOOD["coping"] + "\n" + (bridge if n == 1 else "Aさんの机の上にも、似た迷いがある。")
 
     w = Writer(over={"study": GOOD["study"] + "\n" + bridge, "coping": coping})
     r, _ = run(s_env, eid, writer=w)

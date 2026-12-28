@@ -14,6 +14,13 @@
 今までの「数字から」）で変わる：数字から＝統計の名前と動き（要る）、人の一場面から＝統計の名前と
 動き（要らない。人物の呼び名は s_checks が見る）、回の問いから＝統計の名前と動きに回の問いの記号を
 足す（問いが要る。答え・提案は使えない）。
+
+数字の 2 章で、語りが数まで読むのは頭の統計 1 つ（lead_stat。今の数字の章は、あと 1 つまで読んで
+よい）。ほかの統計の数・年・出典は、画面と説明欄に出す（s_layers.stat_units）。
+
+研究の話し方は 2 つ（how_ready が決める。1 つの研究に、どちらか片方の記号だけを使える）：
+- 三つの短い文：{{finding_how:ID}}{{finding_by:ID}}ものだ。{{finding_say:ID}}
+- 一つの文：{{finding_src:ID}}の研究によると、{{finding_say:ID}}
 """
 
 from __future__ import annotations
@@ -21,6 +28,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from koten.findings import published_by
 from koten.plan.layout import normalize_layout
 from koten.plan.planner import COPING_ROLES
 from koten.script.placeholders import (
@@ -30,6 +38,7 @@ from koten.script.placeholders import (
     UnresolvedPlaceholder,
     marks,
 )
+from koten.shortlines import short_id
 from koten.stats.keys import KeyFormatError, parse_key
 
 if TYPE_CHECKING:
@@ -37,7 +46,7 @@ if TYPE_CHECKING:
     from koten.script.placeholders import Resolver
 
 # 答えが「。」で終わる記号（そのあとで文が終わる）
-SENTENCE_MARKS = ("finding_say", "senjin", "senjin_who", "synopsis", "scene")
+SENTENCE_MARKS = ("finding_say", "finding_how", "senjin", "senjin_who", "synopsis", "scene")
 TERMINATORS = "。！？"
 CLOSERS = "」』）)"  # 文の終わりの「。」のあとに付く閉じ括弧は、前の文に付ける
 BRACKETS = {"「": "」", "『": "』"}  # この括弧の中では文を切らない（例え話の会話）
@@ -127,6 +136,49 @@ def _moved(key: str, data: EpisodeData) -> bool:
     return _is_compare(key) and (data.stats.get(key) or {}).get("move") != UNCHANGED
 
 
+def lead_stat(chapter: dict[str, Any], data: EpisodeData) -> str | None:
+    """数字の章で、数まで必ず語りで読む頭の統計の鍵。昔と比べる章は、いちばん頭の、動いた比べる鍵
+    （どれも動かなければ頭の比べる鍵、比べる鍵が無ければ頭の鍵）。今の数字の章は頭の鍵。"""
+    keys = _chapter_keys(chapter)
+    if not keys:
+        return None
+    if chapter.get("role") != "stats_past":
+        return keys[0]
+    return next(
+        (k for k in keys if _moved(k, data)), next((k for k in keys if _is_compare(k)), keys[0])
+    )
+
+
+def how_ready(fid: str, data: EpisodeData) -> bool:
+    """研究を三つの短い文で話せるか：確かめた「誰に何をしたか」の一文（短い言い方の台帳の
+    finding_how の行）があり、発表した所・人・年も言える。"""
+    return short_id("finding_how", fid) in data.short and bool(
+        published_by(data.findings.get(fid) or {})
+    )
+
+
+def finding_kinds(fid: str, data: EpisodeData) -> tuple[str, ...]:
+    """その研究を話すときに使う記号の種類（読む順）。"""
+    if how_ready(fid, data):
+        return ("finding_how", "finding_by", "finding_say")
+    return ("finding_src", "finding_say")
+
+
+def _past_marks(chapter: dict[str, Any], data: EpisodeData) -> list[tuple[str, str]]:
+    """昔と比べる章の統計の記号：頭の統計（lead_stat）は名前・年・数・動き・出典、ほかの統計は
+    名前と（動いたなら）動きだけ。"""
+    out: list[tuple[str, str]] = []
+    lead = lead_stat(chapter, data)
+    for key in _chapter_keys(chapter):
+        if key == lead:
+            out += _stat_marks(_with_endpoints([key]))
+            continue
+        out.append(("stat_name", key))
+        if _moved(key, data):
+            out.append(("stat_move", key))
+    return out
+
+
 def _opening_marks(chapter: dict[str, Any], data: EpisodeData) -> list[tuple[str, str]]:
     """はじめの章の統計の記号：数と年は読まない（次の昔と比べる章で読む。2026-12-10 オーナーの
     見直し）。名前は鍵すべて、動きは動いた比べる鍵だけ。"""
@@ -204,19 +256,20 @@ def _allowed_pairs(chapter: dict[str, Any], data: EpisodeData) -> list[tuple[str
     pairs: list[tuple[str, str]] = []
     if role == "opening":
         pairs += _opening_marks(chapter, data) + _opening_questions(data)
-    elif role in ("stats_past", "stats_now"):
+    elif role == "stats_past":
+        pairs += _past_marks(chapter, data)
+    elif role == "stats_now":
         pairs += _stat_marks(stat_keys_for(chapter, plan))
-        if role == "stats_now":
-            pairs += [("stat_name", k) for k in _with_endpoints(_past_keys(plan))]
+        pairs += [("stat_name", k) for k in _with_endpoints(_past_keys(plan))]
     elif role == "study":
         for fid in chapter.get("finding_ids") or []:
-            pairs += [("finding_say", fid), ("finding_src", fid)]
+            pairs += [(k, fid) for k in finding_kinds(fid, data)]
     elif role in COPING_ROLES:
         tid = chapter.get("target_id")
         if tid:
             pairs += [(k, tid) for k in ("question", "question2", "answer", "proposal")]
         for fid in chapter.get("finding_ids") or []:
-            pairs += [("finding_say", fid), ("finding_src", fid)]
+            pairs += [(k, fid) for k in finding_kinds(fid, data)]
         sid = _senjin_id(chapter, data)
         if sid:
             pairs += [(k, sid) for k in SENJIN_KINDS_ALLOWED]
@@ -303,39 +356,23 @@ def needs(chapter: dict[str, Any], data: EpisodeData) -> list[Need]:
     if role == "opening":
         out += _opening_needs(chapter, data)
     elif role == "stats_past":
-        for key in _chapter_keys(chapter):
-            out.append(Need(("stat_name",), key, f"統計の名前（{{{{stat_name:{key}}}}}）を入れる"))
-            for end in endpoints(key) or [key]:
-                out.append(Need(("stat_value",), end, f"数（{{{{stat_value:{end}}}}}）を入れる"))
-            for end in endpoints(key):
-                out.append(Need(("stat_year",), end, f"年（{{{{stat_year:{end}}}}}）を入れる"))
+        out += _past_needs(chapter, data)
     elif role == "stats_now":
-        for key in _chapter_keys(chapter):
+        if key := lead_stat(chapter, data):
             out.append(Need(("stat_name",), key, f"統計の名前（{{{{stat_name:{key}}}}}）を入れる"))
             out.append(Need(("stat_value",), key, f"数（{{{{stat_value:{key}}}}}）を入れる"))
     elif role == "study":
-        out += _finding_needs(chapter)
+        out += _finding_needs(chapter, data)
     elif role in COPING_ROLES:
+        # 問い（question・question2）は使ってよいが、要らない（答えから入ってよい。問いは画面の
+        # 答えのカードに出る。2026-12-28 オーナーが「はい」と言った見本の話し方）
         tid = chapter.get("target_id")
         if tid:
-            out.append(
-                Need(("question",), tid, f"この章の問い（{{{{question:{tid}}}}}）を語りに入れる")
-            )
-            # 答えは後半の問い（何ができるのか）への答えなので、続きも読む（Mac の報告 2026-12-16）
-            if _has_second(tid, data):
-                out.append(
-                    Need(
-                        ("question2",),
-                        tid,
-                        f"問いの続き（{{{{question2:{tid}}}}}）を、問いのすぐあとに入れる"
-                        "（答えは後半の問いへの答えなので、後半を抜かない）",
-                    )
-                )
             out += [
                 Need(("answer",), tid, f"答え（{{{{answer:{tid}}}}}）をこの章の語りに入れる"),
                 Need(("proposal",), tid, f"提案（{{{{proposal:{tid}}}}}）を語りに入れる"),
             ]
-        out += _finding_needs(chapter)
+        out += _finding_needs(chapter, data)
         sid = _senjin_id(chapter, data)
         if sid:
             out.append(Need(("senjin",), sid, f"先人のしたこと（{{{{senjin:{sid}}}}}）を入れる"))
@@ -392,12 +429,46 @@ def episode_answers(data: EpisodeData) -> list[str]:
     ]
 
 
-def _finding_needs(chapter: dict[str, Any]) -> list[Need]:
+# 答えの数と番号を言う漢数字（道しるべ。「二つ」「一つ目の答え」）。答えは回に 5 つまで
+COUNT_WORDS = ("", "一", "二", "三", "四", "五")
+
+
+def answer_chapter_ids(data: EpisodeData) -> list[str]:
+    """答えのある対処法の章の ID（企画の順。episode_answers と同じ章）。"""
+    return [
+        c.get("chapter_id") or ""
+        for c in data.plan.get("chapters", [])
+        if c.get("role") in COPING_ROLES and c.get("target_id") in data.targets
+    ]
+
+
+def _past_needs(chapter: dict[str, Any], data: EpisodeData) -> list[Need]:
+    """昔と比べる章の要る記号：頭の統計（lead_stat）の名前・年・数（動きは、読んでも読まなくてもよい）。
+    ほかの統計は語りに無くてよい（読まなければ、画面と説明欄に出る）。"""
+    key = lead_stat(chapter, data)
+    if not key:
+        return []
+    out = [Need(("stat_name",), key, f"統計の名前（{{{{stat_name:{key}}}}}）を入れる")]
+    for end in endpoints(key) or [key]:
+        out.append(Need(("stat_value",), end, f"数（{{{{stat_value:{end}}}}}）を入れる"))
+    for end in endpoints(key):
+        out.append(Need(("stat_year",), end, f"年（{{{{stat_year:{end}}}}}）を入れる"))
+    return out
+
+
+def _finding_needs(chapter: dict[str, Any], data: EpisodeData) -> list[Need]:
     out: list[Need] = []
     for fid in chapter.get("finding_ids") or []:
-        out.append(
-            Need(("finding_say",), fid, f"研究の短い一文（{{{{finding_say:{fid}}}}}）を入れる")
-        )
+        say = Need(("finding_say",), fid, f"研究の短い一文（{{{{finding_say:{fid}}}}}）を入れる")
+        if how_ready(fid, data):
+            how, by = mark("finding_how", fid), mark("finding_by", fid)
+            out += [
+                Need(("finding_how",), fid, f"研究で誰に何をしたかの一文（{how}）を入れる"),
+                Need(("finding_by",), fid, f"研究を発表した人と年（{by}ものだ。）を入れる"),
+                say,
+            ]
+            continue
+        out.append(say)
         out.append(
             Need(
                 ("finding_src",),
@@ -420,8 +491,8 @@ def balanced(text: str) -> bool:
 
 
 def sentences(text: str, resolver: Resolver) -> list[Sentence]:
-    """語りを文に切る。「。！？」と、答えが「。」で終わる記号（finding_say・senjin・senjin_who・
-    synopsis・scene）のあとで切る。記号の中と、「」『』の中では切らない（例え話の会話
+    """語りを文に切る。「。！？」と、答えが「。」で終わる記号（finding_say・finding_how・senjin・
+    senjin_who・synopsis・scene）のあとで切る。記号の中と、「」『』の中では切らない（例え話の会話
     「お先に失礼します。」と言った。は 1 文）。括弧が閉じていない段落は、括弧を見ずに切る（閉じ
     忘れで文を隠さない）。空の切れ端は文にしない。"""
     pieces: list[str] = []

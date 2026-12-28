@@ -3572,7 +3572,7 @@ def short_todo_cmd(
     from koten.db import connect
     from koten.script.data import load_plan_senjin
     from koten.script.s_run import used_short
-    from koten.shortlines import short_todo
+    from koten.shortlines import OPTIONAL_KINDS, short_todo
 
     s = _settings(settings)
     conn = connect(s.ssd_root)
@@ -3628,10 +3628,16 @@ def short_todo_cmd(
     dest = Path(out) if out else REPO_ROOT / "docs" / "checks" / f"{episode}-short.json"
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_text(json.dumps(todo, ensure_ascii=False, indent=1) + "\n", "utf-8")
+    optional = [x["short_id"] for x in lines if x["kind"] in OPTIONAL_KINDS]
     typer.echo(
         f"{dest} に、確かめが要る短い言い方 {len(lines)} 件を書きました。"
         "GitHub に入れて、Claude に「この回の短い言い方を下書きして」と伝える"
     )
+    if optional:
+        typer.echo(
+            f"うち {len(optional)} 件（{'・'.join(optional)}）は、研究の「誰に何をしたか」の一文。"
+            "無くても台本は書けるが、確かめると、その研究を三つの短い文で話せる"
+        )
 
 
 @short_app.command("accept")

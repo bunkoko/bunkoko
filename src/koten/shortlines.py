@@ -7,6 +7,8 @@
 
 - 研究：say_ja（20〜90字・「。」で終える・である調）、
   pop_point_ja（40字まで・名詞の形）・limits_point_ja（80字まで・名詞の形。「・」でつないでよい）
+- 研究の調べ方（finding_how。元の行は研究と同じ）：say_ja（20〜90字・誰に何をしたかの 1 文で、
+  「研究がある。」「実験がある。」などで終える）。無くても台本は書ける（その研究は 1 文で話す）
 - 数字（series・stat）：say_ja（40字まで・名詞の形。増え方の言葉は書かない）
 - 先人：who_ja（1文・60字まで・「。」で終える）と、出典・確かめた場所（evidence。
   ウィキペディアは使えない。「」の引用は書かない）
@@ -59,9 +61,10 @@ SHORT_COLUMNS = (
     "checked_sha",
     "note",
 )
-KINDS = ("finding", "series", "stat", "senjin")
+KINDS = ("finding", "finding_how", "series", "stat", "senjin")
 KIND_JA = {
     "finding": "研究の短い言い方",
+    "finding_how": "研究の「誰に何をしたか」の一文",
     "series": "数字の短い言い方",
     "stat": "数字の短い言い方",
     "senjin": "昔の人の「どんな人か」",
@@ -69,10 +72,13 @@ KIND_JA = {
 # その種類で書く欄。ほかの欄は空でなければ問題
 TEXT_FIELDS = {
     "finding": ("say_ja", "pop_point_ja", "limits_point_ja"),
+    "finding_how": ("say_ja",),
     "series": ("say_ja",),
     "stat": ("say_ja",),
     "senjin": ("who_ja", "source_url", "source_where", "evidence"),
 }
+# 無くても台本を書ける種類（書き出しはするが、koten script を止めない）
+OPTIONAL_KINDS = ("finding_how",)
 # オーナーが任せた確かめ（2026-12-09 オーナー「アは基本あなたの判断でおねがい」）：Claude が
 # 元の文（先人は出典の本文も）と比べて確かめた行。オーナーの印とは分けて書き、どちらも語りで使える。
 # オーナーがページで押すと、その行はオーナーの印に置き換わる
@@ -89,6 +95,8 @@ CHANGE_WORDS = ("増え", "減っ", "減り", "上が", "下が", "高ま", "低
 DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}$")
 NUMBER = re.compile(r"[0-9]+(?:\.[0-9]+)?")
 QUOTES = re.compile(r"[「」『』]")
+# 研究の調べ方の一文の終わり（語りでは、続けて「{{finding_by:…}}ものだ。」と受ける）
+HOW_END = re.compile(r"(?:研究|実験|調査|分析)がある。$")
 EVIDENCE_QUOTES = re.compile(r"[「」]")  # 確かめた様子では、書名の『』は使ってよい
 END_MARKS = "。．. ？?！!"
 
@@ -143,12 +151,14 @@ def short_sha(s: ShortLine) -> str:
 # 元の行：kind → (ファイル, ID の列)。series は stat_series.csv を読む
 _BASE_SOURCES = {
     "finding": (FINDINGS_FILE, "finding_id"),
+    "finding_how": (FINDINGS_FILE, "finding_id"),
     "series": (SERIES_FILE, "series_id"),
     "stat": (STATS_FILE, "stat_id"),
     "senjin": (SENJIN_FILE, "senjin_id"),
 }
 _BASE_COLUMNS = {
     "finding": ("claim_ja", "population_ja", "limits_ja"),
+    "finding_how": ("claim_ja", "population_ja", "limits_ja"),
     "series": ("label", "unit"),
     "stat": ("label", "unit"),
     "senjin": ("person_ja", "text_ja", "source_url"),
@@ -281,6 +291,8 @@ def short_problems(
         allowed = _numbers(base_text(kind, base))
     if kind == "finding":
         out += _finding_problems(v, allowed, blocked)
+    elif kind == "finding_how":
+        out += _how_problems(v, allowed, blocked)
     elif kind == "senjin":
         out += _senjin_problems(v, allowed, blocked)
     else:
@@ -301,6 +313,23 @@ def _finding_problems(
         if v.get(col):
             mx = LIMITS_POINT_MAX if col == "limits_point_ja" else POINT_MAX
             out += _noun_problems(col, v[col], mx)
+    return out
+
+
+def _how_problems(
+    v: Mapping[str, str], allowed: list[str] | None, blocked: dict[str, list[str]]
+) -> list[str]:
+    text = v.get("say_ja", "")
+    if not text:
+        return []
+    out = _common_problems("say_ja", text, allowed=allowed, blocked=blocked)
+    out += _sentence_problems("say_ja", text, SAY_MIN, SAY_MAX)
+    if text.count("。") > 1:
+        out.append("say_ja は1文で書く（「。」は終わりの1つだけ）")
+    if not HOW_END.search(text):
+        out.append(
+            "say_ja は「研究がある。」「実験がある。」「調査がある。」「分析がある。」で終える"
+        )
     return out
 
 
@@ -436,6 +465,7 @@ def needed_refs(plan: Mapping[str, Any]) -> list[tuple[str, str]]:
             add("stat" if k.kind == "stat" else "series", k.ident)
         for fid in ch.get("finding_ids") or []:
             add("finding", str(fid).strip())
+            add("finding_how", str(fid).strip())
         if ch.get("senjin_id"):
             add("senjin", str(ch["senjin_id"]).strip())
     return out

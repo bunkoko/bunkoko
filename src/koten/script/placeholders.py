@@ -26,6 +26,9 @@
   統計の名前（短い言い方）・数と単位・年（期）・動きの言葉・出典。鍵は stat と同じ
 - {{finding_say:<FN-…>}}・{{finding_pop_point:<FN-…>}}・{{finding_limits_point:<FN-…>}}
   研究の短い一文・調べた人（名詞の形）・限界（名詞の形）。確かめた短い言い方だけ
+- {{finding_how:<FN-…>}}・{{finding_by:<FN-…>}}
+  研究を三つの短い文で話すときの、誰に何をしたかの一文（確かめた短い言い方だけ）と、
+  発表した所・人・年（台帳の所属・著者・年からコードが作る。「…が、2025年に発表した」）
 - {{senjin:<SJ-…>}}・{{senjin_name:<SJ-…>}}・{{senjin_who:<SJ-…>}}・{{senjin_src:<SJ-…>}}
   先人のしたこと・名前・どんな人か（短い言い方）・出典
 - {{question:<的>}}・{{question2:<的>}}・{{answer:<的>}}・{{proposal:<的>}}
@@ -41,6 +44,7 @@ import re
 from typing import TYPE_CHECKING, Any
 
 from koten.authors import author_label, translator_label
+from koten.findings import published_by
 from koten.ref.store import ref_source_label, ref_text
 from koten.stats.series import norm_unit, to_decimal
 
@@ -55,12 +59,18 @@ PLACEHOLDER = re.compile(
     r"\{\{(quote|quote_ja|source|author|title|stat|stat_name|stat_value|stat_year|stat_move"
     r"|stat_src|worry|fact|def|def_src|interp|interp_src"
     r"|finding|finding_src|finding_pop|finding_limits|finding_say|finding_pop_point"
-    r"|finding_limits_point|senjin|senjin_name|senjin_who|senjin_src"
+    r"|finding_limits_point|finding_how|finding_by|senjin|senjin_name|senjin_who|senjin_src"
     r"|question|question2|answer|proposal|synopsis|scene)"
     r":([^{}]+?)\}\}"
 )
 STAT_KINDS = ("stat", "stat_name", "stat_value", "stat_year", "stat_move", "stat_src")
-FINDING_SAY_KINDS = ("finding_say", "finding_pop_point", "finding_limits_point")
+FINDING_SAY_KINDS = (
+    "finding_say",
+    "finding_pop_point",
+    "finding_limits_point",
+    "finding_how",
+    "finding_by",
+)
 FINDING_KINDS = ("finding", "finding_src", "finding_pop", "finding_limits", *FINDING_SAY_KINDS)
 SENJIN_KINDS = ("senjin", "senjin_name", "senjin_who", "senjin_src")
 THESIS_KINDS = ("question", "question2", "answer", "proposal")
@@ -79,8 +89,11 @@ SHORT_FIELDS = {
     "finding_say": "say_ja",
     "finding_pop_point": "pop_point_ja",
     "finding_limits_point": "limits_point_ja",
+    "finding_how": "say_ja",
     "senjin_who": "who_ja",
 }
+# 短い言い方の記号 → 台帳の行の種類（short_id の頭）。ここに無い記号は finding の行
+SHORT_LINE_KINDS = {"finding_how": "finding_how", "senjin_who": "senjin"}
 NO_SHORT = "確かめた短い言い方が無い（uv run koten short todo --episode latest）"
 REF_KINDS = {"def": "J-", "def_src": "J-", "interp": "I-", "interp_src": "I-"}
 # 研究の記号と、差し込む台帳の欄（D-034。調べた人と限界も人が論文の本文で確かめた値）
@@ -454,11 +467,20 @@ class Resolver:
             if not value:
                 raise UnresolvedPlaceholder(f"{{{{{kind}:{key}}}}}：台帳のこの欄が空")
             return value
+        if kind == "finding_by":
+            f = self.findings.get(key)
+            if f is None:
+                raise UnresolvedPlaceholder(f"{{{{{kind}:{key}}}}}：この回の企画に無い研究")
+            value = published_by(f)
+            if not value:
+                raise UnresolvedPlaceholder(f"{{{{{kind}:{key}}}}}：台帳の著者か年が空")
+            return value
         raise UnresolvedPlaceholder(f"{{{{{kind}:{key}}}}}")
 
     def _short_text(self, kind: str, key: str) -> str:
-        """確かめた短い言い方の欄（SHORT_FIELDS）。研究は finding:ID、先人は senjin:ID の行。"""
-        sid = f"{'senjin' if kind == 'senjin_who' else 'finding'}:{key}"
+        """確かめた短い言い方の欄（SHORT_FIELDS）。研究は finding:ID、研究の調べ方は
+        finding_how:ID、先人は senjin:ID の行。"""
+        sid = f"{SHORT_LINE_KINDS.get(kind, 'finding')}:{key}"
         line = self.short.get(sid)
         if line is None:
             raise UnresolvedPlaceholder(f"{{{{{kind}:{key}}}}}：{NO_SHORT}")
