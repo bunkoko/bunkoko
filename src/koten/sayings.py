@@ -194,8 +194,11 @@ def _about_problems(s: Saying) -> list[str]:
     years = set(YEAR.findall(s.first_pub))
     if extra := [n for n in NUMBER.findall(about) if n not in years]:
         out.append(f"about_ja の数（{'・'.join(extra)}）が、初出の欄（first_pub）に無い")
+    # 作品の題（『科学者とあたま』）と、人の名前のすぐ前の肩書（哲学者の）は、研究の話ではない
+    job = rf"[一-龯]{{1,3}}学者の(?={re.escape(s.person_ja)})" if s.person_ja else r"(?!)"
+    told = re.sub(f"『[^』]*』|{job}", "", about)
     for label, words in (("効き目", EFFECT_WORDS), ("研究と調査", RESEARCH_WORDS)):
-        if hit := next((w for w in words if w in about), None):
+        if hit := next((w for w in words if w in told), None):
             out.append(f"about_ja に{label}の言葉（「{hit}」）を書かない")
     return out
 

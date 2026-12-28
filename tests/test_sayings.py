@@ -129,6 +129,21 @@ def test_rows_that_break_a_rule_stop_everything(config, change, message):
     assert message in problems(config, saying(1, **change))
 
 
+def test_a_title_and_a_job_before_the_name_are_not_talk_of_research(config):
+    title = saying(
+        about_ja="物理学者の夏目漱石が1906年の『科学者と草枕』に書いた言葉だ。",
+        source_title="科学者と草枕",
+    )
+    write_sayings(config, [title])
+    assert read_sayings(config, target_ids=TARGETS) == [title]
+    for about in (
+        "夏目漱石の小説『草枕』の言葉で、学者も引く言葉だ。",
+        "哲学者が好きな、夏目漱石の小説『草枕』の言葉だ。",
+        "夏目漱石の小説『草枕』の言葉で、科学の話だ。",
+    ):
+        assert "研究と調査の言葉" in problems(config, saying(1, about_ja=about))
+
+
 def test_the_same_words_or_id_twice_is_a_problem(config):
     text = problems(config, saying(1), saying(1))
     assert "saying_id が 2行目 と重なっている" in text
