@@ -19,6 +19,7 @@ Obsidian で「docs」フォルダを開いたときの入口（2026-12-27 オ�
 | 全体の仕様 | [SPEC](SPEC.md) |
 | 台本の作り | [script_s](script_s.md) |
 | 声・画面・動画の書き出し | [m6_design](m6_design.md) |
+| 台本ごとの場面の絵の描き方 | [scene_pictures](scene_pictures.md) |
 | 統計と研究の確かめ方 | [sources_check](sources_check.md) |
 
 ## 書く場所の分け方

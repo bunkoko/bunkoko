@@ -143,9 +143,18 @@ SPEC §8.8 G7・§8.9 音声・§8.10 映像・§8.11 公開用キット・§8.1
   - photos は media からの相対パス（prepare 済み）。写真が0枚なら title_card の色だけの画像を使えるよう、
     統合の側が予備の画像を1枚渡す（photos が空なら ValueError）。
 - テスト：区間の覆い方（合計が章の長さに一致・重ならない）、写真の切り替えの間隔、カードの区間。
-- 形式 S は写真を使わない（2026-12-27 オーナー「私の写真ではなくAIに作らせたい」）。下の「場面の絵」。
+- 形式 S は写真を使わない（2026-12-27 オーナー「私の写真ではなくAIに作らせたい」）。下の「台本ごとに描く場面の絵」。
 
-### 場面の絵（形式 S。`src/koten/visuals/scenes.py`・`shots.py` の `narration_beats`・`build_scene_shots`）
+### 台本ごとに描く場面の絵（形式 S。`src/koten/visuals/pictures.py`・`moving.py`・`shots.py` の `picture_beats`）
+2026-12-28 オーナー「台本ごとに毎回描き直す想定です。」。描く手順・描き方・動かし方は docs/scene_pictures.md。
+
+- 置き場所：config/pictures/<回>/（index.json と 01.svg・02.svg …）。絵は「段落の ID#何番目の文」で語りにつなぐ。声の本当の時刻が見積もりと違っても、絵と語りはずれない。
+- 使う絵：オーナーの「はい」の印があり、そのあと絵も語りも変わっていないもの。描いていない・確かめていない絵の所は、前後の絵を続けるか、次の節「いつも使う 45 枚」から選んで埋め、確認画面の「注意」に出す（承認は止めない）。
+- 使ってよい SVG：線と形と動きだけ（`pictures.py` の `_TAGS`・`_ATTRS`）。文字・画像・外の読み込み・スクリプトは断る。
+- 動き：SVG の中に書く（`<animate>`・`<animateTransform>`）。根の要素の `data-play`＝頭から 1 回だけ動く秒（8 秒まで）、`data-loop`＝そのあとくり返す 1 周の秒（5 秒まで）。`data-loop` が無ければ最後の姿で止まる。オーナーがページで見る絵と、動画に入る絵が同じファイルになる。
+- 動画にする所：`moving.py` が Chromium で時刻を決めて 1 コマずつ撮り、ffmpeg で短い動画にする。くり返す所は `split`・`trim`・`concat` でつなぐ（**ffmpeg の `loop` の `start` は 1 コマずれるので使わない**）。
+
+### いつも使う 45 枚（形式 S の予備。`src/koten/visuals/scenes.py`・`shots.py` の `narration_beats`・`build_scene_shots`）
 - 絵：Claude が描いた SVG（templates/narration/<名前>.svg。1920×1080。文字・写真・外の読み込みは無し）。丸い頭と太い線の人、暗い地、クリーム色と灰色に、黄と空色。左下と右下は猫のために空ける。髪と服を付けるのは、性別や職業を区別したほうが分かりやすい 12 場面だけ（counter・warehouse・factory・playroom・care・old_writer・desk_handed・ask・talk・meeting・phone_call・with_child。2026-12-28 オーナー）。顔は描かない。
 - 台帳：config/narration_scenes.csv（scene_id・title 何の絵か・use 合う語り・only 使える例え話の人物の ID・neutral どの語りにも合うなら 1・checked_by・checked_at・checked_sha）。使うのは、オーナーが確かめた印があり、確かめたあとに描き直していない絵だけ。`koten scenes list`・`koten scenes accept --id 名前`（`--all` で全部）。
 - 区切り：画面の文字の無い語りを、文の始まりで 5 秒以上に分ける。カードのすぐあとの 5 秒に足りない語りは、カードを出したままにする。猫の言葉は AI に見せない。
