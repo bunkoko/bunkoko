@@ -5147,6 +5147,36 @@ def episode_visuals_cmd(
         )
 
 
+@episode_app.command("rename-persona")
+def episode_rename_persona(
+    episode: Annotated[str, typer.Option(help="回の ID（latest でいちばん新しい回）")],
+    settings: SettingsOpt = None,
+) -> None:
+    """例え話の人物の呼び名を、台帳（config/personas.yaml）の今の呼び名に合わせる。
+
+    AI は呼ばず、企画と台本の呼び名の文字だけを替える。台本を替えた回は script_done に戻るので、
+    続けて uv run koten produce --episode latest で声と動画を作り直す。"""
+    from koten.db import connect
+    from koten.plan.persona import PersonaError
+    from koten.script.run import ScriptStateError
+    from koten.script.s_run import rename_persona
+
+    s = _settings(settings)
+    conn = connect(s.ssd_root)
+    episode = _episode_id(episode, conn)
+    try:
+        old, new, count = rename_persona(conn, s.config_dir, episode)
+    except (PersonaError, ScriptStateError) as e:
+        typer.secho(str(e), fg="red", err=True)
+        raise typer.Exit(2) from e
+    if old == new:
+        typer.echo(f"{episode} の例え話の人物は、もう「{new}」です（何も変えていません）")
+        return
+    typer.echo(f"{episode} の例え話の人物：「{old}」→「{new}」（台本の {count} か所を替えた）")
+    if count:
+        typer.echo("次：uv run koten produce --episode latest で、声と動画を作り直す")
+
+
 @episode_app.command("discard")
 def episode_discard(
     episode: Annotated[str, typer.Option(help="取り消す回の ID")],

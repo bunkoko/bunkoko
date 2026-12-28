@@ -1,4 +1,4 @@
-"""形式 S の台本の書き手（koten.script.s_writer と prompts/script_v14.md）。
+"""形式 S の台本の書き手（koten.script.s_writer と prompts/script_v15.md）。
 
 企画と鍵は tests/test_placeholders_s.py の s_data（ch0 opening・ch1 stats_past・ch2 stats_now・
 ch3 study・ch4 coping：t_after・ch5 coping_extra：t_other・ch6 recap・ch7 story・ch8 ending）。
@@ -64,7 +64,7 @@ PROMPTS = REPO_ROOT / "prompts"
 PERSONA = load_personas(DEFAULT_CONFIG_DIR)[0]  # s_data の企画の例え話の人物（P01）
 NAME = PERSONA["name"]
 SLOTS = {"persona_name": NAME, "persona_job": PERSONA["job"]}
-RAW_SYSTEM = load_prompt(PROMPTS, "script_v14")[0]
+RAW_SYSTEM = load_prompt(PROMPTS, "script_v15")[0]
 SYSTEM = fill(RAW_SYSTEM, **SLOTS)  # プロンプトの決まり（system。人物を差し込んだ文）
 GUIDE = {role: fill(g, **SLOTS) for role, g in S_ROLE_GUIDE.items()}  # 章の書き方（差し込み後）
 COPING = fill(_COPING, **SLOTS)
@@ -428,7 +428,7 @@ def test_written_chapters_pass_the_checks(s_data):
 
 def examples(text):
     """書き方の中の手本の文：「。」で終わるか、記号を含む「」（書かない言い方の例は「。」で終えず、
-    記号を含めない。prompts/script_v14.md の頭の注）。"""
+    記号を含めない。prompts/script_v15.md の頭の注）。"""
     return [
         ex
         for ex in EXAMPLE.findall(text)
@@ -760,24 +760,25 @@ def test_every_chapter_prompt_names_the_persona_without_age(s_data):
 
 
 def test_system_and_guides_have_no_other_name_or_slot(s_data):
-    """差し込んだあとの決まりと手本に「Aさん」「{persona_」が残らない（「Aさん」は、ほかの呼び名を
-    使わないと言う 1 行だけ）。手本の仕事も、この回の人物の仕事になる（量の言い方の例の
-    「ほとんどの会社員は」は残す）。"""
+    """差し込んだあとの決まりと手本に「{persona_」が残らず、ほかの呼び名（「Bさん」）は、付けないと
+    言う 1 行だけ。手本の仕事も、この回の人物の仕事になる（量の言い方の例の「ほとんどの会社員は」は
+    残す）。"""
+    assert "Aさん" not in RAW_SYSTEM  # 呼び名は、差し込みだけで入る
     assert "{persona_" in RAW_SYSTEM and "{persona_" not in SYSTEM
-    assert [x for x in SYSTEM.splitlines() if "Aさん" in x] == [
-        "- ほかの呼び名（「Aさん」など）を使わない。"
-    ]
+    (line,) = [x for x in SYSTEM.splitlines() if "Bさん" in x]
+    assert line.startswith(f"- 出てくる人で呼び名があるのは、{NAME}だけである。")
+    assert "本当にいそうな名字を付けない" in line  # 2026-12-28 オーナー
     assert [x for x in SYSTEM.splitlines() if "会社員" in x and "ほとんどの会社員は" not in x] == []
     assert f"たとえば、{NAME}という{PERSONA['job']}がいるとしよう。" in SYSTEM
     for role, g in GUIDE.items():
-        assert "{persona_" not in g and "Aさん" not in g and "会社員" not in g, role
+        assert "{persona_" not in g and "Bさん" not in g and "会社員" not in g, role
     assert f"たとえば、{NAME}という{PERSONA['job']}がいるとしよう。" in GUIDE["stats_now"]
     assert f"今回は、ある{PERSONA['job']}の一日を思い浮かべながら考える。" in GUIDE["opening"]
     fake = FakeSLLM()
     write_all(s_data, writer(fake))
     for p in fake.prompts:
         part = guide_part(p)
-        assert "{persona_" not in part and "Aさん" not in part
+        assert "{persona_" not in part and "Bさん" not in part
     # 例え話の人物の節：台帳の人のまま、年代は言わない、場面は台帳から選ぶ
     section = SYSTEM.split("## 例え話の人物")[1].split("## 前の章の指し方")[0]
     for words in (
@@ -791,7 +792,7 @@ def test_system_and_guides_have_no_other_name_or_slot(s_data):
 
 
 def test_another_persona_fills_its_own_name_and_job(s_data):
-    other = load_personas(DEFAULT_CONFIG_DIR)[2]  # P03（保育士の野口さん）
+    other = {**load_personas(DEFAULT_CONFIG_DIR)[2], "name": "Cさん"}  # P03（保育士）
     data = replace(s_data, plan={**s_data.plan, "persona": other})
     fake = FakeSLLM()
     writer(fake).write_chapter(chapter(data, "stats_now"), data, previous=[], feedback=[])

@@ -298,7 +298,7 @@ def test_judge_gets_the_persona_and_a_filled_system(s_data):
     assert f"\nこの回の例え話の人物：{persona_line(persona)}\n" in j.prompts[-1]
     assert persona["age"] not in j.prompts[-1]  # 年代は渡さない
     assert j.systems[-1] == SYSTEM and "{persona_" in RAW_SYSTEM
-    assert "{persona_" not in SYSTEM and "Aさん" not in SYSTEM and "会社員" not in SYSTEM
+    assert "{persona_" not in SYSTEM and "会社員" not in SYSTEM
     assert f"今回は、ある{PERSONA['job']}の一日を思い浮かべながら考える。" in SYSTEM
 
 
@@ -413,14 +413,14 @@ def test_judge_v11_names_expert_advice():
     assert "見る人に勧めずに描くだけの文" in allowed
 
 
-def test_script_defaults_are_v14_and_judge_v11():
+def test_script_defaults_are_v15_and_judge_v11():
     from koten.config import load_settings
     from koten.script.writer import ScriptConfig
 
-    assert ScriptConfig().s_prompt == "script_v14"
+    assert ScriptConfig().s_prompt == "script_v15"
     assert ScriptConfig().s_judge_prompt == "judge_v11"
     script = load_settings(DEFAULT_CONFIG_DIR / "settings.toml").section("script")
-    assert script["s_prompt"] == "script_v14" and script["s_judge_prompt"] == "judge_v11"
+    assert script["s_prompt"] == "script_v15" and script["s_judge_prompt"] == "judge_v11"
     j = FakeJudge()
     assert SJudge(j, PROMPTS).system == RAW_SYSTEM  # SJudge の既定も judge_v11
 

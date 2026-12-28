@@ -38,7 +38,7 @@ def edited(**over):
 def test_the_ledger_itself_loads():
     assert len(LEDGER) == 12
     assert [p["id"] for p in LEDGER] == [f"P{i:02d}" for i in range(1, 13)]
-    assert all(p["name"].endswith("さん") for p in LEDGER)
+    assert all(p["name"] == "Aさん" for p in LEDGER)  # 2026-12-28 オーナー
     # 年代と仕事は、隣と続かない
     for a, b in zip(LEDGER, LEDGER[1:], strict=False):
         assert a["age"] != b["age"] and a["job"] != b["job"], (a["id"], b["id"])
@@ -53,8 +53,8 @@ def test_the_ledger_itself_loads():
         (edited(stage="何年も一人で暮らしている"), "「何年」"),
         (edited(job="倉庫で何人もの人を束ねる係"), "「何人」"),
         (edited(id="P02"), "id が重なっている"),
-        (edited(name="川村さん"), "name が重なっている"),
-        (edited(name="森"), "名字＋さん"),
+        (edited(name="森さん"), "ローマ字の大文字一文字＋さん"),
+        (edited(name="A"), "ローマ字の大文字一文字＋さん"),
         (edited(job="病院の看護師"), "「看護師」"),
         (edited(job="市役所の窓口係"), "「役所」"),
         (edited(job="銀行の窓口係"), "「銀行」"),
@@ -107,7 +107,7 @@ def test_same_age_and_job_as_the_last_go_back():
     assert choose_persona(LEDGER, [BY_ID["P01"]])["id"] == "P02"
     # 年代が違う人がいなければ、仕事が違う人を先に
     same_age = [p for p in LEDGER if p["age"] == "二十代"]  # P01・P05・P09
-    twin = {**BY_ID["P09"], "id": "P99", "name": "森下さん", "job": BY_ID["P01"]["job"]}
+    twin = {**BY_ID["P09"], "id": "P99", "job": BY_ID["P01"]["job"]}
     assert choose_persona([*same_age, twin], [BY_ID["P01"]])["id"] == "P05"
     assert choose_persona([twin, *same_age], [BY_ID["P01"]])["id"] == "P05"
 
@@ -153,7 +153,7 @@ def test_none_in_recent_is_fine():
 def test_persona_line_has_no_age():
     line = persona_line(BY_ID["P01"])
     assert line == (
-        "森さん（物流会社の事務員。働きはじめて間もなく、一人で暮らしている。"
+        "Aさん（物流会社の事務員。働きはじめて間もなく、一人で暮らしている。"
         "暮らしの場面：自転車で通う朝の道・夜のコンビニ・休みの日のコインランドリー）"
     )
     assert all(p["age"] not in persona_line(p) for p in LEDGER)

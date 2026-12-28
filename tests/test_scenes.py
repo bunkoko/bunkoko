@@ -199,7 +199,7 @@ def beats():
 
 def choose(beats, scenes, llm):
     return choose_scenes(
-        beats, scenes, llm=llm, prompts_dir=PROMPTS, persona="森さん", log=lambda _: None
+        beats, scenes, llm=llm, prompts_dir=PROMPTS, persona="Aさん", log=lambda _: None
     )
 
 
@@ -208,7 +208,7 @@ def test_ai_answer_is_used(beats, approved):
     llm = FakeLLM(answer(*ids))
     got = choose(beats, approved, llm)
     assert got.ids == ids and got.filled == 0 and got.issues == []
-    assert "森さん" in llm.users[0] and "s1の文0。" in llm.users[0] and "{" not in llm.users[0]
+    assert "Aさん" in llm.users[0] and "s1の文0。" in llm.users[0] and "{" not in llm.users[0]
 
 
 def test_unknown_name_is_asked_again(beats, approved):
@@ -294,9 +294,9 @@ def test_gaps_get_pictures_that_fit_any_narration(beats, approved):
 
 
 def test_choice_is_reused_only_for_the_same_narration(tmp_path, beats, approved):
-    key = choice_key(beats, approved, "森さん", "m")
+    key = choice_key(beats, approved, "Aさん", "m")
     save_choice(tmp_path, key, ["memo"] * 6)
     assert load_choice(tmp_path, key) == ["memo"] * 6
-    assert load_choice(tmp_path, choice_key(beats[1:], approved, "森さん", "m")) is None
-    assert load_choice(tmp_path, choice_key(beats, approved[1:], "森さん", "m")) is None
+    assert load_choice(tmp_path, choice_key(beats[1:], approved, "Aさん", "m")) is None
+    assert load_choice(tmp_path, choice_key(beats, approved[1:], "Aさん", "m")) is None
     assert load_choice(tmp_path / "nai", key) is None

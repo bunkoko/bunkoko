@@ -1,0 +1,44 @@
+"""動く猫のコマ。しっぽ（座ったまま先だけ動く）と、歩く 1 周。"""
+import json, math, sys
+from catlib import Cat, blob, ell, head, join, limb
+from expressions import UPRIGHT
+from poses import walk as walk_pose
+from shapely import affinity as A
+from shapely.ops import unary_union
+RIM = "#f6f1e4"
+def tail_cat(a):
+    """a：しっぽの先の上がり（0〜1）。体と頭は動かない。"""
+    b = A.scale(blob(UPRIGHT), 1, 0.9, origin=(0, 0))
+    tail = [(46,-20,9),(40,-9,10),(10,-7,10),(-26,-7-1*a,9.4),(-56-2*a,-9-9*a,8.6),(-78-6*a,-13-34*a,7)]
+    h, w = head(0, -216, 1.0, 0)
+    edge = [(48,-36,.4),(38,-22,1.7),(10,-19.5,2),(-26,-18.5-1.5*a,2),(-46,-19-9*a,1.8),(-60,-22-14*a,.6)]
+    line = unary_union([limb([(1,-62,.4),(1,-40,1.5),(0,-20,2.1)]), limb(edge)])
+    return Cat(join(unary_union([b, limb(tail)]), h, 3.4), w, line)
+def leg(hx, hy, p, back, w):
+    """p：0〜1 の足の周期。前半 0.62 は地面をうしろへ、残りは持ち上げて前へ。左向き（前は -x）。"""
+    st, s = .62, 46
+    if p < st: x, y = -s + 2*s*p/st, 0
+    else:
+        q = (p-st)/(1-st); e = q*q*(3-2*q); x, y = s - 2*s*e, -26*math.sin(math.pi*q)
+    px, py = hx + x - (6 if not back else 2), -10 + y
+    kx, ky = (hx+px)/2 + (13 if back else -7) + (0 if p < st else (-6 if back else -8)), (hy+py)/2 - (0 if p < st else 6)
+    top, mid, low = (25, 14.5, 9) if back else (19, 12, 9)
+    return unary_union([limb([(hx, hy, top), (kx, ky, mid), ((kx+px)/2 + (4 if back else 0), (ky+py)/2, low), (px, py, 7.6)]), ell(px-7, py+4, 13, 7.5)])
+def walk_cat(t):
+    """t：0〜1 で 1 周。左うしろ → 左前 → 右うしろ → 右前 の順（猫のふだんの歩き）。"""
+    bob = 2.2*math.sin(4*math.pi*t)
+    torso = A.translate(blob([(-104,-146),(-84,-158),(-50,-148),(-8,-141),(34,-145),(66,-145),(88,-128),(90,-104),(68,-92),(30,-94),(-10,-88),(-48,-84),(-80,-90),(-102,-112)]), 0, bob)
+    P = lambda o: (t+o) % 1
+    legs = unary_union([leg(66,-112+bob,P(0),True,1), leg(-70,-110+bob,P(.75),False,1), leg(76,-112+bob,P(.5),True,1), leg(-62,-108+bob,P(.25),False,1)])
+    s = 7*math.sin(2*math.pi*t)
+    tail = limb([(70,-130+bob,12),(98,-137+bob,11),(121+s*.2,-158,10.2),(131+s*.6,-190,9.7),(137+s,-222,9),(152+s*1.4,-245,8.2),(172+s*1.8,-246,7.2)])
+    h, w = head(-120, -176+bob*.7, .92, -5)
+    return Cat(join(unary_union([torso, legs]), h, 4.0, tail=tail), w)
+def d(g):
+    from catlib import path
+    import re
+    return re.sub(r"-?\d+\.\d+", lambda m: f"{float(m[0]):.1f}".removesuffix(".0"), path(g))
+if __name__ == "__main__":
+    one = lambda c: [d(c.body if c.line.is_empty else c.body.difference(c.line)), d(c.whisk)]
+    out = {"tail": [one(tail_cat(i/12)) for i in range(13)], "walk": [one(walk_cat(i/24)) for i in range(24)]}
+    open("cats.js", "w").write("const CATS=" + json.dumps(out, separators=(",", ":")) + ";\n"); print(len(json.dumps(out)))

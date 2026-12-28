@@ -50,7 +50,7 @@ from tests.test_senjin import write_senjin
 
 PROMPTS = REPO_ROOT / "prompts"
 CHAPTER = re.compile(r"これから書く章：(ch\d+)（(\w+)）")
-BAD_NUMBER = BAD[1][1]  # stats_now：「入社3年目の森さんの、月曜日だ。」（検査の「数字」）
+BAD_NUMBER = BAD[1][1]  # stats_now：「入社3年目のAさんの、月曜日だ。」（検査の「数字」）
 
 
 class Writer(FakeSLLM):
@@ -829,7 +829,7 @@ def test_repeated_ending_across_chapters_triggers_a_rewrite(s_env, eid):
 
     def coping(n):
         return (
-            GOOD["coping"] + "\n" + (bridge if n == 1 else "森さんの机の上にも、似た迷いがある。")
+            GOOD["coping"] + "\n" + (bridge if n == 1 else "Aさんの机の上にも、似た迷いがある。")
         )
 
     w = Writer(over={"study": GOOD["study"] + "\n" + bridge, "coping": coping})
@@ -917,17 +917,17 @@ def test_broken_persona_ledger_is_saved_as_an_error(s_env, eid, has_persona):
 
 
 def test_a_writer_using_another_name_is_rewritten(s_env, eid):
-    """書き手が手本の「Aさん」を写すと、検査が止めて書き直させる（止める文にこの回の呼び名）。"""
+    """書き手がほかの呼び名「Bさん」を書くと、検査が止めて書き直させる（止める文にこの回の呼び名）。"""
     name = plan_of(s_env, eid)["persona"]["name"]
 
     def stats_now(n):
-        return GOOD["stats_now"].replace(name, "Aさん") if n == 1 else GOOD["stats_now"]
+        return GOOD["stats_now"].replace(name, "Bさん") if n == 1 else GOOD["stats_now"]
 
     w = Writer(over={"stats_now": stats_now})
     r, _ = run(s_env, eid, writer=w)
     assert r.state == "script_done", r.state_msg
     again = w.prompts_for("ch2")[1]
-    assert "検査：例え話の人物：ほかの呼び名（「Aさん」）を使わない。" in again
+    assert "検査：例え話の人物：ほかの呼び名（「Bさん」）を使わない。" in again
     assert f"この回の例え話の人物は『{name}』" in again
     assert f"いまの数字の章で、例え話の人物を『{name}』の呼び名で出す" in again
 
@@ -1075,3 +1075,77 @@ def test_cli_script_passes_listener(s_env, eid, monkeypatch):
     assert seen["listener"] is False
     CliRunner().invoke(app, ["script", "--episode", "latest", *st])
     assert seen["listener"] is None
+
+
+# --- 例え話の人物の呼び名を替える（2026-12-28 オーナー） --------------------------------
+
+
+def old_name(s_env, eid):
+    """企画の呼び名を、前の台帳の呼び名（森さん）にする。"""
+    set_plan(s_env, eid, persona={**plan_of(s_env, eid)["persona"], "name": "森さん"})
+
+
+def test_rename_persona_changes_only_the_name(s_env, eid):
+    from koten.script.s_run import rename_persona
+
+    r, _ = run(s_env, eid)
+    old_name(s_env, eid)
+    text = json.dumps(r.script, ensure_ascii=False)
+    n = text.count("Aさん")
+    assert n > 0
+    sql(
+        s_env,
+        "UPDATE episodes SET state = 'rendered', script_json = ? WHERE episode_id = ?",
+        text.replace("Aさん", "森さん"),
+        eid,
+    )
+    conn = connect(s_env.ssd_root)
+    assert rename_persona(conn, s_env.config_dir, eid) == ("森さん", "Aさん", n)
+    row = row_of(s_env, eid)
+    assert json.loads(row["script_json"]) == r.script  # 呼び名のほかは変わらない
+    assert row["state"] == "script_done"  # 声と動画を作り直せる
+    assert plan_of(s_env, eid)["persona"]["name"] == "Aさん"
+    assert rename_persona(conn, s_env.config_dir, eid) == ("Aさん", "Aさん", 0)  # 2 度目
+
+
+@pytest.mark.parametrize("state", ["planned", "error"])
+def test_rename_persona_before_the_script(s_env, eid, state):
+    from koten.script.s_run import rename_persona
+
+    old_name(s_env, eid)
+    sql(s_env, "UPDATE episodes SET state = ? WHERE episode_id = ?", state, eid)
+    conn = connect(s_env.ssd_root)
+    assert rename_persona(conn, s_env.config_dir, eid) == ("森さん", "Aさん", 0)
+    row = row_of(s_env, eid)
+    assert row["state"] == state and row["script_json"] is None
+
+
+@pytest.mark.parametrize("state", ["published", "discarded"])
+def test_rename_persona_refuses_closed_episodes(s_env, eid, state):
+    from koten.script.s_run import rename_persona
+
+    old_name(s_env, eid)
+    sql(s_env, "UPDATE episodes SET state = ? WHERE episode_id = ?", state, eid)
+    with pytest.raises(ScriptStateError, match="呼び名は変えられません"):
+        rename_persona(connect(s_env.ssd_root), s_env.config_dir, eid)
+    assert plan_of(s_env, eid)["persona"]["name"] == "森さん"
+
+
+def test_rename_persona_command(s_env, eid):
+    old_name(s_env, eid)
+    args = ["episode", "rename-persona", "--episode", "latest"]
+    args += ["--settings", str(s_env.config_dir / "settings.toml")]
+    r = CliRunner().invoke(app, args)
+    assert r.exit_code == 0 and "「森さん」→「Aさん」（台本の 0 か所を替えた）" in r.output
+    r = CliRunner().invoke(app, args)
+    assert r.exit_code == 0 and "もう「Aさん」です" in r.output
+
+
+def test_script_uses_the_name_of_the_ledger(s_env, eid):
+    """前の呼び名の企画から台本を書くと、企画の呼び名を台帳に合わせてから書く。"""
+    old_name(s_env, eid)
+    r, logs = run(s_env, eid)
+    assert r.state == "script_done", r.state_msg
+    assert "  例え話の人物の呼び名：森さん → Aさん" in logs
+    assert plan_of(s_env, eid)["persona"]["name"] == "Aさん"
+    assert "森さん" not in json.dumps(r.script, ensure_ascii=False)

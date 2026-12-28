@@ -1,0 +1,94 @@
+"""描き方の見比べ：同じ場面を 3 つの描き方で。1＝今、2＝髪と服、3＝髪と服と顔。"""
+from lib import *
+SKIN, HAIR, SHIRT, PANTS, SHOE = "#e3cdb4", "#7a5a4a", "#eee7d8", "#5d6875", "#3d444c"
+SKIN2, HAIR2, SHIRT2, PANTS2 = "#c2b09c", "#5f5653", "#8d897f", "#50565d"
+def face(x, y, d, mood="tired", k=1, c="#2b2526"):
+    """横を少し向いた顔。d=1 右向き。"""
+    y += 6
+    e = L(x+14*d, y-4, x+14*d, y+6, 8, c) + L(x+42*d, y-4, x+42*d, y+6, 8, c)
+    br = {"tired": L(x+6*d, y-24, x+20*d, y-28, 6, c)+L(x+38*d, y-28, x+52*d, y-22, 6, c), "calm": L(x+6*d, y-26, x+20*d, y-27, 6, c)+L(x+37*d, y-27, x+51*d, y-26, 6, c)}[mood]
+    m = {"tired": S(f"M{x+18*d} {y+34} q{12*d} -9 {24*d} 0", 6, c), "calm": S(f"M{x+18*d} {y+29} q{12*d} 8 {24*d} 0", 6, c)}[mood]
+    return e+br+m
+def hair_side(x, y, d, c, long=False):
+    """横を向いた頭の髪（前髪と後ろ）。"""
+    b = f"M{x+44*d} {y-24} Q{x+30*d} {y-34} {x+8*d} {y-28} Q{x-8*d} {y-22} {x-10*d} {y+4} L{x-22*d} {y+22} Q{x-60*d} {y+30} {x-62*d} {y-8} Q{x-60*d} {y-66} {x} {y-68} Q{x+56*d} {y-66} {x+58*d} {y-18} Q{x+54*d} {y-22} {x+44*d} {y-24}Z"
+    o = P(b, c)
+    if long: o += P(f"M{x-20*d} {y-20} Q{x-72*d} {y-10} {x-64*d} {y+60} Q{x-50*d} {y+92} {x-22*d} {y+80} Q{x-30*d} {y+30} {x-10*d} {y+6}Z", c)
+    return o
+def desk_m(style):
+    f = style == 3; x, X = 1350, 560
+    base = table(740, 1190) + stack(830, 604, 8, 130)
+    pile = stack(1040, 536, 6, 140, c=SKY)
+    if style == 1:
+        him = stand(x, OTHER, arms=[[(70, 540), (84, 672)]])
+        arm = poly([(x, 546), (1290, 540), (1200, 560), (1120, 540)], 34, OTHER)
+        me = sit(X, arms=[])
+        head = C(X+100, 474, 58, INK); me = me.replace(C(100, 474, 58, INK), "")
+        myarm = poly([(X+80, 590), (X+110, 590), (X+200, 590)], 34, INK)
+        return page(base + him + f'<g class="give">{arm}{pile}</g>' + floor() + me + f'<g class="head">{head}</g>' + myarm)
+    him = (L(x-26, 700, x-26, 836, 48, PANTS2) + L(x+26, 700, x+26, 836, 48, PANTS2) + L(x-34, 852, x-22, 852, 26, SHOE) + L(x+18, 852, x+30, 852, 26, SHOE)
+      + L(x, 546, x, 660, 112, SHIRT2) + R(x-56, 690, 112, 34, PANTS2, 8) + R(x-14, 470, 30, 40, SKIN2) + P(f"M{x-24} 494 L{x} 540 L{x+24} 494 L{x+14} 486 L{x-14} 486Z", "#d9d2c4")
+      + C(x, 420, 58, SKIN2) + hair_side(x, 420, -1, HAIR2, True) + (face(x, 424, -1, "calm") if f else "")
+      + poly([(x+60, 540), (x+80, 640)], 34, SHIRT2) + C(x+84, 668, 17, SKIN2))
+    arm = poly([(x-50, 540), (x-140, 566), (x-206, 548)], 34, SHIRT2) + C(x-232, 541, 18, SKIN2)
+    me = (R(X-110, 742, 150, 20, "#6b727a", 6) + R(X-44, 760, 20, 106, "#6b727a")
+      + L(X+0, 700, X+140, 700, 60, PANTS) + L(X+142, 706, X+142, 836, 46, PANTS) + L(X+146, 852, X+168, 852, 26, SHOE)
+      + L(X+4, 676, X+66, 592, 102, SHIRT))
+    head = L(X+82, 530, X+92, 510, 34, SKIN) + C(X+100, 474, 58, SKIN) + hair_side(X+100, 474, 1, HAIR) + (face(X+100, 478, 1, "tired") if f else "")
+    myarm = P(f"M{X+58} 536 L{X+112} 548 L{X+96} 580Z", "#cfc8b9") + poly([(X+76, 596), (X+110, 632), (X+190, 596)], 34, "#ddd5c4") + C(X+214, 590, 17, SKIN)
+    return page(base + him + f'<g class="give">{arm}{pile}</g>' + floor() + me + f'<g class="head">{head}</g>' + myarm)
+SUN = C(1330, 470, 260, LAMP, .16) + C(1330, 470, 180, LAMP, .2)
+def bike_m(style):
+    f = style == 3
+    hs = ((240, 170, 250), (430, 130, 340), (580, 180, 200), (790, 150, 300), (960, 210, 220), (1190, 100, 380), (1300, 200, 260), (1540, 140, 360))
+    town = f'<clipPath id="ck{style}"><rect x="230" y="0" width="1460" height="866"/></clipPath><g clip-path="url(#ck{style})"><g class="town">' + city(hs) + city([(x+1460, w, h) for x, w, h in hs]) + "</g></g>"
+    spoke = lambda x: f'<g class="wheel" data-c="{x} 752">' + "".join(L(x+a, 752+b, x-a, 752-b, 4, SKY, .75) for a, b in ((100, 0), (50, 87), (-50, 87))) + "</g>" + O(x, 752, 108, 14, SKY) + C(x, 752, 14, SKY)
+    fr = poly([(760, 752), (880, 590), (1075, 590), (945, 752), (760, 752)], 14, SKY) + poly([(945, 752), (870, 560)], 14, SKY) + poly([(1150, 752), (1065, 560), (1110, 540)], 14, SKY) + R(820, 540, 100, 20, PAPER, 10)
+    leg = lambda c, col, shoe: f'<g class="leg {c}"><path d="" fill="none" stroke="{col}" stroke-width="46" stroke-linecap="round" stroke-linejoin="round"/>' + (f'<path d="" fill="none" stroke="{shoe}" stroke-width="24" stroke-linecap="round"/>' if shoe else "") + "</g>"
+    if style == 1:
+        far, near = leg("far", "#b9b3a5", ""), leg("near", INK, "")
+        body = L(965, 410, 880, 510, 100, INK) + poly([(965, 410), (1010, 500), (1095, 532)], 34, INK) + C(1010, 290, 58, INK)
+    else:
+        far, near = leg("far", "#454e58", "#30363c"), leg("near", PANTS, SHOE)
+        body = (L(960, 414, 884, 506, 98, SHIRT) + L(978, 356, 984, 340, 32, SKIN) + R(800, 392, 104, 120, "#8a5a3c", 22) + R(790, 440, 30, 56, "#744a31", 10)
+          + C(1010, 290, 58, SKIN) + hair_side(1010, 290, 1, HAIR) + (face(1010, 294, 1, "calm") if f else "") + poly([(972, 416), (1012, 500), (1080, 528)], 34, "#ddd5c4") + C(1098, 534, 17, SKIN))
+    crank = f'<g class="wheel" data-c="945 752">' + L(945, 708, 945, 796, 10, SKY) + "</g>"
+    return page(SUN + town + floor() + far + spoke(760) + spoke(1150) + fr + crank + near + f'<g class="body">{body}</g>')
+def desk(style):
+    base = table(740, 1190) + stack(830, 604, 8, 130)
+    if style == 1:
+        him = stand(1350, OTHER, arms=[[(-60, 540), (-150, 560), (-230, 540)], [(70, 540), (84, 672)]])
+        return base + him + stack(1040, 536, 6, 140, c=SKY) + floor() + sit(560, arms=[[(110, 590), (200, 590)]])
+    f = style == 3
+    # 立っている人（左を向く）
+    x = 1350
+    him = (L(x-26, 700, x-26, 836, 48, PANTS2) + L(x+26, 700, x+26, 836, 48, PANTS2) + L(x-34, 852, x-22, 852, 26, SHOE) + L(x+18, 852, x+30, 852, 26, SHOE)
+      + L(x, 546, x, 660, 112, SHIRT2) + R(x-56, 690, 112, 34, PANTS2, 8) + R(x-14, 470, 30, 40, SKIN2) + P(f"M{x-24} 494 L{x} 540 L{x+24} 494 L{x+14} 486 L{x-14} 486Z", "#d9d2c4")
+      + C(x, 420, 58, SKIN2) + hair_side(x, 420, -1, HAIR2, True) + (face(x, 424, -1, "calm") if f else "")
+      + poly([(x+60, 540), (x+80, 640)], 34, SHIRT2) + C(x+84, 668, 17, SKIN2)
+      + poly([(x-50, 540), (x-140, 566), (x-206, 548)], 34, SHIRT2) + C(x-232, 541, 18, SKIN2))
+    # 座っている人（右を向く）
+    X = 560
+    me = (R(X-110, 742, 150, 20, "#6b727a", 6) + R(X-44, 760, 20, 106, "#6b727a")
+      + L(X+0, 700, X+140, 700, 60, PANTS) + L(X+142, 706, X+142, 836, 46, PANTS) + L(X+146, 852, X+168, 852, 26, SHOE)
+      + L(X+4, 676, X+66, 592, 102, SHIRT) + L(X+82, 530, X+92, 510, 34, SKIN)
+      + P(f"M{X+58} 536 L{X+112} 548 L{X+96} 580Z", "#cfc8b9")
+      + C(X+100, 474, 58, SKIN) + hair_side(X+100, 474, 1, HAIR) + (face(X+100, 478, 1, "tired") if f else "")
+      + poly([(X+76, 596), (X+110, 632), (X+190, 596)], 34, "#ddd5c4") + C(X+214, 590, 17, SKIN))
+    return base + him + stack(1040, 536, 6, 140, c=SKY) + floor() + me
+def bike(style, wheels=True):
+    bg = C(1330, 470, 260, LAMP, .16) + C(1330, 470, 180, LAMP, .2) + city(((240, 170, 250), (430, 130, 340), (580, 180, 200), (1300, 200, 260), (1540, 140, 360))) + floor()
+    wh = "".join(O(x, 752, 108, 14, SKY) + C(x, 752, 14, SKY) for x in (760, 1150))
+    fr = poly([(760, 752), (880, 590), (1075, 590), (945, 752), (760, 752)], 14, SKY) + poly([(945, 752), (870, 560)], 14, SKY) + poly([(1150, 752), (1065, 560), (1110, 540)], 14, SKY) + R(820, 540, 100, 20, PAPER, 10)
+    if style == 1:
+        return bg + wh + fr + fig((1010, 290), (965, 410), (880, 510), [[(1000, 620), (965, 752)]], [[(1010, 500), (1095, 532)]])
+    f = style == 3
+    p = (poly([(884, 516), (1000, 620), (968, 735)], 48, PANTS) + L(966, 758, 992, 758, 24, SHOE) + L(960, 414, 884, 506, 98, SHIRT) + L(978, 356, 984, 340, 32, SKIN)
+      + R(800, 392, 104, 120, "#8a5a3c", 22) + R(790, 440, 30, 56, "#744a31", 10)
+      + C(1010, 290, 58, SKIN) + hair_side(1010, 290, 1, HAIR) + (face(1010, 294, 1, "calm") if f else "") + poly([(972, 416), (1012, 500), (1080, 528)], 34, "#ddd5c4") + C(1098, 534, 17, SKIN))
+    return bg + wh + fr + p
+if __name__ == "__main__":
+    import re, json
+    from pathlib import Path
+    o = {n: [re.sub(r' (width="1920" height="1080")', "", fn(i)).replace('id="g"', f'id="g{n}{i}"').replace("url(#g)", f"url(#g{n}{i})").replace('id="l"', f'id="l{n}{i}"').replace('id="s"', f'id="s{n}{i}"') for i in (1, 2, 3)] for n, fn in (("desk", desk_m), ("bike", bike_m))}
+    Path("scenes.js").write_text("const SCENES=" + json.dumps(o, ensure_ascii=False) + ";\n", "utf-8"); print({k: [len(x) for x in v] for k, v in o.items()})

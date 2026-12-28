@@ -1,0 +1,60 @@
+INK, PAPER, FAR, DARK = "#eee7d8", "#5a6068", "#2c3238", "#1c2024"
+SKY, LAMP, OTHER, MID, WALL = "#86cff5", "#f0c46a", "#8d897f", "#3d444c", "#343b41"
+G = 866  # 床の線
+def L(x1, y1, x2, y2, w, c=INK, o=1): return f'<line x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}" stroke="{c}" stroke-width="{w}" stroke-linecap="round" opacity="{o}"/>'
+def R(x, y, w, h, c, r=0, o=1): return f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="{r}" fill="{c}" opacity="{o}"/>'
+def C(x, y, r, c, o=1): return f'<circle cx="{x}" cy="{y}" r="{r}" fill="{c}" opacity="{o}"/>'
+def O(x, y, r, w, c=INK, o=1): return f'<circle cx="{x}" cy="{y}" r="{r}" fill="none" stroke="{c}" stroke-width="{w}" opacity="{o}"/>'
+def P(d, c, o=1): return f'<path d="{d}" fill="{c}" opacity="{o}"/>'
+def S(d, w, c=INK, o=1): return f'<path d="{d}" fill="none" stroke="{c}" stroke-width="{w}" stroke-linecap="round" stroke-linejoin="round" opacity="{o}"/>'
+def poly(pts, w, c=INK): return S("M" + " L".join(f"{x} {y}" for x, y in pts), w, c)
+def T(body, t): return f'<g transform="{t}">{body}</g>'
+def floor(x1=230, x2=1690, y=G): return L(x1, y, x2, y, 10)
+def page(body):
+    return ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" width="1920" height="1080">'
+            f'<defs><radialGradient id="g" cx=".5" cy=".45" r=".75"><stop offset="0" stop-color="#262b30"/><stop offset=".95" stop-color="{DARK}"/></radialGradient>'
+            f'<radialGradient id="l"><stop offset="0" stop-color="{LAMP}" stop-opacity=".34"/><stop offset="1" stop-color="{LAMP}" stop-opacity="0"/></radialGradient>'
+            f'<radialGradient id="s"><stop offset="0" stop-color="{SKY}" stop-opacity=".3"/><stop offset="1" stop-color="{SKY}" stop-opacity="0"/></radialGradient></defs>'
+            f'<rect width="1920" height="1080" fill="url(#g)"/>{body}</svg>')
+def glow(x, y, rx, ry, k="l"): return f'<ellipse cx="{x}" cy="{y}" rx="{rx}" ry="{ry}" fill="url(#{k})"/>'
+def fig(head, neck, hip, legs=(), arms=(), c=INK, r=58, tw=100):
+    """人：頭（丸）・胴（太い線）・脚と腕（折れ線）。"""
+    b = "".join(poly([hip_ if len(leg) > 2 and leg[0] == "x" else hip_, *leg], 46, c) for leg in legs for hip_ in [hip])
+    k = r / 58
+    b = "".join(poly([hip, *leg], 46 * k, c) for leg in legs)
+    return b + L(*neck, *hip, tw * k, c) + "".join(poly([neck, *arm], 34 * k, c) for arm in arms) + C(*head, r, c)
+def stand(x, c=INK, arms=None, k=1, g=G):
+    """前を向いて立つ人。k は大きさ。"""
+    y = lambda v: g - (866 - v) * k
+    X = lambda v: x + v * k
+    arms = arms if arms is not None else [[(-70, 540), (-84, 672)], [(70, 540), (84, 672)]]
+    b = C(x, y(420), 60 * k, c) + L(x, y(546), x, y(676), 112 * k, c) + L(X(-26), y(700), X(-26), y(843), 46 * k, c) + L(X(26), y(700), X(26), y(843), 46 * k, c)
+    return b + "".join(poly([(X(a), y(b_)) for a, b_ in arm], 34 * k, c) for arm in arms)
+def walk(x, c=INK, bag=True, d=1):
+    """横を向いて歩く人（d=1 右へ、-1 左へ）。"""
+    b = (C(0, 420, 58, c) + L(-5, 540, -15, 665, 100, c) + L(-20, 700, -75, 843, 44, c) + L(-5, 700, 65, 843, 44, c) + L(40, 530, 105, 640, 32, c) + L(-50, 530, -95, 640, 32, c))
+    if bag: b += R(65, 648, 120, 84, PAPER, 10) + S("M95 648 q30 -34 60 0", 10, PAPER)
+    return T(b, f"translate({x} 0) scale({d} 1)")
+def sit(x, y=0, c=INK, d=1, arms=None, chair=True):
+    """横を向いて椅子に座る人（d=1 右を向く）。y は下げる量。"""
+    arms = arms if arms is not None else [[(100, 590), (190, 590)]]
+    b = ""
+    if chair: b += R(-110, 742, 150, 20, c, 6) + R(-44, 760, 20, 106, c)
+    b += C(100, 474, 58, c) + L(0, 690, 70, 588, 100, c) + L(0, 700, 140, 700, 60, c) + L(142, 706, 142, 843, 46, c)
+    b += "".join(poly([(80, 590), *a], 34, c) for a in arms)
+    return T(b, f"translate({x} {y}) scale({d} 1)")
+def stack(x, y, n, w=150, h=17, gap=5, c=PAPER): return "".join(R(x + (i * 7) % 11 - 5, y - (i + 1) * (h + gap), w, h, c, 2) for i in range(n))
+def table(x1, x2, y=604, legs=True, c=INK): return R(x1, y, x2 - x1, 22, c, 4) + (R(x1 + 40, y + 20, 20, G - y - 20, c) + R(x2 - 60, y + 20, 20, G - y - 20, c) if legs else "")
+def window(x, y, w, h, night=True, moon=True):
+    b = R(x, y, w, h, "#345061" if night else "#6f7f86", 6)
+    if night and moon: b += C(x + w * .72, y + h * .27, 36, INK, .9)
+    return b + L(x + w / 2, y, x + w / 2, y + h, 10, DARK) + L(x, y + h / 2, x + w, y + h / 2, 10, DARK) + f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="6" fill="none" stroke="{PAPER}" stroke-width="12"/>'
+def clock(x, y, r=92, h=(44, 26), m=(0, -64)): return O(x, y, r, 11) + L(x, y, x + m[0], y + m[1], 10) + L(x, y, x + h[0], y + h[1], 14)
+def moon(x, y, k=1): return T(P("M0 0 a80 80 0 1 0 70 128 a66 66 0 0 1 -70 -128z", INK, .85), f"translate({x} {y}) scale({k})")
+def pendant(x, y, top=0): return L(x, top, x, y - 40, 6, PAPER) + P(f"M{x-70} {y} q10 -60 70 -60 q60 0 70 60z", LAMP, .95)
+def bubble(x, y, w, h, c=INK, tail=1, dots=True):
+    b = R(x, y, w, h, c, h / 2) + P(f"M{x + (w*.25 if tail>0 else w*.75)} {y+h-8} l{-34*tail} 46 l{70*tail} -40z", c)
+    return b + ("".join(C(x + w * f, y + h / 2, 9, DARK) for f in (.3, .5, .7)) if dots else "")
+def sheet(x, y, a, o=1, k=1, c=PAPER): return f'<g transform="translate({x} {y}) rotate({a}) scale({k})" opacity="{o}">{R(-62, -80, 124, 160, c, 6)}{L(-34, -40, 34, -40, 8, DARK)}{L(-34, -8, 34, -8, 8, DARK)}{L(-34, 24, 10, 24, 8, DARK)}</g>'
+def city(hs, base=860, c=FAR): return "".join(R(x, base - h, w, h, c) for x, w, h in hs)
+CITY = ((240, 170, 330), (430, 130, 470), (580, 210, 270), (1130, 160, 420), (1310, 220, 300), (1550, 140, 480))

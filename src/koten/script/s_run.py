@@ -41,7 +41,13 @@ from koten.plan.layout import (
     layout_line,
     normalize_layout,
 )
-from koten.plan.persona import PersonaError, choose_persona, load_personas, persona_line
+from koten.plan.persona import (
+    PersonaError,
+    choose_persona,
+    current_name,
+    load_personas,
+    persona_line,
+)
 from koten.plan.planner import ACTIVE_STATES
 from koten.plan.targets import TargetsError
 from koten.script import gates
@@ -169,6 +175,60 @@ def recent_layouts(conn: sqlite3.Connection, episode_id: str) -> list[dict[str, 
     return [p.get("layout") for p in _other_s_plans(conn, episode_id)]
 
 
+def _swap(value: Any, old: str, new: str) -> tuple[Any, int]:
+    """value（台本の入れ子）の中の文字の old を new に替えたものと、替えた数。"""
+    if isinstance(value, str):
+        return value.replace(old, new), value.count(old)
+    if isinstance(value, dict):
+        pairs = {k: _swap(v, old, new) for k, v in value.items()}
+        return {k: v for k, (v, _) in pairs.items()}, sum(n for _, n in pairs.values())
+    if isinstance(value, list):
+        items = [_swap(v, old, new) for v in value]
+        return [v for v, _ in items], sum(n for _, n in items)
+    return value, 0
+
+
+def rename_persona(
+    conn: sqlite3.Connection, config_dir: Path, episode_id: str
+) -> tuple[str, str, int]:
+    """できている回の例え話の人物の呼び名を、台帳の今の呼び名に合わせる（前の呼び名・今の呼び名・
+    台本で替えた数）。AI は呼ばず、企画と台本の呼び名の文字だけを替える。
+
+    台本を替えた回は、声と動画を作り直せるように script_done に戻す。公開した回・取り消した回は
+    断る（ScriptStateError）。"""
+    row = conn.execute(
+        "SELECT state, format, plan_json, script_json FROM episodes WHERE episode_id = ?",
+        (episode_id,),
+    ).fetchone()
+    if row is None:
+        raise ScriptStateError(f"{episode_id} という回はありません")
+    if row["state"] in ("published", "discarded"):
+        raise ScriptStateError(f"{episode_id} は {row['state']} です。呼び名は変えられません")
+    plan = json.loads(row["plan_json"])
+    persona = plan.get("persona") if row["format"] == "S" else None
+    if not persona:
+        raise ScriptStateError(f"{episode_id} の企画に例え話の人物がありません")
+    old, new = persona["name"], current_name(load_personas(config_dir), persona)
+    if old == new:
+        return old, new, 0
+    persona["name"] = new
+    script, count = _swap(json.loads(row["script_json"] or "null"), old, new)
+    state = row["state"] if row["state"] in ("planned", "error") or not count else "script_done"
+    with conn:
+        conn.execute(
+            "UPDATE episodes SET plan_json = ?, script_json = ?, state = ?, state_msg = ? "
+            "WHERE episode_id = ?",
+            (
+                json.dumps(plan, ensure_ascii=False),
+                json.dumps(script, ensure_ascii=False) if script else row["script_json"],
+                state,
+                f"例え話の人物の呼び名を替えた（{old} → {new}。元の状態：{row['state']}）",
+                episode_id,
+            ),
+        )
+    return old, new, count
+
+
 def run_s_script(
     conn: sqlite3.Connection,
     ssd_root: Path,
@@ -220,6 +280,14 @@ def run_s_script(
         except PersonaError as e:
             return error(f"台帳を読めない：{e}")
         added.append(f"  例え話の人物：{persona_line(plan['persona'])}")
+    else:  # 台帳の呼び名が変わっていれば、企画の呼び名も合わせる
+        try:
+            name = current_name(load_personas(config_dir), plan["persona"])
+        except PersonaError as e:
+            return error(f"台帳を読めない：{e}")
+        if name != plan["persona"]["name"]:
+            added.append(f"  例え話の人物の呼び名：{plan['persona']['name']} → {name}")
+            plan["persona"]["name"] = name
     # 入り方の無い前の企画は、入り方だけを選んで書き足す（順は昔と比べてから今のまま。章は並べ
     # 替えないので、章の ID と付けた事実・語釈は変わらない。2026-12-20 オーナー 質問2）
     if plan.get("layout") is None:

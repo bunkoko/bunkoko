@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8"><title>絵の描き方と動きの見本</title>
+<meta name="claude:search" content="動画に出す場面の絵を、三つの描き方（今の形・髪と服・髪と服と顔）で見比べるページ。自転車の人と仕事の束を受け取る人の絵が動き、黒い猫がしっぽを振ったり歩いたりする見本を、ボタンで何度でも再生できる。暗い地に平らな絵。最後に、はい／いいえの質問がある。">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Shippori+Mincho:wght@600&family=Zen+Kaku+Gothic+New:wght@400;700;900&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0f1214);--ink:light-dark(#16191c,#f0ece2);--sub:light-dark(#565c62,#a9adb0);--field:light-dark(#e3f3fd,#16303f);--line:light-dark(#8b949b,#5a6670);--on:light-dark(#16191c,#f0ece2)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.65 "Zen Kaku Gothic New","Hiragino Sans","Noto Sans JP",sans-serif;overflow-x:clip}
+section,header{padding:clamp(28px,4vw,56px) max(5vw,16px)}.in{max-width:1180px;margin:auto}
+h1{font-size:clamp(30px,5vw,48px);line-height:1.15;font-weight:900;margin:0 0 10px}
+h2{font-size:clamp(23px,3vw,32px);line-height:1.3;font-weight:900;margin:0 0 8px;text-wrap:balance}
+h3{font-size:19px;font-weight:900;margin:0}
+p{margin:0 0 14px;max-width:44em}
+header{background:#1c2024;color:#eee7d8}header .row{color:#eee7d8;--line:#767d86;--on:#eee7d8;--bg:#1c2024}
+.f{background:var(--field)}
+.stage{position:relative;aspect-ratio:16/9;background:#1c2024;border-radius:8px;overflow:hidden;color:#eee7d8;container-type:inline-size}
+.stage>svg{position:absolute;inset:0;width:100%;height:100%;display:block}
+.row{display:flex;flex-wrap:wrap;gap:10px;margin:14px 0;align-items:center}
+button{font-family:inherit;font-size:16px;font-weight:700;line-height:1.2;min-height:44px;padding:8px 18px;border-radius:22px;border:2px solid var(--line);background:none;color:inherit;cursor:pointer}
+button[aria-pressed=true]{background:var(--on);color:var(--bg);border-color:var(--on)}
+button:focus-visible{outline:3px solid #2f7fa8;outline-offset:3px}
+.three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:26px 18px;margin-top:20px}
+.three>div{display:grid;grid-row:span 4;grid-template-rows:subgrid;row-gap:0}.three .stage+.stage{margin-top:12px}.three p{font-size:15px;color:var(--sub);margin:4px 0 12px}.stage img{position:absolute;inset:0;width:100%;height:100%}
+.ttl{position:absolute;inset:0;display:grid;place-content:center;text-align:center;font:600 5.6cqw/1.5 "Shippori Mincho","Hiragino Mincho ProN",serif;letter-spacing:.08em}
+.ttl::before,.ttl::after{content:"";position:absolute;left:50%;width:8.4%;border-top:1px solid #a39b84;transform:translateX(-50%)}.ttl::before{top:18%}.ttl::after{bottom:18%}
+.say{color:var(--sub);font-size:15px;margin:0 0 6px}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:28px 24px;margin-top:18px}
+dl{display:grid;grid-template-columns:4.5em minmax(0,1fr);gap:8px 12px;margin:10px 0 34px;max-width:46em}dt{font-weight:900}dd{margin:0}dl:last-child{margin-bottom:0}
+@media(max-width:760px){.three,.two{grid-template-columns:minmax(0,1fr)}}
+</style></head><body>
+<header><div class="in"><h1>絵の描き方と動きの見本</h1><p>人の描き方のボタンを押すと、自転車の絵の人が替わります。動く速さは、動画に入れるときの速さです。</p>
+<div class="stage" id="bike"></div><div class="row" id="pick"></div></div></header>
+
+<section><div class="in"><h2>人の描き方を、三つで見比べる</h2><p>場面と人の大きさは同じです。「髪と服」と「髪と服と顔」では、肌・髪・かばんの色が増えます。</p><div class="three" id="three"></div></div></section>
+
+<section class="f"><div class="in"><h2>場面の絵は、一か所か二か所だけをゆっくり動かす</h2><p>自転車の絵では、車輪・足・うしろの街が動きます。「渡される束」の絵では、差し出された束と、受け取る人の頭がわずかに動きます。画面を寄せたり揺らしたりはしません。</p>
+<div class="stage" id="desk"></div><div class="row"><button id="stop" aria-pressed="false">絵を止めて見る</button></div></div></section>
+
+<section><div class="in"><h2>黒い猫は、ふだん止まっている</h2><p>しっぽと歩きの二つだけを、ときどき入れます。ボタンを押すと、一回だけ動きます。</p>
+<div class="two">
+<div><h3>しっぽを一回ゆっくり振る</h3><p class="say">動画では、三十秒に一回くらい。語りが数字や昔の文章を読むあいだは振りません。</p><div class="stage" id="tail"><img src="windows.jpg" alt="夜の建物の、明かりのついた窓"></div><div class="row"><button id="btail">しっぽを振る</button></div></div>
+<div><h3>章の題の画面を歩いて横切る</h3><p class="say">動画では、章の変わり目のうち二回か三回だけ。九秒ほどで横切り、いつもの隅に座ります。</p><div class="stage" id="walk"><div class="ttl">仕事の量に悩む人は、<br>どれくらいいるのか</div></div><div class="row"><button id="bwalk">歩かせる</button></div></div>
+</div></div></section>
+
+<section class="f"><div class="in"><h2>質問1　人の描き方を、「髪と服」に変えてよいですか？</h2><dl><dt>はい</dt><dd>場面の絵 45 枚を「髪と服」で描き直して、もう一度お見せします。</dd><dt>いいえ</dt><dd>「今の形」か「髪と服と顔」のどちらがよいかを書いてください。</dd></dl>
+<h2>質問2　場面の絵を、「絵の描き方と動きの見本」のページの速さと量で動かしてよいですか？</h2><dl><dt>はい</dt><dd>動かす仕組みを作り、場面ごとに動かす所を一つか二つ決めます。</dd><dt>いいえ</dt><dd>止めたままにするか、もっと動かすか、もっと遅くするかを書いてください。</dd></dl>
+<h2>質問3　黒い猫に、しっぽを振る動きと、歩いて横切る動きを入れてよいですか？</h2><dl><dt>はい</dt><dd>しっぽは三十秒に一回くらい、歩くのは一本の動画で二回か三回だけにします。</dd><dt>いいえ</dt><dd>しっぽだけにするか、回数を変えるかを書いてください。</dd></dl></div></section>
+<script src="scenes.js"></script><script src="cats.js"></script>
+<script>
+{
+const $=i=>document.getElementById(i),NAMES=['今の形','髪と服','髪と服と顔'],NOTES=['頭は丸だけ。誰でもない人に見える。','仕事や年ごろの違いが、髪と服で分かる。顔は描かない。','目・まゆ・口が付く。気持ちが顔でも分かる。'];
+const calm=matchMedia('(prefers-reduced-motion:reduce)').matches;let style=1,stopped=calm;
+// 足：腰から踏み板まで、ひざの位置を出してつなぐ
+const HIP=[884,520],CR=[945,752],TH=158,SH=150;
+function leg(g,a){const f=[CR[0]+44*Math.cos(a),CR[1]+44*Math.sin(a)-14],dx=f[0]-HIP[0],dy=f[1]-HIP[1],d=Math.min(Math.hypot(dx,dy),TH+SH-.5),k=Math.atan2(dy,dx)-Math.acos((TH*TH+d*d-SH*SH)/(2*TH*d)),kn=[HIP[0]+TH*Math.cos(k),HIP[1]+TH*Math.sin(k)],p=g.children;
+p[0].setAttribute('d',`M${HIP}L${kn}L${f}`);p[1]?.setAttribute('d',`M${f[0]-4} ${f[1]+20}h26`)}
+function bike(el,t){const w=t/2600*Math.PI*2;el.querySelectorAll('.wheel').forEach(g=>g.setAttribute('transform',`rotate(${w*57.2958*(g.dataset.c[0]=='9'?1:1.6)} ${g.dataset.c})`));
+leg(el.querySelector('.far'),w+1.57+Math.PI);leg(el.querySelector('.near'),w+1.57);
+el.querySelector('.town').setAttribute('transform',`translate(${-(t*.045%1460)} 0)`);el.querySelector('.body').setAttribute('transform',`translate(0 ${1.6*Math.sin(2*w)})`)}
+function desk(el,t){const a=(1-Math.cos(t/4200*Math.PI*2))/2;el.querySelector('.give').setAttribute('transform',`translate(${-6*a} ${11*a})`);el.querySelector('.head').setAttribute('transform',`rotate(${5*a} 642 536)`)}
+const put=()=>{$('bike').innerHTML=SCENES.bike[style];$('desk').innerHTML=SCENES.desk[style];[...$('pick').children].forEach((b,i)=>b.setAttribute('aria-pressed',i==style));bike($('bike'),clock);desk($('desk'),clock)};
+let clock=0,last=0;
+$('pick').innerHTML=NAMES.map((n,i)=>`<button id="s${i}">${n}</button>`).join('');
+[...$('pick').children].forEach((b,i)=>b.onclick=()=>{style=i;put()});
+const uniq=(s,n)=>s.replace(/(id="|url\(#)([a-z]+)/g,'$1'+n+'$2');
+const near=(s,v)=>uniq(s,'q').replace('viewBox="0 0 1920 1080"',`viewBox="${v}"`);
+$('three').innerHTML=NAMES.map((n,i)=>`<div><h3>${n}</h3><p>${NOTES[i]}</p><div class="stage a">${near(SCENES.desk[i],'360 200 1200 675')}</div><div class="stage b">${near(SCENES.bike[i],'350 205 1200 675')}</div></div>`).join('');
+document.querySelectorAll('.b').forEach(e=>bike(e,430));document.querySelectorAll('.a').forEach(e=>desk(e,0));
+put();
+const mark=()=>{$('stop').setAttribute('aria-pressed',stopped);$('stop').textContent=stopped?'絵を動かす':'絵を止めて見る'};mark();
+$('stop').onclick=()=>{stopped=!stopped;mark()};
+// 猫：1920×1080 の画面の中での大きさは、いまの動画と同じ（k）
+const K=.9,catSvg=id=>`<svg viewBox="0 0 1920 1080" aria-hidden="true"><g id="${id}" stroke="#f6f1e4" stroke-linejoin="round" fill="#17171a"><path stroke-width="10" paint-order="stroke" fill-rule="evenodd"/><path stroke-width="4.5" paint-order="stroke"/></g></svg>`;
+$('tail').insertAdjacentHTML('beforeend',catSvg('c1'));$('walk').insertAdjacentHTML('beforeend',catSvg('c2')+catSvg('c3'));
+function pose(id,f,x,y,flip){const g=$(id);if(g._f!==f){g.children[0].setAttribute('d',f[0]);g.children[1].setAttribute('d',f[1]);g._f=f}g.setAttribute('transform',`translate(${x} ${y}) scale(${flip?-K:K} ${K})`)}
+const REST=[104,1062];pose('c1',CATS.tail[0],...REST);pose('c2',CATS.walk[0],-900,1062);pose('c3',CATS.tail[0],...REST);
+let ts=-1,ws=-1;
+const T=2400,ease=x=>x*x*(3-2*x);
+function tail(p){const a=p<.3?ease(p/.3):p<.5?1-.55*ease((p-.3)/.2):p<.68?.45+.4*ease((p-.5)/.18):.85*(1-ease((p-.68)/.32));pose('c1',CATS.tail[Math.round(a*12)],...REST)}
+// 歩き：右の外から左の隅へ。足が床をすべらない速さ（1 周で 148×K 進む）
+const CYC=640,V=148*K/CYC,FROM=2080,TO=185,WT=(FROM-TO)/V;
+function walk(t){const f=Math.max(0,Math.min(1,(t-WT)/260));if(t<WT+260)pose('c2',CATS.walk[Math.floor(Math.min(t,WT)/CYC*24)%24],FROM-V*Math.min(t,WT),1062);else{pose('c2',CATS.walk[0],-900,1062);ws=-1}
+$('c2').setAttribute('opacity',1-f);$('c3').setAttribute('opacity',f)}
+$('btail').onclick=()=>{ts=performance.now()};$('bwalk').onclick=()=>{ws=performance.now()};
+const seen=new Set(),io=new IntersectionObserver(es=>es.forEach(e=>{e.isIntersecting?seen.add(e.target.id):seen.delete(e.target.id);if(e.isIntersecting&&!calm&&!e.target._d){if(e.target.id=='tail'){e.target._d=1;ts=performance.now()+900}if(e.target.id=='walk'){e.target._d=1;ws=performance.now()+600}}}),{threshold:.35});
+['bike','desk','tail','walk'].forEach(i=>io.observe($(i)));
+(function loop(n){const dt=Math.min(n-last,60);last=n;if(!stopped){clock+=dt;if(seen.has('bike'))bike($('bike'),clock);if(seen.has('desk'))desk($('desk'),clock)}
+if(ts>0&&n>=ts){const p=(n-ts)/T;if(p<1)tail(p);else{tail(1);ts=-1}}if(ws>0&&n>=ws)walk(n-ws);requestAnimationFrame(loop)})(0);
+}
+</script></body></html>
