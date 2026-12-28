@@ -25,6 +25,7 @@ import subprocess
 import wave
 from collections.abc import Callable, Sequence
 from pathlib import Path
+from typing import Any
 
 from koten.media.model import ChapterTiming, Shot, ShotList, VoiceManifest
 
@@ -88,7 +89,7 @@ def render_episode(
                 if n <= 0:
                     continue  # 半フレームより短いショットは、前後のショットに吸われる
                 part = tmp / f"{ch.chapter_id}-{i:03d}.mp4"
-                overlays = [(media / o["image"], o["start"], o["end"]) for o in shot.overlays]
+                overlays = [o | {"image": str(media / o["image"])} for o in shot.overlays]
                 _encode_shot(
                     ffmpeg_path, media / shot.image, shot.motion, n, shots, bitrate, part, overlays
                 )
@@ -246,7 +247,8 @@ def _plan(
             if not (media / s.image).is_file():
                 raise RenderError(f"画像がありません：{s.image}{redo}")
             for o in s.overlays:
-                if not (media / o["image"]).is_file():
+                # 動く重ね絵（猫のしっぽ・歩き）は、コマの並び（%02d.png）の 1 枚目を見る
+                if not Path(str(media / o["image"]).replace("%02d", "00")).is_file():
                     raise RenderError(f"重ね絵がありません：{o['image']}{redo}")
             pos = s.start + s.duration
         if abs(pos - ch.duration) > TIME_TOL:
@@ -292,12 +294,13 @@ def _encode_shot(
     shots: ShotList,
     bitrate: str,
     out: Path,
-    overlays: Sequence[tuple[Path, float, float]] = (),
+    overlays: Sequence[dict[str, Any]] = (),
 ) -> None:
     """画像1枚から n フレームの動画を作る。
 
-    overlays は（重ね絵の PNG, 始め, 終わり）。ショットの頭からの秒で、その間だけ、全面に
-    重ねる（聞き手の猫。画面は切り替えない）。無ければコマンドは重ね絵が無かった頃と同じ。
+    overlays は {"image": 重ね絵の PNG, "start": 始め, "end": 終わり}。ショットの頭からの秒で、
+    その間だけ、全面に重ねる（聞き手の猫。画面は切り替えない）。"rate" のあるものは動く重ね絵
+    （_moving_input）。無ければコマンドは重ね絵が無かった頃と同じ。
 
     どのショットも同じ設定（大きさ・fps・libx264・yuv420p・ビットレート）で作るので、
     章の中でも章のあいだでも、つなぎ直さずに（-c copy で）つなげる。
@@ -319,18 +322,21 @@ def _encode_shot(
     encode = ["-c:v", "libx264", "-b:v", bitrate, "-pix_fmt", "yuv420p", "-r", str(fps), "-an"]
     if overlays:
         inputs = list(src)
-        for path, _, _ in overlays:
-            inputs += ["-i", str(path)]  # 1 枚だけ読む（overlay は最後の絵を出し続ける）
         graph = [f"[0:v]{vf},setsar=1[b0]"]
-        for i, (_, a, b) in enumerate(overlays, start=1):
-            graph.append(f"[{i}:v]scale={w}:{h}[o{i}]")
+        for i, o in enumerate(overlays, start=1):
             # コマの番号で区切る（続きの重ね絵とのあいだに、すき間も重なりも作らない）。最後の
             # 重ね絵の終わりがショットの終わりまで 1 コマなら、丸めのずれなので最後まで出す
-            first, end = round(a * fps), round(b * fps)
+            first, end = round(o["start"] * fps), round(o["end"] * fps)
             if i == len(overlays) and end >= n - 1:
                 end = n
-            window = f"between(n,{first},{end - 1})"
-            graph.append(f"[b{i - 1}][o{i}]overlay=0:0:enable='{window}'[b{i}]")
+            if "rate" in o:
+                read, chain, place = _moving_input(o, first, end, fps)
+                inputs += read
+            else:
+                inputs += ["-i", o["image"]]  # 1 枚だけ読む（overlay は最後の絵を出し続ける）
+                chain = f"scale={w}:{h}"
+                place = f"0:0:enable='between(n,{first},{end - 1})'"
+            graph += [f"[{i}:v]{chain}[o{i}]", f"[b{i - 1}][o{i}]overlay={place}[b{i}]"]
         graph.append(f"[b{len(overlays)}]format=yuv420p[v]")
         _run(
             [ffmpeg, *inputs, "-filter_complex", ";".join(graph), "-map", "[v]", *encode]
@@ -343,6 +349,37 @@ def _encode_shot(
         + [str(out)],
         f"ショット（{image.name}）",
     )
+
+
+def _moving_input(o: dict[str, Any], first: int, end: int, fps: int) -> tuple[list[str], str, str]:
+    """動く重ね絵（koten.visuals.cat_motion）の、入力・絵の処理・重ね方。first〜end-1 コマ目に出す。
+
+    rate：1 秒のコマ数。loop：コマの並びを繰り返す。skip：並びの途中から始める秒数。
+    x・y：置き場所（無ければ全面）。dx：1 秒に動く幅で、stop 秒で止まる。
+    fade_in・fade_out：始め・終わりの、透けて替わる秒数。
+
+    出す間は、enable ではなく、絵のほうのコマの数と時刻で決める（enable の n は、重ねる絵の
+    コマを読むたびに、その絵の番号でも判定されるので、動く絵では猫が 1 コマおきに消える）。
+    """
+    read = ["-framerate", f"{o['rate']:g}", "-i", o["image"]]
+    if "%" not in o["image"]:
+        read = ["-loop", "1", *read]  # 1 枚の絵を、透けて出すあいだだけ繰り返す
+    elif o.get("loop"):
+        read = ["-stream_loop", "-1", *read]
+    count = max(end - first, 1)
+    chain = [f"trim=start={o.get('skip', 0):g}", "setpts=PTS-STARTPTS", f"fps={fps}"]
+    chain += [f"trim=end_frame={count}", "format=rgba"]
+    if o.get("fade_in"):
+        chain.append(f"fade=t=in:st=0:d={o['fade_in']:g}:alpha=1")
+    if o.get("fade_out"):
+        out = o["fade_out"]
+        chain.append(f"fade=t=out:st={count / fps - out:.4f}:d={out:g}:alpha=1")
+    chain.append(f"setpts=(N+{first})/{fps}/TB")
+    place = "0:0"
+    if "dx" in o:
+        a = first / fps
+        place = f"x='{o['x']:g}+{o['dx']:g}*min(max(t-{a:.4f},0),{o['stop']:g})':y={o['y']:g}"
+    return read, ",".join(chain), f"{place}:eof_action=pass"
 
 
 def _concat(ffmpeg: str, parts: list[Path], list_path: Path, out: Path) -> None:

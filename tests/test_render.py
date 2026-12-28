@@ -353,6 +353,10 @@ def test_probe_duration_of_a_missing_file(tmp_path):
         probe_duration(tmp_path / "none.mp4")
 
 
+def _still(path, start, end):
+    return {"image": str(path), "start": start, "end": end}
+
+
 @needs_ffmpeg
 def test_encode_shot_overlay_only_in_window(tmp_path):
     media = tmp_path / "m"
@@ -360,7 +364,9 @@ def test_encode_shot_overlay_only_in_window(tmp_path):
     white = _image(media / "overlays" / "white.png", f"color=c=white:s={W}x{H}")
     shots = ShotList(EP, W, H, 10, [])
     out = tmp_path / "o.mp4"
-    _encode_shot("ffmpeg", media / red, "still", 20, shots, "1M", out, [(media / white, 0.5, 1.0)])
+    _encode_shot(
+        "ffmpeg", media / red, "still", 20, shots, "1M", out, [_still(media / white, 0.5, 1.0)]
+    )
     frames = _gray_frames(out)
     assert len(frames) == 20
     mid = H // 2 * W + W // 2
@@ -380,7 +386,7 @@ def test_encode_shot_back_to_back_overlays_leave_no_empty_frame(tmp_path, motion
     shots = ShotList(EP, W, H, 30, [])
     out = tmp_path / "o.mp4"
     # 11 コマのショット：最後のコマは 0.3333 秒。終わりの 0.333 秒（丸めた値）より後ろ
-    windows = [(media / white, 0.0, 0.167), (media / gray, 0.167, 0.333)]
+    windows = [_still(media / white, 0.0, 0.167), _still(media / gray, 0.167, 0.333)]
     _encode_shot("ffmpeg", media / red, motion, 11, shots, "1M", out, windows)
     mid = H // 2 * W + W // 2
     levels = [f[mid] for f in _gray_frames(out)]

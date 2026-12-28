@@ -345,8 +345,10 @@ def _add_listener(
 ) -> None:
     """聞き手の猫がいる回：どの画面にも猫を座らせ、話すあいだは吹き出しを出す（shots の overlays
     を埋め、overlays/ に重ね絵を作る）。猫の絵が無ければ、話すあいだの名札つきの吹き出しだけに
-    して、画面の注意に書く（承認は止めない）。"""
+    して、画面の注意に書く（承認は止めない）。
+    猫の絵のフォルダに動きの絵（motion.json）があれば、たまにしっぽを振り、たまに歩く。"""
     from koten.visuals.cards import render_overlays
+    from koten.visuals.cat_motion import MOTION_FILE, add_motion, render_motion
     from koten.visuals.listener import place_cat
 
     cats = _cat_images(s)
@@ -354,10 +356,11 @@ def _add_listener(
         warnings.append(
             "猫の絵がまだありません（settings の [listener] cat_dir）。吹き出しだけを重ねました"
         )
+    titles = {spec.seg_id for spec in specs if spec.type == "title_card"}
     frames = place_cat(
         shots,
         manifest,
-        title_cards={spec.seg_id for spec in specs if spec.type == "title_card"},
+        title_cards=titles,
         slots={
             seg["seg_id"]: seg["slot"]
             for ch in script["chapters"]
@@ -366,6 +369,11 @@ def _add_listener(
         },
         idle=bool(cats),
     )
+    motion = next(iter(cats.values())).with_name(MOTION_FILE) if cats else None
+    clips: list[str] = []
+    if frames and motion is not None and motion.is_file():
+        more, clips = add_motion(shots, manifest, title_cards=titles)
+        frames += [f for f in more if f not in frames]
     out = render_overlays(
         frames,
         media,
@@ -376,6 +384,9 @@ def _add_listener(
         warnings=warnings,
         log=log,
     )
+    if motion is not None:
+        size = {"width": shots.width, "height": shots.height}
+        render_motion(clips, media, motion=motion, **size, log=log)
     log(f"猫の重ね絵 {len(out)} 枚")
 
 
