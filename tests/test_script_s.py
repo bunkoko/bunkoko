@@ -449,7 +449,7 @@ def test_cli_script_and_show(s_env, eid, monkeypatch):
     assert shown[0].startswith("  問い") and shown[-1].startswith("  この場面が見せること：")
     assert any(x.startswith("  答え") for x in shown) and any("試した研究" in x for x in shown)
     assert FINDING_SHORT["FN-s-why"]["say_ja"] in out  # 語りは記号を差し込んだ文
-    assert f"画面：{FINDING_SHORT['FN-s-why']['pop_point_ja']}" in out
+    assert f"画面：調べた人：{FINDING_SHORT['FN-s-why']['pop_point_ja']}" in out
     assert "{{" not in out
 
 

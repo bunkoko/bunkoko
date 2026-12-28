@@ -54,9 +54,13 @@ def test_every_finding_on_screen_and_description(s_script, s_data):
     texts = [i["text"] for ch in s_script["chapters"] for i in screen_items(ch, s_data)]
     lines = description_lines(s_script, s_data)
     for fid in used:
-        assert f"{{{{finding_src:{fid}}}}}の研究" in texts
-        assert f"{{{{finding_pop_point:{fid}}}}}" in texts
-        assert f"{{{{finding_limits_point:{fid}}}}}" in texts
+        # 画面だけで分かるように、分かったこと・調べた人・注意・出典を続けて出す
+        at = texts.index(f"{{{{finding_say:{fid}}}}}")
+        assert texts[at + 1 : at + 4] == [
+            f"調べた人：{{{{finding_pop_point:{fid}}}}}",
+            f"注意：{{{{finding_limits_point:{fid}}}}}",
+            f"出典：{{{{finding_src:{fid}}}}}",
+        ]
         assert f"{{{{finding_src:{fid}}}}}：{{{{finding:{fid}}}}}" in lines
         assert f"調べた人：{{{{finding_pop:{fid}}}}}" in lines
         assert f"限界：{{{{finding_limits:{fid}}}}}" in lines
@@ -115,8 +119,8 @@ def test_description_has_no_duplicates_and_senjin_story(s_script, s_data):
 
 def test_senjin_answer_and_question_on_screen(s_script, s_data):
     coping = [i["text"] for i in screen_items(by_role(s_script, "coping"), s_data)]
-    assert "{{senjin_name:SJ-m}}：{{senjin_who:SJ-m}}" in coping
-    assert "出典：{{senjin_src:SJ-m}}" in coping
+    at = coping.index("{{senjin_name:SJ-m}}：{{senjin_who:SJ-m}}")
+    assert coping[at + 1 : at + 3] == ["{{senjin:SJ-m}}", "出典：{{senjin_src:SJ-m}}"]
     # 答えの画面は、問いと「答え：」の頭つき（その画面だけで分かるように。2026-12-20 オーナー）
     at = coping.index("答え：{{answer:t_after}}")
     assert coping[at - 1] == "問い：{{question:t_after}}"
@@ -124,6 +128,20 @@ def test_senjin_answer_and_question_on_screen(s_script, s_data):
     recap = [i["text"] for i in screen_items(by_role(s_script, "recap"), s_data)]
     assert "問い：{{question:t_after}}" in recap and "答え：{{answer:t_other}}" in recap
     assert recap.index("問い：{{question:t_other}}") == recap.index("答え：{{answer:t_other}}") - 1
+
+
+def test_a_person_told_in_two_paragraphs_is_shown_in_both(s_data):
+    """どんな人かを先に、したことを次の段落で話しても、どちらの画面にも出典が付く。"""
+    text = "{{senjin_name:SJ-m}}は、{{senjin_who:SJ-m}}\n{{senjin:SJ-m}}\n{{senjin:SJ-m}}"
+    ch = chapter_with(s_data, "coping", text)
+    items = [(i["seg_id"][-2:], i["kind"], i["text"]) for i in screen_items(ch, s_data)]
+    first, second = [s["seg_id"][-2:] for s in ch["segments"] if "{{" in s["text"][:9]][:2]
+    assert items == [
+        (first, "senjin", "{{senjin_name:SJ-m}}：{{senjin_who:SJ-m}}"),
+        (first, "source", "出典：{{senjin_src:SJ-m}}"),
+        (second, "senjin", "{{senjin:SJ-m}}"),
+        (second, "source", "出典：{{senjin_src:SJ-m}}"),
+    ]
 
 
 def test_a_proposal_is_on_screen_with_its_answer(s_script, s_data):
@@ -147,7 +165,7 @@ def test_a_proposal_is_on_screen_with_its_answer(s_script, s_data):
 def test_story_screen(s_script, s_data):
     items = screen_items(by_role(s_script, "story"), s_data)
     assert [(i["kind"], i["text"]) for i in items] == [
-        ("story", "{{title:aozora:101#1/q1}}"),
+        ("story", "{{author:aozora:101#1/q1}}{{title:aozora:101#1/q1}}"),
         ("source", "出典：{{source:aozora:101#1/q1}}"),
     ]
 
@@ -173,7 +191,7 @@ def test_items_are_unique_and_keep_first_seg_id(s_data):
         "{{finding_src:FN-s-study1}}の研究は、{{finding_say:FN-s-study1}}"
     )
     items = screen_items(chapter_with(s_data, "study", text), s_data)
-    assert [i["seg_id"] for i in items] == ["ch3-s2"] * 3
+    assert [i["seg_id"] for i in items] == ["ch3-s2"] * 4
 
 
 def test_schema_accepts_layers(s_script, s_data):
@@ -315,8 +333,7 @@ def test_a_study_told_in_three_sentences_is_on_screen_and_in_the_description(s_d
     )
     ch = chapter_with(s_data, "study", text)
     items = [i["text"] for i in screen_items(ch, s_data)]
-    assert "{{finding_src:FN-s-study1}}の研究" in items
-    assert "{{finding_pop_point:FN-s-study1}}" in items
+    assert items[0] == "{{finding_say:FN-s-study1}}" and len(items) == 4
     assert "{{finding_src:FN-s-study1}}：{{finding:FN-s-study1}}" in description_lines(
         {"chapters": [ch]}, s_data
     )

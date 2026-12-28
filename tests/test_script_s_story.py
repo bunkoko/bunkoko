@@ -325,7 +325,7 @@ def test_screen_shows_title_at_synopsis(s_story):
     quote_seg = next(s["seg_id"] for s in ch["segments"] if s["kind"] == "quote")
     items = screen_items(ch, st.data)
     assert [(i["seg_id"], i["kind"], i["text"]) for i in items] == [
-        (syn_seg, "story", mark("title", st.cid)),
+        (syn_seg, "story", mark("author", st.cid) + mark("title", st.cid)),
         (quote_seg, "source", f"出典：{mark('source', st.cid)}"),
     ]
 
@@ -382,9 +382,8 @@ def test_s_script_reaches_script_done_with_story_marks(s_story):
     texts = [s["text"] for s in story["segments"]]
     assert mark("synopsis", st.sid) in texts and mark("scene", st.scid) in texts
     assert used_ids(r.script)["story"] == [st.sid, st.scid]
-    assert story["screen"][0]["kind"] == "story" and story["screen"][0]["text"] == mark(
-        "title", st.cid
-    )
+    assert story["screen"][0]["kind"] == "story"
+    assert story["screen"][0]["text"] == mark("author", st.cid) + mark("title", st.cid)
     # 書き手のプロンプトに、物語の章の 2 つの行
     p = w.prompts_for(story["chapter_id"])[0]
     assert f"：{SYN}" in p and f"：{SCENE}" in p

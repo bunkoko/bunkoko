@@ -44,15 +44,22 @@ def test_finding_screen(cards):
     ep, by = cards
     c = by["ch3-s2"]
     assert c.type == "screen_card"
-    assert [x["kind"] for x in c.lines] == ["finding"] * 3
-    assert c.lines[0]["text"].endswith("の研究")
-    assert c.lines[1]["text"] == ep.resolver.resolve("{{finding_pop_point:FN-s-study1}}")
-    assert c.lines[2]["text"] == ep.resolver.resolve("{{finding_limits_point:FN-s-study1}}")
+    assert [x["kind"] for x in c.lines] == ["finding"] * 3 + ["source"]
+    # 分かったこと（語りと同じ短い一文）・調べた人・注意・出典
+    assert [x["text"] for x in c.lines] == [
+        ep.resolver.resolve(t)
+        for t in (
+            "{{finding_say:FN-s-study1}}",
+            "調べた人：{{finding_pop_point:FN-s-study1}}",
+            "注意：{{finding_limits_point:FN-s-study1}}",
+            "出典：{{finding_src:FN-s-study1}}",
+        )
+    ]
 
 
 def test_senjin_and_thesis_screens(cards):
     _, by = cards
-    assert [x["kind"] for x in by["ch4-s5"].lines] == ["senjin", "senjin"]
+    assert [x["kind"] for x in by["ch4-s5"].lines] == ["senjin", "senjin", "source"]
     assert by["ch4-s4"].lines[0]["kind"] == "thesis"
 
 

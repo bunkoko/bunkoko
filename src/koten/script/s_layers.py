@@ -3,8 +3,10 @@
 どちらも AI は書かない。語りが使った記号から、プログラムが組む。記号は差し込まずに残す
 （``{{kind:鍵}}``。差し込みは動画・公開用キットの段で行う）。
 
-- 研究：調べた人・限界の要点（``finding_pop_point``・``finding_limits_point``）は画面、全文
+- 研究：画面には、分かったこと（語りと同じ短い一文）を大きく、調べた人・限界の要点
+  （``finding_pop_point``・``finding_limits_point``）と出典をその下に小さく出す。全文
   （``finding``・``finding_pop``・``finding_limits``）は説明欄に必ず出す。
+- 昔の人：画面には、名前とどんな人か・したこと・出典を出す。
 - 統計：出典は画面、正確な文（``stat``）と区切りの断り（企画の storyline の breaks の文）は
   説明欄。区切りの年の断り（答えの screen_year_notes）は画面のカードにも添える。
 - 数字の 2 章で、語りが数を読まなかった統計も、画面と説明欄に必ず出す（unread_units。語りで読む数は
@@ -14,8 +16,8 @@
 - 回の問い：答えをまとめる章と、はじめの章（入り方が「回の問いから」の回だけ、問いの記号を
   使える）の {{question}} は「問い：」を付けて画面に出す。はじめの章の問いの続き {{question2}} は、
   そのすぐ下の行に見出しを付けずに出す。
-- 物語：作品名は、あらすじの記号のある段落（無ければ一節の段落）に出す（何の作品のあらすじかが
-  画面で分かるように）。あらすじ・人物の状況は説明欄に出さない。
+- 物語：作者と作品名は、あらすじの記号のある段落（無ければ一節の段落）に出す（何の作品の
+  あらすじかが画面で分かるように）。あらすじ・人物の状況は説明欄に出さない。
 """
 
 from __future__ import annotations
@@ -34,6 +36,7 @@ SCREEN_KINDS = ("stat", "finding", "senjin", "thesis", "story", "fact", "source"
 SOURCE_HEAD = "出典："
 POP_HEAD = "調べた人："
 LIMITS_HEAD = "限界："
+CARE_HEAD = "注意："  # 画面での限界の要点の頭（説明欄は「限界：」）
 QUESTION_HEAD = "問い："
 # 答えの画面には、答えに頭を付け、問いも一緒に出す（2026-12-20 オーナー「画面上でもその画面さえ
 # 見れば大体言っていることが分かるようにしてほしい」）
@@ -164,6 +167,11 @@ def _stat_lines(kind: str, key: str, ck: str, data: EpisodeData) -> list[str]:
     return [line, *notes]
 
 
+def _work(cid: str) -> str:
+    """物語の作品の行（作者と題。題だけでは、誰の何の話か画面で分からない）。"""
+    return f"{mark('author', cid)}{mark('title', cid)}"
+
+
 def _segments(chapter: dict[str, Any]) -> list[dict[str, Any]]:
     return [s for s in chapter.get("segments", []) if s.get("kind") != "transition"]
 
@@ -211,25 +219,25 @@ def screen_items(chapter: dict[str, Any], data: EpisodeData) -> list[dict[str, s
                 continue
             seen.add(("finding", fid))
             for line in (
-                f"{mark('finding_src', fid)}の研究",
-                mark("finding_pop_point", fid),
-                mark("finding_limits_point", fid),
+                mark("finding_say", fid),
+                f"{POP_HEAD}{mark('finding_pop_point', fid)}",
+                f"{CARE_HEAD}{mark('finding_limits_point', fid)}",
             ):
                 items.append({"seg_id": sid, "kind": "finding", "text": line})
+            src = f"{SOURCE_HEAD}{mark('finding_src', fid)}"
+            items.append({"seg_id": sid, "kind": "source", "text": src})
         for jid in dict.fromkeys(k for kind, k in found if kind in SENJIN_KINDS):
-            if ("senjin", jid) in seen:
-                continue
-            seen.add(("senjin", jid))
-            items.append(
-                {
-                    "seg_id": sid,
-                    "kind": "senjin",
-                    "text": f"{mark('senjin_name', jid)}：{mark('senjin_who', jid)}",
-                }
-            )
-            items.append(
-                {"seg_id": sid, "kind": "senjin", "text": f"{SOURCE_HEAD}{mark('senjin_src', jid)}"}
-            )
+            # どんな人かは初めて出た段落、したことは、それを話す段落に出す（どちらも出典つき）
+            fresh = {"senjin_who": f"{mark('senjin_name', jid)}：{mark('senjin_who', jid)}"}
+            if ("senjin", jid) in found:
+                fresh["senjin"] = mark("senjin", jid)
+            fresh = {kind: t for kind, t in fresh.items() if (kind, jid) not in seen}
+            seen.update((kind, jid) for kind in fresh)
+            for line in fresh.values():
+                items.append({"seg_id": sid, "kind": "senjin", "text": line})
+            if fresh:
+                src = f"{SOURCE_HEAD}{mark('senjin_src', jid)}"
+                items.append({"seg_id": sid, "kind": "source", "text": src})
         for kind, k in found:
             if kind == "answer":
                 add(sid, "thesis", f"{QUESTION_HEAD}{mark('question', k)}", once=f"answer-q:{k}")
@@ -242,12 +250,12 @@ def screen_items(chapter: dict[str, Any], data: EpisodeData) -> list[dict[str, s
             elif kind == "question2" and role == "opening":
                 add(sid, "thesis", mark("question2", k))  # 問いの続き（問いの行のすぐ下）
             elif kind == "synopsis" and role == "story" and cands:
-                add(sid, "story", mark("title", cands[0]))  # 一節の段落の同じ項目は重ねない
+                add(sid, "story", _work(cands[0]))  # 一節の段落の同じ項目は重ねない
         if seg.get("kind") == "quote":
             quote_seg = quote_seg or sid
             for kind, k in found:
                 if kind == "quote":
-                    add(sid, "story", mark("title", k))
+                    add(sid, "story", _work(k))
                     add(sid, "source", f"{SOURCE_HEAD}{mark('source', k)}")
     if stat_src:
         src = "・".join(dict.fromkeys(stat_src))
