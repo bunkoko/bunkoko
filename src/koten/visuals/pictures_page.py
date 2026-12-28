@@ -1,19 +1,20 @@
 """その台本のために描いた絵を、オーナーがスマホで確かめるページ（koten scenes page）。
 
 語りの順に、絵と、その絵が出ているあいだの語りを並べる。押した答えは、ページのデータベースの
-pictures/<絵の番号> に残る。絵の指紋（sha）も一緒に残すので、答えたあとで描き直した絵には、前の
-「はい」を使わない（accept_answers）。
+pictures/<鍵> に残る。鍵は絵と語りの指紋（answer_key）なので、答えたあとで絵を描き直したり、語りが
+変わったり、番号がずれたりした絵には、前の「はい」を使わない（accept_answers）。
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
-from koten.visuals.pictures import Picture, PicturesError, PictureSet, accept_pictures, picture_rows
+from koten.visuals.pictures import Picture, PictureSet, accept_pictures, picture_rows
 
 TEMPLATE = Path(__file__).with_name("pictures_page.html")
 ITEMS_MARK = "/*ITEMS*/[]"
@@ -31,13 +32,18 @@ def own_ids(svg: str, name: str) -> str:
     return re.sub(r"url\(#([^)]+)\)", rf"url(#p{name}-\1)", svg)
 
 
+def answer_key(found: PictureSet, p: Picture) -> str:
+    """答えの鍵：いまの絵と、その絵が出ているあいだの語りの指紋。"""
+    return hashlib.sha256(f"{found.sha(p)}\n{p.text}".encode()).hexdigest()[:16]
+
+
 def pictures_page(found: PictureSet) -> str:
     items = []
     for row in picture_rows(found):
         p: Picture = row["picture"]
         items.append(
             {
-                "k": p.name,
+                "k": answer_key(found, p),
                 "n": p.n,
                 "sha": found.sha(p),
                 "chapter": p.chapter,
@@ -63,21 +69,27 @@ def accept_answers(
 ) -> tuple[list[Picture], list[str]]:
     """ページで押した答え（データベースの pictures を JSON にしたもの）を入れる。
 
-    「はい」の絵に印を付け、（印を付けた絵・使わなかった答えと「直す」の説明）を返す。
+    「はい」の絵に印を付け、「直す」の絵は前の印を外す。いまの絵と語りに合わない答えは使わない。
+    （印を付けた絵・「直す」と使わなかった答えの説明）を返す。
     """
     rows = list(answers.values() if isinstance(answers, Mapping) else answers)
-    by_name = {p.name: p for p in found.pictures}
+    by_key = {answer_key(found, p): p for p in found.pictures}
     yes: list[int] = []
     notes: list[str] = []
+    unused = 0
     for a in rows:
         a = a.get("data", a) if isinstance(a, Mapping) else {}
-        p = by_name.get(str(a.get("k")))
+        p = by_key.get(str(a.get("k")))
         if p is None:
-            raise PicturesError(f"この回に無い絵の答えがあります（{a.get('k')}）")
-        if a.get("sha") != found.sha(p):
-            notes.append(f"{p.n} 枚目：答えたあとで描き直した絵なので、もう一度確かめる")
+            unused += 1
         elif a.get("v") == "ok":
             yes.append(p.n)
         else:
+            p.checked_by = p.checked_at = p.checked_sha = ""
             notes.append(f"{p.n} 枚目：直す　{a.get('note') or '（書き込みなし）'}")
-    return accept_pictures(found, sorted(yes), day=day) if yes else [], notes
+    if unused:
+        notes.append(f"いまの絵と語りに合わない答え {unused} 件は使わない")
+    done = accept_pictures(found, sorted(yes), day=day) if yes else []
+    if notes and not done:
+        found.save()
+    return done, notes

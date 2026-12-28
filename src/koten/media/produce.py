@@ -492,7 +492,13 @@ def _scene_shots(
                 "前後の絵を続けるか、いつも使う場面の絵を当てました"
             )
         if good:
-            beats, got = pc.place_pictures(good, manifest, cards)
+            beats, got = pc.place_pictures(drawn, good, manifest, cards)
+            if extra := pc.unlisted(drawn, beats):
+                warnings.append(
+                    f"語りの画面：絵の一覧に無い語りが {len(extra)} か所あります"
+                    f"（{'、'.join(f'「{b.text[:20]}…」' for b in extra)}）。いつも使う場面の絵を"
+                    "当てました。uv run koten scenes todo --episode latest で一覧を作り直せます"
+                )
             ids = sc.fill_gaps(beats, got, usable)
             paths = {p.name: drawn.svg(p) for p in good}
             log(f"この台本のために描いた絵 {len(good)} 枚・語りの区切り {len(beats)} か所")

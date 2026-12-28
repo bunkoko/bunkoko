@@ -81,8 +81,8 @@ const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
 let local = {}, pending = {}, db = null, dbState = "wait", storeOk = true, timer = 0;
 try { const x = JSON.parse(localStorage.getItem(KEY) || "{}"); local = x.local || {}; pending = x.pending || {}; } catch (e) { storeOk = false; }
 function keep() { try { localStorage.setItem(KEY, JSON.stringify({ local, pending })); } catch (e) { storeOk = false; } }
-// 絵を描き直すと指紋（sha）が変わり、前の答えは使わない
-const answerOf = (it) => { const a = local[it.k]; return a && a.sha === it.sha ? a : null; };
+// 鍵（k）は絵と語りの指紋。描き直した絵・語りが変わった絵には、前の答えを使わない
+const answerOf = (it) => local[it.k] || null;
 
 function status() {
   const s = $("save"), n = Object.keys(pending).length;
@@ -104,6 +104,7 @@ function status() {
 let sending = false;
 async function send() {
   if (!db || sending) { status(); return; }
+  clearTimeout(timer); timer = 0;
   sending = true; status();
   try {
     for (const k of Object.keys(pending)) {
@@ -157,7 +158,7 @@ for (const it of ITEMS) {
   };
   yes.addEventListener("click", () => say(it, "ok", ""));
   fix.addEventListener("click", () => { say(it, "ng", memo.value.trim()); memo.focus(); });
-  memo.addEventListener("change", () => say(it, "ng", memo.value.trim()));
+  memo.addEventListener("input", () => say(it, "ng", memo.value.trim()));
   main.append(el("section", { class: "shot" },
     pic,
     el("span", { class: "no" }, `${it.n} 枚目（約 ${Math.round(it.seconds)} 秒）${it.title ? "　" + it.title : ""}`),

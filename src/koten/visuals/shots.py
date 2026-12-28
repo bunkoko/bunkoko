@@ -28,7 +28,10 @@ from koten.media.model import ChapterTiming, SegmentTiming, Shot, ShotList, Voic
 TARGET_SHOT = 7.0  # 写真を替える目安の秒数
 MIN_BEAT = 5.0  # 場面の絵を出す短いほうの秒数
 MIN_PICTURE = 3.5  # その台本のために描いた絵を、カードのすぐあとに出す短いほうの秒数
-HOLD_CARD = 8.0  # 描いた絵の無い語りがこれより短ければ、前のカードを出したままにする
+# 描いた絵の無い語りがこれより短ければ、前のカードを出したままにする。絵の一覧
+# （koten.visuals.pictures の MIN_SEC。字数からの見積もり）に載らない長さに、声の長さのずれを足した
+# 数にして、一覧に無い所で絵が要るようにしない
+HOLD_CARD = 12.0
 CARD_KINDS = ("quote_card", "title_card", "chart")
 LISTENER_KIND = "listener"  # 聞き手の猫の段（koten.script.s_listener.LISTENER_KIND と同じ）
 
@@ -249,13 +252,13 @@ def narration_beats(
 
 
 def picture_beats(
-    manifest: VoiceManifest, cards: dict[str, str], first: Mapping[str, str]
+    manifest: VoiceManifest, cards: dict[str, str], first: Mapping[str, str | None]
 ) -> tuple[list[Beat], list[str | None]]:
     """その台本のために描いた絵がある回の、語りの区切りと、区切りごとの絵の名前。
 
-    first は、絵を出し始める文の鍵 → 絵の名前。絵は、次の絵の文か、カードまで出し続ける。
-    出し始める文の無い語りの区切りは、絵の名前が None（カードのすぐあとの短い語りは、区切りに
-    せず、カードを出したままにする）。
+    first は、絵を出し始める文の鍵 → 絵の名前（使えない絵は None）。絵は、次の絵の文か、カードまで
+    出し続ける。使えない絵の区切りと、出し始める文の無い語りの区切りは、絵の名前が None（カードの
+    すぐあとの短い語りは、区切りにせず、カードを出したままにする）。
     """
     beats: list[Beat] = []
     names: list[str | None] = []
@@ -268,9 +271,8 @@ def picture_beats(
                 continue
             groups: list[tuple[str | None, list[_Line]]] = []
             for line in _lines(segs, spans):
-                name = first.get(line.key)
-                if not groups or name is not None:
-                    groups.append((name, []))
+                if not groups or line.key in first:
+                    groups.append((first.get(line.key), []))
                 groups[-1][1].append(line)
             drawn = any(name is not None for name, _ in groups)
             if after_card and end - start < (MIN_PICTURE if drawn else HOLD_CARD):

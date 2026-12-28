@@ -332,7 +332,7 @@ def _encode_shot(
                 "[once][again]concat=n=2:v=1"
             )
         vf = (
-            f"{again},setpts=N/({fps}*TB),"
+            f"{again},settb=1/{fps},setpts=N,"  # 1 コマ＝1。小数の切り捨てで重ね絵とずれない
             f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h}"
         )
     else:
@@ -399,7 +399,7 @@ def _moving_input(o: dict[str, Any], first: int, end: int, fps: int) -> tuple[li
     if o.get("fade_out"):
         out = o["fade_out"]
         chain.append(f"fade=t=out:st={count / fps - out:.4f}:d={out:g}:alpha=1")
-    chain.append(f"setpts=(N+{first})/{fps}/TB")
+    chain.append(f"setpts=N+{first}")  # fps の処理のあとは、1 コマ＝1
     place = "0:0"
     if "dx" in o:
         a = first / fps

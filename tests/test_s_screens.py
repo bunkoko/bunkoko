@@ -220,13 +220,41 @@ def test_two_stat_card_carries_its_own_sources_when_source_item_is_elsewhere(car
             i["seg_id"] = later  # 出典の項目を、あとの段落へ
     c = {x.seg_id: x for x in s_card_specs(ep.script, ep.resolver)}["ch2-s3"]
     assert [x["kind"] for x in c.lines] == ["stat", "stat", "source"]
-    want = [
-        ep.resolver.resolve(f"{{{{stat_src:{k}}}}}") for k in ("s_week@2025", "s_over@2025")
-    ]
+    want = [ep.resolver.resolve(f"{{{{stat_src:{k}}}}}") for k in ("s_week@2025", "s_over@2025")]
     src = c.lines[-1]["text"]
     assert src.startswith("出典：") and "{{" not in src
     for w in dict.fromkeys(want):
         assert w in src
+
+
+def test_a_number_screen_names_only_the_surveys_of_its_own_numbers(cards):
+    """章の数字をまとめた出典の項目に、声で読んだ別の調査が入っていても、この画面には出さない。"""
+    ep, _ = cards
+    named = "{{stat_name:s_week@2025}}　{{stat_value:s_week@2025}}（{{stat_year:s_week@2025}}）"
+    both = "出典：{{stat_src:s_stress@2025}}・{{stat_src:s_week@2025}}"
+    script = _script(
+        ["x1"],
+        [
+            {"seg_id": "x1", "kind": "stat", "text": named},
+            {"seg_id": "x1", "kind": "stat", "text": named},
+            {"seg_id": "x1", "kind": "source", "text": both},
+        ],
+    )
+    (c,) = s_card_specs(script, ep.resolver)
+    own, other = (ep.resolver.resolve(f"{{{{stat_src:{k}@2025}}}}") for k in ("s_week", "s_stress"))
+    assert own != other
+    assert [x["text"] for x in c.lines if x["kind"] == "source"] == [f"出典：{own}"]
+
+
+def test_an_old_script_shows_the_source_of_a_person_as_a_source(cards):
+    """2026-12-27 より前の版の台本は、昔の人の出典を senjin の項目で持つ。大きな字にしない。"""
+    ep, _ = cards
+    items = [
+        {"seg_id": "x1", "kind": "senjin", "text": "{{senjin_name:SJ-m}}：{{senjin_who:SJ-m}}"},
+        {"seg_id": "x1", "kind": "senjin", "text": "出典：{{senjin_src:SJ-m}}"},
+    ]
+    (c,) = s_card_specs(_script(["x1"], items), ep.resolver)
+    assert [x["kind"] for x in c.lines] == ["senjin", "source"]
 
 
 def test_year_notes_go_under_the_source_in_small_type(cards):

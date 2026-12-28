@@ -19,8 +19,8 @@ from koten.media.model import Line, Shot, ShotList
 from koten.render.ffmpeg import RenderError, _encode_shot, _plan
 from koten.visuals import pictures as pc
 from koten.visuals.moving import Motion, read_motion, render_moving
-from koten.visuals.pictures_page import accept_answers, pictures_page
-from koten.visuals.shots import build_scene_shots, picture_beats
+from koten.visuals.pictures_page import accept_answers, answer_key, pictures_page
+from koten.visuals.shots import HOLD_CARD, build_scene_shots, picture_beats
 from tests.s_fixture import settings_in
 from tests.test_render import H, W, _gray_frames, _media, needs_ffmpeg
 from tests.test_scenes import SIZE, manifest, seg
@@ -164,6 +164,7 @@ def test_plain_drawings_pass(svg):
         (once_svg().replace('dur="1s"', 'dur="2s"'), "2 秒まで動くのに data-play が 1 秒"),
         (once_svg().replace(' fill="freeze"', ""), 'fill="freeze" が無い'),
         (once_svg().replace('dur="1s"', 'dur="1"'), "「1.5s」の形"),
+        ("", "読めない"),
         (loop_svg().replace('data-loop="1"', 'data-play="1"'), "data-loop が無い"),
         (loop_svg().replace('data-loop="1"', 'data-loop="1.5"'), "割り切れない"),
         (loop_svg().replace('begin="0s"', 'begin="2s"'), "data-play より遅い"),
@@ -215,11 +216,27 @@ def test_a_picture_starts_at_its_own_sentence():
     assert names == ["01", "02", None, "03"]
     assert [(b.start, b.end) for b in beats] == [(4, 15), (15, 21), (26, 33), (33, 60)]
     assert beats[0].lines == ("s2#0", "s2#1") and beats[0].text == "s2の文0。s2の文1。"
+    # 使えない絵の文でも区切る（前の絵が、その絵の所まで長く出続けない）
+    beats, names = picture_beats(m, cards, {"s2#0": "01", "s2#2": None, "s4#1": "03"})
+    assert names == ["01", None, None, "03"] and beats[1].start == 15
+
+
+def test_a_picture_that_cannot_be_used_leaves_its_own_place(tmp_path):
+    """使えない絵の所は、前の絵を延ばさずに区切る。一覧に無い語りも見つける。"""
+    found = drawn(tmp_path, *(still_svg(f"#0000{i}{i}") for i in range(4)))
+    timing = pc.estimate_timing(LINES, EID)
+    beats, names = pc.place_pictures(found, found.pictures[:1], timing, CARDS)
+    assert names == ["01", None, None, None] and pc.unlisted(found, beats) == []
+    lines = [*LINES, line("ch2-s3", long("あとで足した一言", 105), ch="ch2")]
+    beats, _ = pc.place_pictures(found, found.pictures, pc.estimate_timing(lines, EID), CARDS)
+    (extra,) = pc.unlisted(found, beats)
+    assert "あとで足した一言" in extra.text
 
 
 def test_a_short_undrawn_line_keeps_the_card():
     """文字の画面のすぐあとの、絵を描いていない短い語りでは、文字の画面を出したままにする。"""
     m = manifest(seg("s1", 0, 3, [0], "transition"), seg("s2", 4, 9, [4]), duration=11)
+    assert pc.MIN_SEC < HOLD_CARD  # 一覧に載らない長さの語りは、絵が要る所に数えない
     cards = {"s1": "cards/s1.png"}
     beats, names = picture_beats(m, cards, {})
     assert beats == [] == names
@@ -355,23 +372,55 @@ def test_the_page_shows_pictures_in_the_order_of_the_narration(tmp_path):
     assert f'const EPISODE = "{EID}"' in html
 
 
+def answer(found, p, v: str = "ok", note: str = "") -> dict:
+    return {"k": answer_key(found, p), "n": p.n, "v": v, "note": note}
+
+
 def test_answers_from_the_page(tmp_path):
     found = drawn(tmp_path, *(still_svg(f"#0000{i}{i}") for i in range(4)))
-    sha = {p.n: found.sha(p) for p in found.pictures}
-    found.svg(found.pictures[2]).write_text(still_svg("#ffffff"), "utf-8")  # 答えたあとで描き直し
+    one, two, three, _ = found.pictures
     answers = {
-        "01": {"k": "01", "v": "ok", "sha": sha[1]},
-        "02": {"data": {"k": "02", "v": "ng", "sha": sha[2], "note": "手が短い"}},
-        "03": {"k": "03", "v": "ok", "sha": sha[3]},
+        "a": answer(found, one),
+        "b": {"data": answer(found, two, "ng", "手が短い")},
+        "c": answer(found, three),
+        "d": {"k": "03", "v": "ok"},  # 別の回や、前の版のページの答え
     }
+    found.svg(three).write_text(still_svg("#ffffff"), "utf-8")  # 答えたあとで描き直し
     done, notes = accept_answers(found, answers, day="2026-12-28")
     assert [p.n for p in done] == [1]
     assert notes == [
         "2 枚目：直す　手が短い",
-        "3 枚目：答えたあとで描き直した絵なので、もう一度確かめる",
+        "いまの絵と語りに合わない答え 2 件は使わない",
     ]
-    with pytest.raises(pc.PicturesError, match="この回に無い絵"):
-        accept_answers(found, [{"k": "99", "v": "ok", "sha": ""}], day="2026-12-28")
+    assert accept_answers(found, [], day="2026-12-28") == ([], [])
+
+
+def test_a_picture_to_fix_loses_its_old_yes(tmp_path):
+    """「はい」のあとで「直す」に変えた絵は、描き直す前でも動画に使わない。"""
+    found = drawn(tmp_path, still_svg(), once_svg())
+    pc.accept_pictures(found, [1, 2], day="2026-12-28")
+    accept_answers(found, [answer(found, found.pictures[1], "ng")], day="2026-12-29")
+    got = pc.load_pictures(tmp_path, EID)
+    assert [got.checked(p) for p in got.pictures[:2]] == [True, False]
+
+
+def test_an_old_yes_does_not_reach_a_picture_of_other_narration(tmp_path):
+    """語りが増えて番号がずれたあとで、前の番号のまま絵を書き出しても、前の「はい」は付かない。"""
+    svgs = [still_svg(f"#0000{i}{i}") for i in range(4)]
+    old = drawn(tmp_path, *svgs)
+    answers = [answer(old, p) for p in old.pictures]
+    accept_answers(old, answers, day="2026-12-28")
+    lines = [LINES[0], LINES[1], line("ch1-s2b", long("足した文", 70)), *LINES[2:]]
+    new = pc.PictureSet(EID, "2026-12-29", old.folder, split(lines))
+    pc.renew(pc.load_pictures(tmp_path, EID), new)
+    assert [p.text[:2] for p in new.pictures] == ["始め", "続き", "足し", "終わ", "別の"]
+    assert [new.checked(p) for p in new.pictures] == [True, True, False, True, True]
+    for p, svg in zip(new.pictures, [*svgs[:2], still_svg("#ffffff"), *svgs[2:]], strict=True):
+        new.svg(p).write_text(svg, "utf-8")  # 正しく付け替えた絵には、前の「はい」が残る
+    assert [p.n for p in accept_answers(new, answers, day="2026-12-29")[0]] == [1, 2, 4, 5]
+    for p, svg in zip(new.pictures, [*svgs, svgs[3]], strict=True):
+        new.svg(p).write_text(svg, "utf-8")  # 番号のまま書き出すと、ずれた絵の答えは合わない
+    assert [p.n for p in accept_answers(new, answers, day="2026-12-29")[0]] == [1, 2, 5]
 
 
 def _chromium_ok() -> bool:
@@ -404,7 +453,7 @@ def test_commands_for_the_pictures_of_a_script(settings_file, tmp_path):
     code, text = run("accept", "--episode", EID, "--n", "1", "--n", "2")
     assert code == 0 and "2 枚に" in text and f"config/pictures/{EID}" in text
     path = tmp_path / "answers.json"
-    path.write_text(json.dumps([{"k": "03", "v": "ok", "sha": found.sha(found.pictures[2])}]))
+    path.write_text(json.dumps([answer(found, found.pictures[2])]))
     assert run("accept", "--episode", EID, "--from", str(path))[0] == 0
     assert "オーナーが確かめた絵 3 枚" in run("list", "--episode", EID)[1]
     code, text = run("page", "--episode", EID, "--out", str(tmp_path / "page"))

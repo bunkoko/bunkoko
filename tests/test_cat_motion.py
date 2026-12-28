@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -232,6 +233,40 @@ def test_the_moving_cat_matches_the_sitting_cat_and_crosses_the_screen(tmp_path,
     differs = lambda a, b: sum(abs(p - q) > 90 for p, q in zip(a, b, strict=True))  # noqa: E731
     assert differs(frames[20], frames[31]) < 40
     assert differs(frames[20], frames[30 + round(0.3 * TAIL_SEC * 30)]) > 200  # しっぽは動いている
+
+
+@needs_ffmpeg
+def test_the_cat_never_blinks_over_a_picture_that_moves_once(tmp_path):
+    """1 回だけ動いて止まる絵の上で、座った猫としっぽを振る猫が替わる所でも、1 コマも消えない。"""
+
+    def make(source: str, name: str, *more: str) -> str:
+        cmd = ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", source]
+        subprocess.run([*cmd, *more, str(tmp_path / name)], check=True)
+        return str(tmp_path / name)
+
+    w, h = 192, 108
+    clip = Path(make(f"color=white:s={w}x{h}:r=30", "once.mp4", "-frames:v", "31"))
+    black = "drawbox=x=10:y=70:w=30:h=30:color=black:t=fill:replace=1[a];[a]trim=end_frame=36"
+    cat = f"color=white@0:s={w}x{h},format=rgba,{black}"
+    sit = make(cat, "sit.png", "-frames:v", "1")
+    make(cat, "tail-%02d.png", "-start_number", "0")
+    shots = ShotList("E1", w, h, 30, [])
+    out = tmp_path / "out.mp4"
+    for first in (41, 52):  # 直す前は、41 コマ目と 123 コマ目で消えた
+        a = round(first / 30, 3)
+        b = round(a + TAIL_SEC, 3)
+        cats = [
+            {"image": sit, "start": 0.0, "end": a},
+            {"image": str(tmp_path / "tail-%02d.png"), "start": a, "end": b, "rate": 15},
+            {"image": sit, "start": b, "end": 5.0},
+        ]
+        _encode_shot("ffmpeg", clip, "play", 150, shots, "2M", out, cats, loop=(30, 1))
+        cmd = ["ffmpeg", "-v", "error", "-i", str(out), "-vf", "crop=16:16:16:76", "-f"]
+        raw = subprocess.run(
+            [*cmd, "rawvideo", "-pix_fmt", "gray", "-"], capture_output=True, check=True
+        ).stdout
+        shown = [sum(raw[i : i + 256]) / 256 < 90 for i in range(0, len(raw), 256)]
+        assert len(shown) == 150 and all(shown), [i for i, x in enumerate(shown) if not x]
 
 
 @needs_ffmpeg

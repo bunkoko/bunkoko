@@ -184,12 +184,20 @@ def test_human_take_wav_is_used_as_is(tmp_path):
     lines = _lines()
     lines[1].audio_path = "voice/take.wav"
     lines[1].display = "わたしの話。\nもう一つ。"
+    lines[1].reading = lines[1].display
     engine = FakeEngine()
     m = synthesize(lines, tmp_path, _client(engine), episode_id="E1", log=lambda _m: None)
     seg = m.chapters[0].segments[1]
     assert (seg.start, seg.end) == pytest.approx((1.95, 3.95))
-    assert [s.display for s in seg.sentences] == ["わたしの話。もう一つ。"]
+    # 文ごとの時刻は、録音の長さを字数の割合で割る（6 字と 5 字）
+    assert [s.display for s in seg.sentences] == ["わたしの話。", "もう一つ。"]
+    assert seg.sentences[0].end == seg.sentences[1].start == pytest.approx(1.95 + 2.0 * 6 / 11)
+    assert seg.sentences[1].end == pytest.approx(3.95)
     assert len(engine.paths("/synthesis")) == 3  # 人の一言は合成しない
+    lines[1].reading = "三。"  # 読みと文の数が合わなければ、1 文のまま
+    m = synthesize(lines, tmp_path, _client(FakeEngine()), episode_id="E1", log=lambda _m: None)
+    whole = m.chapters[0].segments[1].sentences
+    assert [s.display for s in whole] == ["わたしの話。もう一つ。"]
     # サンプリング周波数が違えば、ffmpeg での直し方を案内する
     (tmp_path / "voice/take.wav").write_bytes(_wav(1.0, rate=44100))
     with pytest.raises(VoiceError, match="ffmpeg.*-ar 24000"):

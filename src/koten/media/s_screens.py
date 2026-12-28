@@ -141,17 +141,19 @@ def _items_card(sid: str, items: list[dict[str, str]], resolver: Resolver) -> Ca
     lines = []
     notes = []
     for i in items:
+        if named and i["kind"] == "source" and "{{stat_src:" in i["text"]:
+            continue  # 章の数字をまとめた出典。この画面には、この画面の数字の出典だけを出す
         line = {"kind": i["kind"], "text": resolver.resolve(i["text"])}
+        if i["kind"] == "senjin" and i["text"].startswith(SOURCE_HEAD):
+            line["kind"] = "source"  # 前の版の台本は、昔の人の出典を senjin の項目で持つ
         # 年の注（{{stat_name:…}} の無い数字の項目）は、出典の下の小さい字
         if i["kind"] == "stat" and "{{stat_name:" not in i["text"]:
             line["kind"] = "note"
             notes.append(line)
         else:
             lines.append(line)
-    if named and not any(i["kind"] == "source" for i in items):
-        src = _own_source(named, resolver)  # 出典の項目が別の段落にあるときも、この画面に出す
-        if src:
-            lines.append({"kind": "source", "text": resolver.resolve(src)})
+    if named:
+        lines.append({"kind": "source", "text": resolver.resolve(_own_source(named, resolver))})
     at = max((n for n, x in enumerate(lines) if x["kind"] == "source"), default=len(lines) - 1)
     lines[at + 1 : at + 1] = notes
     return CardSpec(seg_id=sid, type="screen_card", lines=lines)
@@ -168,7 +170,7 @@ def _own_source(named: list[dict[str, str]], resolver: Resolver) -> str:
         if pair not in seen:
             seen.add(pair)
             keys.append(f"{{{{stat_src:{ck}}}}}")
-    return f"{SOURCE_HEAD}{'・'.join(keys)}" if keys else ""
+    return f"{SOURCE_HEAD}{'・'.join(keys)}"
 
 
 def _warn(warnings: list[str] | None, sid: str, item: dict[str, str], resolver: Resolver) -> None:

@@ -8,7 +8,8 @@
 4. `koten visuals` が、印のある絵を、決めた文から出す
 
 絵は「段落の ID#何番目の文」で語りにつなぐので、本物の声の時刻が見積もりと違ってもずれない。
-語りが変わった絵は使わない（別の文の絵になるため）。使えない絵の所は、前後の絵を続ける。
+語りが変わった絵は使わない（別の文の絵になるため）。使えない絵の所には、いつも使う場面の絵を
+当てるか、短ければ前の絵を続ける（koten.visuals.scenes.fill_gaps）。
 """
 
 from __future__ import annotations
@@ -371,10 +372,21 @@ def usable_pictures(found: PictureSet, manifest: VoiceManifest) -> tuple[list[Pi
 
 
 def place_pictures(
-    pictures: Sequence[Picture], manifest: VoiceManifest, cards: Mapping[str, str]
+    found: PictureSet,
+    good: Sequence[Picture],
+    manifest: VoiceManifest,
+    cards: Mapping[str, str],
 ) -> tuple[list[Beat], list[str | None]]:
-    """本物の声の時刻での、語りの区切りと、区切りごとの絵の名前（無い所は None）。"""
-    return picture_beats(manifest, dict(cards), {p.lines[0]: p.name for p in pictures})
+    """本物の声の時刻での、語りの区切りと、区切りごとの絵の名前（good に無い絵の所は None）。"""
+    usable = {p.n for p in good}
+    first = {p.lines[0]: p.name if p.n in usable else None for p in found.pictures}
+    return picture_beats(manifest, dict(cards), first)
+
+
+def unlisted(found: PictureSet, beats: Sequence[Beat]) -> list[Beat]:
+    """絵の一覧に無い語りのある区切り（一覧を作ったあとで足した語りなど）。"""
+    known = {k for p in found.pictures for k in p.lines}
+    return [b for b in beats if any(k not in known for k in b.lines)]
 
 
 def picture_rows(found: PictureSet) -> list[dict[str, Any]]:
@@ -383,13 +395,14 @@ def picture_rows(found: PictureSet) -> list[dict[str, Any]]:
     for p in found.pictures:
         path = found.svg(p)
         svg = path.read_text("utf-8") if path.is_file() else ""
+        issues = picture_issues(svg) if path.is_file() else ["まだ描いていない"]
         rows.append(
             {
                 "picture": p,
                 "svg": svg,
-                "issues": picture_issues(svg) if svg else ["まだ描いていない"],
+                "issues": issues,
                 "checked": found.checked(p),
-                "motion": read_motion(svg) if svg and not picture_issues(svg) else None,
+                "motion": None if issues else read_motion(svg),
             }
         )
     return rows

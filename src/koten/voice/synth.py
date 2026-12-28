@@ -202,8 +202,16 @@ def _human_take(line: Line, out_dir: Path, track: _Track) -> SegmentTiming:
     start = track.now
     track.add(frames)
     display = re.sub(r"\s*\n\s*", "", line.display).strip()
-    reading = re.sub(r"\s*\n\s*", "", line.reading).strip() or display
-    sentences = [Sentence(display, reading, start, track.now)] if display else []
+    # 録音の中の文の切れ目は分からないので、長さを字数の割合で割る（絵の一覧の見積もりと同じ分け方）
+    said = line.reading if line.reading.strip() else line.display
+    pairs = pair_sentences(line.display, said) if display else []
+    letters = sum(len(d) for d, _ in pairs)
+    sentences: list[Sentence] = []
+    now = start
+    for d, r in pairs:
+        end = now + (track.now - start) * len(d) / letters
+        sentences.append(Sentence(d, r, now, end))
+        now = end
     return SegmentTiming(
         seg_id=line.seg_id,
         kind=line.kind,
