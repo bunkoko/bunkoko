@@ -10,6 +10,8 @@ place_cat が置いた、じっと座る猫（overlays）の一部を、動く�
 
 動く重ね絵は、overlays の {"image", "start", "end"} に "rate" などを足したもの（render の
 _moving_input が読む）。絵の線は config/assets/cat/motion.json（しっぽ 13 コマ・歩き 24 コマ）。
+1 コマは [体, ひげ]。歩きは [奥の足, 体と手前の足, ひげ] で、奥の足を後ろに描く（足が交差しても、
+つながって見えないように。2026-12-28 オーナー「歩いてる時の猫の足が繋がって見える」）。
 """
 
 from __future__ import annotations
@@ -46,6 +48,7 @@ WALK_DELAYS = (0.0, 0.5, 1.0, 1.5)  # 座る所が画面の切り替えと重な
 WALK_BOX = (-200, -266, 400, 276)  # 歩くコマを切り抜く枠（絵の目盛り）
 WALK_FRAMES = 24
 INK, RIM = "#161616", "#f6f1e4"  # 座った絵（config/assets/cat）と同じ色
+FAR_RIM = "#a39d90"  # 奥の足のふち（手前の足より暗くして、前後が分かるように）
 
 
 def tail_lift(p: float) -> float:
@@ -201,18 +204,18 @@ def _tail_over(shot: Shot, idle: dict[str, Any], t: float, place: str) -> None:
 
 
 def _svg(line: list[str], x: float, y: float, flip: bool, size: tuple[float, float]) -> str:
-    """1 コマ（体・ひげ）を、原点を (x, y) に置いた透明な絵にする。"""
-    body, whisk = line
+    """1 コマ（奥の足・体・ひげ）を、原点を (x, y) に置いた透明な絵にする。"""
+    *far, body, whisk = (f'<path fill-rule="evenodd" d="{d}"/>' for d in line)
     sx = -UNIT if flip else UNIT
-    lines = f'<path fill-rule="evenodd" d="{body}"/>', f'<path d="{whisk}"/>'
     # ふち（紙の色）を先に全部描き、その上に黒い体とひげ。座った絵と同じ重なり
     return (
         "<style>*{margin:0}html,body{background:transparent;overflow:hidden}svg{display:block}"
         f'</style><svg xmlns="http://www.w3.org/2000/svg" width="{size[0]}" height="{size[1]}">'
-        f'<g transform="translate({x:.3f} {y:.3f}) scale({sx:.6f} {UNIT:.6f})">'
-        f'<g fill="{RIM}" stroke="{RIM}" stroke-linejoin="round"><g stroke-width="10">{lines[0]}'
-        f'</g><g stroke-width="4.5">{lines[1]}</g></g>'
-        f'<g fill="{INK}">{lines[0]}{lines[1]}</g></g></svg>'
+        f'<g transform="translate({x:.3f} {y:.3f}) scale({sx:.6f} {UNIT:.6f})" fill="{INK}">'
+        f'<g fill="{FAR_RIM}" stroke="{FAR_RIM}" stroke-width="8" stroke-linejoin="round">'
+        f"{''.join(far)}</g>{''.join(far)}"
+        f'<g fill="{RIM}" stroke="{RIM}" stroke-linejoin="round"><g stroke-width="10">{body}'
+        f'</g><g stroke-width="4.5">{whisk}</g></g>{body}{whisk}</g></svg>'
     )
 
 

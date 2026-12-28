@@ -18,6 +18,9 @@ from koten.visuals.cat_motion import (
     SPEED,
     TAIL_EVERY,
     TAIL_SEC,
+    UNIT,
+    WALK_BOX,
+    WALK_FRAMES,
     WALK_GAP,
     WALK_MAX,
     WALK_SEC,
@@ -229,3 +232,22 @@ def test_the_moving_cat_matches_the_sitting_cat_and_crosses_the_screen(tmp_path,
     differs = lambda a, b: sum(abs(p - q) > 90 for p, q in zip(a, b, strict=True))  # noqa: E731
     assert differs(frames[20], frames[31]) < 40
     assert differs(frames[20], frames[30 + round(0.3 * TAIL_SEC * 30)]) > 200  # しっぽは動いている
+
+
+@needs_ffmpeg
+def test_the_legs_of_the_walking_cat_never_run_together(tmp_path, chromium):  # noqa: F811
+    """2026-12-28 オーナー「歩いてる時の猫の足が繋がって見える」。黒の幅は、足 1 本の太さまで。"""
+    render_motion(["walk-left"], tmp_path, motion=MOTION, log=lambda _: None)
+    frames = sorted((tmp_path / "overlays/walk-left").glob("*.png"))
+    assert len(frames) == WALK_FRAMES
+    width, height = (round(v * UNIT) // 2 * 2 for v in WALK_BOX[2:])
+    legs = [round((-y - WALK_BOX[1]) * UNIT) for y in range(16, 42, 4)]  # 床から 16〜40 目盛り
+    white = f"color=white:s={width}x{height}[w];[w][0:v]overlay=shortest=1"
+    for path in frames:
+        cmd = ["ffmpeg", "-v", "error", "-nostdin", "-i", str(path), "-filter_complex", white]
+        cmd += ["-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "gray", "-"]
+        raw = subprocess.run(cmd, capture_output=True, check=True).stdout
+        assert len(raw) == width * height
+        for y in legs:
+            row = "".join("x" if v < 90 else " " for v in raw[y * width : (y + 1) * width])
+            assert max(map(len, row.split()), default=0) <= 32 * UNIT, (path.name, y)
