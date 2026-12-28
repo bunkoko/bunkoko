@@ -14,11 +14,13 @@ from koten.script.gates import resolver_for
 from koten.script.placeholders import UNCHANGED
 from koten.script.s_marks import (
     Need,
+    _chapter_keys,
     allowed_marks,
     finding_kinds,
     how_ready,
     lead_stat,
     needs,
+    own_question,
     proposal_kind,
     sentences,
     stat_keys_for,
@@ -113,6 +115,28 @@ def test_lead_stat_is_the_first_comparison_that_moved(s_data):
     assert lead_stat({"role": "stats_past", "stat_ids": []}, s_data) is None
 
 
+def test_the_lead_stat_of_now_comes_from_another_survey(s_data):
+    """今の数字の章の頭の統計は、昔と比べる章で数を読んだ統計と別の調査の、いちばん頭の鍵（同じ
+    調査の、よく似た数を二つの章で続けて読まない）。どれも同じ調査なら頭の鍵。"""
+    now = chapter(s_data, "stats_now")
+    assert _chapter_keys(now)[:2] == ["s_stress@2025", "s_week@2025"]
+
+    def surveys(**names):
+        stats = {k: dict(v) for k, v in s_data.stats.items()}
+        for key, name in names.items():
+            for k in stats:
+                if k.split("@")[0] == key:
+                    stats[k]["survey"] = name
+        return replace(s_data, stats=stats)
+
+    same = surveys(s_long="労働力調査", s_stress="労働力調査", s_week="就労条件総合調査")
+    assert lead_stat(now, same) == "s_week@2025"
+    alike = surveys(**{k.split("@")[0]: "労働力調査" for k in ["s_long", *_chapter_keys(now)]})
+    assert lead_stat(now, alike) == "s_stress@2025"
+    other = surveys(s_long="労働力調査", s_stress="就労条件総合調査", s_week="労働力調査")
+    assert lead_stat(now, other) == "s_stress@2025"
+
+
 def test_only_the_lead_stat_of_the_past_may_be_read_with_numbers(s_data):
     """昔と比べる章で数と年を読めるのは頭の統計だけ。ほかの統計は、名前と動きだけ。"""
     allowed = allowed_marks(chapter(s_data, "stats_past"), s_data)
@@ -172,26 +196,52 @@ def test_recap_needs_follow_chapters(s_data):
     assert "{{answer:t_other}}" in allowed and "{{proposal:t_other}}" not in allowed
 
 
-def test_recap_reads_the_episodes_question(s_data):
-    """答えをまとめる章の問いは、回の問い（企画の thesis.target_id。ここでは t_after）だけ。答えは
-    対処法の章の的すべて（オーナーの見直し③）。"""
-    main = s_data.plan["thesis"]["target_id"]
-    assert main == "t_after"
-    recap = chapter(s_data, "recap")
-    allowed = allowed_marks(recap, s_data)
-    asked = {m for m in allowed if m.startswith(("{{question:", "{{question2:"))}
-    assert asked == {"{{question:t_after}}", "{{question2:t_after}}"}
+def one_answer(data):
+    """対処法の章が一つ（t_after）の回。"""
+    chs = [
+        {**c, "target_ids": ["t_after"]} if c["role"] == "recap" else c
+        for c in data.plan["chapters"]
+        if c["role"] != "coping_extra"
+    ]
+    return replace(data, plan={**data.plan, "chapters": chs})
+
+
+def recap_questions(data):
+    """答えをまとめる章で使える問いの記号と、要る問いの記号（種類・鍵）。"""
+    recap = chapter(data, "recap")
+    asked = {m for m in allowed_marks(recap, data) if m.startswith("{{question")}
+    return asked, [(n.kinds[0], n.key) for n in needs(recap, data) if "question" in n.kinds[0]]
+
+
+def test_recap_of_many_answers_has_no_question_marks(s_data):
+    """答えが二つ以上の回の的の問いは、どれも答えの一つにしかかからないので、答えをまとめる章では
+    使えず、要らない（はじめの章で立てた問いかけを、同じ言葉で言う）。答えは対処法の章の的すべて。"""
+    for data in (s_data, with_layout(s_data, "scene", "now_first")):
+        assert own_question(data) and recap_questions(data) == (set(), [])
+    allowed = allowed_marks(chapter(s_data, "recap"), s_data)
     assert {"{{answer:t_after}}", "{{answer:t_other}}"} <= set(allowed)
-    ns = needs(recap, s_data)
-    assert [(n.kinds, n.key) for n in ns if "question" in n.kinds] == [(("question",), main)]
-    assert "{{question:t_after}}" in next(n.why for n in ns if n.kinds == ("question",))
+
+
+def test_recap_reads_the_episodes_question(s_data):
+    """問いの記号で言う回（入り方が「回の問いから」・答えが一つ）の、答えをまとめる章の問いは、回の
+    問い（企画の thesis.target_id。ここでは t_after）だけ。続きまで要る（オーナーの見直し③）。"""
+    assert s_data.plan["thesis"]["target_id"] == "t_after"
+    both = {"{{question:t_after}}", "{{question2:t_after}}"}
+    need = [("question", "t_after"), ("question2", "t_after")]
+    asked = with_layout(s_data, "question")
+    for data in (asked, one_answer(s_data), one_answer(asked)):
+        assert not own_question(data) and recap_questions(data) == (both, need)
+        why = [n.why for n in needs(chapter(data, "recap"), data) if "question" in n.kinds[0]]
+        assert "{{question:t_after}}" in why[0] and "{{question2:t_after}}" in why[1]
     # 回の問いが 2 つ目の的でも、その的の問いだけ
-    other = replace(
-        s_data, plan={**s_data.plan, "thesis": {**s_data.plan["thesis"], "target_id": "t_other"}}
-    )
-    asked = {m for m in allowed_marks(recap, other) if m.startswith("{{question")}
-    assert asked == {"{{question:t_other}}", "{{question2:t_other}}"}
-    assert [n.key for n in needs(recap, other) if n.kinds == ("question",)] == ["t_other"]
+    plan = {**asked.plan, "thesis": {**asked.plan["thesis"], "target_id": "t_other"}}
+    marks_, need = recap_questions(replace(asked, plan=plan))
+    assert marks_ == {"{{question:t_other}}", "{{question2:t_other}}"}
+    assert need == [("question", "t_other"), ("question2", "t_other")]
+    # 続きの無い的なら、続きは要らない
+    data = copy.deepcopy(asked)
+    data.targets["t_after"]["question_second"] = ""
+    assert recap_questions(data)[1] == [("question", "t_after")]
 
 
 def test_coping_needs_and_why(s_data):

@@ -6,7 +6,8 @@
 - 研究：画面には、分かったこと（語りと同じ短い一文）を大きく、調べた人・限界の要点
   （``finding_pop_point``・``finding_limits_point``）と出典をその下に小さく出す。全文
   （``finding``・``finding_pop``・``finding_limits``）は説明欄に必ず出す。
-- 昔の人：画面には、名前とどんな人か・したこと・出典を出す。
+- 昔の人：画面には、名前とどんな人か・したこと・出典（元の本と、古い訳から取った話は訳した人と年。
+  SPEC R5・R7）を出す。版と URL は説明欄（koten.media.prepare）。
 - 昔の人の短い言葉（名言）：画面は引用カード（言葉と出典）。説明欄は「この動画で読んだ古典」に、
   物語の一節と同じ形で作品・底本・URL を出す（koten.media.prepare）。
 - 統計：出典は画面、正確な文（``stat``）と区切りの断り（企画の storyline の breaks の文）は
@@ -14,21 +15,23 @@
 - 数字の 2 章で、語りが数を読まなかった統計も、画面と説明欄に必ず出す（unread_units。語りで読む数は
   3〜4 個にし、ほかは画面に回す。2026-12-28 オーナー「はい」）。
 - 例え話の人物の断りは画面に出さない。
-- 対処法の章：答えには問いを、提案には答えを添えて、1 枚で何の話か分かるように出す。
+- 対処法の章：答えには問い（続きの「〜なら、何ができるのか」まで。答えは続きの問いへの答え）を、
+  提案には答えを添えて、1 枚で何の話か分かるように出す。同じ段落で同じ行は重ねない。
 - 回の問い：答えをまとめる章と、はじめの章（入り方が「回の問いから」の回だけ、問いの記号を
-  使える）の {{question}} は「問い：」を付けて画面に出す。はじめの章の問いの続き {{question2}} は、
-  そのすぐ下の行に見出しを付けずに出す。
+  使える）の {{question}} は「問い：」を付けて画面に出す（まとめの章は、続きまで 1 行）。はじめの
+  章の問いの続き {{question2}} は、そのすぐ下の行に見出しを付けずに出す。
 - 物語：作者と作品名は、あらすじの記号のある段落（無ければ一節の段落）に出す（何の作品の
   あらすじかが画面で分かるように）。あらすじ・人物の状況は説明欄に出さない。
 """
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING, Any
 
 from koten.script.placeholders import PROPOSAL_KINDS, SENJIN_KINDS, STAT_KINDS, marks
 from koten.script.s_listener import is_listener
-from koten.script.s_marks import endpoints, mark
+from koten.script.s_marks import endpoints, has_second, mark
 from koten.stats.keys import KeyFormatError, parse_key
 
 if TYPE_CHECKING:
@@ -174,6 +177,20 @@ def _work(cid: str) -> str:
     return f"{mark('author', cid)}{mark('title', cid)}"
 
 
+def _question_line(tid: str, data: EpisodeData) -> str:
+    """答えに添える問いの行。答えは続きの問い（「〜なら、何ができるのか」）への答えなので、続きまで
+    出す。"""
+    second = f"。{mark('question2', tid)}" if has_second(tid, data) else ""
+    return f"{QUESTION_HEAD}{mark('question', tid)}{second}"
+
+
+def _senjin_source(jid: str, data: EpisodeData) -> str:
+    """昔の人の話の出典の行。古い訳から取った話は、訳した人と年も出す。"""
+    row = data.senjin.get(jid)
+    made = f"（{row.translation}）" if row is not None and row.translation else ""
+    return f"{SOURCE_HEAD}{mark('senjin_src', jid)}{made}"
+
+
 def _segments(chapter: dict[str, Any]) -> list[dict[str, Any]]:
     return [s for s in chapter.get("segments", []) if s.get("kind") != "transition"]
 
@@ -191,6 +208,14 @@ def screen_items(chapter: dict[str, Any], data: EpisodeData) -> list[dict[str, s
             return
         seen.add(sig)
         items.append({"seg_id": seg_id, "kind": kind, "text": text})
+
+    lines_here: set[tuple[str, str]] = set()  # 段落の画面にもう出した、問いと答えの行
+
+    def add_line(seg_id: str, line: str, once: str) -> None:
+        """問い・答えの行（添える行も）。同じ段落に同じ行を重ねない。"""
+        if (seg_id, line) not in lines_here:
+            lines_here.add((seg_id, line))
+            add(seg_id, "thesis", line, once=once)
 
     stat_src: list[str] = []
     src_seen: set[tuple[str, str]] = set()  # 画面の出典は同じ調査（調査名・作成者）を 1 度だけ
@@ -238,15 +263,17 @@ def screen_items(chapter: dict[str, Any], data: EpisodeData) -> list[dict[str, s
             for line in fresh.values():
                 items.append({"seg_id": sid, "kind": "senjin", "text": line})
             if fresh:
-                src = f"{SOURCE_HEAD}{mark('senjin_src', jid)}"
-                items.append({"seg_id": sid, "kind": "source", "text": src})
+                text = _senjin_source(jid, data)
+                items.append({"seg_id": sid, "kind": "source", "text": text})
         for kind, k in found:
             if kind == "answer":
-                add(sid, "thesis", f"{QUESTION_HEAD}{mark('question', k)}", once=f"answer-q:{k}")
-                add(sid, "thesis", f"{ANSWER_HEAD}{mark('answer', k)}")
+                add_line(sid, _question_line(k, data), once=f"answer-q:{k}")
+                add_line(sid, f"{ANSWER_HEAD}{mark('answer', k)}", once=f"answer:{k}")
             elif kind in PROPOSAL_KINDS:
-                add(sid, "thesis", f"{ANSWER_HEAD}{mark('answer', k)}", once=f"proposal-a:{k}")
+                add_line(sid, f"{ANSWER_HEAD}{mark('answer', k)}", once=f"proposal-a:{k}")
                 add(sid, "thesis", f"{PROPOSAL_HEAD}{mark(kind, k)}")
+            elif kind == "question" and role == "recap":
+                add_line(sid, _question_line(k, data), once=f"question:{k}")
             elif kind == "question" and role in QUESTION_ROLES:
                 add(sid, "thesis", f"{QUESTION_HEAD}{mark('question', k)}")
             elif kind == "question2" and role == "opening":
@@ -278,6 +305,24 @@ def screen_items(chapter: dict[str, Any], data: EpisodeData) -> list[dict[str, s
     return items
 
 
+# 企画の区切りの断り（storyline の breaks の文）の頭。どの数のことかは、統計の名前で言い直す
+_BREAK_HEAD = re.compile(r"^この(?:\d+つの)?(?:割合|数)は、")
+
+
+def _with_breaks(lines: list[str], breaks: list[dict[str, Any]]) -> list[str]:
+    """区切りの断りを、当たる統計の文をすべて出したすぐあとに、1 度だけ置く。「この2つの割合は」の
+    ように置き場所で指さず、統計の名前で言う。"""
+    out = list(lines)
+    for b in breaks:
+        keys = [k for k in dict.fromkeys(b.get("keys") or []) if mark("stat", k) in out]
+        if not keys:
+            continue
+        names = "と".join(f"「{mark('stat_name', k)}」" for k in keys)
+        at = max(out.index(mark("stat", k)) for k in keys)
+        out.insert(at + 1, _BREAK_HEAD.sub(f"{names}は、", b["text"], count=1))
+    return out
+
+
 def description_lines(script: dict[str, Any], data: EpisodeData) -> list[str]:
     """説明欄の行（記号のまま）。章の順に、統計の正確な文とその鍵の区切りの断り、研究の一文・
     調べた人・限界の全文、先人のしたこと、物語の出典。同じ行は 1 度だけ。"""
@@ -288,9 +333,7 @@ def description_lines(script: dict[str, Any], data: EpisodeData) -> list[str]:
         for seg in _segments(chapter):
             found = marks(seg["text"])
             units = stat_units(chapter, seg["text"], data) + unread.get(seg["seg_id"], [])
-            for _kind, _key, ck in units:
-                lines.append(mark("stat", ck))
-                lines += [b["text"] for b in breaks if ck in (b.get("keys") or [])]
+            lines += [mark("stat", ck) for _kind, _key, ck in units]
             for fid in dict.fromkeys(k for kind, k in found if kind in FINDING_TOLD):
                 lines += [
                     f"{mark('finding_src', fid)}：{mark('finding', fid)}",
@@ -302,4 +345,4 @@ def description_lines(script: dict[str, Any], data: EpisodeData) -> list[str]:
                 lines.append(f"{name}：{did}（{src}）")
             if seg.get("kind") == "quote":
                 lines += [mark("source", k) for kind, k in found if kind == "quote"]
-    return list(dict.fromkeys(lines))
+    return _with_breaks(list(dict.fromkeys(lines)), breaks)

@@ -214,11 +214,8 @@ def test_read_findings_rules(tmp_path):
             {"affiliation_ja": "コムサッツ大学（パキスタン）など", "authors_ja": "ハイダーら"},
             "パキスタンのコムサッツ大学などのハイダーらが、2019年に発表した",
         ),
-        # 表記の確かめのメモは読まない
-        (
-            {"affiliation_ja": "大阪大学など", "authors_ja": "大工泰裕ら（漢字表記は要確認）"},
-            "大阪大学などの大工泰裕らが、2019年に発表した",
-        ),
+        # 名前の表記の確かめが済んでいない行は、声で読まない（空。その研究は一つの文で話す）
+        ({"affiliation_ja": "大阪大学など", "authors_ja": "大工泰裕ら（漢字表記は要確認）"}, ""),
         ({"affiliation_ja": "", "authors_ja": "ホートンら"}, "ホートンらが、2019年に発表した"),
         ({"authors_ja": ""}, "ミシガン大学の研究者が、2019年に発表した"),
         ({"affiliation_ja": "", "authors_ja": ""}, ""),
@@ -231,11 +228,17 @@ def test_published_by_names_the_place_the_people_and_the_year(vals, want):
 
 
 def test_published_by_reads_every_row_of_the_ledger():
-    """今の台帳のどの行でも、括弧や確かめのメモを読まない文になる。"""
+    """今の台帳のどの行でも、括弧や確かめのメモを読まない文になる（名前の表記が要確認の行は空）。"""
+    said = 0
     for f in read_findings(DEFAULT_CONFIG_DIR):
         text = published_by(vars(f))
+        if "要確認" in f.authors_ja:
+            assert text == "", f.finding_id
+            continue
+        said += 1
         assert text.endswith("年に発表した"), f.finding_id
         assert not re.search(r"[（）]|要確認", text), text
+    assert said
 
 
 def test_delegated_verified_rows_need_an_open_license(tmp_path):

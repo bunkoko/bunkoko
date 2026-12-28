@@ -37,6 +37,7 @@ from typing import TYPE_CHECKING, Any
 from koten.findings import published_by
 from koten.plan.layout import LEGACY, normalize_layout
 from koten.plan.planner import COPING_ROLES
+from koten.plan.storyline import norm_survey
 from koten.script.placeholders import (
     PLACEHOLDER,
     STAT_KINDS,
@@ -153,14 +154,24 @@ def _moved(key: str, data: EpisodeData) -> bool:
     return _is_compare(key) and (data.stats.get(key) or {}).get("move") != UNCHANGED
 
 
+def _survey_of(key: str, data: EpisodeData) -> str:
+    return norm_survey((data.stats.get(key) or {}).get("survey") or "")
+
+
 def lead_stat(chapter: dict[str, Any], data: EpisodeData) -> str | None:
     """数字の章で、数まで必ず語りで読む頭の統計の鍵。昔と比べる章は、いちばん頭の、動いた比べる鍵
-    （どれも動かなければ頭の比べる鍵、比べる鍵が無ければ頭の鍵）。今の数字の章は頭の鍵。"""
+    （どれも動かなければ頭の比べる鍵、比べる鍵が無ければ頭の鍵）。今の数字の章は、昔と比べる章の
+    頭の統計と別の調査の、いちばん頭の鍵（同じ調査の、よく似た数を二つの章で続けて読まない。どれも
+    同じ調査なら頭の鍵）。"""
     keys = _chapter_keys(chapter)
     if not keys:
         return None
     if chapter.get("role") != "stats_past":
-        return keys[0]
+        chs = data.plan.get("chapters", [])
+        past = next((c for c in chs if c.get("role") == "stats_past"), {})
+        read = lead_stat(past, data) if past else None
+        survey = _survey_of(read, data) if read else ""
+        return next((k for k in keys if survey and _survey_of(k, data) != survey), keys[0])
     return next(
         (k for k in keys if _moved(k, data)), next((k for k in keys if _is_compare(k)), keys[0])
     )
@@ -229,9 +240,17 @@ def layout_of(data: EpisodeData) -> dict[str, str]:
     return layout
 
 
-def _has_second(tid: str, data: EpisodeData) -> bool:
+def has_second(tid: str, data: EpisodeData) -> bool:
     """的に後半の問い（question2）があるか。対処法の章で問いの続きが要るかと同じ決め方。"""
     return bool((data.targets.get(tid) or {}).get("question_second"))
+
+
+def own_question(data: EpisodeData) -> bool:
+    """答えをまとめる章で、この回の問いを、問いの記号でなく自分の言葉で言う回か。答えが二つ以上の回の
+    的の問いは、どれも答えの一つにしかかからない。その回は、はじめの章の道しるべで言った、答え全部に
+    かかる問いかけを、同じ言葉で言う。はじめの章で問いの記号を読んだ回（入り方が「回の問いから」）は、
+    そこで読んだ問いを記号で言う。"""
+    return len(answer_chapter_ids(data)) > 1 and layout_of(data)["opening"] != "question"
 
 
 def _opening_questions(data: EpisodeData) -> list[tuple[str, str]]:
@@ -240,7 +259,7 @@ def _opening_questions(data: EpisodeData) -> list[tuple[str, str]]:
     main = _main_target(data.plan)
     if not main or layout_of(data)["opening"] != "question":
         return []
-    return [("question", main)] + ([("question2", main)] if _has_second(main, data) else [])
+    return [("question", main)] + ([("question2", main)] if has_second(main, data) else [])
 
 
 def _stat_marks(keys: list[str]) -> list[tuple[str, str]]:
@@ -319,7 +338,7 @@ def _allowed_pairs(chapter: dict[str, Any], data: EpisodeData) -> list[tuple[str
             pairs += [(k, sid) for k in SENJIN_KINDS_ALLOWED]
     elif role == "recap":
         main = _main_target(plan)
-        if main:
+        if main and not own_question(data):
             pairs += [("question", main), ("question2", main)]
         pairs += [("answer", tid) for tid in chapter.get("target_ids") or []]
     elif role == "story":
@@ -451,7 +470,7 @@ def needs(chapter: dict[str, Any], data: EpisodeData) -> list[Need]:
         for tid in chapter.get("target_ids") or []:
             out.append(Need(("answer",), tid, f"答え（{{{{answer:{tid}}}}}）をまとめに入れる"))
         main = _main_target(data.plan)
-        if main:
+        if main and not own_question(data):
             out.append(
                 Need(
                     ("question",),
@@ -460,6 +479,15 @@ def needs(chapter: dict[str, Any], data: EpisodeData) -> list[Need]:
                     "（対処法の章のほかの問いは読まない）",
                 )
             )
+            if has_second(main, data):
+                out.append(
+                    Need(
+                        ("question2",),
+                        main,
+                        f"問いの続き（{{{{question2:{main}}}}}）を、問いのすぐあとに入れる"
+                        "（答えは、続きの問いへの答え）",
+                    )
+                )
     elif role == "story":
         for kind, rid in story_marks(chapter, data):
             if kind == "synopsis":

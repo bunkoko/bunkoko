@@ -74,6 +74,7 @@ from koten.findings import (
     USES,
     Finding,
     FindingsError,
+    published_by,
     read_blocked,
     read_findings,
     strength_label,
@@ -1070,6 +1071,7 @@ def page_items(
                 "approach": APPROACH_JA.get(d.get("approach", ""), ""),
                 "target": d.get("target", ""),
                 "src_s": strength_label(d),
+                "by": published_by(d),  # 三つの短い文で話すときに、声と字幕に出る文
                 "replication": REPLICATION_JA.get(f.replication, f.replication),
                 "replication_note": f.replication_note,
                 "effect": f.effect_ja,

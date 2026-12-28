@@ -33,7 +33,7 @@
 | population_ja | 調べた人（60字まで）。台本では「この研究で調べたのは、〇〇です。」の〇〇に入るので、短い名詞の形で「です」を付けない。考え方の論文なら「人を調べた研究ではない」（台本では使わない） | アメリカの大学生300人 |
 | country | 国 | US |
 | affiliation_ja | 語りで言う機関（「〇〇大学の調査では」） | ミシガン大学 |
-| authors_ja | 語りで言う著者（機関を言わないとき） | ボリーノら |
+| authors_ja | 語りで言う著者（機関を言わないとき）。表記を確かめていない名前には「（漢字表記は要確認）」と付ける。付いている行は、声で名前を読まず、一つの文で話す形になる | ボリーノら |
 | authors・year・title・journal・volume・issue・pages | 書誌（説明欄に載る）。year は西暦4桁の半角数字 | Bolino, M. C.; Turnley, W. H. |
 | doi・url | DOI か URL（どちらか）。DOI は 10. で始まる形（https://doi.org/ や doi: を付けて写しても外します）。url は https:// で始まる形 | 10.1002/job.635 |
 | license | CC0・CC_BY・COPYRIGHTED | COPYRIGHTED |

@@ -56,6 +56,7 @@ from koten.script.s_writer import (
     S_ROLE_TITLES,
     S_SCHEMA_VERSION,
     SWriter,
+    recap_guide,
 )
 from koten.script.writer import ScriptConfig
 from koten.shortlines import CHANGE_WORDS
@@ -68,7 +69,16 @@ from tests.test_placeholders_s import (  # noqa: F401
     s_env,
     say_data,
 )
-from tests.test_s_checks import GOOD, QUOTE, STUDY2, THREE, chapter_with, three_data
+from tests.test_s_checks import (
+    ASKED,
+    ASKED_MARKS,
+    GOOD,
+    QUOTE,
+    STUDY2,
+    THREE,
+    chapter_with,
+    three_data,
+)
 
 PROMPTS = REPO_ROOT / "prompts"
 PERSONA = load_personas(DEFAULT_CONFIG_DIR)[0]  # s_data の企画の例え話の人物（P01）
@@ -237,25 +247,59 @@ def test_opening_guide_names_the_move_and_leaves_numbers_to_the_next_chapter(s_d
     p = fake.prompts[-1]
     assert "{{stat_value:" not in p.split("この章で使える記号")[1]
     assert "{{stat_move:s_long@2018~2025}}（動きの言葉）＝減った" in p
-    # 材料：答えの数と、回の問い（記号は置けないので、自分の言葉で言う）
-    notes = p.split("この章の材料：")[1].split("目安の長さ")[0]
+    # 材料：答えの数と、答え全部にかかる問いかけを立てること（的の問いは、答えの一つにしかかから
+    # ないので渡さない）
+    notes = notes_of(p)
     assert "この回の答えは二つある" in notes and ANSWERS_LINE in notes
-    assert s_data.targets["t_after"]["question_first"] in notes
-    assert "十二字以上続けない" in notes
+    assert "この回の悩み全体にかかる、一つの問いにする" in notes and "同じ言葉で言う" in notes
+    first = s_data.targets["t_after"]["question_first"]
+    assert first not in notes
+    # 答えが一つの回は、その的の問いを、自分の言葉で言う（記号は置けない）
+    notes = notes_of(prompt_for(one_answer(s_data), "opening"))
+    assert first in notes and "十二字以上続けない" in notes and "答えの数は言わず" in notes
+    # 「回の問いから」の回は、問いの記号で始める。その問いは答えの一つにかかる、と伝える
+    notes = notes_of(prompt_for(with_layout(s_data, "question"), "opening"))
+    assert "はじめの問いは、答えの一つにかかる問いである" in notes and first not in notes
+
+
+def notes_of(prompt):
+    """プロンプトの「この章の材料」の所。"""
+    return prompt.split("この章の材料：")[1].split("目安の長さ")[0]
+
+
+def prompt_for(data, role):
+    fake = FakeSLLM()
+    writer(fake).write_chapter(chapter(data, role), data, previous=[], feedback=[])
+    return fake.prompts[-1]
+
+
+def test_recap_prompt_says_the_question_of_the_opening(s_data):
+    """答えが二つ以上の回のまとめの章は、はじめの章で立てた問いかけを、同じ言葉で言うと伝える。
+    的の問いの記号は渡さない。"""
+    p = prompt_for(s_data, "recap")
+    assert GUIDE["recap"] in p and "{{question" not in p
+    assert "同じ言葉を「」に入れて言う" in GUIDE["recap"]
+    assert "答えの数を言う前に立てた問いかけ" in notes_of(p)
 
 
 def test_recap_prompt_names_the_episodes_question(s_data):
-    """答えをまとめる章の書き方と材料は、回の問いを読むと言い、その鍵を名前で示す（オーナーの
-    見直し③）。ほかの的の問いの記号は渡さない。"""
-    g = GUIDE["recap"]
-    assert "{{question:回の鍵}}" in g and "ほかの問いは読まない" in g
-    fake = FakeSLLM()
-    writer(fake).write_chapter(chapter(s_data, "recap"), s_data, previous=[], feedback=[])
-    p = fake.prompts[-1]
-    notes = p.split("この章の材料：")[1].split("目安の長さ")[0]
-    assert "回の鍵は t_after" in notes and "{{question:t_after}}" in notes
-    assert "{{question:t_other}}" not in p and "{{question2:t_other}}" not in p
-    assert "この回の問い（{{question:t_after}}）を入れる" in p
+    """問いの記号で言う回（入り方が「回の問いから」・答えが一つ）の書き方と材料は、回の問いを続きまで
+    読むと言い、その鍵を名前で示す（オーナーの見直し③）。ほかの的の問いの記号は渡さない。"""
+    asked = with_layout(s_data, "question")
+    for data in (asked, one_answer(s_data)):
+        p = prompt_for(data, "recap")
+        g = recap_guide(data)
+        assert g in p and "{{question:回の鍵}}。{{question2:回の鍵}}" in g
+        assert "ほかの問いは読まない" in g and "はじめの章の終わりで" not in g
+        notes = notes_of(p)
+        assert "回の鍵は t_after" in notes and "{{question:t_after}}" in notes
+        assert "{{question:t_other}}" not in p and "{{question2:t_other}}" not in p
+        assert "この回の問い（{{question:t_after}}）を入れる" in p
+        assert "問いの続き（{{question2:t_after}}）を" in p
+    # はじめの章で読んだ問いは答えの一つにかかるので、答えが二つ以上の回は「この回の問い」と言わない
+    said = "はじめの問いは、「…」だった。"
+    assert said in notes_of(prompt_for(asked, "recap"))
+    assert said not in notes_of(prompt_for(one_answer(asked), "recap"))
 
 
 PLACES = ("電車", "風呂", "台所", "帰り道", "夕食", "駅", "机", "紙")  # 写されうる場所・時・物
@@ -273,13 +317,13 @@ def test_ending_guide_has_no_place_to_copy():
 
 
 def test_guides_with_places_say_use_this_episodes_scenes():
-    """手本に場所・時のある書き方（研究・対処法・物語の章）は、手本の場面は別の回のもので、この回の
+    """手本に場所・時のある書き方（対処法・物語の章）は、手本の場面は別の回のもので、この回の
     前の章までの場面に合わせると言う。いまの数字の章（場面を初めて描く章）は、ここで描いた場面が
     あとの章のもとになると言う。"""
     with_places = {
         role for role, g in GUIDE.items() for ex in examples(g) if any(p in ex for p in PLACES)
     }
-    assert {"opening", "stats_past", "stats_now", "study", "coping", "story"} <= with_places
+    assert {"opening", "stats_past", "stats_now", "coping", "story"} <= with_places
     for role in with_places - {"opening", "stats_past", "stats_now"}:
         assert OWN_SCENES in GUIDE[role], role
     for role in ("opening", "stats_past"):  # 「私たち」の身近な場面の手本
@@ -301,11 +345,31 @@ def test_chapter_notes(s_data):
     w.write_chapter(story, s_data, previous=[], feedback=[])
     p = fake.prompts[-1]
     assert s_data.candidates[CID]["context_text"] in p and story["shows"] in p
-    assert "もちろん、これは小説の中の一場面" in p and "背景の事実の記号は無い" in p
+    assert f"「もちろん、{{{{title:{CID}}}}}は小説で、何かを確かめたものではない。」" in p
+    assert "背景の事実の記号は無い" in p
     w.write_chapter(chapter(s_data, "ending"), s_data, previous=[], feedback=[])
     p = fake.prompts[-1]
     assert TRY_TEXT in p and T_OTHER["proposal"]["untested"] in p  # 対処法の章の提案
     assert "（なし。記号を使わずに書く）" in p
+
+
+def test_coping_notes_keep_the_answers_apart(s_data):
+    """対処法の章の材料：答えが二つ以上の回は、この回の答えの一覧（ほかの答えの言葉を使わせない）。
+    答えが一つの回は、一覧の代わりに、番号も数も言わないと伝える。"""
+    notes = notes_of(prompt_for(s_data, "coping"))
+    assert "この回の答えの一覧" in notes and "この回の答えは一つ。" not in notes
+    for a in episode_answers(s_data):
+        assert f"  ・{a}" in notes
+    notes = notes_of(prompt_for(one_answer(s_data), "coping"))
+    assert "この回の答えは一つ。何番目かも、答えの数も言わない" in notes
+    assert "この回の答えの一覧" not in notes
+
+
+def test_stats_notes_say_where_the_unread_numbers_appear(s_data):
+    """読まない統計の画面が出る段落で、前に読んだ数を指さない（画面の別の数のことに聞こえる）。"""
+    notes = notes_of(prompt_for(s_data, "stats_past"))
+    assert "数を読んだ段落のすぐあとの考えの段落に出る" in notes
+    assert "「これだけの人が」のように指さない" in notes
 
 
 def test_story_notes_list_the_episode_answers(s_data):
@@ -552,6 +616,26 @@ def with_real_keys(ex, ch, main=None):
     )
 
 
+def one_answer(data):
+    """対処法の章が一つ（t_after）の回。"""
+    chs = [
+        {**c, "target_ids": ["t_after"]} if c["role"] == "recap" else c
+        for c in data.plan["chapters"]
+        if c["role"] != "coping_extra"
+    ]
+    return replace(data, plan={**data.plan, "chapters": chs})
+
+
+def test_one_answer_guides_pass_the_checks(s_data):
+    """答えが一つの回の、まとめの章の手本の文も検査を通る（番号も数も言わない）。"""
+    data = one_answer(s_data)
+    ch = chapter(data, "recap")
+    text = f"{ASKED_MARKS}私の答えはこうだ。{{{{answer:t_after}}}}。"
+    assert s_chapter_issues(chapter_with(data, "recap", text), data) == []
+    exs = [with_real_keys(ex, ch, "t_after") for ex in examples(recap_guide(data))]
+    assert ASKED_MARKS in exs and "私の答えはこうだ。{{answer:t_after}}。" in exs
+
+
 def coping_work_data(data):
     """2本立ての回の仕事面の章：s_data の対処法の章（ch4・t_after）の役を coping_work にした
     企画。"""
@@ -571,6 +655,9 @@ def test_prompt_and_guide_examples_pass_the_checks(s_data):
     coping_work は ch4 の役を替えて見る。"""
     system = examples(SYSTEM)
     worlds = [(role, s_data, GOOD[role]) for role in GOOD]
+    # 回の問いを記号で言う、答えをまとめる章（入り方が「回の問いから」の回）
+    marked = GOOD["recap"].replace(ASKED, ASKED_MARKS)
+    worlds.append(("recap", with_layout(s_data, "question"), marked))
     worlds.append(("coping_work", coping_work_data(s_data), GOOD["coping"]))
     # 三つの短い文で話せる研究（FN-s-study1）のある回
     worlds.append(("study", three_data(s_data), THREE + STUDY2))
@@ -581,7 +668,8 @@ def test_prompt_and_guide_examples_pass_the_checks(s_data):
     for role, data, base in worlds:
         ch = chapter(data, role)
         allowed = allowed_marks(ch, data)
-        for ex in dict.fromkeys(system + examples(GUIDE[role])):
+        guide = fill(recap_guide(data), **slots(role)) if role == "recap" else GUIDE[role]
+        for ex in dict.fromkeys(system + examples(guide)):
             if (
                 (CALL_TO_TRY.search(ex) and role != "ending")
                 or (NARRATOR.search(ex) and role == "study")
@@ -596,6 +684,7 @@ def test_prompt_and_guide_examples_pass_the_checks(s_data):
             assert issues == [], (role, ex, issues)
             checked.setdefault(ex, []).append(role)
     every = set(system) | {ex for g in GUIDE.values() for ex in examples(g)}
+    every |= set(examples(recap_guide(with_layout(s_data, "question"))))
     # どの手本も、どこかの章で見た（答えが三つの手本は、fixture の回の的が二つなので見られない。
     # 同じ形の二つの手本を見ている）
     three = {ex for ex in every if "最後の鍵" in ex}
@@ -618,7 +707,7 @@ def test_prompt_and_guide_examples_pass_the_checks(s_data):
         ]
     )
     two = "私の答えは、二つある。まず、{{answer:鍵}}。そして、{{answer:次の鍵}}。"
-    assert checked[two] == ["recap"]
+    assert set(checked[two]) == {"recap"}
     assert checked["私の答えはこうだ。{{answer:鍵}}。"]  # 一つのとき
     # はじめの章の「名前は動き。」と、答えをまとめる章の回の問い（オーナーの見直し①③）
     move = "けれど数字を見ると、少し様子が違う。{{stat_name:比べる鍵}}は{{stat_move:比べる鍵}}。"
@@ -627,7 +716,9 @@ def test_prompt_and_guide_examples_pass_the_checks(s_data):
     assert checked["{{finding_how:ID}}{{finding_by:ID}}ものだ。{{finding_say:ID}}"] == ["study"]
     rest = "休みのほうも見てみる。{{stat_name:次の比べる鍵}}は{{stat_move:次の比べる鍵}}。"
     assert checked[rest] == ["stats_past"]
-    assert checked["この回の問いは、「{{question:回の鍵}}」だった。"] == ["recap"]
+    asked = "この回の問いは、「{{question:回の鍵}}。{{question2:回の鍵}}」だった。"
+    assert checked[asked] == ["recap"]
+    assert ASKED in checked
 
 
 def test_title_and_comment_examples_pass_the_checks(s_data):

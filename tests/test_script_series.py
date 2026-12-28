@@ -184,7 +184,7 @@ def test_run_passes_the_plan_chapters_stats(kdb, monkeypatch):
 def test_used_ids_counts_keys_in_narration():
     script = {"chapters": [chapter(narr("そこで{{stat:work_rate@2024}}を見る"))]}
     assert used_ids(script)["stats"] == ["work_rate@2024"]
-    # 章タイトル → 段落の順（出てきた順）。統計の段落の記号と語りの記号は重ねない。鍵は 5 つのまま
+    # 章タイトル → 段落の順（出てきた順）。統計の段落の記号と語りの記号は重ねない
     script["chapters"].append(
         chapter(
             stat("{{stat:old_stat}}"),
@@ -195,7 +195,8 @@ def test_used_ids_counts_keys_in_narration():
     )
     got = used_ids(script)
     assert got["stats"] == ["work_rate@2024", "people@2018~2025", "old_stat", "idx@2025"]
-    assert list(got) == ["quotes", "sayings", "stats", "facts", "refs", "findings", "story"]
+    kinds = ["quotes", "sayings", "senjin", "stats", "facts", "refs", "findings", "story"]
+    assert list(got) == kinds
 
 
 def test_a_stale_series_is_a_note_not_a_blocker(kdb):

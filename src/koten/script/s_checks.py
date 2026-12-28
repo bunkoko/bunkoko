@@ -134,6 +134,15 @@ SURNAME_SAN = re.compile(rf"(?:{SURNAMES})さん")
 CALL_TO_TRY = re.compile(r"試して(?:みて)?ほしい")  # おわりの章で一度だけの呼びかけ
 
 DIGIT = re.compile(r"[0-9０-９]")
+# 漢数字で言う量（「週に六十時間」「三十年前」「一日に百通」「昔の倍は」）。数は記号で入るので、
+# AI の文には書かない。小さな数（「一時間」「一年前」「人一倍」「二回」「二、三通」）・「三通り」・
+# 大げさに言うだけの「何十回も」は止めない
+_KANJI = "〇一二三四五六七八九十百千万億"
+KANJI_AMOUNT = re.compile(
+    rf"(?<![何幾{_KANJI}])(?:(?:[{_KANJI}]{{2,}}|[二三四五六七八九十百千万億])(?:時間|年前|倍)"
+    rf"|(?:[{_KANJI}]{{2,}}|[四五六七八九十百千万億])(?:回|件|通(?!り)))"
+    r"|の倍(?=[はもの、]|以上|近く|ほど|くらい|ぐらい)"
+)
 RESEARCH_WORD = re.compile(r"研究|実験|論文")  # 研究の記号の文でだけ言える言葉
 # 統計か研究の記号の文でだけ言える言葉。gates の SURVEY_CLAIM はです・ます（「ことが分かりました」）
 # なので、である調の「ことが分かった」と、「アンケート」「調べたところ」を足す（Ruling R11）
@@ -170,8 +179,8 @@ NAMED_BACKREF = re.compile(r"(?:部分|章)で(?:話|言|見|触れ|述べ)|前�
 HOWTO = re.compile(r"比べて(?:みて)?ほしい")  # 「比べてほしい」「見比べてほしい」
 # 研究の短い一文のすぐあとの続き（「、」「と」「という」）。新しい文の頭の「ところが」などは除く
 SAY_CONTINUES = re.compile(
-    r"[\s」』）)]*(?:[、，,]|と(?!ころ|はいえ|にかく|もかく|ても|りあえず|くに|きどき|うとう|たんに"
-    r"|りわけ))"
+    r"[\s」』）)]*(?:[、，,]|と(?!ころ|はいえ|いっても|にかく|もかく|もすれば|ても|りあえず|くに"
+    r"|きどき|きに|うとう|たんに|りわけ))"
 )
 COPY_RUN = 12  # この字数だけ続けて記号の文と同じなら、書き写しとみなす
 COPY_PUNCT = re.compile(r"[、。，．,.！？!?・…―—「」『』（）()〔〕\s]")
@@ -285,6 +294,11 @@ MAYBE_CHAPTER, MAYBE_EPISODE = 2, 5  # 章で・回で使ってよい数
 ANSWER_COUNT = re.compile(r"([一二三四五])つ(?!目)")
 ANSWER_NUMBER = re.compile(r"([一二三四五])つ目の(?:私の)?答え")
 LAST_ANSWER = "最後の答え"
+# 答えが一つの回で言わない、答えの番号と、二つ以上の数
+NOT_ONE = re.compile(
+    r"[一二三四五]つ目の(?:私の)?答え|最後の答え|答え[はがを]?[、，]?[二三四五]つ(?!目)"
+    r"|[二三四五]つの(?:私の)?答え"
+)
 NOW_VALUES_MAX = 2  # 今の数字の章で、語りが数を読む統計の数（ほかは画面と説明欄に出る）
 
 
@@ -368,19 +382,29 @@ def _maybe_issues(
 
 def _signpost_issues(ch: dict[str, Any], data: EpisodeData, ai_texts: Sequence[str]) -> list[str]:
     """道しるべ：答えが 2 つ以上の回は、はじめの章で答えの数を言い、対処法の章で何番目の答えかを
-    言う。数と番号は企画の対処法の章の数と順に合わせる（答えをまとめる章で言う数も）。"""
+    言う。数と番号は企画の対処法の章の数と順に合わせる（答えをまとめる章で言う数も）。答えが 1 つ
+    の回は、番号も数も言わない。ai_texts は章の AI の文（1 文ずつ）。"""
     role, order = ch.get("role"), answer_chapter_ids(data)
     n = len(order)
+    if n == 1 and role in ("opening", "recap", *COPING_ROLES):
+        if t := next((t for t in ai_texts if NOT_ONE.search(t)), None):
+            return [
+                f"{CHECK}道しるべ：この回の答えは一つなので、何番目かも、二つ以上の数も言わない"
+                f"（「私の答えはこうだ。」のように言う）{_q(t)}"
+            ]
     if n < 2 or n >= len(COUNT_WORDS):
         return []
     if role in ("opening", "recap"):
-        said = [m for t in ai_texts if "答え" in t for m in ANSWER_COUNT.findall(t)]
-        if bad := next((w for w in said if w != COUNT_WORDS[n]), None):
-            return [
-                f"{CHECK}道しるべ：答えの数が合わない（「{bad}つ」。この回の答えは"
-                f"{COUNT_WORDS[n]}つ）"
-            ]
-        if role == "opening" and not said:
+        right = COUNT_WORDS[n]
+        counted = [(t, ANSWER_COUNT.findall(t)) for t in ai_texts if "答え" in t]
+        for t, found in counted:
+            # 「一つ」は、答えが 2 つ以上の回では答えの数でない（「どれか一つ」「一つの物語」）
+            if right not in found and (bad := next((w for w in found if w != "一"), None)):
+                return [
+                    f"{CHECK}道しるべ：答えの数が合わない（「{bad}つ」。この回の答えは{right}つ）"
+                    f"{_q(t)}"
+                ]
+        if role == "opening" and not any(right in found for _, found in counted):
             return [
                 f"{CHECK}道しるべ：はじめの章の終わりで、答えの数を言う（「私の答えを"
                 f"{COUNT_WORDS[n]}つ、順番に話していく。」のように。この回の答えは"
@@ -762,6 +786,11 @@ def _sentence_issues(
             f"{CHECK}数字：「{m.group(0)}」のような割合・人数の言い方を書かない（数は統計の記号で"
             f"入る）{q}"
         )
+    elif m := KANJI_AMOUNT.search(ai):
+        out.append(
+            f"{CHECK}数字：「{m.group(0)}」のような、漢数字で言う量を書かない（数は統計の記号で入る）"
+            f"{q}"
+        )
     # 6 動き：移り変わりはいつも。統計の段落では動きの言葉と「今も」の類も
     for pattern in TRENDS.values():
         trend = (m for m in pattern.finditer(ai) if not PERSONAL_TREND.search(ai[: m.start()]))
@@ -870,7 +899,10 @@ def _say_issues(text: str) -> list[str]:
 
 
 # 短い文に分けた提案（{{proposal_say}}）は「。」で終わる文なので、文の続きの言葉を付けない
-PROPOSAL_CONTINUES = re.compile(r"\s*(?:[。]|よう(?!や)|の[がはをも]|こと[がはをもに]|つもり)")
+# （「ようやく」「ようは」「ことによると」で始まるのは、新しい文）
+PROPOSAL_CONTINUES = re.compile(
+    r"\s*(?:[。]|よう(?!や|は)|の[がはをも]|こと(?!によると)[がはをもに]|つもり)"
+)
 
 
 def _proposal_say_issues(text: str) -> list[str]:

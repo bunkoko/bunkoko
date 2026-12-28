@@ -225,6 +225,14 @@ def test_story_draft_v2_rules():
     assert "すぐ前後" in system and "心中" in system
 
 
+def test_synopsis_rules_start_with_who_the_hero_is():
+    """あらすじは耳で聞くので、一文目で主人公が何をしている人かを言い、人の名前を増やさない。"""
+    from koten.story.flow import KIND_RULES
+
+    assert "一文目で、主人公が何をしている人かを言う" in KIND_RULES["synopsis"]
+    assert "人の名前は、主人公のほか一人まで" in KIND_RULES["synopsis"]
+
+
 def test_limits_follow_the_kind(material):
     about = "港町の下宿の話である。男は役所に通う。男は旧友と会う。男は郷里へ帰る。男は母と住む。"
     assert any("文の数が5（2〜4文にする）" in x for x in check(about, material, "about"))

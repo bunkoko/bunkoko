@@ -3749,7 +3749,7 @@ def short_todo_cmd(
     from koten.db import connect
     from koten.script.data import load_plan_senjin
     from koten.script.s_run import used_short
-    from koten.shortlines import OPTIONAL_KINDS, short_todo
+    from koten.shortlines import KIND_JA, OPTIONAL_KINDS, OPTIONAL_USE, short_todo
 
     s = _settings(settings)
     conn = connect(s.ssd_root)
@@ -3788,9 +3788,17 @@ def short_todo_cmd(
             "（台本でも読みません。確かめるなら uv run koten senjin list）",
             fg="yellow",
         )
-    if gone := [x["short_id"] for x in lines if x["state"] == "no_base"]:
+    gone = [x for x in lines if x["state"] == "no_base"]
+    if spare := [x["short_id"] for x in gone if x["kind"] in OPTIONAL_KINDS]:
+        # 企画のあとで、的の一覧から外れた提案など。無くても台本は書けるので、知らせて外す
         typer.secho(
-            f"元の行が見つかりません（{'・'.join(gone)}）。"
+            f"元の行が無いので外しました（{'・'.join(spare)}）。無くても台本は書けます",
+            fg="yellow",
+        )
+        lines = [x for x in lines if x["short_id"] not in spare]
+    if need := [x["short_id"] for x in gone if x["kind"] not in OPTIONAL_KINDS]:
+        typer.secho(
+            f"元の行が見つかりません（{'・'.join(need)}）。"
             "git pull で最新の台帳を取ってから、もう一度実行してください",
             fg="red",
             err=True,
@@ -3805,16 +3813,17 @@ def short_todo_cmd(
     dest = Path(out) if out else REPO_ROOT / "docs" / "checks" / f"{episode}-short.json"
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_text(json.dumps(todo, ensure_ascii=False, indent=1) + "\n", "utf-8")
-    optional = [x["short_id"] for x in lines if x["kind"] in OPTIONAL_KINDS]
+    optional = [x for x in lines if x["kind"] in OPTIONAL_KINDS]
     typer.echo(
         f"{dest} に、確かめが要る短い言い方 {len(lines)} 件を書きました。"
         "GitHub に入れて、Claude に「この回の短い言い方を下書きして」と伝える"
     )
-    if optional:
-        typer.echo(
-            f"うち {len(optional)} 件（{'・'.join(optional)}）は、研究の「誰に何をしたか」の一文。"
-            "無くても台本は書けるが、確かめると、その研究を三つの短い文で話せる"
-        )
+    for kind in OPTIONAL_KINDS:
+        if ids := [x["short_id"] for x in optional if x["kind"] == kind]:
+            typer.echo(
+                f"うち {len(ids)} 件（{'・'.join(ids)}）は、{KIND_JA[kind]}。"
+                f"無くても台本は書けるが、確かめると、{OPTIONAL_USE[kind]}"
+            )
 
 
 @short_app.command("accept")

@@ -105,9 +105,29 @@ def test_year_notes_follow_the_line(s_script, s_data):
 def test_break_sentence_in_description(s_script, s_data):
     brk = s_data.plan["storyline"]["breaks"][0]
     lines = description_lines(s_script, s_data)
-    assert brk["text"] in lines
-    assert lines[lines.index("{{stat:s_stress@2025}}") + 1] == brk["text"]
+    # 「この数は」と置き場所で指さず、統計の名前で言う（説明欄だけを読む人にも分かるように）
+    assert brk["text"].startswith("この数は、") and brk["text"] not in lines
+    text = brk["text"].replace("この数は、", "「{{stat_name:s_stress@2025}}」は、")
+    assert lines[lines.index("{{stat:s_stress@2025}}") + 1] == text
     assert "{{stat:s_long@2018~2025}}" in lines and "{{stat:s_long@2018}}" not in lines
+
+
+def test_a_break_for_two_stats_comes_once_after_both(s_script, s_data):
+    """二つの統計に当たる断りは、二つの文を出したあとに一度だけ。どの数のことかを名前で言う。"""
+    keys = ["s_long@2018~2025", "s_stress@2025"]
+    brk = {"keys": keys, "text": "この2つの割合は、同じ調査の別の問いなので、足し合わせない"}
+    line = {**s_data.plan["storyline"], "breaks": [brk]}
+    data = replace(s_data, plan={**s_data.plan, "storyline": line})
+    lines = description_lines(s_script, data)
+    said = [x for x in lines if "足し合わせない" in x]
+    names = "「{{stat_name:s_long@2018~2025}}」と「{{stat_name:s_stress@2025}}」は、"
+    assert said == [names + "同じ調査の別の問いなので、足し合わせない"]
+    at = [lines.index(f"{{{{stat:{k}}}}}") for k in keys]
+    assert lines.index(said[0]) == max(at) + 1
+    # 説明欄に出ない統計だけの断りは出さない
+    gone = {**line, "breaks": [{**brk, "keys": ["s_none@2020"]}]}
+    data = replace(s_data, plan={**s_data.plan, "storyline": gone})
+    assert not [x for x in description_lines(s_script, data) if "足し合わせない" in x]
 
 
 def test_description_has_no_duplicates_and_senjin_story(s_script, s_data):
@@ -121,13 +141,50 @@ def test_senjin_answer_and_question_on_screen(s_script, s_data):
     coping = [i["text"] for i in screen_items(by_role(s_script, "coping"), s_data)]
     at = coping.index("{{senjin_name:SJ-m}}：{{senjin_who:SJ-m}}")
     assert coping[at + 1 : at + 3] == ["{{senjin:SJ-m}}", "出典：{{senjin_src:SJ-m}}"]
-    # 答えの画面は、問いと「答え：」の頭つき（その画面だけで分かるように。2026-12-20 オーナー）
+    # 答えの画面は、問い（続きまで。答えは続きの問いへの答え）と「答え：」の頭つき（その画面だけで
+    # 分かるように。2026-12-20 オーナー）
     at = coping.index("答え：{{answer:t_after}}")
-    assert coping[at - 1] == "問い：{{question:t_after}}"
-    assert [t for t in coping if t.startswith("問い：")] == ["問い：{{question:t_after}}"]
+    asked = "問い：{{question:t_after}}。{{question2:t_after}}"
+    assert coping[at - 1] == asked
+    assert [t for t in coping if t.startswith("問い：")] == [asked]
     recap = [i["text"] for i in screen_items(by_role(s_script, "recap"), s_data)]
-    assert "問い：{{question:t_after}}" in recap and "答え：{{answer:t_other}}" in recap
-    assert recap.index("問い：{{question:t_other}}") == recap.index("答え：{{answer:t_other}}") - 1
+    assert recap == [
+        asked,
+        "答え：{{answer:t_after}}",
+        "問い：{{question:t_other}}。{{question2:t_other}}",
+        "答え：{{answer:t_other}}",
+    ]
+
+
+def test_question_and_answer_lines_are_not_repeated_in_a_paragraph(s_data):
+    """問いと答えと提案を一つの段落で言っても、画面の行は一度ずつ（まとめの章の問いの記号も）。"""
+    text = "{{answer:t_after}}。{{proposal:t_after}}のは、どうだろうか。"
+    ch = chapter_with(s_data, "coping", text)
+    said = [i["text"] for i in screen_items(ch, s_data) if i["kind"] == "thesis"]
+    asked = "問い：{{question:t_after}}。{{question2:t_after}}"
+    assert said == [asked, "答え：{{answer:t_after}}", "提案：{{proposal:t_after}}"]
+    data = replace(
+        s_data, plan={**s_data.plan, "layout": {"opening": "question", "order": "past_first"}}
+    )
+    text = "「{{question:t_after}}。{{question2:t_after}}」だった。{{answer:t_after}}。"
+    ch = chapter_with(data, "recap", text)
+    assert [i["text"] for i in screen_items(ch, data)] == [asked, "答え：{{answer:t_after}}"]
+
+
+def test_a_question_without_a_second_half_is_shown_alone(s_data):
+    targets = {**s_data.targets, "t_after": {**s_data.targets["t_after"], "question_second": ""}}
+    data = replace(s_data, targets=targets)
+    items = screen_items(chapter_with(data, "coping", "{{answer:t_after}}。"), data)
+    assert items[0]["text"] == "問い：{{question:t_after}}"
+
+
+def test_a_person_from_an_old_translation_names_the_translator(s_data):
+    """古い訳から取った昔の人の話は、画面の出典に訳した人と年も出す（SPEC R5・R7）。"""
+    row = replace(s_data.senjin["SJ-m"], edition="George Long 訳（1862）、Standard Ebooks 版")
+    data = replace(s_data, senjin={**s_data.senjin, "SJ-m": row})
+    ch = chapter_with(data, "coping", "{{senjin_name:SJ-m}}は、{{senjin:SJ-m}}")
+    said = [i["text"] for i in screen_items(ch, data) if i["kind"] == "source"]
+    assert said == ["出典：{{senjin_src:SJ-m}}（George Long 訳、1862年）"]
 
 
 def test_a_person_told_in_two_paragraphs_is_shown_in_both(s_data):

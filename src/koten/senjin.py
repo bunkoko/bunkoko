@@ -72,6 +72,10 @@ class SenjinError(ValueError):
     pass
 
 
+# edition の頭の、元の訳（「George Long 訳（1862）、Standard Ebooks 版」）
+_TRANSLATION = re.compile(r"(?P<who>[^、（）]+ ?訳)（(?P<year>[0-9〜]+)）")
+
+
 @dataclass(frozen=True)
 class Senjin:
     senjin_id: str
@@ -94,6 +98,13 @@ class Senjin:
     checked_at: str
     checked_sha: str
     note: str
+
+    @property
+    def translation(self) -> str:
+        """古い訳から取った話の、訳した人と年（「George Long 訳、1862年」。画面の出典に添える）。
+        edition の頭が訳でない資料（原文・日本語の本）は空。"""
+        m = _TRANSLATION.match(self.edition)
+        return f"{m['who']}、{m['year']}年" if m else ""
 
     def owner_ok(self) -> bool:
         """status が verified で、オーナーの印があり、確かめたあとで文・出典が変わっていない。"""

@@ -550,11 +550,13 @@ def test_used_ids_count_the_s_marks():
         "{{stat_name:a@2018~2025}}は、{{stat_year:a@2018}}の{{stat_value:a@2018}}から、"
         "{{stat_year:a@2025}}には{{stat_value:a@2025}}に{{stat_move:a@2018~2025}}。"
         "{{stat_src:b@2025}}。{{finding_src:FN-1}}の研究によると、{{finding_say:FN-1}}"
+        "{{senjin_name:SJ-1}}は、{{senjin_who:SJ-1}}{{senjin:SJ-1}}"
     )
     script = {"chapters": [{"title": "見出し", "segments": [_narr_seg("ch1-s1", text)]}]}
     ids = used_ids(script)
     assert ids["stats"] == ["a@2018~2025", "a@2018", "a@2025", "b@2025"]
     assert ids["findings"] == ["FN-1"]
+    assert ids["senjin"] == ["SJ-1"]
 
 
 def test_used_ids_count_the_stats_shown_only_on_screen():
@@ -714,6 +716,20 @@ def test_promise_puts_the_numbers_first_and_names_the_sections():
     assert "調査" not in only and "「▼この動画で読んだ古典」" in only
     assert promise_line("", stats=True, classics=True) == ""
     assert promise_line("仕事が終わらない", stats=False, classics=False) == ""
+
+
+def test_the_description_names_the_book_behind_an_old_person(s_env):  # noqa: F811
+    """語りで話した昔の人は、元の本・版（訳した人と年）・URL を説明欄に 1 度だけ出す（R5・R7）。"""
+    from koten.db import connect
+
+    eid = planned(s_env)
+    r, _ = run(s_env, eid)
+    assert r.state == "script_done", r.state_msg
+    ep = produce.load_episode(connect(s_env.ssd_root), s_env.ssd_root, eid, s_env.config_dir)
+    row = ep.resolver.senjin["SJ-m"]
+    kit = kit_input(ep.script, ep.resolver, fact_sources={}, credits=[], hashtags=[])
+    line = f"{row.source_ja}　{row.edition}　{row.source_url}"
+    assert row.source_url.startswith("https://") and kit.background_sources.count(line) == 1
 
 
 def test_s_kit_notices_and_promise(s_env):  # noqa: F811

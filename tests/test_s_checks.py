@@ -25,6 +25,8 @@ from koten.script.s_checks import (
     _inference_issues,
     _old_time_issues,
     _parable_issues,
+    _proposal_say_issues,
+    _say_issues,
     _senjin_lead_issues,
     s_chapter_issues,
     s_script_issues,
@@ -97,6 +99,10 @@ PROPOSAL = "{{proposal:t_after}}のは、どうだろうか。"
 PAST_LEAVE = "{{stat_name:s_leave@2015~2025}}は{{stat_move:s_leave@2015~2025}}。"
 NOW_REST = "\n{{stat_name:s_week@2025}}は{{stat_value:s_week@2025}}だ。"  # 数を読む統計は 2 つまで
 SIGNPOST = "\n私の答えを二つ、順番に話していく。"  # 企画の対処法の章は 2 つ
+# 答えが二つ以上の回の、答え全部にかかる問いかけ（はじめの章で立て、まとめの章で同じ言葉で言う）
+ASKED = "この回の問いは、「量が多すぎて終わらない日に、私たちには何ができるのか」だった。"
+# 問いの記号で言う回（入り方が「回の問いから」・答えが一つ）のまとめの章の問い
+ASKED_MARKS = "この回の問いは、「{{question:t_after}}。{{question2:t_after}}」だった。"
 
 GOOD = {  # 役 → 段落（通すべき文は見本 5 版の語りから）
     "opening": (
@@ -123,15 +129,14 @@ GOOD = {  # 役 → 段落（通すべき文は見本 5 版の語りから）
         "私なら、{{proposal:t_other}}ようにしてみたい。"
     ),
     "recap": (
-        "ここまでを、まとめておく。\n"
-        "この回の問いは、「{{question:t_after}}」だった。私の答えはこうだ。{{answer:t_after}}。"
+        "ここまでを、まとめておく。\n" + ASKED + "私の答えはこうだ。{{answer:t_after}}。"
         "そして、{{answer:t_other}}。"
     ),
     "story": (
         "最後に、小説の一場面を読む。{{title:aozora:101#1/q1}}という短い小説だ。\n"
         + QUOTE
         + "\n夜の机に残した仕事を考えてしまう、あの夜のAさんと同じ向きの話に、私には見える。\n"
-        "もちろん、これは小説の中の一場面にすぎない。"
+        "もちろん、{{title:aozora:101#1/q1}}は小説で、何かを確かめたものではない。"
     ),
     "ending": (
         "Aさんの次の月曜日は、紙に書き出すところから始まる。\n"
@@ -214,14 +219,30 @@ def test_issue_quotes_the_sentence(s_data):
     assert issues == ["検査：数字：AI の文に数字を書かない（「入社3年目のAさんの、月曜日だ。」）"]
 
 
+def test_recap_asks_the_opening_question_in_its_own_words(s_data):
+    """答えが二つ以上の回のまとめの章は、はじめの章で立てた問いかけを自分の言葉で言う。どの的の問いの
+    記号も使えない（的の問いは、答えの一つにしかかからない）。"""
+    assert s_chapter_issues(chapter_with(s_data, "recap", GOOD["recap"]), s_data) == []
+    marked = GOOD["recap"].replace(ASKED, ASKED_MARKS)
+    issues = s_chapter_issues(chapter_with(s_data, "recap", marked), s_data)
+    assert heads(issues) == {"記号"} and any("{{question:t_after}}" in i for i in issues)
+
+
 def test_recap_with_another_targets_question_fails(s_data):
-    """答えをまとめる章が、回の問い（t_after）でなく別の的（t_other）の問いを読んだら、使えない
-    記号と、要る記号（回の問い）の問題になる（オーナーの見直し③）。"""
-    text = GOOD["recap"].replace("{{question:t_after}}", "{{question:t_other}}")
-    issues = s_chapter_issues(chapter_with(s_data, "recap", text), s_data)
+    """問いの記号で言う回（入り方が「回の問いから」）は、回の問い（t_after）でなく別の的（t_other）の
+    問いを読んだら、使えない記号と、要る記号（回の問い）の問題になる（オーナーの見直し③）。"""
+    data = with_layout(s_data, "question")
+    right = GOOD["recap"].replace(ASKED, ASKED_MARKS)
+    assert s_chapter_issues(chapter_with(data, "recap", right), data) == []
+    text = right.replace("{{question:t_after}}", "{{question:t_other}}")
+    issues = s_chapter_issues(chapter_with(data, "recap", text), data)
     assert heads(issues) == {"記号", "要る記号"}
     assert any(i.startswith("検査：要る記号：") and "{{question:t_after}}" in i for i in issues)
     assert any("{{question:t_other}}" in i for i in issues if i.startswith("検査：記号："))
+    # 答えは続きの問いへの答えなので、続きも要る
+    half = right.replace("。{{question2:t_after}}", "")
+    issues = s_chapter_issues(chapter_with(data, "recap", half), data)
+    assert heads(issues) == {"要る記号"} and "{{question2:t_after}}" in issues[0]
 
 
 def test_opening_with_numbers_fails(s_data):
@@ -295,6 +316,10 @@ def split_coping(data, text):
         "私なら、" + SPLIT,
         "私なら、こうしてみたい。" + SPLIT + "そのくらいの始め方で、いいのではないだろうか。",
         "これは私の考えだが、こういうやり方はどうだろうか。" + SPLIT + "ところが、朝は忙しい。",
+        # 提案のあとの、新しい文の頭（「ようは」「ようやく」「ことによると」）
+        "私なら、こうしてみたい。" + SPLIT + "ようは、終わりを先に決めるのだ。",
+        "私なら、こうしてみたい。" + SPLIT + "ようやく、夜が始まる。",
+        "私なら、こうしてみたい。" + SPLIT + "ことによると、朝のほうが向く人もいる。",
     ],
 )
 def test_a_split_proposal_passes(s_data, text):
@@ -900,9 +925,20 @@ def test_the_opening_says_how_many_answers_come(s_data):
     wrong = GOOD["opening"].replace("二つ", "三つ")
     issues = _sign(s_data, "opening", wrong)
     assert len(issues) == 1 and "答えの数が合わない（「三つ」" in issues[0]
+    assert wrong.split("\n")[-1] in issues[0]  # どの文のことかを引く
     # 「答え」と同じ段落に無い数は、答えの数と読まない
     other = GOOD["opening"] + "\n机の上には、紙が三つに折れて残っている。"
     assert _sign(s_data, "opening", other) == []
+    # 正しい数と同じ文にある別の数と、「一つ」（「一つの物語」「どれか一つ」）は、答えの数と読まない
+    for line in (
+        "三つの数字と、二つの答えを、順番に話していく。",
+        "私の答えを二つと、答えに似た一つの物語を、順番に話していく。",
+    ):
+        text = GOOD["opening"].replace(SIGNPOST.strip(), line)
+        assert _sign(s_data, "opening", text) == [], line
+    # 「一つ」だけでは、答えの数を言ったことにならない
+    one = GOOD["opening"].replace(SIGNPOST.strip(), "答えは一つではない。")
+    assert len(_sign(s_data, "opening", one)) == 1
 
 
 def test_each_coping_chapter_says_which_answer_it_is(s_data):
@@ -936,6 +972,12 @@ def test_an_episode_with_one_answer_needs_no_signposts(s_data):
     data = replace(s_data, plan={**s_data.plan, "chapters": chs})
     assert _sign(data, "opening", GOOD["opening"].replace(SIGNPOST, "")) == []
     assert _sign(data, "coping", GOOD["coping"].replace("一つ目の答え", "私の答え")) == []
+    assert _sign(data, "coping", GOOD["coping"].replace("一つ目の答え", "一つの答え")) == []
+    # 番号と、二つ以上の数は言わない（ほかの答えがあるように聞こえる）
+    issues = _sign(data, "coping", GOOD["coping"])
+    assert len(issues) == 1 and "この回の答えは一つ" in issues[0] and "一つ目の答え" in issues[0]
+    for text in ("私の答えを二つ、順番に話していく。", "二つの答えを、順番に話していく。"):
+        assert len(_sign(data, "opening", GOOD["opening"].replace(SIGNPOST.strip(), text))) == 1
 
 
 # --- 研究を三つの短い文で話す（2026-12-28 オーナー） ----------------------------------------------
@@ -991,6 +1033,61 @@ def test_the_everyday_example_after_the_study_is_allowed(s_data):
         "私は、この夜がいちばん長いと思う。"
     )
     assert s_chapter_issues(chapter_with(data, "study", THREE + after + STUDY2), data) == []
+
+
+# --- 漢数字で言う量（数は記号でだけ入る。小さな数と大げさな言い方は書いてよい） ----------------
+
+
+@pytest.mark.parametrize(
+    "text,word",
+    [
+        ("私たちは、週に六十時間も机に向かっている。", "六十時間"),
+        ("三十年前の職場には、静かな夕方があった。", "三十年前"),
+        ("一日に百通の返事を書いて、日が暮れる。", "百通"),
+        ("昔の倍は、返事を書いている。", "の倍"),
+        ("二倍の速さで片づけても、束は減らない。", "二倍"),
+        ("十五回も書き直した朝がある。", "十五回"),
+    ],
+)
+def test_amounts_in_kanji_are_stopped(s_data, text, word):
+    issues = s_chapter_issues(chapter_with(s_data, "study", GOOD["study"] + "\n" + text), s_data)
+    assert heads(issues) == {"数字"} and f"「{word}」" in issues[0], issues
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "一時間だけ、机に向かう日がある。",
+        "一年前の私たちは、同じ束の前にいた。",
+        "人一倍ていねいな人ほど、束の前で手が止まる。",
+        "二、三通の返事で、朝が終わる日がある。",
+        "同じ文を、二回読み返す。",
+        "何十回も書き直した返事が、まだ机にある。",
+        "束の片づけ方は、三通りも四通りもある。",
+    ],
+)
+def test_small_and_loose_amounts_pass(s_data, text):
+    chapter = chapter_with(s_data, "study", GOOD["study"] + "\n" + text)
+    assert s_chapter_issues(chapter, s_data) == []
+
+
+@pytest.mark.parametrize("mark", ["{{finding_say:FN-s-study1}}", "{{proposal_say:1}}"])
+@pytest.mark.parametrize(
+    "tail,stops",
+    [
+        ("、そう聞くと身に覚えがある。", True),
+        ("という話だ。", True),
+        ("とのことだ。", True),
+        ("といっても、束は薄くならない。", False),
+        ("ところが、朝はそうもいかない。", False),
+        ("とはいえ、朝はそうもいかない。", False),
+        ("ときどき、手が止まる。", False),
+    ],
+)
+def test_a_new_sentence_after_a_whole_sentence_mark_passes(mark, tail, stops):
+    """文ごと入る記号のすぐあとは、続きの言葉だけを止める（新しい文の頭の「と」は止めない）。"""
+    issues = (_say_issues if "finding" in mark else _proposal_say_issues)(mark + tail)
+    assert bool(issues) is stops, issues
 
 
 # --- 読む数は 3〜4 個（2026-12-28 オーナー） ------------------------------------------------------

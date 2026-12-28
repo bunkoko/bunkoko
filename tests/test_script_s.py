@@ -681,9 +681,10 @@ def needed_short(dest):
 
 def plan_paragraphs(ch, prompt, main, plan):
     """企画の章（鍵）から、その章の要る記号をそろえた段落（GOOD と同じ形。統計・物語・おわりの章は
-    GOOD のまま）。main は回の問いの的（企画の thesis.target_id。まとめの章はその問いを読む）。"""
+    GOOD のまま）。main は回の問いの的（企画の thesis.target_id。答えが一つの回の、まとめの章だけが
+    その問いの記号を読む）。"""
     from koten.script.s_marks import COUNT_WORDS
-    from tests.test_s_checks import GOOD, SIGNPOST
+    from tests.test_s_checks import ASKED, GOOD, SIGNPOST
 
     role = ch["role"]
     answers = [c["chapter_id"] for c in plan["chapters"] if c["role"] in COPING]
@@ -707,10 +708,8 @@ def plan_paragraphs(ch, prompt, main, plan):
         return [say(f) for f in ch["finding_ids"]]
     if role == "recap":
         first, *more = ch["target_ids"]
-        line = (
-            f"この回の問いは、「{{{{question:{main}}}}}」だった。"
-            f"私の答えはこうだ。{{{{answer:{first}}}}}。"
-        )
+        asked = f"この回の問いは、「{{{{question:{main}}}}}。{{{{question2:{main}}}}}」だった。"
+        line = (ASKED if more else asked) + f"私の答えはこうだ。{{{{answer:{first}}}}}。"
         return [
             "ここまでを、まとめておく。",
             line + "".join(f"そして、{{{{answer:{x}}}}}。" for x in more),
@@ -822,11 +821,13 @@ def test_work_mind_and_extra_coping_reach_script_done(s_env):
     texts = "\n".join(s["text"] for c in r.script["chapters"] for s in c["segments"])
     for t in ("work_a", "mind_a", "t_other"):
         assert f"{{{{proposal:{t}}}}}" in texts and f"{{{{answer:{t}}}}}" in texts
-    # 答えをまとめる章は、回の問い（気持ちの面の mind_a）を読む。仕事面の work_a の問いではない
+    # 答えが二つ以上の回では、まとめの章は、はじめの章の問いかけを言う。的の問いは一つの答えにしか
+    # かからないので、記号では読まない（答えは三つとも読む）
     assert plan["thesis"]["target_id"] == "mind_a"
     recap = next(c for c in r.script["chapters"] if c["role"] == "recap")
     said = "\n".join(s["text"] for s in recap["segments"])
-    assert "{{question:mind_a}}" in said and "{{question:work_a}}" not in said
+    assert "{{question:" not in said and "この回の問いは、" in said
+    assert all(f"{{{{answer:{t}}}}}" in said for t in ("work_a", "mind_a", "t_other"))
     assert "{{senjin_name:SJ-w}}" in texts and "{{senjin_name:SJ-m}}" in texts
     assert r.verification["G1"]["ok"] and r.verification["G3"]["ok"]
 

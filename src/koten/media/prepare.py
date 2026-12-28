@@ -18,6 +18,7 @@ from koten.findings import FINDING_SEC
 from koten.media.model import CardSpec, ClassicSource, KitInput, Line, split_sentences
 from koten.script.placeholders import (
     FINDING_SAY_KINDS,
+    SENJIN_KINDS,
     STORY_KINDS,
     Resolver,
     format_source,
@@ -297,10 +298,10 @@ def used_ids(script: dict[str, Any]) -> dict[str, list[str]]:
     研究は段落の findings に加えて、語りの形式 S の研究の記号（{{finding_say:…}} など）も数える。
     事実は段落の facts に加えて、章の画面の文字（screen）の {{fact:…}} も数える（物語の章で語らずに
     画面に出す事実。形式 S）。story は語りのあらすじ・人物の状況の記号の ID（段3-4）。sayings は
-    章のはじめに読む昔の人の言葉（名言の台帳）の ID。"""
-    out: dict[str, list[str]] = {
-        k: [] for k in ("quotes", "sayings", "stats", "facts", "refs", "findings", "story")
-    }
+    章のはじめに読む昔の人の言葉（名言の台帳）の ID、senjin は語りで話した昔の人（先人の台帳）の
+    ID。"""
+    names = ("quotes", "sayings", "senjin", "stats", "facts", "refs", "findings", "story")
+    out: dict[str, list[str]] = {k: [] for k in names}
 
     def add(key: str, ids: list[str]) -> None:
         for i in ids:
@@ -322,6 +323,7 @@ def used_ids(script: dict[str, Any]) -> dict[str, list[str]]:
             says = marks(seg.get("text") or "")
             add("findings", [key for kind, key in says if kind in FINDING_SAY_KINDS])
             add("story", [key for kind, key in says if kind in STORY_KINDS])
+            add("senjin", [key for kind, key in says if kind in SENJIN_KINDS])
         for item in ch.get("screen") or []:
             shown = marks(item.get("text") or "")
             add("stats", stat_refs(item.get("text") or ""))
@@ -451,6 +453,11 @@ def kit_input(
                 parts.append(lic)
             line = "　".join(p for p in parts if p)
             if line and line not in background:
+                background.append(line)
+    for sid in ids["senjin"]:  # 語りで話した昔の人：元の本と場所・版（訳した人と年）・URL（R5・R7）
+        if s := resolver.senjin.get(sid):
+            line = "　".join(p for p in (s.source_ja, s.edition, s.source_url) if p)
+            if line not in background:
                 background.append(line)
     from koten.ref.store import ref_source_label
 

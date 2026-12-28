@@ -235,8 +235,8 @@ def strength_label(row: Mapping[str, Any]) -> str:
     return form.format(who=who, year=year) if form else _source_label(who, design, year)
 
 
-# authors_ja に付いた、表記の確かめのメモ（「（漢字表記は要確認）」）。語りでは読まない
-_NAME_NOTE = re.compile(r"（[^（）]*要確認[^（）]*）")
+# authors_ja に付いた、表記の確かめのメモ（「（漢字表記は要確認）」）の言葉
+NAME_UNCHECKED = "要確認"
 # 国の名前の付いた所属（「西南大学（中国）」「コムサッツ大学（パキスタン）など」）
 _PLACE_COUNTRY = re.compile(r"(?P<name>[^（）]+)（(?P<country>[^（）]+)）(?P<etc>など)?")
 
@@ -246,9 +246,13 @@ def published_by(row: Mapping[str, Any]) -> str:
 
     例「エラスムス大学ロッテルダムなどのデルクスらが、2025年に発表した」。語りでは「ものだ。」を
     続ける。所属に付いた国の名前は前に出す（「中国の西南大学のレイらが、…」）。所属が空なら著者
-    だけ、著者が空なら「〇〇大学の研究者が」。年か、所属と著者の両方が空なら空の文字。
+    だけ、著者が空なら「〇〇大学の研究者が」。年か、所属と著者の両方が空なら空の文字。著者の表記に
+    確かめのメモ（「（漢字表記は要確認）」）が付いた行も空（その研究は、人の名前を読まない一つの文で
+    話す。s_marks.how_ready）。
     """
-    who = _NAME_NOTE.sub("", _field(row, "authors_ja")).strip()
+    who = _field(row, "authors_ja").strip()
+    if NAME_UNCHECKED in who:
+        return ""
     place, year = _field(row, "affiliation_ja").strip(), _field(row, "year").strip()
     if m := _PLACE_COUNTRY.fullmatch(place):
         place = f"{m['country']}の{m['name']}{m['etc'] or ''}"

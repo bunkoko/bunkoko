@@ -182,6 +182,15 @@ def test_finding_item_shows_use_approach_target_and_the_s_source():
     )
     assert item["src_s"] == "マンチェスター大学が、組に分けて試した実験（2021年）"
     assert item["src"] == "マンチェスター大学の実験（2021年）"  # 形式 A〜D の言い方は今のまま
+    # 三つの短い文で話すときに声で読む、発表した所・人・年（名前の表記が要確認の行は読まない）
+    assert item["by"] == "マンチェスター大学の研究者が、2021年に発表した"
+    for name, by in (
+        ("スミスら", "マンチェスター大学のスミスらが、2021年に発表した"),
+        ("スミスら（表記は要確認）", ""),
+    ):
+        named = {**tried, "authors_ja": name}
+        items = page_items({**_drafts(), "findings": [named]})
+        assert [x["by"] for x in items if x["kind"] == "finding"] == [by]
     # use の無い下書き（前の形）でも止まらない
     old = {k: v for k, v in FINDING.items() if k not in ("use", "approach", "target")}
     (item,) = [x for x in page_items({**_drafts(), "findings": [old]}) if x["kind"] == "finding"]

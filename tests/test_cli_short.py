@@ -80,6 +80,26 @@ def test_cli_short_todo_stops_when_base_row_is_absent(tmp_path, settings_file):
     assert not out.exists()
 
 
+def test_cli_short_todo_drops_an_optional_row_without_its_base(tmp_path, settings_file):
+    """無くてもよい行（研究の調べ方の一文・提案の短い言い方）の元の行が無いだけでは止まらず、
+    外したことを知らせて、ほかの行を書き出す。"""
+    plan = {
+        "chapters": [
+            {"role": "study", "finding_ids": ["FN-x"]},
+            {"role": "coping", "finding_ids": [], "target_id": "gone_target"},
+        ],
+        "thesis": {"target_id": "gone_target", "proposal": {"text": "あ" * 60}},
+    }
+    _setup(tmp_path, settings_file, plan)
+    write_short(tmp_path, [])
+    out = tmp_path / "x.json"
+    res = _run(settings_file, out)
+    assert res.exit_code == 0, res.output
+    assert "元の行が無いので外しました（proposal:gone_target）" in res.output
+    ids = [x["short_id"] for x in json.loads(out.read_text("utf-8"))["short"]]
+    assert ids == ["finding:FN-x", "finding_how:FN-x"]
+
+
 def test_cli_short_todo_says_plainly_when_blocked_words_are_broken(tmp_path, settings_file):  # M3
     _setup(tmp_path, settings_file)
     write_short(tmp_path, [owner_row(FINDING_ROW)])

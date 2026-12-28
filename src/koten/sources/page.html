@@ -474,6 +474,8 @@ function cardFinding(it) {
     // 形式 S で対処法・「今の働く人では」の章に使う分け方（設計 §6.6）。違えば「違う」
     el("p", { class: "small" }, `研究の種類：${it.use || "（下書きに無い）"}／手の種類：${it.approach || "なし"}／的：${it.target || "なし"}`),
     el("p", { class: "small" }, `形式 S の出典の言い方：${it.src_s || it.src}`),
+    // 三つの短い文で話すときに声で読む文。人の名前が、下の書誌（英語）と同じ人か見る
+    el("p", { class: "small" }, it.by ? `声で読む、発表した所・人・年：${it.by}` : "発表した人は、声では読まない（名前の表記がまだ確かめられていないか、年が無い）"),
   ];
   if ((it.passages || []).length) {
     const ROLE = { claim: "結果", limits: "限界", population: "調べた人" };

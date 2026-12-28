@@ -1218,23 +1218,21 @@ def stale_segments(s: Settings, ep: Episode, media: Path) -> list[str]:
     """音声に入っている文と、今の台帳で差し込み直した文が違う段落（人の一言は除く）。
 
     統計の数字や研究の一文を、音声を作ったあとで直したときに、古い音声のまま承認しないため。
-    差し込めない記号があるとき（統計が消えたなど）は、ほかの理由で止まるのでここでは数えない。
+    段落ごとに差し込み直し、差し込めなくなった段落（短い言い方の行が台帳から外れたなど）も、変わった
+    段落に数える（一つの段落のために、ほかの段落の違いを見落とさない）。
     """
     from koten.script.placeholders import UnresolvedPlaceholder
-    from koten.voice.reading import load_overrides
 
     if not (media / MANIFEST).exists():
         return []
     manifest = VoiceManifest.load(media / MANIFEST)
-    try:
-        now = {
-            x.seg_id: x.display
-            for x in prepare_lines(
-                ep.script, ep.resolver, load_overrides(s.config_dir / "readings.csv")
-            )
-        }
-    except (UnresolvedPlaceholder, ValueError):
-        return []
+    now: dict[str, str | None] = {}
+    for ch in ep.script["chapters"]:
+        for seg in ch["segments"]:
+            try:
+                now[seg["seg_id"]] = ep.resolver.resolve(seg["text"])
+            except (UnresolvedPlaceholder, ValueError):
+                now[seg["seg_id"]] = None
     return [
         seg.seg_id
         for ch in manifest.chapters

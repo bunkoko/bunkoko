@@ -322,6 +322,10 @@ def test_stale_segments_catch_text_changed_after_voice(env, tmp_path):
     seg.display = seg.display + "（前の文）"
     m.save(media / MANIFEST)
     assert produce.stale_segments(s, ep, media) == [seg.seg_id]
+    # 差し込めなくなった段落（音声のあとで台帳から行が外れたなど）も数え、ほかの違いも見落とさない
+    gone = next(x for x in ep.script["chapters"][-1]["segments"] if x["kind"] == "narration")
+    gone["text"] += "{{stat:none_such_row}}"
+    assert produce.stale_segments(s, ep, media) == [seg.seg_id, gone["seg_id"]]
 
 
 def test_voice_with_listener_segment_uses_the_cat_voice(env, tmp_path):
