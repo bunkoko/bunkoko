@@ -3078,6 +3078,34 @@ def scenes_page(
     typer.echo(f"{out / 'index.html'}（絵 {len(found.pictures)} 枚）")
 
 
+@scenes_app.command("look")
+def scenes_look(
+    episode: Annotated[str, typer.Option(help="回の ID（latest も可）")],
+    out: Annotated[Path, typer.Option(help="画像を書き出すフォルダ")],
+    number: Annotated[
+        list[int] | None, typer.Option("--n", help="この番号の絵だけ（何度でも。省くと全部）")
+    ] = None,
+    settings: SettingsOpt = None,
+) -> None:
+    """描いた絵の動きを、何コマかずつ並べた画像にする（描いた人が、見せる前に確かめる）。"""
+    from koten.visuals.cards import CardError
+    from koten.visuals.strips import film_strips
+
+    found = _pictures(settings, episode)
+    files = {p.name: found.svg(p) for p in found.pictures if not number or p.n in number}
+    files = {k: v for k, v in files.items() if v.is_file()}
+    if not files:
+        typer.secho("描いた絵がまだありません", fg="red", err=True)
+        raise typer.Exit(2)
+    try:
+        written = film_strips(files, out)
+    except (CardError, ValueError) as e:
+        typer.secho(str(e), fg="red", err=True)
+        raise typer.Exit(2) from e
+    for path in written:
+        typer.echo(str(path))
+
+
 @scenes_app.command("list")
 def scenes_list(episode: SceneEpisodeOpt = None, settings: SettingsOpt = None) -> None:
     """場面の絵の一覧。○ はオーナーが確かめた絵、△ はまだの絵（動画には使わない）。"""

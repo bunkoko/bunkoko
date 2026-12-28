@@ -7,22 +7,24 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import subprocess
 
 import pytest
 from typer.testing import CliRunner
 
 from koten.cli import app
-from koten.config import load_settings
+from koten.config import DEFAULT_CONFIG_DIR, load_settings
 from koten.media.model import Line, Shot, ShotList
 from koten.render.ffmpeg import RenderError, _encode_shot, _plan
 from koten.visuals import pictures as pc
 from koten.visuals.moving import Motion, read_motion, render_moving
 from koten.visuals.pictures_page import accept_answers, pictures_page
 from koten.visuals.shots import build_scene_shots, picture_beats
+from tests.s_fixture import settings_in
 from tests.test_render import H, W, _gray_frames, _media, needs_ffmpeg
 from tests.test_scenes import SIZE, manifest, seg
-from tests.test_visuals import chromium  # noqa: F401  fixture
+from tests.test_visuals import _png_size, chromium  # noqa: F401  fixture
 
 EID = "E20261228-01"
 HEAD = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080"'
@@ -372,12 +374,26 @@ def test_answers_from_the_page(tmp_path):
         accept_answers(found, [{"k": "99", "v": "ok", "sha": ""}], day="2026-12-28")
 
 
+def _chromium_ok() -> bool:
+    from koten.visuals.cards import CardError, _browser
+
+    try:
+        with _browser():
+            return True
+    except CardError:
+        return False
+
+
 def test_commands_for_the_pictures_of_a_script(settings_file, tmp_path):
-    s = load_settings(settings_file)
-    found = drawn(s.config_dir, still_svg(), once_svg(), still_svg())
+    config = tmp_path / "config"  # 本物の config に書かない
+    config.mkdir()
+    shutil.copy(DEFAULT_CONFIG_DIR / "sources.yaml", config)
+    settings = settings_in(config, settings_file)
+    assert load_settings(settings).config_dir == config
+    found = drawn(config, still_svg(), once_svg(), still_svg())
 
     def run(*args: str):
-        res = CliRunner().invoke(app, ["scenes", *args, "--settings", str(settings_file)])
+        res = CliRunner().invoke(app, ["scenes", *args, "--settings", str(settings)])
         return res.exit_code, res.output
 
     code, text = run("list", "--episode", EID)  # 回の ID を書けば、DB の無い所でも動く
@@ -393,6 +409,11 @@ def test_commands_for_the_pictures_of_a_script(settings_file, tmp_path):
     assert "オーナーが確かめた絵 3 枚" in run("list", "--episode", EID)[1]
     code, text = run("page", "--episode", EID, "--out", str(tmp_path / "page"))
     assert code == 0 and (tmp_path / "page" / "index.html").is_file()
+    if _chromium_ok():  # 描いた 3 枚を、1 段に 1 枚・6 コマずつ
+        code, text = run("look", "--episode", EID, "--out", str(tmp_path / "look"))
+        assert code == 0 and _png_size(tmp_path / "look" / "look-01-03.png") == (1940, 548)
+        code, text = run("look", "--episode", EID, "--out", str(tmp_path / "look"), "--n", "4")
+        assert code == 2 and "描いた絵がまだありません" in text
     # 渡し方が 1 つに決まらないとき・一覧の無い回は、何も書かずに止まる
     for args in (["--episode", EID], ["--episode", EID, "--all", "--n", "1"], ["--n", "1"], []):
         assert run("accept", *args)[0] == 2

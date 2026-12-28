@@ -25,7 +25,7 @@ def _script_json(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False).replace("<", "\\u003c")
 
 
-def _own_ids(svg: str, name: str) -> str:
+def own_ids(svg: str, name: str) -> str:
     """1 枚のページに並べても混ざらないように、SVG の中の id の頭に絵の番号を付ける。"""
     svg = re.sub(r'\bid="([^"]+)"', rf'id="p{name}-\1"', svg)
     return re.sub(r"url\(#([^)]+)\)", rf"url(#p{name}-\1)", svg)
@@ -45,7 +45,7 @@ def pictures_page(found: PictureSet) -> str:
                 "title": p.title,
                 "text": p.text,
                 "before": p.before,
-                "svg": "" if row["issues"] else _own_ids(row["svg"], p.name),
+                "svg": "" if row["issues"] else own_ids(row["svg"], p.name),
                 "moves": row["motion"] is not None,
                 "issues": row["issues"],
             }

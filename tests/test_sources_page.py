@@ -689,6 +689,24 @@ def test_short_senjin_card_needs_both_ticks_and_opens_the_source(browser, tmp_pa
     assert not page.errors
 
 
+def test_short_proposal_card_shows_the_suggestion_of_the_target_list(browser, tmp_path):
+    """提案を短い文に分けた行：元の文は、的の一覧の提案の文（オーナーが確かめた文）。"""
+    from tests.short_fixture import PROPOSAL_BASE, PROPOSAL_ROW, make_sconf, write_targets
+
+    conf_dir = make_sconf(tmp_path)
+    write_targets(conf_dir)
+    row = {"kind": "proposal", "ref_id": "t_x", "say_ja": PROPOSAL_ROW["say_ja"]}
+    page, items = _short_page(browser, tmp_path, conf_dir, row, "shp")
+    text = page.inner_text("#main .card")
+    assert "提案の短い言い方｜proposal:t_x" in text
+    assert f"元の文：{PROPOSAL_BASE['text']}" in text and row["say_ja"] in text
+    assert page.is_disabled("#yes")
+    page.check("#ck-cmp")
+    page.click("#yes")
+    page.wait_for_function(f"() => !!window.__fake.store[{items[0]['k']!r}]")
+    assert _stored(page, items[0]["k"])["v"] == "ok" and not page.errors
+
+
 def test_reopen_list_shows_what_each_short_card_says(browser, tmp_path):  # M9
     # 押したものを開き直す一覧：短い言い方は ID だけでなく、言い方（昔の人は「どんな人か」）も出す
     from tests.short_fixture import make_sconf
