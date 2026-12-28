@@ -5,7 +5,7 @@ YouTube チャンネル「黒猫の夜学」の資料のフォルダ。Obsidian 
 ## 初めに読むもの
 1. [brand/brand.md](brand/brand.md)：ブランドの手引き。どの仕事の前にも読む
 2. [index.md](index.md)：資料の入口
-3. 動画の中の絵を描くときは [chatgpt_scenes.md](chatgpt_scenes.md)、サムネイルを作るときは [chatgpt_thumbnails.md](chatgpt_thumbnails.md)
+3. 動画の画面を作るときは [chatgpt_screens.md](chatgpt_screens.md) と、`screens` フォルダのその動画の一覧。サムネイルを作るときは [chatgpt_thumbnails.md](chatgpt_thumbnails.md)
 
 `decisions.md` は 50 万字を超える記録なので、全部は読まず、要る言葉で検索する。
 

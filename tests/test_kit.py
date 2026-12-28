@@ -65,6 +65,25 @@ def test_stride_walks_there_and_stops_with_feet_together():
     assert stride(1300, 300, 2)(2).hip[0] == 300
 
 
+@pytest.mark.parametrize("way", [500, 586, 747, 1000])
+@pytest.mark.parametrize("d", [1, -1])
+def test_feet_do_not_slide_when_the_walk_stops(way, d):
+    """どの長さを歩いても、床に着いた足が動く長さは、合わせて足 1 つ分（46）より短い。"""
+    f = stride(960, 960 + d * way, 3)
+    steps = [[leg[-1] for leg in f(i / 40).legs] for i in range(140)]
+    slid = 0.0
+    for a, b in zip(steps, steps[1:], strict=False):
+        slid += sum(abs(q[0] - p[0]) for p, q in zip(a, b, strict=True) if min(p[1], q[1]) > 832)
+    assert slid < 46
+
+
+def test_hands_go_to_their_own_places_when_sitting():
+    for d in (1, -1):
+        pose = sitting(560, d, hand=(560 + 150 * d, 600), far_hand=(560 + 90 * d, 640))
+        assert pose.arms[1][-1] == pytest.approx((560 + 150 * d, 600), abs=1)
+        assert pose.arms[0][-1] == pytest.approx((560 + 90 * d, 640), abs=1)
+
+
 def test_keys_hold_and_ease_between_poses():
     marks = ((0.5, 10.0), (1.0, 20.0), (2.0, 20.0), (3.0, 0.0))
     assert [keys(t, *marks) for t in (0, 0.5, 0.75, 1.5, 9)] == [10, 10, 15, 20, 0]
@@ -99,10 +118,19 @@ def test_every_part_is_plain_svg():
         kit.bubble(700, 220, 200, 100, tail=-1), kit.city([(240, 300), (430, 470)]),
         kit.laptop(900, 604), kit.cup(1100, 604), kit.glow(900, 500, 300, sky=True),
         kit.ring(900, 500, 80, 10), kit.fade(kit.rect(1, 2, 3, 4, kit.SKY), 0.5),
+        kit.zoom(kit.desk(700, 1200), 1.2, 900), kit.clip("pane", 1, 2, 3, 4, kit.dot(1, 2, 3)),
         person(sitting(560), kit.OTHER), person(walking(900, 0.2), wear=kit.GUEST),
     ]  # fmt: skip
     for x in parts:
         assert picture_issues(picture(x)) == [], x[:80]
+
+
+def test_a_filled_form_can_change(tmp_path):
+    grow = Act(2).shape(lambda t: ((0, 0), (100 + 50 * t, 0), (0, 80)), kit.DARK)
+    assert picture_issues(picture(grow, play=2)) == [] and "M0 0L150 0L0 80Z" in grow.replace(
+        ",", " "
+    )
+    assert Act(2).shape(lambda t: ((0, 0), (9, 0), (0, 9)), kit.DARK).count("<animate") == 0
 
 
 def test_save_writes_the_numbered_pictures(tmp_path, capsys):

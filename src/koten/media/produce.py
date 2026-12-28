@@ -259,6 +259,34 @@ def plan_pictures(
     return new, kept, left
 
 
+def screen_brief(
+    s: Settings, conn: sqlite3.Connection, episode_id: str, *, day: str, llm: Any = None
+) -> tuple[str, list[str]]:
+    """画面ごとに入れる要素の一覧（ChatGPT に渡す文）と、注意。時刻は字数からの見積もり。"""
+    from koten.media import screen_brief as sb
+    from koten.visuals.pictures import estimate_timing
+
+    ep = load_episode(conn, s.ssd_root, episode_id, s.config_dir)
+    if ep.state not in VOICE_STATES:
+        raise ProduceError(f"{episode_id} は {ep.state}。台本（script_done）のあとで作ります")
+    if ep.script.get("format") != "S":
+        raise ProduceError(f"{episode_id} は形式 S の回ではありません")
+    _require_ledgers(ep)
+    conf = s.section("llm.scenes")
+    if llm is None and not conf:
+        raise ProduceError("AI の設定（settings の [llm.scenes]）がありません")
+    persona = (ep.data.plan or {}).get("persona") or {}
+    who = "・".join(str(persona[k]) for k in ("name", "job", "stage") if persona.get(k))
+    timing = estimate_timing(spoken_lines(s, ep), episode_id)
+    screens = sb.build_screens(timing, s_card_specs(ep.script, ep.resolver))
+    prompts = TEMPLATES.parent / "prompts"
+    llm = llm or make_llm(conf)
+    people, problems = sb.describe(screens, llm=llm, prompts_dir=prompts, persona=who)
+    head = (TEMPLATES / sb.HEAD_FILE).read_text("utf-8")
+    title = ep.resolver.resolve(ep.script.get("title") or episode_id)
+    return sb.to_markdown(title, screens, head=head, day=day, people=people), problems
+
+
 def step_voice(
     s: Settings,
     conn: sqlite3.Connection,
@@ -365,7 +393,7 @@ def photo_window(s: Settings) -> int:
     return int(s.section("recency").get("photo_episodes", PHOTO_EPISODES))
 
 
-def _cat_images(s: Settings) -> dict[str, Path]:
+def cat_images(s: Settings) -> dict[str, Path]:
     """聞き手の猫の絵：姿 → ファイル（settings の [listener] cat_dir の idle.png など。相対パスは
     リポジトリの頭から）。黙っている姿（idle）が無ければ {}（ほかの姿だけでは座らせられない）。"""
     from koten.visuals.listener import IDLE, POSES
@@ -401,7 +429,7 @@ def _add_listener(
     from koten.visuals.cat_motion import MOTION_FILE, add_motion, render_motion
     from koten.visuals.listener import place_cat
 
-    cats = _cat_images(s)
+    cats = cat_images(s)
     if not cats:
         warnings.append(
             "猫の絵がまだありません（settings の [listener] cat_dir）。吹き出しだけを重ねました"

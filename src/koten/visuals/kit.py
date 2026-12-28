@@ -1,8 +1,9 @@
 """場面の絵の部品：台本ごとに描く SVG（config/pictures/<回>/NN.svg）を、どの回も同じ画風で描く。
 
-画面は 1920×1080、地は夜の黒、床の線は y=866（FLOOR）。床より下の左右の隅には黒い猫が座るので、
-大事な物を置かない。文字と数字は描かない。人は丸い頭と太い線で、顔は描かない。髪と服（Wear）は、
-性別や職業を区別したほうが分かりやすい絵だけ（2026-12-28 オーナー）。
+画面は 1920×1080、地は夜の黒、床の線は y=866（FLOOR）。左右の隅には黒い猫が座る（顔は床の線の
+高さ。左は x 19〜168、右は x 1751〜1900、どちらも y 807〜1069）ので、床の線は x 230〜1690 で止め、
+隅に大事な物を置かない。文字と数字は描かない。人は丸い頭と太い線で、顔は描かない。髪と服（Wear）
+は、性別や職業を区別したほうが分かりやすい絵だけ（2026-12-28 オーナー）。
 描き方の決まりと手順は docs/scene_pictures.md。
 
 動きは SVG の中の動き（SMIL）で書く。一度で終わる動作は Act(秒)（1 回だけ動いて止まる）、続くのが
@@ -106,6 +107,19 @@ def fade(body: str, opacity: float) -> str:
     return f'<g opacity="{opacity:g}">{body}</g>'
 
 
+def zoom(body: str, k: float, x: float = 960) -> str:
+    """床の上の点 (x, FLOOR) を動かさずに k 倍にする（人や机を大きく見せる。床の線は入れない）。"""
+    return put(body, x * (1 - k), FLOOR * (1 - k), scale=k)
+
+
+def clip(name: str, x: float, y: float, w: float, h: float, body: str) -> str:
+    """四角い枠の中だけを見せる（窓の外の空など）。name は、1 枚の絵の中で重ならない名前。"""
+    return (
+        f'<clipPath id="{name}">{rect(x, y, w, h, INK, 6)}</clipPath>'
+        f'<g clip-path="url(#{name})">{body}</g>'
+    )
+
+
 def glow(x: float, y: float, rx: float, ry: float | None = None, *, sky: bool = False) -> str:
     """ぼんやりした明かり（sky で水色）。"""
     return (
@@ -146,7 +160,7 @@ def sheet(x: float, y: float, *, turn: float = 0, scale: float = 1, c: str = PAP
 def window(x: float, y: float, w: float, h: float, *, night: bool = True, moon: bool = True) -> str:
     glass = rect(x, y, w, h, GLASS if night else "#6f7f86", 6)
     if night and moon:
-        glass += fade(dot(x + w * 0.72, y + h * 0.27, 36), 0.9)
+        glass += put(_MOON, x + w * 0.75, y + h * 0.15, scale=0.4)
     bars = line(x + w / 2, y, x + w / 2, y + h, 10, DARK) + line(
         x, y + h / 2, x + w, y + h / 2, 10, DARK
     )
@@ -170,10 +184,12 @@ def clock(x: float, y: float, hour: float, minute: float = 0, *, r: float = 92) 
     return ring(x, y, r, 11) + line(x, y, *long, 10) + line(x, y, *short, 14)
 
 
+_MOON = fade(shape("M0 0 a80 80 0 1 0 70 128 a66 66 0 0 1 -70 -128z", INK), 0.85)
+
+
 def moon(x: float, y: float, *, scale: float = 1) -> str:
-    return put(
-        fade(shape("M0 0 a80 80 0 1 0 70 128 a66 66 0 0 1 -70 -128z", INK), 0.85), x, y, scale=scale
-    )
+    """三日月（どの絵でも同じ形）。(x, y) は上の先。"""
+    return put(_MOON, x, y, scale=scale)
 
 
 def pendant(x: float, y: float, *, top: float = 0) -> str:
@@ -310,9 +326,16 @@ def standing(x: float, left: Point | None = None, right: Point | None = None) ->
     return Pose((x, 420), (x, 546), (x, 676), (arm(-1, left), arm(1, right)), legs)
 
 
-def sitting(x: float, d: int = 1, *, hand: Point | None = None, droop: float = 0) -> Pose:
-    """横を向いて椅子に座る人。x は腰、d=1 は右を向く。hand は手を置く所、droop（0〜1）は
-    うなだれる深さ。"""
+def sitting(
+    x: float,
+    d: int = 1,
+    *,
+    hand: Point | None = None,
+    far_hand: Point | None = None,
+    droop: float = 0,
+) -> Pose:
+    """横を向いて椅子に座る人。x は腰、d=1 は右を向く。hand は手前の手を置く所（奥の手もそばに
+    付く。別に置くときは far_hand）、droop（0〜1）はうなだれる深さ。"""
     k = droop
     neck = (70 + 6 * k, 588 + 14 * k)
     head = (100 + 34 * k, 474 + 34 * k)
@@ -320,12 +343,16 @@ def sitting(x: float, d: int = 1, *, hand: Point | None = None, droop: float = 0
     to = (190, 592) if hand is None else ((hand[0] - x) * d, hand[1])
     near = (shoulder, *ik(shoulder, to, ARM, ARM, (-0.2, 1)))
     far = tuple((px - 14, py) for px, py in near)
+    if far_hand is not None:
+        to = ((far_hand[0] - x) * d, far_hand[1])
+        far = (far[0], *ik(far[0], to, ARM, ARM, (-0.2, 1)))
     legs = tuple(((0, 700), (140 + v, 700), (142 + v, 843)) for v in (-22, 0))
     pose = Pose(head, neck, (0, 690), (far, near), legs, 22 * k)
     return (pose if d > 0 else flip(pose, 0)).shift(x)
 
 
 STRIDE = 247  # 歩く 1 周（2 歩）で進む長さ
+_STOP = 0.35  # 止まる所の、1 周のうちの姿（ここで止まると、足をそろえるときにすべらない）
 
 
 def walking(x: float, phase: float, d: int = 1, *, swing: float = 1) -> Pose:
@@ -361,17 +388,19 @@ def walking(x: float, phase: float, d: int = 1, *, swing: float = 1) -> Pose:
 
 
 def stride(x1: float, x2: float, seconds: float) -> Callable[[float], Pose]:
-    """x1 から x2 まで歩いて止まる。止まったら足をそろえる。"""
+    """x1 から x2 まで歩いて止まる。止まったら足をそろえる（どの長さでも、足は床をすべらない）。"""
     d = 1 if x2 >= x1 else -1
+    way = abs(x2 - x1)
 
     def at(t: float) -> Pose:
         k = min(max(t / seconds, 0), 1)
-        gone = abs(x2 - x1) * (1 - (1 - k) ** 1.6)
+        gone = way * (1 - (1 - k) ** 1.6)
         x = x1 + d * gone
-        pose = walking(x, gone / STRIDE, d, swing=1 - 0.7 * k)
+        pose = walking(x, _STOP + (gone - way) / STRIDE, d, swing=1 - 0.7 * k)
         rest = walking(x, 0.8, d, swing=0)
         hip = rest.hip
-        still = replace(rest, legs=tuple((hip, (x + v, 762), (x + v, 836)) for v in (18, -18)))
+        legs = tuple((hip, (x + v * d, 762), (x + v * d, 836)) for v in (18, -18))
+        still = replace(rest, legs=legs)
         return mix(pose, still, ease((t - seconds * 0.82) / (seconds * 0.3)))
 
     return at
@@ -480,6 +509,12 @@ class Act:
             ' stroke-linecap="round" stroke-linejoin="round">'
             f"{_anim('animate attributeName="d"', ds, self)}</path>"
         )
+
+    def shape(self, f: Callable[[float], Iterable[Point]], c: str) -> str:
+        """形の変わる、塗った形（影・帯など）。f(t) は輪郭の点の並び（数はいつも同じ）。"""
+        ds = [_d(p) + "Z" for p in self._samples(f)]
+        move = _anim('animate attributeName="d"', ds, self)
+        return f'<path d="{ds[0]}" fill="{c}">{move}</path>'
 
     def _transform(self, kind: str, vals: list[str], body: str) -> str:
         tag = f'animateTransform attributeName="transform" type="{kind}"'

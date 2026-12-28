@@ -21,6 +21,7 @@ from koten.visuals import pictures as pc
 from koten.visuals.moving import Motion, read_motion, render_moving
 from koten.visuals.pictures_page import accept_answers, answer_key, pictures_page
 from koten.visuals.shots import HOLD_CARD, build_scene_shots, picture_beats
+from koten.visuals.strips import words_of
 from tests.s_fixture import settings_in
 from tests.test_render import H, W, _gray_frames, _media, needs_ffmpeg
 from tests.test_scenes import SIZE, manifest, seg
@@ -102,7 +103,18 @@ def test_narration_without_words_on_screen_is_split_at_sentences():
         "二つ目の題。",
     ]
     # 長く区切ると 2 文で 1 枚。文字の画面のすぐあとの短い語りは、絵を描かず文字の画面のまま
-    assert [len(p.lines) for p in split(min_sec=14)] == [2, 1]
+    long_ones = split(min_sec=14)
+    assert [len(p.lines) for p in long_ones] == [2, 1]
+    # 文ごとの始まり（絵の始まりから）と、語りに秒を付けた見出し
+    assert long_ones[0].starts == [0.0, 10.0]
+    assert words_of(long_ones[0]).count("秒］") == 2 and "［10秒］続き" in words_of(long_ones[0])
+    assert {p.cat for p in pics} == {""}  # 聞き手の猫のいない回
+
+
+def test_the_list_says_which_corner_the_cat_sits_in():
+    cat = line("ch1-s5", "へえ。", kind="listener")
+    pics = split([*LINES[:4], cat, *LINES[4:]])
+    assert [p.cat for p in pics] == ["left", "left", "left", "right"]  # 章ごとに入れかわる
 
 
 def test_the_same_narration_keeps_its_picture(tmp_path):
@@ -460,7 +472,11 @@ def test_commands_for_the_pictures_of_a_script(settings_file, tmp_path):
     assert code == 0 and (tmp_path / "page" / "index.html").is_file()
     if _chromium_ok():  # 描いた 3 枚を、1 段に 1 枚・6 コマずつ
         code, text = run("look", "--episode", EID, "--out", str(tmp_path / "look"))
-        assert code == 0 and _png_size(tmp_path / "look" / "look-01-03.png") == (1940, 548)
+        assert code == 0 and _png_size(tmp_path / "look" / "look-01-03.png") == (1940, 692)
+        code, text = run("look", "--episode", EID, "--out", str(tmp_path / "look"), "--n", "2",
+                         "--at", "0.5")  # fmt: skip
+        assert code == 0 and _png_size(tmp_path / "look" / "02-0.5.png") == (1280, 720)
+        assert run("look", "--episode", EID, "--out", str(tmp_path), "--at", "1")[0] == 2
         code, text = run("look", "--episode", EID, "--out", str(tmp_path / "look"), "--n", "4")
         assert code == 2 and "描いた絵がまだありません" in text
     # 渡し方が 1 つに決まらないとき・一覧の無い回は、何も書かずに止まる

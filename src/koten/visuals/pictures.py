@@ -31,6 +31,7 @@ from koten.media.model import (
     VoiceManifest,
     pair_sentences,
 )
+from koten.visuals.listener import CORNERS
 from koten.visuals.moving import read_motion
 from koten.visuals.shots import LISTENER_KIND, Beat, narration_beats, picture_beats
 
@@ -71,6 +72,8 @@ class Picture:
     lines: list[str]  # 中の文の鍵。初めの文から出す
     text: str  # この絵が出ているあいだの語り
     before: str = ""  # すぐ前に、画面の文字と一緒に読む語り（描くときの手がかり）
+    starts: list[float] = field(default_factory=list)  # 中の文の始まり（絵の始まりから。見積もり）
+    cat: str = ""  # 猫が座る隅（left・right。猫のいない回は空）
     title: str = ""  # 何の絵か
     checked_by: str = ""
     checked_at: str = ""
@@ -191,6 +194,17 @@ def split_narration(
         if seg.kind != LISTENER_KIND
     ]
     place = {sid: i for i, (sid, _) in enumerate(order)}
+    begins = {
+        f"{seg.seg_id}#{i}": sent.start
+        for ch in manifest.chapters
+        for seg in ch.segments
+        for i, sent in enumerate(seg.sentences)
+    }
+    listens = any(seg.kind == LISTENER_KIND for ch in manifest.chapters for seg in ch.segments)
+    corner = {
+        ch.chapter_id: CORNERS[n % len(CORNERS)] if listens else ""
+        for n, ch in enumerate(manifest.chapters)
+    }
     out: list[Picture] = []
     for beat in narration_beats(manifest, dict(cards), min_shot=min_sec):
         if not beat.lines:
@@ -210,6 +224,8 @@ def split_narration(
                 lines=list(beat.lines),
                 text=beat.text,
                 before="".join(before),
+                starts=[round(begins[x] - beat.start, 1) for x in beat.lines],
+                cat=corner[beat.chapter_id],
             )
         )
     return out

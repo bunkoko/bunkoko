@@ -24,6 +24,7 @@ from koten.db import connect
 from koten.media import produce
 from koten.media.model import media_dir
 from koten.media.prepare import s_chapter_ranges
+from koten.media.s_screens import s_card_specs
 from koten.media.thumbs import thumb_specs
 from koten.voice.voicevox import VoicevoxClient
 from tests.test_pictures import loop_svg, once_svg, still_svg
@@ -267,6 +268,29 @@ class PickLLM:
         ids = re.findall(r"^- (\w+)：", user, re.M)
         n = len(re.findall(r"^\d+\. （", user, re.M))
         return json.dumps({"scenes": [{"n": i + 1, "id": ids[i % len(ids)]} for i in range(n)]})
+
+
+def test_scenes_brief_writes_the_list_for_chatgpt(s_produce, tmp_path, monkeypatch):
+    """2026-12-28 オーナー「基本的に画面はchatgptに作ってもらう」"""
+    from tests.test_screen_brief import DrawLLM
+
+    p, llm = s_produce, DrawLLM()
+    monkeypatch.setattr(produce, "make_llm", lambda conf, model=None: llm)
+    with p.s.path.open("a", encoding="utf-8") as f:
+        f.write('\n[llm.scenes]\nprovider = "claude_cli"\n')
+    out = tmp_path / "screens"
+    res = p.cli("scenes", "brief", "--episode", "latest", "--out", str(out))
+    assert res.exit_code == 0, res.output
+    page = (out / f"{p.eid}.md").read_text("utf-8")
+    assert (
+        "{{" not in page and "場面：机の前に座る人" in page and "（まだ書いていない）" not in page
+    )
+    specs = s_card_specs(p.episode().script, p.episode().resolver)
+    for spec in specs:  # どの画面の文字も、台本と DB のまま入っている
+        for x in spec.lines:
+            assert f"・{x['text']}" in page
+    assert p.cli("scenes", "brief", "--out", str(out)).exit_code == 2  # 前の一覧を消さない
+    assert p.cli("scenes", "brief", "--out", str(out), "--force").exit_code == 0
 
 
 @needs_render

@@ -56,6 +56,7 @@ filterwarnings = ["ignore::DeprecationWarning:fastapi.testclient", "ignore:Using
 [tool.ruff]
 line-length = 100
 target-version = "py312"
+extend-exclude = ["config/pictures"]  # 台本ごとの絵を描いたプログラム（回ごとの作業の記録）
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]

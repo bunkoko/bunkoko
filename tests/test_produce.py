@@ -521,11 +521,11 @@ def test_visuals_without_the_quiet_pose_is_treated_as_no_cat(env, tmp_path):
     folder.mkdir()
     (folder / "open.png").write_bytes(b"x")
     s.raw["listener"] = {"cat_dir": str(folder)}
-    assert produce._cat_images(s) == {}
+    assert produce.cat_images(s) == {}
     (folder / "idle.png").write_bytes(b"x")
-    assert set(produce._cat_images(s)) == {"idle", "open"}
+    assert set(produce.cat_images(s)) == {"idle", "open"}
     s.raw["listener"] = {"cat_dir": ""}
-    assert produce._cat_images(s) == {}
+    assert produce.cat_images(s) == {}
 
 
 def _cat_script():

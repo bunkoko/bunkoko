@@ -10,7 +10,8 @@ Obsidian で「docs」フォルダを開いたときの入口（2026-12-27 オ�
 | ChatGPT にブランドを理解してもらう手順 | [for_chatgpt](brand/for_chatgpt.md) |
 | 動画のネタ帳 | [video_ideas](video_ideas.md) |
 | ChatGPT にサムネイルを作ってもらう情報と指示文 | [chatgpt_thumbnails](chatgpt_thumbnails.md) |
-| ChatGPT に動画の中の絵を描いてもらう指示文 | [chatgpt_scenes](chatgpt_scenes.md) |
+| 動画の画面に入れる要素（ChatGPT に画面を作ってもらうとき） | [chatgpt_screens](chatgpt_screens.md) |
+| 台本ごとの、画面の要素の一覧 | 「screens」フォルダ（[見本](screens/sample-2026-12-28.md)） |
 | 決めたことと進み具合の記録（とても長い。新しい記録はいちばん下） | [decisions](decisions.md) |
 
 ## 作り方を知りたいとき
@@ -20,7 +21,8 @@ Obsidian で「docs」フォルダを開いたときの入口（2026-12-27 オ�
 | 全体の仕様 | [SPEC](SPEC.md) |
 | 台本の作り | [script_s](script_s.md) |
 | 声・画面・動画の書き出し | [m6_design](m6_design.md) |
-| 台本ごとの場面の絵の描き方 | [scene_pictures](scene_pictures.md) |
+| 名言（動画の始めに引用する、昔の人の言葉） | [sayings](sayings.md) |
+| Claude が場面の絵を描くとき（予備） | [scene_pictures](scene_pictures.md) |
 | 統計と研究の確かめ方 | [sources_check](sources_check.md) |
 
 ## 書く場所の分け方

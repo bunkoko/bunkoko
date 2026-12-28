@@ -3093,6 +3093,38 @@ def scenes_todo(
     typer.echo(f"config/pictures/{found.episode_id} を git add・commit・push する")
 
 
+@scenes_app.command("brief")
+def scenes_brief(
+    episode: Annotated[str, typer.Option(help="回の ID（latest も可）")] = "latest",
+    out: Annotated[Path, typer.Option(help="書き出すフォルダ")] = Path("docs/screens"),
+    force: Annotated[bool, typer.Option("--force", help="前に書いた一覧を書き直す")] = False,
+    settings: SettingsOpt = None,
+) -> None:
+    """画面ごとに入れる要素（場面・描く物・文字）の一覧を書く。枠の中を ChatGPT に貼る。"""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from koten.media.produce import ProduceError, screen_brief
+
+    conn = _connect_ssd(settings)
+    episode_id = _episode_id(episode, conn)
+    path = out / f"{episode_id}.md"
+    if path.exists() and not force:
+        typer.secho(f"{path} はもうあります（書き直すときは --force）", fg="red", err=True)
+        raise typer.Exit(2)
+    day = datetime.now(ZoneInfo("Asia/Tokyo")).date().isoformat()
+    try:
+        text, problems = screen_brief(_settings(settings), conn, episode_id, day=day)
+    except (ProduceError, KeyError, ValueError) as e:
+        typer.secho(str(e), fg="red", err=True)
+        raise typer.Exit(2) from e
+    out.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, "utf-8")
+    for p in problems:
+        typer.secho(f"注意：{p}", fg="yellow")
+    typer.echo(f"{path} に書きました。中の枠を、上から順に ChatGPT に貼ってください")
+
+
 @scenes_app.command("page")
 def scenes_page(
     episode: Annotated[str, typer.Option(help="回の ID（latest も可）")],
@@ -3115,20 +3147,40 @@ def scenes_look(
     number: Annotated[
         list[int] | None, typer.Option("--n", help="この番号の絵だけ（何度でも。省くと全部）")
     ] = None,
+    at: Annotated[
+        list[float] | None,
+        typer.Option("--at", help="この秒の姿を、猫を重ねて大きく出す（何度でも。--n と一緒に）"),
+    ] = None,
     settings: SettingsOpt = None,
 ) -> None:
     """描いた絵の動きを、何コマかずつ並べた画像にする（描いた人が、見せる前に確かめる）。"""
-    from koten.visuals.cards import CardError
-    from koten.visuals.strips import film_strips
+    from koten.media.produce import TEMPLATES, cat_images
+    from koten.visuals.cards import CardError, render_overlays
+    from koten.visuals.listener import IDLE, CatFrame
+    from koten.visuals.strips import big_frame, film_strips, words_of
 
+    if at and not number:
+        typer.secho("--at には、どの絵かを --n で書いてください", fg="red", err=True)
+        raise typer.Exit(2)
     found = _pictures(settings, episode)
-    files = {p.name: found.svg(p) for p in found.pictures if not number or p.n in number}
-    files = {k: v for k, v in files.items() if v.is_file()}
-    if not files:
+    drawn = [p for p in found.pictures if not number or p.n in number]
+    drawn = [p for p in drawn if found.svg(p).is_file()]
+    if not drawn:
         typer.secho("描いた絵がまだありません", fg="red", err=True)
         raise typer.Exit(2)
     try:
-        written = film_strips(files, out)
+        if at:
+            cats = cat_images(_settings(settings))
+            places = sorted({p.cat for p in drawn if p.cat}) if cats else []
+            sits = [CatFrame(f"{IDLE}-{x}", IDLE, x) for x in places]
+            render_overlays(sits, out, cats=cats, templates_dir=TEMPLATES)
+            cat = {f.place: out / f.image for f in sits}
+            written = [
+                big_frame(found.svg(p), t, out, cat=cat.get(p.cat)) for p in drawn for t in at
+            ]
+        else:
+            words = {p.name: words_of(p) for p in drawn}
+            written = film_strips({p.name: found.svg(p) for p in drawn}, out, words=words)
     except (CardError, ValueError) as e:
         typer.secho(str(e), fg="red", err=True)
         raise typer.Exit(2) from e

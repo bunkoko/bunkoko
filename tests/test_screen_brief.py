@@ -1,0 +1,200 @@
+"""画面ごとに入れる要素の一覧（koten.media.screen_brief）。
+
+2026-12-28 オーナー「基本的に画面はchatgptに作ってもらうので、含めるべき要素を言ってくれれば
+良いです」
+"""
+
+from __future__ import annotations
+
+import json
+import re
+
+from koten.config import REPO_ROOT
+from koten.media.model import CardSpec, Line
+from koten.media.screen_brief import (
+    HEAD_FILE,
+    build_screens,
+    card_texts,
+    describe,
+    screen_block,
+    to_markdown,
+)
+from koten.visuals.pictures import estimate_timing
+
+COMPARE = {
+    "label": "雇われて働く人のうち、週60時間以上働いた人の割合",
+    "unit": "%",
+    "survey": "労働力調査",
+    "publisher": "総務省",
+    "value1": "6.9",
+    "value2": "4.2",
+    "period_label1": "2018年",
+    "period_label2": "2020年",
+    "year1": "2018",
+    "year2": "2020",
+    "points": [
+        {"period": "2018", "label": "2018年", "value": "6.9"},
+        {"period": "2019", "label": "2019年", "value": "6.4"},
+        {"period": "2020", "label": "2020年", "value": "4.2"},
+    ],
+    "cycle": 1,
+    "screen_year_notes": ["2019年から、一部の地域ではネットでも答えられる"],
+}
+
+
+def line(sid: str, text: str, kind: str = "narration", ref: str = "") -> Line:
+    return Line(sid.split("-")[0], sid, kind, text, text, {"ref": ref}, f"{sid.split('-')[0]}の題")
+
+
+def long(name: str, n: int) -> str:
+    return (name + "あ" * n)[: n - 1] + "。"
+
+
+LINES = [
+    line("ch0-s1", "はたらけどはたらけど", "quote", "MG-takuboku-te"),
+    line("ch0-s2", long("そのあとの語り", 60) + long("続き", 60) + long("おわり", 60)),
+    line("ch1-s1", "数字の章", "transition"),
+    line("ch1-s2", "まず数字だ。"),  # 短い：次の文字の画面と 1 枚
+    line("ch1-s3", "割合は下がった。"),
+    line("ch1-s4", "へえ。", "listener"),
+    line("ch1-s5", "短い語りは、数字を出したまま。"),
+    line("ch2-s1", "答えの章", "transition"),
+    line("ch2-s2", long("題のあとの長い語り", 50)),
+    line("ch2-s3", "答えはこうだ。"),
+]
+SPECS = [
+    CardSpec("ch0-s1", "quote_card", text="はたらけど\nはたらけど", source="石川啄木『一握の砂』",
+             note="働いても働いても"),
+    CardSpec("ch1-s1", "title_card", title="数字の章"),
+    CardSpec("ch1-s3", "line_chart", stat=COMPARE),
+    CardSpec("ch2-s1", "title_card", title="答えの章"),
+    CardSpec("ch2-s3", "screen_card", lines=[
+        {"kind": "thesis", "text": "問い：終わらない日はどうする"},
+        {"kind": "thesis", "text": "答え：どこまでやるかを決める"},
+    ]),
+]  # fmt: skip
+
+
+def screens():
+    return build_screens(estimate_timing(LINES, "E20261228-01"), SPECS)
+
+
+def test_every_word_is_on_one_screen_in_order():
+    got = screens()
+    assert [x.n for x in got] == list(range(1, len(got) + 1))
+    spoken = "".join(x.display for x in LINES if x.kind not in ("transition", "listener"))
+    assert "".join(x.talk for x in got).replace("　", "") == spoken
+    for a, b in zip(got, got[1:], strict=False):
+        assert abs(a.start + a.seconds - b.start) < 1e-6  # すき間も重なりも無い
+    assert got[0].start == 0
+
+
+def test_titles_and_short_talk_do_not_become_their_own_screens():
+    kinds = [x.kind for x in screens()]
+    assert kinds == ["昔の人の言葉", "語りだけ", "昔と今の数字", "語りだけ", "答え"]
+    number, talk = screens()[2], screens()[3]
+    assert number.texts[0] == "章の題：数字の章" and number.talk.startswith("まず数字だ。")
+    assert number.talk.endswith("短い語りは、数字を出したまま。")
+    assert talk.texts == ["章の題：答えの章"]
+
+
+def test_a_text_screen_stays_until_it_can_be_read():
+    lines = [
+        line("ch0-s1", "短い歌", "quote", "MG-takuboku-te"),  # 句点で終わらない
+        line("ch0-s2", long("誰の歌か", 60) + long("つづき", 60) + long("おわり", 60)),
+    ]
+    first, second = build_screens(estimate_timing(lines, "E20261228-01"), SPECS[:1])
+    assert first.seconds >= 8 and first.talk == "短い歌　" + long("誰の歌か", 60)
+    assert second.talk.startswith("つづき") and not second.texts
+
+
+def test_the_texts_are_the_checked_words_as_they_are():
+    texts = screens()[2].texts
+    assert texts[1:] == [
+        COMPARE["label"],
+        "2018年　6.9%",
+        "2020年　4.2%",
+        "あいだの年（折れ線の点）：2019年 6.4%",
+        "出典：「労働力調査」（総務省）を加工して作成",
+        COMPARE["screen_year_notes"][0],
+    ]
+    assert screens()[0].texts == [
+        "はたらけど／はたらけど",
+        "石川啄木『一握の砂』",
+        "今の言葉：働いても働いても",
+    ]
+    story = CardSpec("s", "quote_card", text="一節", source="夏目漱石『道草』", note="注")
+    assert card_texts(story, "C-1") == ("物語の原文", ["一節", "夏目漱石『道草』", "注"])
+    plans = [{"kind": "thesis", "text": "答え：甲"}, {"kind": "thesis", "text": "提案：乙"}]
+    assert card_texts(CardSpec("s", "screen_card", lines=plans))[0] == "提案"
+    both = [plans[0], {"kind": "thesis", "text": "答え：丙"}]
+    assert card_texts(CardSpec("s", "screen_card", lines=both))[0] == "まとめ"
+
+
+class DrawLLM:
+    name = "draw"
+    scene = "机の前に座る人の後ろ姿、窓の外は"
+
+    def __init__(self, *bad: dict, people=()):
+        self.bad, self.prompts, self.people = list(bad), [], list(people)
+
+    def complete(self, system, user, schema=None):
+        self.prompts.append(user)
+        n = len(re.findall(r"^\d+\. （", user, re.M))
+        rows = [
+            {
+                "n": i + 1,
+                "scene": f"{self.scene}{'朝昼夜'[i % 3]}",
+                "items": ["机"],
+            }
+            for i in range(n)
+        ]
+        if self.bad:
+            rows[0] = {"n": 1, **self.bad.pop(0)}
+        return json.dumps({"people": self.people, "screens": rows}, ensure_ascii=False)
+
+
+def test_the_ai_writes_only_the_scene_and_never_the_words():
+    got, llm = screens(), DrawLLM({"scene": "壁に「締切」と書いた紙が貼ってある", "items": ["紙"]})
+    before = [list(x.texts) for x in got]
+    answer = describe(got, llm=llm, prompts_dir=REPO_ROOT / "prompts", persona="Aさん")
+    assert answer == ({}, [])
+    assert len(llm.prompts) == 2 and "絵の中に、字や数字を書かせない" in llm.prompts[1]
+    assert "石川啄木『一握の砂』" in llm.prompts[0] and "Aさん" in llm.prompts[0]
+    assert all(x.scene for x in got) and [x.texts for x in got] == before
+
+
+def test_a_screen_the_ai_cannot_write_is_left_blank_and_reported():
+    got = screens()
+    long_one = {"scene": "机" * 101, "items": ["机"]}
+    llm = DrawLLM(long_one, long_one)
+    assert describe(got, llm=llm, prompts_dir=REPO_ROOT / "prompts") == ({}, ["画面1：場面が空"])
+    assert "（まだ書いていない）" in screen_block(got[0]) and got[1].scene
+
+
+def test_a_person_who_comes_back_has_one_look_for_all_screens():
+    looks = [
+        {"name": "Aさん", "look": "短い上着を着た、丸い頭の人"},
+        {"name": "健三", "look": "着物の人"},  # どの場面にも出てこない
+    ]
+    llm = DrawLLM(people=looks)
+    llm.scene = "机に向かうAさんの後ろ姿、窓の外は"
+    prompts = REPO_ROOT / "prompts"
+    people, problems = describe(screens(), llm=llm, prompts_dir=prompts, persona="Aさん・会社員")
+    assert people == {"Aさん": looks[0]["look"]} and problems == []
+    llm.people = []
+    people, problems = describe(screens(), llm=llm, prompts_dir=prompts, persona="Aさん・会社員")
+    assert not people and problems == ["people に、何枚もの画面に出るAさんの姿が無い"]
+    assert problems[0] in llm.prompts[-1]  # 一度は書き直させる
+
+
+def test_the_page_has_one_block_to_paste_per_chapter():
+    got = screens()
+    describe(got, llm=DrawLLM(), prompts_dir=REPO_ROOT / "prompts")
+    head = (REPO_ROOT / "templates" / HEAD_FILE).read_text("utf-8")
+    page = to_markdown("題", got, head=head, day="2026-12-28", people={"Aさん": "無地の上着"})
+    blocks = re.findall(r"```text\n(.*?)\n```", page, re.S)
+    assert len(blocks) == 1 + 3 and "・Aさん：無地の上着" in blocks[0] and "{" not in blocks[0]
+    assert all(f"【画面{x.n}】" in "".join(blocks[1:]) for x in got)
+    assert "文字：絵には描かない" in blocks[0]  # 確かめた文字を、AI に書かせない
+    assert "5 枚（文字のある画面 3 枚・章の題だけの画面 1 枚・絵だけの画面 1 枚）" in page
