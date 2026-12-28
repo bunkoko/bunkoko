@@ -418,6 +418,26 @@ def test_card_lines_break_between_phrases(tmp_path, chromium):
             assert fitted and page.evaluate(lines, ".ph") == want[spec.seg_id], spec.seg_id
 
 
+def test_quote_columns_break_between_words(chromium):
+    """縦書きの一節は、文節の切れ目で列を替える。"""
+    columns = """() => {
+      const text = document.querySelector('.text').firstChild, range = document.createRange();
+      const out = new Map();
+      for (let i = 0; i < text.length; i++) {
+        range.setStart(text, i); range.setEnd(text, i + 1);
+        const box = range.getBoundingClientRect(), x = Math.round((box.left + box.right) / 2);
+        out.set(x, (out.get(x) ?? '') + text.data[i]);
+      }
+      return [...out.values()];
+    }"""
+    with cards_mod._browser() as browser:
+        page = cards_mod._new_page(browser, 1920, 1080, cards_mod.DESIGN_HEIGHT)
+        spec = CardSpec("a", "quote_card", text="とかくに人の世は住みにくい。", source="出典")
+        template = (TEMPLATES / "quote_card.html").read_text("utf-8")
+        _, fitted = cards_mod._shoot(page, *card_page(spec, template))
+        assert fitted and page.evaluate(columns) == ["とかくに人の世は", "住みにくい。"]
+
+
 def test_screen_card_renders_and_escapes(tmp_path, chromium):
     specs = [
         CardSpec(

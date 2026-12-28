@@ -5991,5 +5991,124 @@ def stats_list(
         typer.echo("系列がありません。系列を入れるなら uv run koten db init")
 
 
+sayings_app = typer.Typer(
+    no_args_is_help=True,
+    help="名言の台帳（config/sayings.csv。動画や話題の始めに出す、昔の人の短い言葉。docs/sayings.md）",
+)
+app.add_typer(sayings_app, name="sayings")
+
+
+def _sayings(s: Settings):
+    """名言の台帳の行と、的の鍵 → 悩みの文。台帳に問題があれば、全部を赤で出して止まる。"""
+    from koten.plan.targets import TargetsError, read_targets
+    from koten.sayings import SAYINGS_FILE, SayingsError, read_sayings
+
+    try:
+        worries = {t.target_id: t.target for t in read_targets(s.config_dir).targets}
+        rows = read_sayings(s.config_dir, target_ids=worries)
+    except (SayingsError, TargetsError) as e:
+        typer.secho(str(e), fg="red", err=True)
+        raise typer.Exit(2) from e
+    if not rows:
+        typer.echo(f"名言の行はまだありません（config/{SAYINGS_FILE}）")
+        raise typer.Exit()
+    return rows, worries
+
+
+@sayings_app.command("list")
+def sayings_list(settings: SettingsOpt = None) -> None:
+    """名言の台帳を読んで見る（○ はオーナーが「はい」と言った行、△ はまだの行）。"""
+    rows, _ = _sayings(_settings(settings))
+    for r in rows:
+        mark = "○" if r.owner_ok() else "△"
+        fits = "・".join([*r.targets, *r.themes])
+        typer.echo(f"{mark} {r.saying_id}［{fits}］{r.text_ja}（{r.source_ja}）")
+
+
+@sayings_app.command("check")
+def sayings_check(
+    cache: Annotated[str, typer.Option(help="取った本文を置く所")] = "data/sayings-cache",
+    settings: SettingsOpt = None,
+) -> None:
+    """名言の言葉を青空文庫の本文と一字ずつ照らし、権利をもう一度判定する。
+
+    本文は net.py で取る（間隔を空け、同じものは取り直さない）。
+    """
+    from koten.ingest.aozora import LIST_FILE, read_work_list
+    from koten.sayings_check import check_sources, work_text
+
+    s = _settings(settings)
+    rows, _ = _sayings(s)
+    conf = s.sources["aozora"]
+    fetcher = _make_fetcher(s, Path(cache))
+    listed = read_work_list(fetcher.fetch(conf["list_url"], LIST_FILE)[0].read_bytes())
+    problems = check_sources(
+        rows,
+        listed,
+        lambda w: work_text(w, fetcher, conf.get("text_base_url")),
+        _aozora_review(s),
+    )
+    if problems:
+        typer.secho("\n".join(problems), fg="red", err=True)
+        raise typer.Exit(1)
+    typer.echo(f"{len(rows)} 個の言葉が、どれも本文と一字ずつ合い、権利の判定も合った")
+
+
+@sayings_app.command("page")
+def sayings_page_cmd(
+    out: Annotated[Path, typer.Option(help="書き出すフォルダ（index.html を書く）")],
+    settings: SettingsOpt = None,
+) -> None:
+    """名言の一覧を、オーナーがスマホで確かめるページを書き出す。"""
+    from koten.sayings_page import sayings_page
+
+    rows, worries = _sayings(_settings(settings))
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "index.html").write_text(sayings_page(rows, worries), "utf-8")
+    typer.echo(f"{out / 'index.html'}（言葉 {len(rows)} 個）")
+
+
+@sayings_app.command("accept")
+def sayings_accept(
+    saying_id: Annotated[
+        list[str] | None, typer.Option("--id", help="オーナーが「はい」と言った行（何度でも）")
+    ] = None,
+    from_: Annotated[
+        Path | None,
+        typer.Option("--from", help="ページで押した答え（データベースの sayings の JSON）"),
+    ] = None,
+    settings: SettingsOpt = None,
+) -> None:
+    """オーナーが「使ってよい」と言った名言に印を付ける（日付は Asia/Tokyo の今日）。"""
+    import json
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from koten.sayings import SAYINGS_FILE, SayingsError, accept_sayings, write_sayings
+    from koten.sayings_page import accept_answers
+
+    if bool(saying_id) == bool(from_):
+        typer.secho("--id・--from のどちらかを渡してください", fg="red", err=True)
+        raise typer.Exit(2)
+    s = _settings(settings)
+    rows, _ = _sayings(s)
+    day = datetime.now(ZoneInfo("Asia/Tokyo")).date().isoformat()
+    ids, notes = saying_id or [], []
+    try:
+        if from_:
+            answers = json.loads(from_.read_text("utf-8"))
+            rows, ids, notes = accept_answers(rows, answers, day=day)
+        else:
+            rows = accept_sayings(rows, ids, day=day)
+    except (SayingsError, OSError, ValueError) as e:
+        typer.secho(str(e), fg="red", err=True)
+        raise typer.Exit(2) from e
+    write_sayings(s.config_dir, rows)
+    typer.echo(f"{len(ids)} 個の言葉に、オーナーが確かめた印を付けた（{day}）")
+    for x in notes:
+        typer.echo(x)
+    typer.echo(f"config/{SAYINGS_FILE} を git add・commit・push する")
+
+
 if __name__ == "__main__":
     app()
