@@ -30,7 +30,7 @@
 ChatGPT の「プロジェクト」にファイルを入れて使う。無料のプランでも 5 つまで入る（OpenAI のヘルプの検索結果。2026-12-27）。
 
 - ア：ChatGPT で新しいプロジェクトを作り、名前を「黒猫の夜学」にする。
-- イ：「docs」フォルダのファイル 5 つを入れる：`brand/brand.md`、`chatgpt_scenes.md`、`brand/img` の `scene_bicycle.jpg`・`scene_store.jpg`・`cat.jpg`。
+- イ：「docs」フォルダのファイル 5 つを入れる：`brand/brand.md`、`chatgpt_scenes.md`、`brand/img` の `scene_bicycle.jpg`・`scene_counter.jpg`・`cat.jpg`。
 - ウ：プロジェクトの設定の「指示」に、「プロジェクトの指示」の枠の中を貼る。
 
 `brand.md` を直したときは、プロジェクトのファイルも入れ替える（自動では変わらない）。
@@ -42,7 +42,7 @@ ChatGPT の「プロジェクト」にファイルを入れて使う。無料の
 
 ・決まったことと、自分の案を分けて書く。「まだ決まっていないこと」を勝手に決めない
 ・数字・研究・引用・出典を作らない
-・絵を描くときは、chatgpt_scenes.md の【描き方】を守り、scene_bicycle.jpg と scene_store.jpg の描き方にそろえる
+・絵を描くときは、chatgpt_scenes.md の【描き方】を守り、scene_bicycle.jpg と scene_counter.jpg の描き方にそろえる
 ・医療・お金・法律・政治の助言をしない
 ・日本語で、短い箇条書きと表で答える。質問には番号を付け、「はい／いいえ」で答えられる形にする
 ```

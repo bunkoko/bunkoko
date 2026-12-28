@@ -146,13 +146,20 @@ SPEC §8.8 G7・§8.9 音声・§8.10 映像・§8.11 公開用キット・§8.1
 - 形式 S は写真を使わない（2026-12-27 オーナー「私の写真ではなくAIに作らせたい」）。下の「場面の絵」。
 
 ### 場面の絵（形式 S。`src/koten/visuals/scenes.py`・`shots.py` の `narration_beats`・`build_scene_shots`）
-- 絵：Claude が描いた SVG（templates/narration/<名前>.svg。1920×1080。文字・写真・外の読み込みは無し）。丸い頭と太い線の人、暗い地、クリーム色と灰色に、黄と空色。左下と右下は猫のために空ける。
+- 絵：Claude が描いた SVG（templates/narration/<名前>.svg。1920×1080。文字・写真・外の読み込みは無し）。丸い頭と太い線の人、暗い地、クリーム色と灰色に、黄と空色。左下と右下は猫のために空ける。髪と服を付けるのは、性別や職業を区別したほうが分かりやすい 12 場面だけ（counter・warehouse・factory・playroom・care・old_writer・desk_handed・ask・talk・meeting・phone_call・with_child。2026-12-28 オーナー）。顔は描かない。
 - 台帳：config/narration_scenes.csv（scene_id・title 何の絵か・use 合う語り・only 使える例え話の人物の ID・neutral どの語りにも合うなら 1・checked_by・checked_at・checked_sha）。使うのは、オーナーが確かめた印があり、確かめたあとに描き直していない絵だけ。`koten scenes list`・`koten scenes accept --id 名前`（`--all` で全部）。
 - 区切り：画面の文字の無い語りを、文の始まりで 5 秒以上に分ける。カードのすぐあとの 5 秒に足りない語りは、カードを出したままにする。猫の言葉は AI に見せない。
 - 選び方：settings の [llm.scenes]（prompts/s_scenes_v2.md）が、区切りごとに台帳の名前を 1 つ答える。コードが、名前・同じ絵の続き（25 秒まで）・同じ絵の出し直し（1 本の動画で 1 か所だけ。2026-12-27 オーナー「同じ絵が出る場面はなくしたい」）を確かめ、2 回まで選び直させる。それでも残った出し直しは、コードが前後の絵を続けるか、まだ出ていない、どの語りにも合う絵に替え、絵が足りなければ色だけの画面にする。どれも確認画面の「注意」に出す（承認は止めない）。
 - AI が選べなかった区切りには、neutral の絵を順に当てて「注意」に出す。確かめた絵が 1 枚も無ければ、色だけの画面にして「注意」に出す。
 - 結果は media/<回>/scenes.json。語り・時刻・台帳・人物・モデルが同じなら AI を呼び直さない。
 - 絵を足すとき：SVG と台帳の行を足す → 一覧の画像をオーナーに見せる → 「はい」の絵だけ `koten scenes accept` → commit・push。毎回同じ絵ばかりにならないよう、回の中身に合わせて足していく（YouTube の「単調な AI 生成画像を使い回す」に近づけない）。
+
+### 黒い猫の動き（`src/koten/visuals/cat_motion.py`。2026-12-28 オーナー「よいです」）
+- 猫を入れた回だけ。`place_cat` が座る猫の重ね絵を置いたあと、`add_motion` がその一部を動く重ね絵に差しかえ、`render_motion` がコマ（media/overlays/tail-left/00.png など）を Chromium で書く。絵の線は config/assets/cat/motion.json（しっぽ 13 コマ・歩き 24 コマ）。ファイルが無ければ、前と同じようにじっと座るだけ。
+- しっぽ：語りの絵の画面で黙って座るあいだ、前に動いてから 30 秒以上あけて 2.4 秒。カード（数字・昔の文章・題）の画面では振らない。
+- 歩き：1 本に 3 回まで、2 分以上あける。章の題の画面で画面の外から入り、約 9 秒で画面の下を横切って、その章の隅に座る。途中にカードがある章・猫が話す章では歩かない。
+- 重ね方：render の `_moving_input`。重ね絵に `rate` があれば動く絵として読む。**ffmpeg の overlay の `enable='between(n,…)'` は使わない**（重ねる絵のコマの番号でも判定され、猫が 1 コマおきに消えた）。出す間は、コマの数（`trim=end_frame`）と時刻（`setpts`）で決め、`eof_action=pass` で終わらせる。
+- 確かめ方：コマを動画から取り出して見比べる。`tests/test_cat_motion.py` は、続いたコマに猫がいることを画素で見る。
 
 ### koten.render（組み立て）
 

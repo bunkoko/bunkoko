@@ -1,0 +1,122 @@
+"""職業や性別が分かるほうがよい 12 場面だけ、髪と服を付けて描く（2026-12-28 オーナー）。顔は描かない。"""
+import sys
+from lib import *
+SKIN, HAIR, SHIRT, PANTS, SHOE = "#e3cdb4", "#7a5a4a", "#eee7d8", "#5d6875", "#3d444c"
+SKIN2, HAIR2, SHIRT2, PANTS2, SHOE2 = "#c2b09c", "#5f5653", "#8d897f", "#50565d", "#353b41"
+SLEEVE, APRON, APRON_Y, WORK, CARE, WHITE, GREY_HAIR = "#ddd5c4", "#4d7d95", "#dfb866", "#6f8796", "#8fc3d8", "#f6f2e8", "#b9b7b0"
+def hair_side(x, y, d, c, style="short"):
+    b = P(f"M{x+44*d} {y-24} Q{x+30*d} {y-34} {x+8*d} {y-28} Q{x-8*d} {y-22} {x-10*d} {y+4} L{x-22*d} {y+22} Q{x-60*d} {y+30} {x-62*d} {y-8} Q{x-60*d} {y-66} {x} {y-68} Q{x+56*d} {y-66} {x+58*d} {y-18} Q{x+54*d} {y-22} {x+44*d} {y-24}Z", c)
+    if style == "long": b += P(f"M{x-20*d} {y-20} Q{x-72*d} {y-10} {x-64*d} {y+60} Q{x-50*d} {y+92} {x-22*d} {y+80} Q{x-30*d} {y+30} {x-10*d} {y+6}Z", c)
+    if style == "bun": b += C(x-62*d, y-34, 24, c)
+    if style == "tail": b += P(f"M{x-52*d} {y-30} Q{x-96*d} {y-20} {x-84*d} {y+50} Q{x-66*d} {y+30} {x-52*d} {y+4}Z", c)
+    return b
+def hair_front(x, y, c, style="short"):
+    b = P(f"M{x-60} {y+6} Q{x-66} {y-68} {x} {y-68} Q{x+66} {y-68} {x+60} {y+6} L{x+48} {y-4} Q{x+44} {y-28} {x+14} {y-30} Q{x-20} {y-28} {x-46} {y-16} L{x-48} {y-2}Z", c)
+    if style == "long": b = P(f"M{x-60} {y-6} Q{x-74} {y+50} {x-58} {y+78} L{x+58} {y+78} Q{x+74} {y+50} {x+60} {y-6}Z", c), b
+    if style == "bun": b = C(x, y-72, 26, c) + b
+    return b
+def front(x, hair=HAIR, style="short", skin=SKIN, shirt=SHIRT, sleeve=SLEEVE, pants=PANTS, shoe=SHOE, arms=None, extra="", over="", k=1, g=G, skirt=False, neck="", hat=""):
+    """前を向いて立つ人。元の大きさで描いてから、足もとを軸に縮める。"""
+    arms = arms if arms is not None else [[(-70, 540), (-84, 650)], [(70, 540), (84, 650)]]
+    h = hair_front(0, 420, hair, style) if hair else ""
+    back, h = h if isinstance(h, tuple) else ("", h)
+    legs = "".join(L(s*26, 700, s*26, 836, 46, pants) + L(s*26-4, 852, s*26+6, 852, 26, shoe) for s in (-1, 1))
+    if skirt: legs = "".join(L(s*24, 760, s*24, 836, 26, skin) + L(s*24-4, 852, s*24+6, 852, 24, shoe) for s in (-1, 1)) + P("M-56 680 L56 680 L78 786 L-78 786Z", pants)
+    hands = "".join(poly(a, 34, sleeve) + C(a[-1][0] + (a[-1][0]-a[-2][0])*.16, a[-1][1] + (a[-1][1]-a[-2][1])*.16, 17, skin) for a in arms)
+    b = back + legs + L(0, 546, 0, 662, 112, shirt) + ("" if skirt else R(-56, 688, 112, 30, pants, 8)) + R(-15, 466, 30, 44, skin) + (neck or P("M-24 494 L0 540 L24 494 L14 486 L-14 486Z", "#cfc8b9")) + extra + C(0, 420, 58, skin) + h + hat + hands + over
+    return f'<g transform="translate({x} {g*(1-k):.1f}) scale({k})">{b}</g>'
+def seated(x, d=1, hair=HAIR, style="short", skin=SKIN, shirt=SHIRT, sleeve=SLEEVE, pants=PANTS, shoe=SHOE, arm=((110, 632), (190, 596)), chair="#6b727a", collar="#cfc8b9", skirt=False):
+    leg = L(142, 706, 142, 836, 46, pants) if not skirt else L(142, 740, 142, 836, 26, skin)
+    b = (R(-110, 742, 150, 20, chair, 6) + R(-44, 760, 20, 106, chair) + L(0, 700, 140, 700, 60, pants) + leg + L(146, 852, 168, 852, 26, shoe) + L(4, 676, 66, 592, 102, shirt)
+      + L(82, 530, 92, 510, 34, skin) + P("M58 536 L112 548 L96 580Z", collar) + C(100, 474, 58, skin) + hair_side(100, 474, 1, hair, style) + poly([(76, 596), *arm], 34, sleeve)
+      + C(arm[-1][0] + (arm[-1][0]-arm[-2][0])*.22, arm[-1][1] + (arm[-1][1]-arm[-2][1])*.22, 17, skin))
+    return T(b, f"translate({x} 0) scale({d} 1)")
+def side(head, neck, hip, legs, arm, d=1, hair=HAIR, style="short", skin=SKIN, shirt=SHIRT, sleeve=SLEEVE, pants=PANTS, shoe=SHOE, hat="", over=""):
+    """横を向いて立つ・かがむ人。"""
+    lg = "".join(poly([hip, *l], 46, c) + L(l[-1][0], 852, l[-1][0]+24*d, 852, 26, shoe) for l, c in zip(legs, ("#4a535d" if pants == PANTS else pants, pants)))
+    nx, ny = neck; hx, hy = head
+    return (lg + L(nx, ny, hip[0], hip[1]-14, 100, shirt) + L(nx+(hx-nx)*.5, ny+(hy-ny)*.42, hx, hy+30, 32, skin) + over + C(hx, hy, 58, skin) + (hair_side(hx, hy, d, hair, style) if hair else "") + hat
+      + poly([(nx+4*d, ny+16), *arm], 34, sleeve) + C(arm[-1][0]+14*d, arm[-1][1]+2, 17, skin))
+OTH = dict(hair=HAIR2, skin=SKIN2, shirt=SHIRT2, sleeve="#7d7970", pants=PANTS2, shoe=SHOE2)
+A = {}
+def scene(f): A[f.__name__] = f; return f
+@scene
+def counter():
+    sh = "".join(R(560, y + 70, 800, 12, PAPER) + "".join(R(590 + i * 96, y + 10 + (i * j) % 3 * 6, 66, 60 - (i * j) % 3 * 6, ("#8b8574", "#a39b84", "#767d86")[(i + j) % 3], 8) for i in range(8)) for j, y in enumerate((190, 310)))
+    apron = L(-30, 500, -26, 566, 12, APRON) + L(30, 500, 26, 566, 12, APRON) + R(-46, 560, 92, 160, APRON, 10)
+    cust = front(1540, **{**OTH, "shirt": "#a08a78", "sleeve": "#8f7a69"}, style="long", skirt=True, arms=[[(-66, 540), (-130, 610), (-168, 592)], [(70, 540), (84, 650)]], neck=" ")
+    return sh + front(900, extra=apron, style="bun") + R(620, 640, 760, 226, WALL, 8) + R(590, 620, 820, 30, INK, 6) + R(1120, 540, 120, 80, SKY, 8) + cust + floor()
+@scene
+def warehouse():
+    from gen import A as OLD
+    rack = OLD["warehouse"]().split(floor())[0]
+    cap = P("M560 402 Q556 350 612 350 Q664 350 668 398 L700 402 Q704 414 690 414 L560 414Z", WORK)
+    me = side((610, 420), (600, 540), (585, 665), [[(545, 836)], [(655, 836)]], [(650, 640), (716, 668)], shirt=WORK, sleeve="#61788a", pants="#474f58", hat=cap, over=L(556, 604, 642, 598, 10, LAMP))
+    return rack + floor() + me + R(700, 520, 190, 150, "#dfb866", 6) + R(782, 520, 26, 150, "#c99b45")
+@scene
+def factory():
+    from gen import A as OLD
+    parts = OLD["factory"]()
+    pipes = S("M300 230 h500 v90 h850", 26, FAR) + S("M300 300 h420", 20, FAR) + C(800, 230, 24, FAR)
+    belt = R(300, 640, 1350, 36, PAPER, 18) + "".join(C(x, 658, 12, DARK) for x in range(340, 1640, 80)) + "".join(R(x, 676, 22, 190, PAPER) for x in (420, 1000, 1540)) + "".join(R(x, 560, 120, 80, "#a39b84", 8) for x in (380, 1180, 1420)) + R(620, 560, 120, 80, LAMP, 8, .9)
+    cap = P("M-66 420 Q-72 344 0 344 Q72 344 66 420 Q0 388 -66 420Z", WHITE) + L(-62, 414, 62, 414, 10, "#cfd6d8") + P("M-46 434 Q0 424 46 434 L40 470 Q0 486 -40 470Z", WHITE)
+    me = front(926, hair=None, shirt=WHITE, sleeve="#e2ddd0", pants=WHITE, arms=[[(-66, 540), (-130, 590), (-176, 598)], [(66, 540), (110, 610), (150, 600)]], hat=cap, extra=L(0, 520, 0, 690, 5, "#cfc8b9"))
+    return pipes + me + belt + floor()
+@scene
+def playroom():
+    from gen import A as OLD
+    old = OLD["playroom"]().split(floor())[0]
+    ap = P("M838 640 L884 596 L910 650 L862 742 L800 736Z", APRON_Y)
+    me = side((880, 500), (850, 610), (770, 734), [[(800, 836), (700, 836)], [(900, 760), (880, 836)]], [(950, 700), (1090, 762)], style="tail", over=ap)
+    return old + floor() + me
+@scene
+def care():
+    bed = R(960, 690, 560, 60, INK, 12) + R(980, 750, 18, 116, INK) + R(1480, 750, 18, 116, INK) + R(1500, 560, 20, 190, INK, 6) + R(1340, 664, 150, 30, PAPER, 14) + C(1400, 630, 46, SKIN2) + P("M1384 588 Q1440 574 1452 630 Q1448 664 1430 664 Q1436 620 1384 588Z", GREY_HAIR) + P("M970 690 q20 -70 120 -70 l220 0 q40 6 44 70z", "#8b8574")
+    me = side((760, 440), (740, 555), (720, 680), [[(690, 836)], [(770, 836)]], [(850, 640), (976, 640)], shirt=CARE, sleeve="#7db3ca", pants=WHITE, shoe="#cfd6d8", style="bun")
+    return window(1000, 190, 330, 240) + bed + floor() + me
+@scene
+def desk_handed():
+    him = front(1350, **OTH, style="long", arms=[[(-50, 540), (-140, 566), (-206, 548)], [(66, 540), (84, 650)]])
+    return table(740, 1190) + stack(830, 604, 8, 130) + him + stack(1040, 536, 6, 140, c=SKY) + floor() + seated(560)
+@scene
+def ask():
+    pc = poly([(1230, 602), (1360, 602), (1400, 500)], 14, PAPER)
+    return bubble(560, 220, 220, 100, INK, 1) + table(1180, 1600) + pc + seated(1010, **OTH, style="long", arm=((120, 626), (240, 592)), collar="#a9a498") + floor() + front(650, arms=[[(-70, 540), (-84, 650)], [(66, 540), (150, 590), (200, 546)]])
+@scene
+def talk():
+    a = ((116, 650), (186, 622))
+    return bubble(690, 210, 210, 100, INK, 1) + bubble(1020, 270, 210, 100, OTHER, -1) + R(840, 640, 240, 18, PAPER, 6) + R(950, 656, 20, 210, PAPER) + R(900, 596, 44, 44, INK, 8) + R(980, 596, 44, 44, SKY, 8) + floor() + seated(600, arm=a) + seated(1320, -1, **{**OTH, "shirt": "#a08a78", "sleeve": "#8f7a69"}, style="long", arm=a, collar="#b9a593")
+@scene
+def meeting():
+    def p(x, hair, style, skin, c, tie=""):
+        h = hair_front(0, 0, hair, style); back, h = h if isinstance(h, tuple) else ("", h)
+        return T(f'<g transform="scale(.93)">{back}</g>' + P("M-90 170 q0 -110 90 -110 q90 0 90 110z", c) + R(-14, 40, 28, 34, skin) + P("M-22 62 L0 104 L22 62Z", "#d9d2c4") + tie + C(0, 0, 54, skin) + f'<g transform="scale(.93)">{h}</g>', f"translate({x} 440)")
+    tie = P("M-6 78 h12 l8 60 l-14 14 l-14 -14z", "#4d7d95")
+    ppl = p(640, HAIR2, "long", SKIN2, "#a08a78") + p(860, HAIR, "short", SKIN, SHIRT) + p(1080, GREY_HAIR, "short", SKIN2, SHIRT2, tie) + p(1300, HAIR2, "bun", SKIN2, "#767d86")
+    return R(700, 180, 520, 170, WALL, 8) + L(760, 240, 1040, 240, 10, PAPER) + L(760, 290, 960, 290, 10, PAPER) + ppl + R(480, 600, 980, 34, INK, 8) + R(560, 634, 24, 232, INK) + R(1356, 634, 24, 232, INK) + "".join(R(x, 584, 90, 14, PAPER, 2) for x in (600, 820, 1040, 1260)) + floor()
+@scene
+def phone_call():
+    far = '<clipPath id="far"><circle cx="1370" cy="380" r="184"/></clipPath><g clip-path="url(#far)">' + T(P("M-120 200 q0 -160 120 -160 q120 0 120 160z", "#a08a78") + R(-15, 10, 30, 40, SKIN2) + P("M-22 40 L0 78 L22 40Z", "#d9d2c4") + C(0, -30, 58, SKIN2) + hair_front(0, -30, GREY_HAIR, "bun") + poly([(96, 150), (110, 60), (62, -14)], 32, "#8f7a69") + C(62, -20, 17, SKIN2) + R(50, -56, 22, 62, PAPER, 7), "translate(1370 390)") + "</g>" + O(1370, 380, 190, 10, PAPER)
+    dots = "".join(C(900 + i * 58, 470 - i * 18, 8, SKY) for i in range(1, 5))
+    return far + dots + floor() + seated(620, arm=((150, 654), (152, 540))) + R(766, 440, 26, 84, SKY, 8)
+@scene
+def with_child():
+    hat = P("M-62 408 Q-62 340 0 340 Q62 340 62 408Z", LAMP) + L(-78, 408, 78, 408, 16, LAMP)
+    bag = R(24, 640, 78, 66, SKY, 12) + L(-44, 512, 60, 646, 10, "#6bb4da")
+    kid = front(1110, shirt="#c98f6b", sleeve="#b87f5c", pants=PANTS2, hat=hat, extra=bag, arms=[[(-66, 540), (-150, 520), (-226, 484)], [(70, 540), (90, 636)]], k=.62)
+    return C(1350, 420, 230, LAMP, .16) + C(1350, 420, 150, LAMP, .24) + city(((300, 200, 200), (520, 160, 280), (1400, 240, 230))) + floor() + front(870, arms=[[(-70, 540), (-84, 650)], [(66, 540), (98, 630)]]) + kid
+@scene
+def old_writer():
+    from gen import A as OLD
+    head, tail = OLD["old_writer"]().split(floor())
+    K, K2 = "#6d7f8d", "#5d6f7d"
+    robe = P("M700 560 Q716 494 772 500 Q816 512 806 580 L800 690 L900 770 Q930 850 880 858 L660 858 Q630 790 680 700Z", K) + R(676, 672, 130, 34, "#3f4c57", 8)
+    collar = S("M744 498 Q770 560 800 580", 14, "#d9d2c4")
+    sleeve = P("M752 556 Q800 540 846 616 L956 606 L962 646 L900 660 L888 740 L820 722 Q806 660 752 630Z", K2)
+    me = robe + L(770, 500, 784, 470, 32, SKIN) + collar + C(790, 430, 58, SKIN) + hair_side(790, 430, 1, "#4a4040") + sleeve + C(974, 624, 17, SKIN)
+    return head + floor() + me + poly([(978, 630), (1034, 540)], 9, INK)
+if __name__ == "__main__":
+    import pathlib
+    d = pathlib.Path("clothed"); d.mkdir(exist_ok=True)
+    for n, f in A.items(): (d / f"{n}.svg").write_text(page(f()), "utf-8")
+    print(len(A))
