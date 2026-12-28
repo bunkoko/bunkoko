@@ -49,8 +49,12 @@
     letter-spacing: 0.12em;
     text-align: center;
     word-break: auto-phrase;
+    text-wrap: balance;
     overflow-wrap: anywhere;
   }
+  /* 読点などで分けたまとまり（cards.phrases）。1 行に入らないときは、まとまりのあいだで折り返す */
+  .ph { display: inline-block; max-width: 100%; }
+  .keep { max-width: none; white-space: nowrap; }
 </style>
 </head>
 <body class="${mode}">

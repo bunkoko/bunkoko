@@ -56,6 +56,7 @@
     line-height: 1.5;
     letter-spacing: 0.04em;
     word-break: auto-phrase;
+    text-wrap: balance;
     overflow-wrap: anywhere;
   }
   .unit, .source {
@@ -112,6 +113,9 @@
     overflow-wrap: anywhere;
   }
   .notes:empty { display: none; }
+  /* 読点などで分けたまとまり（cards.phrases）。1 行に入らないときは、まとまりのあいだで折り返す */
+  .ph { display: inline-block; max-width: 100%; }
+  .keep { max-width: none; white-space: nowrap; }
 </style>
 </head>
 <body>

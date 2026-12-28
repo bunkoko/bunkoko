@@ -5,6 +5,7 @@ ffmpeg・Playwright（Chromium）が無ければ、それを使うテストは s
 
 from __future__ import annotations
 
+import html
 import re
 import shutil
 import struct
@@ -29,6 +30,7 @@ from koten.visuals.cards import (
     fill,
     is_yoko,
     line_chart_values,
+    phrases,
     render_cards,
     stat_source,
 )
@@ -345,6 +347,7 @@ def test_screen_card_page_escapes_every_line():
         ],
     )
     page, sizes = card_page(spec, (TEMPLATES / "screen_card.html").read_text("utf-8"))
+    page = re.sub(r'<span class="ph(?: keep)?">(.*?)</span>', r"\1", page)  # まとまりの印は別に見る
     assert '<div class="line stat">&lt;b&gt;40%&lt;/b&gt;&amp;（2025年）</div>' in page
     assert '<div class="line text">&lt;script&gt;alert(1)&lt;/script&gt;</div>' in page
     assert '<div class="line source">出典：&lt;i&gt;調査&lt;/i&gt;</div>' in page
@@ -353,6 +356,66 @@ def test_screen_card_page_escapes_every_line():
     assert list(sizes) == sorted(sizes, reverse=True)
     with pytest.raises(CardError):
         card_page(CardSpec("s", "screen_card"), (TEMPLATES / "screen_card.html").read_text("utf-8"))
+
+
+def test_phrases_split_at_commas_and_keep_every_character():
+    def parts(text, **kw):
+        return re.findall(r'<span class="(ph(?: keep)?)">(.*?)</span>', phrases(text, **kw))
+
+    text = "与えられた年次有給休暇の日数のうち、実際に取った日数の割合　66.9%（2025年）"
+    assert parts(text) == [
+        ("ph keep", "与えられた年次有給休暇の日数のうち、"),
+        ("ph keep", "実際に取った日数の割合　"),
+        ("ph keep", "66.9%（2025年）"),
+    ]
+    # 閉じかっこは前のまとまりに付ける。「・」で分けるのは、頼んだときだけ
+    assert [t for _, t in parts("「どうする？」と書いた。")] == ["「どうする？」", "と書いた。"]
+    notes = "注意：一度だけ・比べていない・翌日は不明"
+    assert [t for _, t in parts(notes)] == [notes]
+    assert [t for _, t in parts(notes, dot=True)] == [
+        "注意：一度だけ・",
+        "比べていない・",
+        "翌日は不明",
+    ]
+    # 長いまとまりは、途中で折り返してよい（印を付けない）。文は 1 字も変えず、エスケープする
+    long = "あ" * (cards_mod.KEEP_CHARS + 1)
+    assert parts(long) == [("ph", long)] and parts(long[1:]) == [("ph keep", long[1:])]
+    for t in (text, notes, "、。先頭の読点", '<b>＆</b>、"x"', ""):
+        joined = "".join(p for _, p in parts(t, dot=True))
+        assert joined == html.escape(t, quote=True), t
+
+
+def test_card_lines_break_between_phrases(tmp_path, chromium):
+    """1 行に入らない文は、読点のあとで折り返す（最後の 1 語だけが次の行に落ちない）。"""
+    label = "与えられた年次有給休暇の日数のうち、実際に取った日数の割合"
+    stat = compare_stat({"2015": "47.6", "2025": "66.9"}, ("2015", "2025"), label=label)
+    specs = [
+        CardSpec("a", "line_chart", stat=stat),
+        CardSpec("b", "title_card", title="働く時間の数字に写らないもの"),
+        CardSpec("c", "title_card", title="片付かない束の前で、ため息ひとつ"),
+        CardSpec("d", "screen_card", lines=[{"kind": "stat", "text": f"{label}　66.9%（2025年）"}]),
+    ]
+    want = {
+        "a": ["与えられた年次有給休暇の日数のうち、", "実際に取った日数の割合"],
+        "b": ["働く時間の数字に写らないもの"],
+        "c": ["片付かない束の前で、", "ため息ひとつ"],
+        "d": ["与えられた年次有給休暇の日数のうち、", "実際に取った日数の割合　66.9%（2025年）"],
+    }
+    lines = """s => {
+      const rows = new Map();
+      for (const p of document.querySelectorAll(s)) {
+        const y = Math.round(p.getBoundingClientRect().top);
+        rows.set(y, (rows.get(y) ?? '') + p.textContent);
+      }
+      return [...rows.values()];
+    }"""
+    with cards_mod._browser() as browser:
+        page = cards_mod._new_page(browser, 1920, 1080, cards_mod.DESIGN_HEIGHT)
+        for spec in specs:
+            name = cards_mod.CARD_TEMPLATES[spec.type]
+            content, sizes = card_page(spec, (TEMPLATES / name).read_text("utf-8"))
+            _, fitted = cards_mod._shoot(page, content, sizes)
+            assert fitted and page.evaluate(lines, ".ph") == want[spec.seg_id], spec.seg_id
 
 
 def test_screen_card_renders_and_escapes(tmp_path, chromium):

@@ -236,6 +236,24 @@ def line_chart_values(stat: dict[str, Any]) -> dict[str, str]:
 SCREEN_KINDS = ("stat", "finding", "senjin", "thesis", "story", "fact", "source", "note")
 
 
+# 画面の文の切れ目：読点・文の終わり・全角の空白のあと（すぐあとの閉じかっこまで）
+_PHRASE = re.compile(r"[^、。！？　]*[、。！？　]+[」』）)]*|[^、。！？　]+")
+_PHRASE_DOT = re.compile(r"[^、。！？　・]*[、。！？　・]+[」』）)]*|[^、。！？　・]+")
+KEEP_CHARS = 26  # この字数までのまとまりは、途中で折り返さない（入らなければ文字を小さくする）
+
+
+def phrases(text: str, *, dot: bool = False) -> str:
+    """画面の文を、読点などで分けたまとまりの並びにした HTML（文はここでエスケープする）。
+
+    1 行に入らない文が、「日数の／割合」のような所でなく、まとまりのあいだで折り返すようにする。
+    dot は「・」でも分ける（調べた人・注意・出典のように、「・」で並べた行）。"""
+    out = []
+    for part in (_PHRASE_DOT if dot else _PHRASE).findall(text):
+        cls = "ph keep" if len(part) <= KEEP_CHARS else "ph"
+        out.append(f'<span class="{cls}">{html.escape(part, quote=True)}</span>')
+    return "".join(out)
+
+
 def screen_lines(lines: list[dict[str, str]]) -> str:
     """screen_card の行の並びの HTML。文はここで 1 つずつエスケープし、class に使うのは決まった
     kind の名前だけ（知らない kind は text）。空の文の行は出さない。"""
@@ -246,7 +264,8 @@ def screen_lines(lines: list[dict[str, str]]) -> str:
             continue
         kind = item.get("kind")
         cls = kind if kind in SCREEN_KINDS else "text"
-        out.append(f'<div class="line {cls}">{html.escape(text, quote=True)}</div>')
+        dot = cls in ("finding", "source")
+        out.append(f'<div class="line {cls}">{phrases(text, dot=dot)}</div>')
     return "\n".join(out)
 
 
@@ -271,8 +290,8 @@ def card_page(spec: CardSpec, template: str, *, cat: bool = False) -> tuple[str,
         return fill(template, values), SIZES[mode]
     if spec.type == "title_card":
         title = spec.title.strip()
-        values = {"title": title, "mode": "" if title else "empty"}  # 空なら色だけの画像
-        return fill(template, values), SIZES["title_card"]
+        values = {"title": phrases(title), "mode": "" if title else "empty"}  # 空なら色だけの画像
+        return fill(template, values, raw=("title",)), SIZES["title_card"]
     if spec.type == "screen_card":
         body = screen_lines(spec.lines)
         if not body:
@@ -286,13 +305,13 @@ def card_page(spec: CardSpec, template: str, *, cat: bool = False) -> tuple[str,
             # 数字と出典のどちらかが無い統計は画面に出さない（数字は DB の値だけ。出典は必ず出す）
             raise CardError(f"{spec.seg_id}：統計のカードに数字か出典（調査名）がありません")
         values = {
-            "label": str(stat.get("label") or "").strip(),
+            "label": phrases(str(stat.get("label") or "").strip()),
             "value": value,
             "unit": str(stat.get("unit") or "").strip(),
             "source": source,
             "notes": screen_notes(stat),
         }
-        return fill(template, values), SIZES["chart"]
+        return fill(template, values, raw=("label",)), SIZES["chart"]
     if spec.type == "line_chart":
         stat = spec.stat or {}
         values_ok = all(str(stat.get(k) or "").strip() for k in ("value1", "value2"))
@@ -303,7 +322,8 @@ def card_page(spec: CardSpec, template: str, *, cat: bool = False) -> tuple[str,
             values = line_chart_values(stat)
         except CardError as e:
             raise CardError(f"{spec.seg_id}：{e}") from e
-        return fill(template, {**values, "notes": screen_notes(stat)}), SIZES["line_chart"]
+        values = {**values, "label": phrases(values["label"]), "notes": screen_notes(stat)}
+        return fill(template, values, raw=("label",)), SIZES["line_chart"]
     raise CardError(f"{spec.seg_id}：カードの種類「{spec.type}」は作れません")
 
 
