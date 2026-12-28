@@ -371,12 +371,14 @@ def choose_saying(
     target_id: str | None,
     themes: Collection[str],
     *,
+    also: Collection[str] = (),
     recent: Sequence[str] = (),
 ) -> Saying | None:
     """的（無ければテーマ）に合う行を 1 つ。使っていない行（recent は使った行の ID。新しい順。全部
-    使っていれば、使ったのが古い行）→ 的に合う行 → 台帳の順。"""
+    使っていれば、使ったのが古い行）→ 的に合う行 → 同じ回のほかの的（also）にも多く合う行 →
+    台帳の順。"""
     found = [
-        ((_use_rank(recent, s.saying_id), fit, i), s)
+        ((_use_rank(recent, s.saying_id), fit, -len(set(s.targets) & set(also)), i), s)
         for i, s in enumerate(rows)
         if (fit := _fit(s, target_id, themes)) is not None
     ]

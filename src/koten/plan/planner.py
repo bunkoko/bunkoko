@@ -863,7 +863,11 @@ class Planner:
         )
         story_ids = story_ids_for(self.conn, self._row(pick))
         said, said_before = self._sayings(targets, chosen, pick)
-        first = choose_saying(said, target.target_id, q.themes, recent=said_before)
+        # 動画の始めの名言は、見る人の悩み（仕事面の的があれば、その的）に合うもの
+        others = [t.target_id for t in sides.values() if t is not None]
+        first = choose_saying(
+            said, (work or target).target_id, q.themes, also=others, recent=said_before
+        )
         # 入り方と数字の章の順（2026-12-20 オーナー 質問2）：直前の形式 S の回と違うもの
         try:
             layout = choose_layout(

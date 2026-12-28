@@ -230,6 +230,19 @@ def test_choose_prefers_unused_then_target_then_ledger_order():
     assert choose_saying(rows, None, ["孤独"]) is None and choose_saying([], None, themes) is None
 
 
+def test_an_opening_saying_that_fits_more_answers_comes_first():
+    one = ok(1, targets=("work_overload",))
+    two = ok(2, targets=("work_overload", "overload_mind"))
+    other = ok(3, targets=("overload_mind", "future_worry_stuck"))
+    pick = choose_saying(
+        [one, two, other], "work_overload", (), also=["work_overload", "overload_mind"]
+    )
+    assert pick is two
+    assert (
+        choose_saying([one, two, other], "work_overload", ()) is one
+    )  # ほかの的が無ければ台帳の順
+
+
 def test_topic_saying_goes_to_a_chapter_without_a_person_first():
     sides = [
         ("coping_work", "work_overload", ["仕事の量"]),
