@@ -9,7 +9,8 @@ Obsidian で「docs」フォルダを開いたときの入口（2026-12-27 オ�
 | ブランドの手引き（名前・ねらい・語り方・見た目・背景） | [brand](brand/brand.md) |
 | ChatGPT にブランドを理解してもらう手順 | [for_chatgpt](brand/for_chatgpt.md) |
 | 動画のネタ帳 | [video_ideas](video_ideas.md) |
-| ChatGPT に絵を描いてもらう指示文 | [chatgpt_scenes](chatgpt_scenes.md) |
+| ChatGPT にサムネイルを作ってもらう情報と指示文 | [chatgpt_thumbnails](chatgpt_thumbnails.md) |
+| ChatGPT に動画の中の絵を描いてもらう指示文 | [chatgpt_scenes](chatgpt_scenes.md) |
 | 決めたことと進み具合の記録（とても長い。新しい記録はいちばん下） | [decisions](decisions.md) |
 
 ## 作り方を知りたいとき
