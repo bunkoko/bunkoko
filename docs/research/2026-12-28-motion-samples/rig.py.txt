@@ -1,0 +1,57 @@
+"""動く人の部品（見本）。姿勢を時刻ごとに計算し、SVG の中の動き（SMIL）として書き出す。"""
+import math
+from lib import *
+SKIN, HAIR, SHIRT, PANTS, SHOE = "#e3cdb4", "#7a5a4a", "#eee7d8", "#5d6875", "#3d444c"
+SKIN2, HAIR2, SHIRT2, SLEEVE2, PANTS2, SHOE2 = "#c2b09c", "#5f5653", "#8d897f", "#7d7970", "#50565d", "#353b41"
+FAR_PANTS2 = "#444a51"
+FPS = 20
+
+def ease(x):
+    x = min(max(x, 0.0), 1.0)
+    return x * x * (3 - 2 * x)
+def back(x, s=1.4):  # 行きすぎて戻る
+    x = min(max(x, 0.0), 1.0) - 1
+    return x * x * ((s + 1) * x + s) + 1
+def mix(a, b, k): return a + (b - a) * k
+def mixp(p, q, k): return (mix(p[0], q[0], k), mix(p[1], q[1], k))
+def n(v): return f"{v:.1f}".rstrip("0").rstrip(".")
+
+def ik(a, b, l1, l2, bend):
+    """a から b まで、長さ l1・l2 の 2 本でつなぐ。bend は曲がる向き（1・-1）。"""
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    d = min(max(math.hypot(dx, dy), abs(l1 - l2) + .1), l1 + l2 - .1)
+    k = math.atan2(dy, dx) + bend * math.acos((l1 * l1 + d * d - l2 * l2) / (2 * l1 * d))
+    e = (a[0] + l1 * math.cos(k), a[1] + l1 * math.sin(k))
+    r = math.atan2(b[1] - e[1], b[0] - e[0])
+    return e, (e[0] + l2 * math.cos(r), e[1] + l2 * math.sin(r))
+
+def anim(attr, vals, dur, loop=False, begin=0):
+    if len(set(vals)) == 1: return ""
+    rep = ' repeatCount="indefinite"' if loop else ' fill="freeze"'
+    return f'<animate attributeName="{attr}" values="{";".join(vals)}" dur="{n(dur)}s" begin="{n(begin)}s"{rep}/>'
+def anim_t(kind, vals, dur, loop=False, begin=0, add=False):
+    if len(set(vals)) == 1: return ""
+    rep = ' repeatCount="indefinite"' if loop else ' fill="freeze"'
+    return f'<animateTransform attributeName="transform" type="{kind}" values="{";".join(vals)}" dur="{n(dur)}s" begin="{n(begin)}s"{rep}{" additive=\"sum\"" if add else ""}/>'
+
+class Clip:
+    """長さ dur 秒の動き。f(t) が返す値を並べる。"""
+    def __init__(s, dur, loop=False, fps=FPS):
+        s.dur, s.loop, s.k = dur, loop, max(2, round(dur * fps) + 1)
+    def times(s): return [s.dur * i / (s.k - 1) for i in range(s.k)]
+    def path(s, f, w, c):
+        """f(t) → 点の並び。太い線。"""
+        ds = ["M" + "L".join(f"{n(x)} {n(y)}" for x, y in f(t)) for t in s.times()]
+        return f'<path d="{ds[0]}" fill="none" stroke="{c}" stroke-width="{w}" stroke-linecap="round" stroke-linejoin="round">{anim("d", ds, s.dur, s.loop)}</path>'
+    def move(s, body, f):
+        """f(t) → (x, y)。"""
+        vs = [f"{n(x)} {n(y)}" for x, y in map(f, s.times())]
+        return f'<g transform="translate({vs[0]})">{anim_t("translate", vs, s.dur, s.loop)}{body}</g>'
+    def turn(s, body, f, cx, cy):
+        """f(t) → 度。"""
+        vs = [f"{n(f(t))} {cx} {cy}" for t in s.times()]
+        return f'<g transform="rotate({vs[0]})">{anim_t("rotate", vs, s.dur, s.loop)}{body}</g>'
+    def squash(s, body, f, x, y):
+        """足もと (x, y) を動かさずに、縦に f(t) 倍。"""
+        vs = [f"1 {f(t):.3f}" for t in s.times()]
+        return f'<g transform="translate({x} {y})"><g transform="scale({vs[0]})">{anim_t("scale", vs, s.dur, s.loop)}<g transform="translate({-x} {-y})">{body}</g></g></g>'

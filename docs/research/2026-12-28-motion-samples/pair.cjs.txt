@@ -1,0 +1,10 @@
+// 1 回だけ動く絵と、くり返す絵を並べた動画のコマを撮る
+const {chromium}=require('playwright'),fs=require('fs');
+(async()=>{const uniq=(s,n)=>s.replace(/(id="|url\(#)([a-z]+)/g,'$1'+n+'$2').replace(/ width="1920" height="1080"/,'');
+const A=uniq(fs.readFileSync('handed_once.svg','utf8'),'a'),B=uniq(fs.readFileSync('handed_loop.svg','utf8'),'b');
+const html=`<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@500;700;900&display=swap"><style>*{margin:0;box-sizing:border-box}body{width:1920px;height:700px;background:#14171a;color:#eee7d8;font-family:"Zen Kaku Gothic New",sans-serif;display:grid;grid-template-columns:1fr 1fr;gap:28px;padding:34px 34px}h2{font-size:44px;font-weight:900;margin-bottom:16px}h2 span{color:#f0c46a}svg{display:block;width:100%;border-radius:14px}</style></head><body><div><h2><span>ア</span>　1 回だけ動いて、止まる</h2>${A}</div><div><h2><span>イ</span>　同じ動きを、くり返す</h2>${B}</div></body></html>`;
+const b=await chromium.launch();const p=await b.newPage({viewport:{width:1920,height:700}});await p.setContent(html,{waitUntil:'networkidle'});
+await p.evaluate(()=>document.querySelectorAll('svg').forEach(s=>s.pauseAnimations()));
+const F=24,N=Math.round(F*12.6);fs.mkdirSync('pair',{recursive:true});
+for(let i=0;i<N;i++){await p.evaluate(t=>document.querySelectorAll('svg').forEach(s=>s.setCurrentTime(t)),i/F);await p.screenshot({path:`pair/${String(i).padStart(4,'0')}.jpg`,type:'jpeg',quality:93})}
+await b.close()})()

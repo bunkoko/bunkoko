@@ -1,0 +1,80 @@
+"""渡される束：歩いて来て、机に束を置き、体を起こす。座っている人はうなだれる。"""
+import math, sys
+from rig import *
+def hair_side(x, y, d, c, style="short"):
+    b = P(f"M{x+44*d} {y-24} Q{x+30*d} {y-34} {x+8*d} {y-28} Q{x-8*d} {y-22} {x-10*d} {y+4} L{x-22*d} {y+22} Q{x-60*d} {y+30} {x-62*d} {y-8} Q{x-60*d} {y-66} {x} {y-68} Q{x+56*d} {y-66} {x+58*d} {y-18} Q{x+54*d} {y-22} {x+44*d} {y-24}Z", c)
+    if style == "long": b += P(f"M{x-20*d} {y-20} Q{x-72*d} {y-10} {x-64*d} {y+60} Q{x-50*d} {y+92} {x-22*d} {y+80} Q{x-30*d} {y+30} {x-10*d} {y+6}Z", c)
+    return b
+END, DIST, CYC = 1322, 494, 247      # 立ち止まる所・歩く長さ・1 周で進む長さ
+WALK, PUT, UP, LIFT = 1.5, 0.75, 0.8, .55      # 歩く・置く・体を起こす秒数
+T1, T2, T3 = WALK, WALK + PUT, WALK + PUT + UP
+def gone(t): k = min(t / WALK, 1); return 1 - (1 - k) ** 1.7
+def bx(t): return END + DIST * (1 - gone(t))
+def foot(ph, x):
+    S_ = .6 * CYC
+    ph %= 1
+    if ph < .6: return (x - S_ * (.5 - ph / .6), 836)
+    k = (ph - .6) / .4
+    return (x - S_ * (-.5 + ease(k)), 836 - 36 * math.sin(math.pi * k))
+def pose(t):
+    x, ph = bx(t), DIST * gone(t) / CYC
+    moving = min(1, max(0, (WALK - t) / .25))
+    lean = mix(5, 17, ease((t - T1 - .08) / (PUT - .1))) if t < T2 + .06 else mix(17, 0, ease((t - T2 - .06) / UP))
+    bob = 6 * abs(math.sin(2 * math.pi * ph)) * moving
+    hip = (x, 684 - bob - 7 * ease((t - T2 - .1) / .6))
+    a = -math.radians(lean)
+    rot = lambda vx, vy: (hip[0] + vx * math.cos(a) - vy * math.sin(a), hip[1] + vx * math.sin(a) + vy * math.cos(a))
+    neck, head = rot(0, -134), rot(-10, -252)
+    # 束の置き場所（下の辺の真ん中）
+    q = (t - T1 + LIFT) / (PUT + LIFT)          # 持ち上げて、机の端を越えてから下ろす
+    carry = (x - 146, 634 - bob * .6)
+    pile = carry
+    if q > 0:
+        up = ease(q / .45)
+        pile = (mix(carry[0], 1110, ease((q - .25) / .6)), mix(carry[1], 552, up) if q < .5 else mix(552, 604, ((q - .5) / .5) ** 2.2))
+    if t >= T2: pile = (1110, 604)
+    sh = (neck[0] - 4, neck[1] + 14)
+    rest = (sh[0] - 4, sh[1] + 160)
+    hold = (pile[0] + 34, pile[1] + 6)
+    h = hold if t < T2 + .05 else mixp(hold, rest, ease((t - T2 - .05) / UP))
+    far_h = (pile[0] - 6, pile[1] + 6) if t < T2 + .05 else mixp((pile[0] - 6, pile[1] + 6), (rest[0] + 20, rest[1]), ease((t - T2 - .05) / UP))
+    el, ha = ik(sh, h, 82, 82, -1)
+    el2, ha2 = ik(sh, far_h, 92, 92, -1)
+    f1, f2 = foot(ph + 0.02, x), foot(ph + .52, x)
+    if t > T2 + .1:                               # 後ろの足を前の足にそろえる
+        k = ease((t - T2 - .1) / .6)
+        f1 = mixp(f1, (x - 26, 836), ease((t - T2 - .3) / .5)); f2 = (mix(f2[0], x + 22, k), 836 - 20 * math.sin(math.pi * k))
+    kn1, an1 = ik(hip, f1, 80, 80, -1)
+    kn2, an2 = ik(hip, f2, 80, 80, -1)
+    return dict(hip=hip, neck=neck, head=head, sh=sh, el=el, ha=ha, el2=el2, ha2=ha2, kn1=kn1, an1=an1, kn2=kn2, an2=an2, pile=pile, lean=lean)
+def scene(loop=False, dur=None):
+    total = dur or T3 + .1
+    c = Clip(total, loop)
+    p = {round(t, 6): pose(t) for t in c.times()}
+    g = lambda t: p[round(t, 6)]
+    far_leg = c.path(lambda t: [g(t)["hip"], g(t)["kn2"], g(t)["an2"]], 46, FAR_PANTS2) + c.move(L(4, 16, -22, 16, 26, SHOE2), lambda t: g(t)["an2"])
+    near_leg = c.path(lambda t: [g(t)["hip"], g(t)["kn1"], g(t)["an1"]], 46, PANTS2) + c.move(L(4, 16, -22, 16, 26, SHOE2), lambda t: g(t)["an1"])
+    far_arm = c.path(lambda t: [g(t)["sh"], g(t)["el2"], g(t)["ha2"]], 32, "#6b675f") + c.move(C(-6, 2, 16, "#ab9b89"), lambda t: g(t)["ha2"])
+    near_arm = c.path(lambda t: [g(t)["sh"], g(t)["el"], g(t)["ha"]], 34, SLEEVE2) + c.move(C(-6, 3, 17, SKIN2), lambda t: g(t)["ha"])
+    torso = c.path(lambda t: [g(t)["neck"], mixp(g(t)["neck"], (g(t)["hip"][0], g(t)["hip"][1] - 10), .93)], 100, SHIRT2)
+    nk = c.path(lambda t: [mixp(g(t)["neck"], g(t)["head"], .34), mixp(g(t)["neck"], g(t)["head"], .72)], 32, SKIN2)
+    hd = c.move(C(0, 0, 58, SKIN2) + hair_side(0, 0, -1, HAIR2, "long"), lambda t: g(t)["head"])
+    hit = lambda t: t - T2
+    sq = lambda t: 1 - .09 * math.sin(math.pi * hit(t) / .16) if 0 <= hit(t) <= .16 else 1
+    pile = c.move(c.squash(stack(-70, 0, 6, 140, c=SKY), sq, 0, 0), lambda t: g(t)["pile"])
+    hop = lambda t: (0, -9 * math.sin(math.pi * hit(t) / .22) if 0 <= hit(t) <= .22 else 0)
+    old = c.move(stack(830, 604, 8, 130), hop)
+    # 座っている人
+    X = 560
+    droop = lambda t: mix(0, 23, back((hit(t) - .12) / .75, 1.1)) if hit(t) > .12 else 0
+    sag = lambda t: (0, mix(0, 13, ease((hit(t) - .12) / .75)))
+    body = (R(X-110, 742, 150, 20, "#6b727a", 6) + R(X-44, 760, 20, 106, "#6b727a") + L(X, 700, X+140, 700, 60, PANTS) + L(X+142, 706, X+142, 836, 46, PANTS) + L(X+146, 852, X+168, 852, 26, SHOE))
+    head = L(X+82, 530, X+92, 510, 34, SKIN) + C(X+100, 474, 58, SKIN) + hair_side(X+100, 474, 1, HAIR)
+    top = L(X+4, 676, X+66, 592, 102, SHIRT) + c.turn(head, droop, X+80, 540) + P(f"M{X+58} 536 L{X+112} 548 L{X+96} 580Z", "#cfc8b9")
+    arm = poly([(X+76, 596), (X+110, 632), (X+190, 596)], 34, "#ddd5c4") + C(X+214, 590, 17, SKIN)
+    me = body + c.move(top, sag) + arm
+    return page(table(740, 1190) + old + far_leg + far_arm + near_leg + torso + nk + hd + pile + near_arm + L(230, G, 1990, G, 10) + me)
+if __name__ == "__main__":
+    open("handed_once.svg", "w").write(scene())
+    open("handed_loop.svg", "w").write(scene(True, 4.2))
+    print(T1, T2, T3, len(scene()))

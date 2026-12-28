@@ -1,0 +1,7 @@
+// SVG の中の動きを、時刻を決めて撮る：node frames.cjs 絵.svg 出力 時刻,時刻,…
+const {chromium}=require('playwright'),fs=require('fs');
+(async()=>{const [svg,out,ts]=process.argv.slice(2);const b=await chromium.launch();const p=await b.newPage({viewport:{width:1920,height:1080}});
+await p.setContent('<style>*{margin:0}svg{display:block}</style>'+fs.readFileSync(svg,'utf8'));
+const s=await p.evaluate(()=>{const s=document.querySelector('svg');s.pauseAnimations();return s.animationsPaused()});
+for(const [i,t] of ts.split(',').entries()){await p.evaluate(t=>document.querySelector('svg').setCurrentTime(t),+t);await p.screenshot({path:`${out}${String(i).padStart(3,'0')}.png`})}
+await b.close()})()
