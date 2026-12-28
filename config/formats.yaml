@@ -50,7 +50,10 @@ formats:
       - {role: view_b, target_sec: [150, 210], facts: 3, fact_sec: [40, 60]}
       - {role: compare, target_sec: [90, 120]}
       - {role: ending, target_sec: [30, 60]}
-  # 形式 S（設計 §6.1。物語は最後の「物語で振り返る」章に 1 つ）。tested_sec：試した研究を読む回に
+  # 形式 S（設計 §6.1。物語は最後の「物語で振り返る」章に 1 つ）。秒は 2026-12-28 にオーナーが
+  # 「いい感じですね」と言った見本の字数（研究 1 つと身近な例・考えで約 45 秒、研究の無い答えで約 65 秒）
+  # から決めた：答えの章を語りの中心にし、物語は二分ほどにした。合計は planner.py の S_TOTAL_SEC
+  # （11〜13 分）。tested_sec：試した研究を読む回に
   # coping へ足す秒。bare_sec：coping の章に試した研究もなぜの研究も無く、回に「今の働く人では」の
   # 章（study）も無いときの coping の目安（target_sec の代わり。study は回の単位で見る）。
   # finding_sec：研究を読んだ章の G7 の上の端に足す秒。coping_work：2本立ての回の仕事面の対処法
@@ -61,13 +64,13 @@ formats:
     description: 統計で今と昔を知って問いを立て、研究と提案で答え、最後に物語の一つの場面で振り返る
     passages: {min: 1, max: 1}
     chapters:
-      - {role: opening,    target_sec: [30, 40]}
+      - {role: opening,    target_sec: [40, 55]}
       - {role: stats_past, target_sec: [40, 60]}
-      - {role: stats_now,  target_sec: [45, 60]}
-      - {role: study,      optional: true, target_sec: [30, 60], finding_sec: [20, 40]}
-      - {role: coping_work, optional: true, target_sec: [90, 120], tested_sec: [15, 20], finding_sec: [20, 40], senjin_sec: [20, 30]}
-      - {role: coping,     target_sec: [90, 120], tested_sec: [15, 20], bare_sec: [60, 90], finding_sec: [20, 40], senjin_sec: [20, 30]}
-      - {role: coping_extra, optional: true, target_sec: [90, 120], tested_sec: [15, 20], finding_sec: [20, 40], senjin_sec: [20, 30]}
+      - {role: stats_now,  target_sec: [45, 65]}
+      - {role: study,      optional: true, target_sec: [45, 75], finding_sec: [20, 40]}
+      - {role: coping_work, optional: true, target_sec: [90, 130], tested_sec: [15, 20], finding_sec: [20, 40], senjin_sec: [20, 30]}
+      - {role: coping,     target_sec: [90, 130], tested_sec: [15, 20], bare_sec: [70, 100], finding_sec: [20, 40], senjin_sec: [20, 30]}
+      - {role: coping_extra, optional: true, target_sec: [90, 130], tested_sec: [15, 20], finding_sec: [20, 40], senjin_sec: [20, 30]}
       - {role: recap,      target_sec: [25, 35]}
-      - {role: story,      target_sec: [150, 190], facts: 2, fact_sec: [10, 20]}
+      - {role: story,      target_sec: [110, 130], facts: 2, fact_sec: [5, 10]}
       - {role: ending,     target_sec: [25, 35]}

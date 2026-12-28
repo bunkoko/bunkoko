@@ -111,6 +111,9 @@ STATS_ROLES = ("stats_now", "stats_past")  # 形式 S の統計の 2 章（秒�
 # 1章に渡す研究の一文の数（渡す章は koten.findings.FINDING_ROLES。研究は脇役。D-034）
 FINDINGS_PER_CHAPTER = 2
 EPISODE_TOTAL_SEC = 720  # 12分の回を基準にする（SPEC §2）
+# 形式 S の合計の下の端と上の端（11〜13 分）。答えの数（1〜3）で章の数が変わるので、章の目安の和を
+# この間に収める（s_total_sec）。話を薄めて引き延ばさず、オーナーの決めた 10〜15 分も割らない
+S_TOTAL_SEC = (660, 780)
 ACTIVE_STATES = "state NOT IN ('discarded')"
 FORMAT_LETTERS = ("A", "B", "C", "D", "S")  # ほかの文字は D に回さず断る（R2-2）
 # 形式 S の物語の選び役（R2-10）：Ollama の num_ctx 4096 に収める system と user の字数の和。
@@ -1382,11 +1385,12 @@ class Planner:
         読む研究を外す。recap（答えをまとめる章）は target_ids に対処法の章の型の鍵を章の順に持つ。
         対処法の章（coping_work・coping・coping_extra）には target_id と senjin_id（senjin_ids の
         章の役の先人の行。無ければ None。§6.5）を持たせる。物語の章は人の一言の枠を持つ（summary の
-        章は無い）。秒は s_range の範囲で 720 秒にそろえ、届かない分と丸めの差は統計の 2 章に回す
-        （R2-38）。範囲の下の端の和が 720 秒を超える回は、統計の 2 章を下の端より短くせず、合計が
-        720 秒を超えてよい（2本立ての設計 §6.1）。layout の order が now_first なら、stats_now の
-        章を stats_past の章の前に置く（ほかの章の位置は変えない。章の ID は並べたあとの順。
-        koten.plan.layout.order_chapters）。秒の割り振りは章の役で決まるので、順によらない。"""
+        章は無い）。秒は s_range の範囲で s_total_sec の合計（11〜13 分）にそろえ、届かない分は
+        統計の 2 章と対処法の章に回す（R2-38）。範囲の下の端の和が合計を超える回は、統計の 2 章を
+        下の端より短くせず、合計を超えてよい（2本立ての設計 §6.1）。layout の order が now_first
+        なら、stats_now の章を stats_past の章の前に置く（ほかの章の位置は変えない。章の ID は
+        並べたあとの順。koten.plan.layout.order_chapters）。秒の割り振りは章の役で決まるので、
+        順によらない。"""
         worry_ids = [worries[0]["worry_id"]]
         used_facts = recently_used(self.conn, self.cfg.fact_episodes)
         taken: set[str] = set()
@@ -1447,10 +1451,9 @@ class Planner:
                 self._attach_facts(ch, spec, [pick], used_facts, taken)
                 ch["human_take"] = True  # 人の一言の枠（まとめを兼ねる物語の章。SPEC §8.7）
             chapters.append(ch)
-        _assign_seconds(chapters, EPISODE_TOTAL_SEC)
-        spill_to_stats(
-            chapters, EPISODE_TOTAL_SEC, floors=stats_floors(self.formats["S"]["chapters"])
-        )
+        total = s_total_sec(chapters)
+        _assign_seconds(chapters, total)
+        spill_seconds(chapters, total, floors=stats_floors(self.formats["S"]["chapters"]))
         for i, c in enumerate(chapters):
             c["chapter_id"] = f"ch{i}"
         return chapters
@@ -1852,17 +1855,26 @@ def s_range(spec: dict[str, Any], ch: dict[str, Any], *, study: bool) -> tuple[i
 
 
 def stats_floors(specs: Iterable[Mapping[str, Any]]) -> dict[str, int]:
-    """形式 S の統計の 2 章の秒の下の端（formats.yaml の target_sec の下の端。spill_to_stats の
+    """形式 S の統計の 2 章の秒の下の端（formats.yaml の target_sec の下の端。spill_seconds の
     floors）。"""
     return {c["role"]: int(c["target_sec"][0]) for c in specs if c["role"] in STATS_ROLES}
 
 
-def spill_to_stats(
+def s_total_sec(chapters: Iterable[Mapping[str, Any]]) -> int:
+    """形式 S の回の合計の秒：章の範囲（s_range）の真ん中の和を、S_TOTAL_SEC の間に収める。
+    _assign_seconds が範囲を秒に置きかえる前に呼ぶ。"""
+    lo, hi = S_TOTAL_SEC
+    middle = sum(sum(c["target_sec"]) / 2 for c in chapters)
+    return int(round(min(max(middle, lo), hi)))
+
+
+def spill_seconds(
     chapters: list[dict[str, Any]], total: int, *, floors: Mapping[str, int] | None = None
 ) -> None:
     """形式 S の合計を total にそろえる（R2-38）：_assign_seconds のあとの total との差（範囲の
-    上の端の和が届かない分と、丸めの差）を、統計の 2 章（stats_now・stats_past）に半分ずつ足す。
-    端数は stats_now。上の端を超えてよい（本筋は統計。設計 §6.1）。
+    上の端の和が届かない分と、丸めの差）を、統計の 2 章（stats_now・stats_past）と対処法の章に
+    同じ秒ずつ足す。端数は stats_now。上の端を超えてよい（語り手の考えで受ける所。設計 §6.1 の
+    「統計の 2 章に半分ずつ」を、2026-12-28 の見本の話し方に合わせて変えた）。
 
     floors（章の役 → 秒の下の端）を渡すと、多すぎる分（差が負）を引くとき、統計の 2 章をその秒
     より短くしない：片方が下の端に着けば残りはもう片方から引き、それでも引けない分は残す（合計が
@@ -1871,8 +1883,11 @@ def spill_to_stats(
     if not diff:
         return
     roles = {c["role"]: c for c in chapters}
-    half = int(diff / 2)  # 0 の向きに切る（端数は stats_now）
-    add = {"stats_past": half, "stats_now": diff - half}
+    takers = [*STATS_ROLES, *(COPING_ROLES if diff > 0 else ())]
+    takers = [r for r in takers if r in roles]
+    share = int(diff / len(takers))  # 0 の向きに切る（端数は stats_now）
+    add = dict.fromkeys(takers, share)
+    add["stats_now"] += diff - share * len(takers)
     if diff < 0 and floors is not None:
         room = {r: max(roles[r]["target_sec"] - int(floors[r]), 0) for r in STATS_ROLES}
         now_cut = min(-add["stats_now"], room["stats_now"])
@@ -1902,10 +1917,10 @@ def refresh_facts(
     """作った企画に、今の事実の表から背景の事実を付け直し、尺の目安を割り直す。
 
     一節の選び方は変えない（koten facts accept のあとで、企画を作り直さずに事実を足すため）。
-    形式 S の企画は、章の範囲を s_range で決め、720 秒に届かない分を統計の 2 章に回す（R2-38。
-    統計の 2 章は下の端より短くしない。2本立ての設計 §6.1）。統計の流れ・記号の sha・回の筋（2本立て
-    の work も）・対処法の組・この場面が見せることは、そのまま。版 1.4 の企画（thesis.work も
-    coping_work の章も無い）も同じに読む。
+    形式 S の企画は、章の範囲を s_range で、合計を s_total_sec で決め、届かない分を統計の 2 章と
+    対処法の章に回す（R2-38。統計の 2 章は下の端より短くしない。2本立ての設計 §6.1）。統計の
+    流れ・記号の sha・回の筋（2本立ての work も）・対処法の組・この場面が見せることは、そのまま。
+    版 1.4 の企画（thesis.work も coping_work の章も無い）も同じに読む。
     """
     specs = {c["role"]: c for c in formats[plan["format"]]["chapters"]}
     s_plan = plan["format"] == "S"
@@ -1953,11 +1968,10 @@ def refresh_facts(
                 lo, hi = lo + f_lo, hi + f_hi
         r_lo, r_hi = ref_sec(spec, ch)  # 語釈・解釈は付け直さない（付けた分の秒は残す）
         ch["target_sec"] = [lo + r_lo, hi + r_hi]
-    _assign_seconds(plan["chapters"], EPISODE_TOTAL_SEC)
+    total = s_total_sec(plan["chapters"]) if s_plan else EPISODE_TOTAL_SEC
+    _assign_seconds(plan["chapters"], total)
     if s_plan:
-        spill_to_stats(
-            plan["chapters"], EPISODE_TOTAL_SEC, floors=stats_floors(formats["S"]["chapters"])
-        )
+        spill_seconds(plan["chapters"], total, floors=stats_floors(formats["S"]["chapters"]))
     plan["target_total_sec"] = sum(c["target_sec"] for c in plan["chapters"])
     plan["facts"] = fact_shas(conn, [f for c in plan["chapters"] for f in c["fact_ids"]])
     # 版（R2-1）：形式 S は 1.4・1.5・1.6 のまま（古い企画を 1.6 に上げない。2本立ての設計 §6.5）。

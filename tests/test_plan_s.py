@@ -31,13 +31,15 @@ from koten.findings import build_findings, read_findings
 from koten.index.build import cache_path
 from koten.plan.persona import load_personas, persona_line
 from koten.plan.planner import (
+    S_TOTAL_SEC,
     NoTargetError,
     PlanConfig,
     PlanError,
     refresh_facts,
     refresh_story,
     s_range,
-    spill_to_stats,
+    s_total_sec,
+    spill_seconds,
     used_target_ids,
 )
 from koten.plan.targets import Basis, read_targets, target_sha
@@ -207,11 +209,11 @@ def test_plan_s_shape(s_env):  # R2-43：物語は最後のまとめの章（202
         "統計から考える",
     )
     sec = secs(plan)
-    assert plan["target_total_sec"] == sum(sec.values()) == 720
+    assert plan["target_total_sec"] == sum(sec.values()) == S_TOTAL_SEC[0]  # 答えが 2 つの回
     assert set(plan["stats"]) == {k for c in plan["chapters"] for k in c["stat_ids"]}
     assert plan["storyline"]["brief"]
     story = next(c for c in plan["chapters"] if c["role"] == "story")
-    lo, hi = (160, 210) if story["fact_ids"] else (150, 190)  # 事実が付けば 10〜20 秒足す
+    lo, hi = (115, 140) if story["fact_ids"] else (110, 130)  # 事実が付けば 5〜10 秒足す
     assert lo <= sec["story"] <= hi
     assert len(story["candidate_ids"]) == 1 and story["shows"] and story["kind"]
     assert len(story["synopsis_ids"]) == len(story["scene_ids"]) == 1  # 段3-4：中身は下の試し
@@ -280,7 +282,7 @@ def test_study_never_repeats_the_coping_research(s_env):  # §6.6：1 つの研�
     assert ch["study"]["finding_ids"] == ["FN-s-study1", "FN-s-study2"]
 
 
-def test_coping_without_research_is_short_and_the_rest_goes_to_stats(s_env):
+def test_coping_without_research_and_the_rest_is_shared(s_env):
     # R2-31・R2-38・R2-43。的は t_other だけ（仕事の量・why 空・tested なし。台帳に行が無い）
     write_targets(s_env.config_dir, [T_OTHER])
     plan = make_planner(s_env, cfg=S_CFG).plan("S", worry_id="W0007", now=NOW)
@@ -288,9 +290,11 @@ def test_coping_without_research_is_short_and_the_rest_goes_to_stats(s_env):
         r for r in ROLES if r not in ("study", "coping_extra")
     ]
     sec = secs(plan)
-    assert "study" not in sec and 60 <= sec["coping"] <= 90 and plan["target_total_sec"] == 720
-    # 統計の 2 章は上の端（60＋60）を超えて回る（上の端の和は、事実が付いても 600 秒に届かない）
-    assert sec["stats_now"] + sec["stats_past"] > 60 + 60
+    assert "study" not in sec and plan["target_total_sec"] == S_TOTAL_SEC[0]
+    # 上の端の和は、事実が付いても合計の下の端に届かない：足りない分は、統計の 2 章と対処法の章に
+    # 同じ秒ずつ（端数は stats_now）回る
+    over = {r: sec[r] - hi for r, hi in (("stats_past", 60), ("stats_now", 65), ("coping", 100))}
+    assert min(over.values()) > 0 and max(over.values()) - min(over.values()) <= 2
     assert plan["thesis"]["proposal"]["kind"] == "untested" and "試した研究なし" in plan["notes"]
     assert plan["thesis"]["proposal"]["text"] == T_OTHER["proposal"]["untested"]
     # 的 t_other はオーナーがまだ確かめていない（注を出し、企画には使う）
@@ -302,7 +306,7 @@ def test_coping_without_research_is_short_and_the_rest_goes_to_stats(s_env):
 
 def test_coping_keeps_its_range_when_only_the_study_has_research(s_env):  # 裁き R7-2
     """なぜの研究が使えず（SSD の行を使えない状態に）、試した研究の組も無くても、「今の働く人では」
-    の章があれば、対処法は target_sec（90〜120 秒）のまま（bare_sec にしない）。refresh_facts も
+    の章があれば、対処法は target_sec（90〜130 秒）のまま（bare_sec にしない）。refresh_facts も
     同じ。"""
     t_after = {**T_AFTER, "proposal": {**PROPOSAL, "tested": []}}
     write_targets(s_env.config_dir, [t_after], owner=["t_after"])
@@ -315,10 +319,12 @@ def test_coping_keeps_its_range_when_only_the_study_has_research(s_env):  # 裁�
         ch = {c["role"]: c for c in got["chapters"]}
         assert ch["coping"]["basis"] == {"why": None, "tested": None, "differs": None}
         assert ch["study"]["finding_ids"] == ["FN-s-study1", "FN-s-study2"]
-        assert 90 <= ch["coping"]["target_sec"] <= 120 and got["target_total_sec"] == 720
+        assert got["target_total_sec"] == S_TOTAL_SEC[0]
+        # 答えが 1 つの回：上の端（130 秒）に、足りない分の 3 分の 1 が乗る
+        assert ch["coping"]["target_sec"] > 130
 
 
-def test_s_range_and_spill_to_stats():  # R2-38・裁き R7-2
+def test_s_range_and_spill_seconds():  # R2-38・裁き R7-2
     spec = {
         c["role"]: c
         for c in yaml.safe_load((DEFAULT_CONFIG_DIR / "formats.yaml").read_text("utf-8"))[
@@ -329,29 +335,47 @@ def test_s_range_and_spill_to_stats():  # R2-38・裁き R7-2
     def coping(why=None, tested=None):
         return {"role": "coping", "basis": {"why": why, "tested": tested, "differs": None}}
 
-    assert s_range(spec["coping"], coping("W", "T"), study=False) == (105, 140)  # 試した研究
-    assert s_range(spec["coping"], coping("W", "T"), study=True) == (105, 140)
-    assert s_range(spec["coping"], coping("W"), study=False) == (90, 120)  # なぜの研究
-    assert s_range(spec["coping"], coping(), study=True) == (90, 120)  # 今の働く人では の章
-    assert s_range(spec["coping"], coping(), study=False) == (60, 90)  # 研究なし（bare_sec）
+    assert s_range(spec["coping"], coping("W", "T"), study=False) == (105, 150)  # 試した研究
+    assert s_range(spec["coping"], coping("W", "T"), study=True) == (105, 150)
+    assert s_range(spec["coping"], coping("W"), study=False) == (90, 130)  # なぜの研究
+    assert s_range(spec["coping"], coping(), study=True) == (90, 130)  # 今の働く人では の章
+    assert s_range(spec["coping"], coping(), study=False) == (70, 100)  # 研究なし（bare_sec）
     extra = {"role": "coping_extra", "basis": {"why": None, "tested": "T", "differs": None}}
-    assert s_range(spec["coping_extra"], extra, study=False) == (105, 140)
-    assert s_range(spec["coping_extra"], {**extra, "basis": {}}, study=False) == (90, 120)
+    assert s_range(spec["coping_extra"], extra, study=False) == (105, 150)
+    assert s_range(spec["coping_extra"], {**extra, "basis": {}}, study=False) == (90, 130)
     assert s_range(spec["recap"], {"role": "recap"}, study=False) == (25, 35)
     story = {"role": "story", "fact_ids": ["F-1"]}
-    assert s_range(spec["story"], story, study=False) == (160, 210)
-    assert s_range(spec["story"], {**story, "fact_ids": []}, study=False) == (150, 190)
-    assert s_range(spec["stats_now"], {"role": "stats_now"}, study=True) == (45, 60)
+    assert s_range(spec["story"], story, study=False) == (115, 140)
+    assert s_range(spec["story"], {**story, "fact_ids": []}, study=False) == (110, 130)
+    assert s_range(spec["stats_now"], {"role": "stats_now"}, study=True) == (45, 65)
     chapters = [
         {"role": r, "target_sec": n}
         for r, n in (("opening", 45), ("stats_now", 180), ("stats_past", 150), ("ending", 30))
     ]
-    spill_to_stats(chapters, 410)  # 5 秒足りない：半分ずつ、端数は stats_now
+    spill_seconds(chapters, 410)  # 5 秒足りない：半分ずつ、端数は stats_now
     assert [c["target_sec"] for c in chapters] == [45, 183, 152, 30]
-    spill_to_stats(chapters, 409)  # 丸めで 1 秒多い
+    spill_seconds(chapters, 409)  # 丸めで 1 秒多い
     assert [c["target_sec"] for c in chapters] == [45, 182, 152, 30]
-    spill_to_stats(chapters, 409)
+    spill_seconds(chapters, 409)
     assert [c["target_sec"] for c in chapters] == [45, 182, 152, 30]
+    # 対処法の章があれば、足りない分は統計の 2 章と同じ秒ずつ。多い分は、対処法の章からは引かない
+    chapters.append({"role": "coping", "target_sec": 100})
+    spill_seconds(chapters, 540)  # 31 秒足りない
+    assert [c["target_sec"] for c in chapters] == [45, 193, 162, 30, 110]
+    spill_seconds(chapters, 538)
+    assert [c["target_sec"] for c in chapters] == [45, 192, 161, 30, 110]
+
+
+def test_s_total_is_the_middle_of_the_ranges_within_11_to_13_minutes():
+    """合計は章の目安の真ん中の和。答えが少ない回は 11 分まで伸ばし、多い回は 13 分までにする。"""
+    assert S_TOTAL_SEC == (660, 780)
+
+    def total(*ranges):
+        return s_total_sec([{"target_sec": list(r)} for r in ranges])
+
+    assert total((300, 400), (300, 400)) == 700
+    assert total((100, 200)) == 660
+    assert total((500, 600), (400, 500)) == 780
 
 
 def test_question_rotates_and_can_be_chosen(s_env):  # R2-30
@@ -461,13 +485,13 @@ def test_refresh_facts_keeps_the_s_plan(s_env):  # R2-38・R2-43
     )
     assert ch["story"]["fact_ids"] == ["A-s-story"] and after["facts"] == {"A-s-story": "x"}
     sec = secs(after)
-    assert 160 <= sec["story"] <= 210 and sec["story"] > secs(plan)["story"]
-    assert after["target_total_sec"] == sum(sec.values()) == 720
-    # 事実があれば、企画のときにも物語の章に付き、160〜210 秒になる
+    assert 115 <= sec["story"] <= 140 and sec["story"] > secs(plan)["story"]
+    assert after["target_total_sec"] == sum(sec.values()) == S_TOTAL_SEC[0]
+    # 事実があれば、企画のときにも物語の章に付き、115〜140 秒になる
     again = p.plan("S", worry_id="W0007", now=NOW)
     story = next(c for c in again["chapters"] if c["role"] == "story")
-    assert story["fact_ids"] == ["A-s-story"] and 160 <= story["target_sec"] <= 210
-    assert again["target_total_sec"] == 720 and again["facts"] == {"A-s-story": "x"}
+    assert story["fact_ids"] == ["A-s-story"] and 115 <= story["target_sec"] <= 140
+    assert again["target_total_sec"] == S_TOTAL_SEC[0] and again["facts"] == {"A-s-story": "x"}
 
 
 def drop_index_marks(s):
@@ -937,7 +961,7 @@ def test_single_mind_plan_has_no_work(s_env):  # 組の無い気持ちの面の�
     assert [c["role"] for c in plan["chapters"]] == no_extra and "work" not in plan["thesis"]
     study = next(c for c in plan["chapters"] if c["role"] == "study")
     assert study["finding_ids"] == ["FN-m-study1"]  # 型の無い work_a の研究は使わない
-    assert plan["target_total_sec"] == 720
+    assert plan["target_total_sec"] == S_TOTAL_SEC[0]
 
 
 def test_question_number_is_for_mind(s_env):  # Review Focus 2
@@ -1012,7 +1036,8 @@ def test_same_why_read_once_in_work_chapter(s_env):  # 2本立ての設計 §6.3
     ch = chapters(Basis("FN-x", "FN-w-try", None, "tested", TRY_TEXT, ()), work_b)
     assert ch["coping"]["finding_ids"] == []
     assert ch["coping"]["basis"] == {"why": None, "tested": None, "differs": None}
-    assert 60 <= ch["coping"]["target_sec"] <= 90
+    # bare_sec の上の端（100 秒）に、合計に届かない分が少し乗る。研究のある仕事面の章よりは短い
+    assert 100 <= ch["coping"]["target_sec"] < ch["coping_work"]["target_sec"]
 
 
 def test_seconds_floor_keeps_stats(s_env):  # Review Focus 4・2本立ての設計 §6.1
@@ -1026,30 +1051,29 @@ def test_seconds_floor_keeps_stats(s_env):  # Review Focus 4・2本立ての設�
     def coping_work(**basis):
         return {"role": "coping_work", "basis": basis}
 
-    assert s_range(spec["coping_work"], coping_work(why="W", tested="T"), study=False) == (105, 140)
-    assert s_range(spec["coping_work"], coping_work(why="W"), study=False) == (90, 120)
-    assert s_range(spec["coping_work"], coping_work(), study=False) == (90, 120)  # bare_sec は無い
+    assert s_range(spec["coping_work"], coping_work(why="W", tested="T"), study=False) == (105, 150)
+    assert s_range(spec["coping_work"], coping_work(why="W"), study=False) == (90, 130)
+    assert s_range(spec["coping_work"], coping_work(), study=False) == (90, 130)  # bare_sec は無い
     floors = {"stats_now": 150, "stats_past": 120}
     chapters = [
         {"role": r, "target_sec": n}
         for r, n in (("opening", 30), ("stats_now", 153), ("stats_past", 121), ("ending", 20))
     ]
-    spill_to_stats(chapters, 318, floors=floors)  # 6 秒多い：下の端までだけ引き、2 秒は残す
+    spill_seconds(chapters, 318, floors=floors)  # 6 秒多い：下の端までだけ引き、2 秒は残す
     assert [c["target_sec"] for c in chapters] == [30, 150, 120, 20]
     chapters[1]["target_sec"], chapters[2]["target_sec"] = 160, 120
-    spill_to_stats(chapters, 324, floors=floors)  # stats_past は下の端：stats_now から全部引く
+    spill_seconds(chapters, 324, floors=floors)  # stats_past は下の端：stats_now から全部引く
     assert [c["target_sec"] for c in chapters] == [30, 154, 120, 20]
-    spill_to_stats(chapters, 330, floors=floors)  # 足りない分は今までどおり半分ずつ足す
+    spill_seconds(chapters, 330, floors=floors)  # 足りない分は今までどおり半分ずつ足す
     assert [c["target_sec"] for c in chapters] == [30, 157, 123, 20]
-    spill_to_stats(chapters, 318)  # floors が無ければ今までどおり（下の端より下げてよい）
+    spill_seconds(chapters, 318)  # floors が無ければ今までどおり（下の端より下げてよい）
     assert [c["target_sec"] for c in chapters] == [30, 151, 117, 20]
-    # 1 つの型の回：物語に事実が付いても合計は 720（今と同じ）
+    # 1 つの型の回：物語に事実が付いても、合計は 11 分
     p = make_planner(s_env, cfg=S_CFG)
     add_story_fact(p, p.plan("S", worry_id="W0007", now=NOW))
     single = p.plan("S", worry_id="W0007", now=NOW)
-    assert single["target_total_sec"] == sum(secs(single).values()) == 720
-    # 2本立てで両方に試した研究、物語に事実が付く：下の端の和（565 秒）は 720 秒に届かないので、
-    # 届かない分は統計の 2 章に回り、合計は 720（版 1.6 は下の端の和が 720 を超えない）
+    assert single["target_total_sec"] == sum(secs(single).values()) == S_TOTAL_SEC[0]
+    # 2本立てで両方に試した研究、物語に事実が付く：章の目安の真ん中の和で、11〜13 分に収まる
     use_pair(s_env)
     p = make_planner(s_env, cfg=S_CFG)
     plan = p.plan("S", worry_id="W0007", now=NOW)
@@ -1057,11 +1081,12 @@ def test_seconds_floor_keeps_stats(s_env):  # Review Focus 4・2本立ての設�
     assert story["fact_ids"] == ["A-s-story"]  # mind_a は t_after と同じ文なので同じ物語
     for got in (plan, refresh_facts(p.conn, copy.deepcopy(plan), p.formats)):
         sec = secs(got)
-        assert got["target_total_sec"] == sum(sec.values()) == 720
+        assert S_TOTAL_SEC[0] <= got["target_total_sec"] == sum(sec.values()) <= S_TOTAL_SEC[1]
         assert sec["stats_now"] >= 45 and sec["stats_past"] >= 40
-    with p.conn:  # 事実が無くても合計は 720
+    with p.conn:  # 事実が無くても、下の端は割らない
         p.conn.execute("DELETE FROM facts WHERE fact_id = 'A-s-story'")
-    assert refresh_facts(p.conn, copy.deepcopy(plan), p.formats)["target_total_sec"] == 720
+    bare = refresh_facts(p.conn, copy.deepcopy(plan), p.formats)["target_total_sec"]
+    assert S_TOTAL_SEC[0] <= bare <= plan["target_total_sec"]
 
 
 def test_old_14_plan_still_reads(s_env, capsys):  # Review Focus 1
@@ -1078,7 +1103,7 @@ def test_old_14_plan_still_reads(s_env, capsys):  # Review Focus 1
     assert "work" not in plan14["thesis"]
     assert "coping_work" not in {c["role"] for c in plan14["chapters"]}
     out = refresh_facts(p.conn, copy.deepcopy(plan14), p.formats)
-    assert out["schema_version"] == "1.4" and out["target_total_sec"] == 720
+    assert out["schema_version"] == "1.4" and out["target_total_sec"] == S_TOTAL_SEC[0]
     assert out["thesis"] == plan14["thesis"]
     _echo_thesis(p.conn, plan14)
     lines = capsys.readouterr().out.splitlines()
@@ -1224,7 +1249,8 @@ def test_senjin_ids_on_chapters(s_env):  # 2本立ての設計 §6.4・§6.5
     assert coping_senjin(plan) == {"coping_work": "SJ-w", "coping": "SJ-m"}  # ほかの章には無い
     rows = {r.senjin_id: r for r in read_senjin(s_env.config_dir, target_ids={"mind_a", "work_a"})}
     assert plan["senjin"] == {"SJ-w": senjin_sha(rows["SJ-w"]), "SJ-m": senjin_sha(rows["SJ-m"])}
-    assert plan["target_total_sec"] == 720  # 先人の秒は企画の秒に入れない（台本の G7 だけ）
+    # 先人の秒は企画の秒に入れない（台本の G7 だけ）
+    assert S_TOTAL_SEC[0] <= plan["target_total_sec"] <= S_TOTAL_SEC[1]
     assert plan_notes(plan) == []
     # 版 1.5 の企画は、事実を付け直しても先人の欄はそのまま
     after = refresh_facts(p.conn, copy.deepcopy(plan), p.formats)
@@ -1411,7 +1437,7 @@ def test_s_plan_order_and_version(s_env):  # 見本 5 版の並び
     plan = planned_s(s_env)
     assert [c["role"] for c in plan["chapters"]] == ROLES
     assert plan["schema_version"] == "1.6"
-    assert plan["target_total_sec"] == sum(secs(plan).values()) == 720
+    assert plan["target_total_sec"] == sum(secs(plan).values()) == S_TOTAL_SEC[0]
 
 
 def test_extra_target_and_recap(s_env):
@@ -1801,7 +1827,7 @@ def test_next_s_plan_reads_now_first_and_numbers_the_chapters_in_that_order(s_en
 
 def test_now_first_moves_only_the_two_stats_chapters(s_env, monkeypatch):
     """同じ企画を 2 つの順で組むと、章の中身・秒・recap の target_ids は同じ組で、章の ID だけ違う
-    （秒の割り振り spill_to_stats は章の役で決まる）。"""
+    （秒の割り振り spill_seconds は章の役で決まる）。"""
     import koten.plan.planner as planner_mod
 
     def planned(order):
