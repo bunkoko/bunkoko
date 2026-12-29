@@ -285,9 +285,9 @@ def config_copy(tmp_path: Path) -> Path:
     return config_dir
 
 
-# 回ごとに増える実の台帳（あらすじ・人物の状況・この回の筋）。テストは列の行だけから始める
-# （Mac の回や任せた確かめで行が増えても、テストの答えが変わらないように）
-LEDGERS_HEADER_ONLY = ("synopses.csv", "scenes.csv", "episode_checks.csv")
+# 回ごとに増える実の台帳（あらすじ・人物の状況・この回の筋・音楽の曲）。テストは列の行だけから
+# 始める（Mac の回や任せた確かめで行が増えても、テストの答えが変わらないように）
+LEDGERS_HEADER_ONLY = ("synopses.csv", "scenes.csv", "episode_checks.csv", "music.csv")
 
 
 def header_only(path: Path) -> None:

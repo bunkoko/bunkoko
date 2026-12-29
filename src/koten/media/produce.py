@@ -1003,6 +1003,7 @@ def load_formats(s: Settings) -> dict[str, Any]:
 def step_render(
     s: Settings, conn: sqlite3.Connection, episode_id: str, *, log: Callable[[str], None] = print
 ) -> tuple[Path, list[str]]:
+    from koten.media.episode_music import tunes_for
     from koten.render.ffmpeg import g7_issues, render_episode
 
     ep = load_episode(conn, s.ssd_root, episode_id, s.config_dir)
@@ -1017,7 +1018,14 @@ def step_render(
     manifest = VoiceManifest.load(media / MANIFEST)
     shots = ShotList.load(media / SHOTS)
     video = s.section("video")
-    out = render_episode(media, manifest, shots, bitrate=str(video.get("bitrate", "8M")), log=log)
+    out = render_episode(
+        media,
+        manifest,
+        shots,
+        bitrate=str(video.get("bitrate", "8M")),
+        music=tunes_for(s, conn, episode_id),
+        log=log,
+    )
     ep_conf = s.section("episode")
     total = (float(ep_conf.get("min_sec", 600)), float(ep_conf.get("max_sec", 900)))
     verification = dict(ep.verification)
@@ -1174,9 +1182,14 @@ def step_kit(
 
 
 def blockers_for(
-    s: Settings, ep: Episode, *, holds: list[Any], media: Path
+    s: Settings,
+    ep: Episode,
+    *,
+    holds: list[Any],
+    media: Path,
+    conn: sqlite3.Connection | None = None,
 ) -> tuple[list[str], list[str]]:
-    """承認できない理由と、注意（承認は止めない）。"""
+    """承認できない理由と、注意（承認は止めない）。conn を渡すと、音楽の選びも確かめる。"""
     blockers: list[str] = []
     warnings: list[str] = []
     from koten.script import gates
@@ -1329,6 +1342,12 @@ def blockers_for(
     blockers += listener_credit_blockers(s, ep.script, desc, eid)
     if estat := estat_credit_blocker(ep, desc):
         blockers.append(estat)
+    if conn is not None and video.exists():
+        from koten.media.episode_music import music_issues
+
+        stops, notes = music_issues(conn, s.config_dir, eid, media)
+        blockers += stops
+        warnings += notes
     take = ep.script.get("human_take") or {}
     if not voice_decided(take):
         # 一言が無くても承認できる（2026-12-20 オーナー「最後の一言をない場合でも動画が作成
@@ -1522,6 +1541,7 @@ def step_review(
     holds: list[Any],
     log: Callable[[str], None] = print,
 ) -> tuple[Path, list[str]]:
+    from koten.media.episode_music import inside
     from koten.publish_kit.kit import ad_break_seconds, chapter_lines
     from koten.review.page import build_review_html
     from koten.script.placeholders import format_source
@@ -1583,7 +1603,7 @@ def step_review(
     sources += [
         {"kind": "背景・昔の資料", "text": t, "license": ""} for t in kit.background_sources
     ]
-    blockers, warnings = blockers_for(s, ep, holds=holds, media=media)
+    blockers, warnings = blockers_for(s, ep, holds=holds, media=media, conn=conn)
     warnings += load_warnings(media)
     thumbs_file = media / THUMBS
     thumbs = (
@@ -1630,6 +1650,7 @@ def step_review(
         audio=audio,
         thesis=thesis,
         pinned_comment=pinned.read_text("utf-8") if pinned.exists() else "",
+        music=inside(media) if video.exists() else {},
     )
     out = exports_dir(hdd, episode_id) / "review.html"
     build_review_html(bundle, out)

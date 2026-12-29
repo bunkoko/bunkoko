@@ -351,6 +351,9 @@ class ReviewBundle:
     # 固定コメント用の文（形式 S で説明欄に収まらない回だけ。kit/pinned_comment.txt）。
     # 空なら節ごと出さない
     pinned_comment: str = ""
+    # 完成した動画の、語りの下に流れる音楽（koten.render.music.record）：songs・plays・quiet。
+    # 音楽なしなら空
+    music: dict[str, Any] = field(default_factory=dict)
 
 
 def _write_json(path: Path, data: Any) -> None:

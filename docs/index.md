@@ -24,6 +24,7 @@ Obsidian で「docs」フォルダを開いたときの入口（2026-12-27 オ�
 | 声・画面・動画の書き出し | [m6_design](m6_design.md) |
 | 動画の作り方・確かめ方・公開の日にすること | [m6_guide](m6_guide.md) |
 | 名言（動画の始めか、答えの章の始めに引用する、昔の人か最近の外国の人の短い言葉） | [sayings](sayings.md) |
+| 音楽（曲のダウンロードのしかた・選び方・決まり） | [music](music.md) |
 | Claude が場面の絵を描くとき（予備） | [scene_pictures](scene_pictures.md) |
 | 統計と研究の確かめ方 | [sources_check](sources_check.md) |
 

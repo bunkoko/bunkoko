@@ -181,6 +181,7 @@ def build_review_html(bundle: ReviewBundle, out_path: Path) -> Path:
         _section("音声と台本（聞きながら読む）", _sync(bundle.audio, base)),
         _section("章ごとの音声", _audio(bundle.audio, base)),
         _section("動画", _video(bundle.video, base)),
+        _music(bundle),
         _section("サムネイル", _thumbs(bundle.thumbnails, base)),
         _section("台本の全文", _script(bundle.script_lines)),
         _section("一節の原文と読み上げ", _quotes(bundle.quotes)),
@@ -304,6 +305,33 @@ def _video(video: str | None, base: Path) -> str:
         f'{missing}<video controls preload="metadata" src="{url}"></video>\n'
         f'<p class="small">ファイル：<a href="{url}">{_e(Path(video).name)}</a>'
         "（読み違い・間・画面の切り替えを、音を出して確かめる）</p>"
+    )
+
+
+def _music(b: ReviewBundle) -> str:
+    """動画の、語りの下に流れる音楽と、聞いて確かめる所。"""
+    if not b.video:
+        return ""
+    title = "音楽（動画の語りの下に小さく流れる曲）"
+    songs = b.music.get("songs") or []
+    if not songs:
+        return _section(title, "<p>この動画に、音楽は入っていません。</p>")
+    items = "".join(
+        f"<li>{_e(m['n'])} 番「{_e(m['title'])}」{_e(m['artist'])}（大きさ：{_e(m['level'])}）</li>"
+        for m in songs
+    )
+    plays, quiet = b.music.get("plays") or [], b.music.get("quiet") or []
+    places = [(p["start"], f"{p['n']} 番の曲に替わる") for p in plays[1:]]
+    places += [(a, "引用した言葉を読むあいだ、音楽が消える") for a, _ in quiet]
+    if plays:
+        places.append((max(0, plays[-1]["end"] - 20), "動画の終わり。音楽が少しずつ消える"))
+    rows = "".join(f"<li>{_clock(t)} ごろ：{_e(what)}</li>" for t, what in sorted(places))
+    return _section(
+        title,
+        f"<ul>{items}</ul>\n<p>動画を再生して、音楽を確かめる所：</p>\n"
+        f"<ul>{rows}</ul>\n"
+        '<p class="small">「音声と台本」と「章ごとの音声」の節の音には、音楽は入っていません。'
+        "曲を替えたいときは、「1 番と 4 番の曲にして」のように、Claude に伝えてください。</p>",
     )
 
 

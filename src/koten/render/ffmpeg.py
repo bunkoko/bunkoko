@@ -11,6 +11,7 @@
    つなぎ直さずに済む）
 3. 章の映像に章の wav をのせて render/<chapter_id>.mp4（AAC 192k）
 4. 章の映像をつなぎ（-c copy）、章の wav をつないだ音を AAC にして render/<episode_id>.mp4。
+   音楽を流す回は、ここで語りの下に重ねる（koten.render.music。章ごとの mp4 は語りだけ）。
    できた長さを ffprobe で確かめる
 
 4 で音を章の mp4 から -c copy でつながないのは、AAC が章の頭ごとに 1024 サンプルの前置き
@@ -21,6 +22,7 @@
 
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
 import wave
@@ -29,6 +31,7 @@ from pathlib import Path
 from typing import Any
 
 from koten.media.model import ChapterTiming, Shot, ShotList, VoiceManifest
+from koten.render.music import RECORD, BedMaker, MusicError, Tune, mix_filter, record
 
 ZOOM_END = 1.06  # 写真はショットのあいだに 1.00 → 1.06 倍へゆっくり寄る
 # zoompan は切り抜きの位置を整数に丸めるので、2倍に広げてから寄る（揺れを減らす）
@@ -65,9 +68,11 @@ def render_episode(
     *,
     bitrate: str = "8M",
     ffmpeg: str = "ffmpeg",
+    music: Sequence[Tune] = (),
     log: Callable[[str], None] = print,
 ) -> Path:
-    """ショットと章の音声から、章ごとの mp4 と完成した mp4（render/<episode_id>.mp4）を作る。"""
+    """ショットと章の音声から、章ごとの mp4 と完成した mp4（render/<episode_id>.mp4）を作る。
+    music の曲は、完成した mp4 の語りの下に、小さく流す（空なら音楽なし）。"""
     ffmpeg_path = shutil.which(ffmpeg)
     if ffmpeg_path is None:
         raise RenderError(
@@ -116,10 +121,20 @@ def render_episode(
         )
         wav_list = tmp / "episode-audio.txt"
         wav_list.write_text("".join(_file_line(media / ch.wav) for ch, _ in videos), "utf-8")
+        sound, inside = ["-map", "0:v:0", "-map", "1:a:0"], None
+        if music:
+            log(f"音楽を重ねる：{'・'.join(f'「{t.title}」' for t in music)}")
+            try:
+                maker = BedMaker(manifest, media, tmp / "music", ffmpeg_path)
+                bed = maker.write(tmp / "music.wav", music)
+                inside = record(maker, music)
+            except MusicError as e:
+                raise RenderError(str(e)) from e
+            sound = ["-i", str(bed), "-filter_complex", mix_filter(1, 2)]
+            sound += ["-map", "0:v:0", "-map", "[a]"]
         _run(
-            [ffmpeg_path, *_concat_input(video_list), *_concat_input(wav_list)]
-            + ["-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", *AUDIO]
-            + ["-movflags", "+faststart", str(final_tmp)],
+            [ffmpeg_path, *_concat_input(video_list), *_concat_input(wav_list), *sound]
+            + ["-c:v", "copy", *AUDIO, "-movflags", "+faststart", str(final_tmp)],
             "章をつなぐ",
         )
         actual = probe_duration(final_tmp, ffprobe=ffprobe)
@@ -130,6 +145,10 @@ def render_episode(
             )
         final = out_dir / f"{manifest.episode_id}.mp4"
         final_tmp.replace(final)
+        if inside:
+            (media / RECORD).write_text(json.dumps(inside, ensure_ascii=False, indent=1), "utf-8")
+        else:
+            (media / RECORD).unlink(missing_ok=True)
         log(f"完成：render/{final.name}（{_mmss(actual)}）")
         return final
     finally:

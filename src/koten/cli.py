@@ -5115,9 +5115,11 @@ PRODUCE_STEPS = ("voice", "visuals", "render", "kit", "review")
 def _media_errors() -> tuple[type[Exception], ...]:
     """動画づくりで出るはずの失敗（どれも何をすればよいかの文を持つ）。トレースバックを出さない。"""
     from koten.media.produce import ProduceError
+    from koten.music import MusicLedgerError
     from koten.plan.targets import TargetsError
     from koten.publish_kit.kit import DescriptionError
     from koten.render.ffmpeg import RenderError
+    from koten.render.music import MusicError
     from koten.review.actions import ReviewError
     from koten.sayings import SayingsError
     from koten.script.placeholders import UnresolvedPlaceholder
@@ -5133,6 +5135,8 @@ def _media_errors() -> tuple[type[Exception], ...]:
         CardError,
         PhotoError,
         RenderError,
+        MusicError,  # 曲のファイルが無い・読めない
+        MusicLedgerError,
         DescriptionError,
         ReviewError,
         HddNotConnectedError,
@@ -5340,7 +5344,7 @@ def episode_approve(
     from koten.db import connect
     from koten.media import produce
     from koten.media.model import media_dir
-    from koten.review.actions import ReviewError, approve
+    from koten.review.actions import approve
 
     s = _settings(settings)
     conn = connect(s.ssd_root)
@@ -5350,10 +5354,10 @@ def episode_approve(
         _, current = _episode_claims(s, episode)
         holds = _episode_holds(s, conn, episode, current)
         blockers, _ = produce.blockers_for(
-            s, ep, holds=holds, media=media_dir(s.require_hdd(), episode)
+            s, ep, holds=holds, media=media_dir(s.require_hdd(), episode), conn=conn
         )
         approve(conn, episode, note=note, blockers=blockers)
-    except (ReviewError, produce.ProduceError, HddNotConnectedError) as e:
+    except _media_errors() as e:
         typer.secho(str(e), fg="red", err=True)
         raise typer.Exit(2) from e
     typer.echo(f"{episode} を承認しました（reviewed）")
@@ -6333,6 +6337,385 @@ def sayings_accept(
     for x in notes:
         typer.echo(x)
     typer.echo(f"config/{SAYINGS_FILE} を git add・commit・push する")
+
+
+music_app = typer.Typer(
+    no_args_is_help=True,
+    help="音楽の一覧（config/music.csv。動画の語りの下に小さく流す曲。docs/music.md）",
+)
+app.add_typer(music_app, name="music")
+
+
+def _music_stop(message: str) -> typer.Exit:
+    typer.secho(message, fg="red", err=True)
+    return typer.Exit(2)
+
+
+def _songs(s: Settings):
+    from koten.music import MusicLedgerError, load_music
+
+    try:
+        return load_music(s.config_dir)
+    except (MusicLedgerError, UnicodeDecodeError) as e:
+        raise _music_stop(
+            f"{e}\n曲の一覧を読めませんでした。画面の文字を全部コピーして、Claude の会話に貼って"
+            "ください。曲も動画も消えていません。"
+        ) from e
+
+
+def _music_hdd(s: Settings) -> Path:
+    try:
+        return s.require_hdd()
+    except HddNotConnectedError as e:
+        raise _music_stop(
+            f"{e}\n外付けの HDD をつないで、Finder に HDD の名前が出てから、同じ 1 行をもう一度"
+            "貼ってください。何も変わっていません。"
+        ) from e
+
+
+def _song_line(x) -> str:
+    by = f"（{x.artist}）" if x.artist else "（作者の名前は、ファイルの名前に無い）"
+    return f"{x.n} 番「{x.title}」{by}{x.seconds // 60} 分 {x.seconds % 60:02d} 秒"
+
+
+def _ask_song(question: str, yes: str, no: str) -> bool:
+    """1 か 0 か q で答えてもらう。Enter だけでは進まない。q なら何も書かずに終わる。"""
+    import unicodedata
+
+    answers = {"1": True, "はい": True, "0": False, "いいえ": False}
+    typer.echo(f"\n{question}")
+    while True:
+        try:
+            raw = typer.prompt(f"1＝{yes}　0＝{no}　q＝やめる", default="", show_default=False)
+        except typer.Abort:
+            raw = "q"
+        word = unicodedata.normalize("NFKC", raw).strip().lower()
+        if word in answers:
+            return answers[word]
+        if word == "q":
+            typer.echo("\nやめました。何も変わっていません。")
+            raise typer.Exit(1)
+        typer.echo("1 か 0 か q を打ってから、Enter を押してください。")
+
+
+@music_app.command("add")
+def music_add(
+    from_: Annotated[Path, typer.Option("--from", help="曲をダウンロードしたフォルダ")] = Path(
+        "~/Downloads"
+    ),
+    settings: SettingsOpt = None,
+) -> None:
+    """YouTube の「オーディオ ライブラリ」からダウンロードした曲を、HDD と一覧に入れる。
+
+    「帰属表示が不要」の曲かどうかは、オーナーが答える。元のファイルは消さない。
+    """
+    import time
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from koten.media.episode_music import bgm_dir
+    from koten.music import LICENSE, MIN_SECONDS, SOURCE, add_songs, look_for_songs, write_music
+    from koten.render.ffmpeg import probe_duration
+    from koten.render.music import from_library
+
+    s = _settings(settings)
+    _music_hdd(s)
+    songs, bgm, folder = _songs(s), bgm_dir(s), from_.expanduser()
+    typer.echo(
+        f"「{folder.name}」フォルダを見ます。Mac が、フォルダを見てもよいかを尋ねたら、「許可」を"
+        "押してください。"
+    )
+    bgm.mkdir(parents=True, exist_ok=True)
+    try:
+        found = look_for_songs(
+            folder,
+            bgm,
+            songs,
+            now=time.time(),
+            seconds_of=probe_duration,
+            is_marked=from_library,
+        )
+    except PermissionError as e:
+        raise _music_stop(
+            f"「{folder.name}」フォルダを開けませんでした。「システム設定」→「プライバシーと"
+            "セキュリティ」→「ファイルとフォルダ」→「ターミナル」で、「ダウンロード」フォルダを"
+            "オンにしてから、同じ 1 行をもう一度貼ってください。何も変わっていません。"
+        ) from e
+    except OSError as e:
+        raise _music_stop(f"曲を写せませんでした：{e}") from e
+    for x in found.known:
+        typer.echo(f"もう入っています：{_song_line(x)}")
+    for x in found.restored:
+        typer.echo(f"HDD に無かったので、入れ直しました：{_song_line(x)}")
+    for title, seconds in found.short:
+        typer.echo(
+            f"「{title}」は {seconds} 秒しかないので、入れませんでした。"
+            f"{MIN_SECONDS // 60} 分より長い曲を選んでください。"
+        )
+    for title in found.unreadable:
+        typer.echo(
+            f"「{title}」は開けないので、入れませんでした。もう一度ダウンロードしてください。"
+        )
+    if found.unfinished:
+        typer.echo(
+            "ダウンロードの途中のファイルがあります。終わってから、同じ 1 行を貼ってください。"
+        )
+    if found.others:
+        typer.echo(
+            f"見なかった音のファイル：{found.others} 個（14 日より前のもの・MP3 でないもの）"
+        )
+
+    if found.unmarked:
+        typer.echo(
+            f"HDD の曲のフォルダに、「オーディオ ライブラリ」の印の無い曲が {found.unmarked} 個"
+            f"あります。動画には使いません（{bgm}）"
+        )
+
+    marked = [x for x in found.new if x.marked]
+    accepted = []
+    if marked:
+        typer.echo("\n新しい曲：")
+        for x in marked:
+            typer.echo(f"  {_song_line(x)}")
+        numbers = "・".join(str(x.n) for x in marked)
+        if _ask_song(
+            f"{numbers} 番の曲は、{'どれも、' if len(marked) > 1 else ''}YouTube の「オーディオ "
+            f"ライブラリ」で「{LICENSE}」と出ていた曲ですか？",
+            "はい（全部入れる）" if len(marked) > 1 else "はい（入れる）",
+            "いいえ（1 曲ずつ答える）" if len(marked) > 1 else "いいえ（入れない）",
+        ):
+            accepted += marked
+        elif len(marked) > 1:
+            accepted += [
+                x
+                for x in marked
+                if _ask_song(
+                    f"{x.n} 番「{x.title}」は、「{LICENSE}」と出ていた曲ですか？",
+                    "はい（入れる）",
+                    "いいえ（入れない）",
+                )
+            ]
+    for x in found.new:
+        if not x.marked and _ask_song(
+            f"{_song_line(x)}\nYouTube の「オーディオ ライブラリ」の印が、ファイルにありません。"
+            f"「オーディオ ライブラリ」で「{LICENSE}」と出ていた曲ですか？",
+            "はい（入れる）",
+            "いいえ・分からない（入れない）",
+        ):
+            accepted.append(x)
+    if accepted:
+        day = datetime.now(ZoneInfo("Asia/Tokyo")).date().isoformat()
+        try:
+            songs = add_songs(songs, sorted(accepted, key=lambda x: x.n), bgm, day=day)
+        except OSError as e:
+            raise _music_stop(f"曲を写せませんでした：{e}") from e
+        write_music(s.config_dir, songs)
+    if not songs:
+        raise _music_stop(
+            f"曲がまだ 1 曲もありません。YouTube Studio の「オーディオ ライブラリ」で曲を"
+            f"ダウンロードして（「{SOURCE}」の「{LICENSE}」の曲だけ）、同じ 1 行をもう一度貼って"
+            "ください。"
+        )
+    typer.echo(f"\n{len(accepted)} 曲を入れました（一覧の曲は、合わせて {len(songs)} 曲）。")
+
+
+@music_app.command("list")
+def music_list(settings: SettingsOpt = None) -> None:
+    """一覧の曲を見る（○ は動画で使う曲、× は使わない曲、△ はまだ決めていない曲）。"""
+    from koten.db import connect
+    from koten.media.episode_music import last_used
+    from koten.music import NO, NORMAL
+
+    s = _settings(settings)
+    songs = _songs(s)
+    if not songs:
+        typer.echo("曲はまだありません（入れるときは uv run koten music add）")
+        return
+    used = last_used(connect(s.ssd_root), songs)
+    for x in songs:
+        mark = "○" if x.usable else "×" if x.use == NO else "△"
+        where = f"・最後に使った動画 {used[x.n][1]}" if x.n in used else ""
+        level = f"・大きさ：{x.level or NORMAL}" if x.usable else ""
+        typer.echo(f"{mark} {_song_line(x)}{level}{where}")
+
+
+def _voiced_episode(conn, hdd: Path, episode: str) -> str:
+    """語りの声が HDD にある回。latest なら、そのうちいちばん新しい回（回の状態は見ない）。"""
+    from koten.media.model import MANIFEST, media_dir
+
+    if episode.strip().lower() in LATEST:
+        rows = conn.execute(
+            "SELECT episode_id FROM episodes WHERE state != 'discarded' "
+            "ORDER BY created_at DESC, episode_id DESC"
+        ).fetchall()
+        names = [r[0] for r in rows]
+    else:
+        names = [episode]
+    for name in names:
+        if (media_dir(hdd, name) / MANIFEST).exists():
+            return name
+    raise _music_stop(
+        "語りの声がまだありません。先に動画を 1 本作ってください。曲は一覧に入っています。"
+    )
+
+
+@music_app.command("try")
+def music_try(
+    episode: Annotated[
+        str, typer.Option(help="語りの声を使う回（latest なら、いちばん新しい声）")
+    ] = "latest",
+    all_: Annotated[bool, typer.Option("--all", help="「使わない」と決めた曲も聞き直す")] = False,
+    open_: Annotated[bool, typer.Option("--open/--no-open", help="ページをブラウザで開く")] = True,
+    settings: SettingsOpt = None,
+) -> None:
+    """音楽ありと音楽なしを聞き比べるページを作って開く（HDD の exports/<回>/music/）。"""
+    import subprocess
+    import sys
+    import tempfile
+    from datetime import datetime
+
+    from koten.config import REPO_ROOT
+    from koten.db import connect
+    from koten.media.episode_music import per_episode, tune_of, under_db
+    from koten.media.model import MANIFEST, VoiceManifest, exports_dir, media_dir
+    from koten.music import LEVELS, NO
+    from koten.render.music import BedMaker, MusicError
+    from koten.review.music_page import page, replace_folder, write_sounds
+
+    s = _settings(settings)
+    hdd, songs = _music_hdd(s), _songs(s)
+    if not songs:
+        raise _music_stop("曲がまだありません。先に uv run koten music add で曲を入れてください。")
+    shown = [x for x in songs if all_ or x.use != NO]
+    if not shown:
+        raise _music_stop(
+            "一覧の曲は、どれも「使わない」になっています。聞き直すときは、--all を付けてください。"
+        )
+    eid = _voiced_episode(connect(s.ssd_root), hdd, episode)
+    media, out = media_dir(hdd, eid), exports_dir(hdd, eid)
+    out.mkdir(parents=True, exist_ok=True)
+    tunes, ready = [], []
+    for x in shown:
+        try:
+            tunes.append(tune_of(s, x))
+            ready.append(x)
+        except MusicError as e:  # 1 曲が無くても、ほかの曲は聞ける
+            typer.secho(str(e), fg="yellow", err=True)
+    if not tunes:
+        raise _music_stop("聞ける曲がありません。")
+    manifest = VoiceManifest.load(media / MANIFEST)
+    try:
+        with tempfile.TemporaryDirectory(prefix="music-", dir=out) as tmp:
+            new = Path(tmp) / "page"
+            new.mkdir()
+            typer.echo("語りの声の大きさを測っています")
+            maker = BedMaker(manifest, media, Path(tmp) / "work", "ffmpeg")
+            conf = s.section("music")
+            sizes = {level: under_db(conf, level) for level in LEVELS}
+            found = write_sounds(maker, tunes, sizes, new, typer.echo)
+            voiced = datetime.fromtimestamp((media / MANIFEST).stat().st_mtime)
+            html = page(
+                ready,
+                found,
+                repo=REPO_ROOT,
+                voice=maker.voice,
+                per_episode=per_episode(s),
+                made_at=datetime.now(),
+                voiced_at=voiced,
+            )
+            (new / "index.html").write_text(html, "utf-8")
+            replace_folder(new, out / "music")
+    except MusicError as e:
+        raise _music_stop(str(e)) from e
+    where = out / "music" / "index.html"
+    typer.echo(f"\n聞き比べのページを作りました：{where}")
+    if open_ and sys.platform == "darwin":
+        subprocess.run(["open", str(where)], check=False)
+        typer.echo("ブラウザで開きました。ページの「ア」から順に進めてください。")
+
+
+@music_app.command("choose")
+def music_choose(
+    use: Annotated[list[int] | None, typer.Option(help="動画で使う曲の番号（何度でも）")] = None,
+    drop: Annotated[list[int] | None, typer.Option(help="使わない曲の番号（何度でも）")] = None,
+    level: Annotated[str, typer.Option(help="音楽の大きさ（小さめ・ふつう・大きめ）")] = "ふつう",
+    settings: SettingsOpt = None,
+) -> None:
+    """オーナーが聞いて決めた「使う・使わない」を一覧に書く（聞き比べのページが作る 1 行）。"""
+    from koten.music import MusicLedgerError, choose, write_music
+
+    s = _settings(settings)
+    songs = _songs(s)
+    if not use and not drop:
+        raise _music_stop("使う曲の番号（--use）か、使わない曲の番号（--drop）を書いてください")
+    try:
+        songs = choose(songs, use=use or [], drop=drop or [], level=level)
+    except MusicLedgerError as e:
+        raise _music_stop(str(e)) from e
+    write_music(s.config_dir, songs)
+    usable = [x for x in songs if x.usable]
+    names = "・".join(f"{x.n} 番「{x.title}」" for x in usable)
+    if usable:
+        typer.echo(f"動画で使う曲：{names}（大きさ：{usable[0].level}）")
+    else:
+        typer.echo("動画で使う曲：なし（動画の音は、語りだけになります）")
+
+
+@music_app.command("remove")
+def music_remove(
+    n: Annotated[list[int], typer.Option("--n", help="一覧から外す曲の番号（何度でも）")],
+    settings: SettingsOpt = None,
+) -> None:
+    """まちがえて入れた曲を、一覧と HDD から外す（ダウンロードした元のファイルは消さない）。"""
+    from koten.media.episode_music import bgm_dir
+    from koten.music import MusicLedgerError, remove, write_music
+
+    s = _settings(settings)
+    _music_hdd(s)
+    try:
+        left, gone = remove(_songs(s), n)
+    except MusicLedgerError as e:
+        raise _music_stop(str(e)) from e
+    write_music(s.config_dir, left)
+    for x in gone:
+        (bgm_dir(s) / x.file).unlink(missing_ok=True)
+        typer.echo(f"外しました：{_song_line(x)}")
+    typer.echo(
+        "「ダウンロード」フォルダに同じ曲が残っていたら、ゴミ箱に入れてください（残っていると、"
+        "次に曲を入れるときに、また尋ねます）。"
+    )
+
+
+@music_app.command("pick")
+def music_pick(
+    episode: Annotated[str, typer.Option(help="回の ID か latest")],
+    song: Annotated[list[int] | None, typer.Option(help="流す曲の番号（何度でも）")] = None,
+    none: Annotated[bool, typer.Option("--none", help="音楽なしにする")] = False,
+    settings: SettingsOpt = None,
+) -> None:
+    """1 本の動画で流す曲を決める（決めなければ、しばらく使っていない曲を自動で選ぶ）。"""
+    from koten.db import connect
+    from koten.media.episode_music import choose_for
+    from koten.review.actions import ReviewError
+
+    s = _settings(settings)
+    if bool(song) == none:
+        raise _music_stop("流す曲の番号（--song）か、音楽なし（--none）のどちらかを書いてください")
+    conn = connect(s.ssd_root)
+    eid = _episode_id(episode, conn)
+    usable = {x.n: x for x in _songs(s) if x.usable}
+    if missing := [n for n in song or [] if n not in usable]:
+        raise _music_stop(
+            f"「使う」と決めた曲ではありません：{'・'.join(map(str, missing))} 番"
+            "（uv run koten music list で確かめられます）"
+        )
+    chosen = [usable[n] for n in dict.fromkeys(song or [])]
+    try:
+        choose_for(conn, eid, chosen)
+    except ReviewError as e:
+        raise _music_stop(str(e)) from e
+    typer.echo(f"{eid} の音楽：{'・'.join(f'{x.n} 番「{x.title}」' for x in chosen) or 'なし'}")
+    typer.echo(f"動画を作り直す：uv run koten produce --episode {eid} --from render")
 
 
 if __name__ == "__main__":

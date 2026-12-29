@@ -268,6 +268,11 @@ fps = 30
 bitrate = "8M"
 number_screen_sec = 8         # 形式 S：数字の画面を出す最低の秒（読み上げが短ければ無音で足す）
 
+[music]                       # 語りの下に小さく流す音楽（docs/music.md）。曲の一覧は config/music.csv
+per_episode = 2               # 1 本の動画で流す曲の数
+under_db = 20                 # 「ふつう」の大きさ：語りより何 dB 小さくするか（目安は WCAG 1.4.7 の 20 dB）
+step_db = 4                   # 「小さめ」「大きめ」は、「ふつう」と何 dB ちがうか
+
 [api]
 port = 8765                   # 127.0.0.1 だけで待ち受ける
 

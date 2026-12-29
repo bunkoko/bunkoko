@@ -141,6 +141,18 @@ def _ignore_repo_dotenv(monkeypatch):
     monkeypatch.setattr("koten.config.load_dotenv", lambda *a, **k: False)
 
 
+@pytest.fixture(autouse=True)
+def _ignore_the_owners_songs(monkeypatch):
+    """テストは、オーナーが選んだ曲（本物の config/music.csv）に左右されないようにする。"""
+    from koten.config import DEFAULT_CONFIG_DIR
+    from koten.media import episode_music
+
+    real = episode_music.load_music
+    monkeypatch.setattr(
+        episode_music, "load_music", lambda d: [] if d == DEFAULT_CONFIG_DIR else real(d)
+    )
+
+
 @pytest.fixture
 def settings_file(tmp_path: Path) -> Path:
     hdd = tmp_path / "hdd" / "koten"
