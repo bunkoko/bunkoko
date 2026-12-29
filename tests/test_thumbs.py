@@ -11,11 +11,12 @@ import pytest
 import yaml
 
 from koten.config import DEFAULT_CONFIG_DIR, REPO_ROOT
-from koten.media.model import ThumbSpec
+from koten.media.model import Line, ThumbSpec
 from koten.media.thumbs import (
     plain_text,
     put_thumb,
     read_thumbs,
+    script_text,
     thumb_markdown,
     thumb_pictures,
     thumb_prompt,
@@ -257,20 +258,63 @@ def test_thumb_page_puts_the_words_left_of_the_picture(tmp_path):
 
 
 def test_prompt_hands_over_the_content_and_leaves_the_scene_open(conf):
-    text = thumb_prompt(HEAD, THESIS, read_thumbs(conf))
-    assert "この悩みです）：仕事の量が多すぎて、やり切れない\n" in text
-    # 動画で話すことは、語る順の、悩みと答えの組
-    assert (
-        "　1. 「仕事の量が多すぎて、やり切れない」には、「どこまでやるかを決める」と答える\n"
-        in text
-    )
-    assert "　2. 「" + THESIS["target"] + "」には、「" + THESIS["answer"] + "」と答える\n" in text
-    assert "絵で伝えたい気持ち：減らない量\n" in text
-    assert not re.search(r"\{\w+\}", text)
+    text = thumb_prompt(HEAD, THESIS, read_thumbs(conf), SCRIPT)
+    # 絵にする悩みは、左に重ねる文字と同じ 1 つ。ほかの悩みと答えは、台本の中にだけある
+    assert "・見る人の悩み：仕事の量が多すぎて、やり切れない\n" in text
+    assert "・絵で伝えたい気持ち：減らない量\n" in text
+    assert THESIS["target"] not in text and THESIS["answer"] not in text
+    assert not re.search(r"\{\w+\}|〔", text)
     page = thumb_markdown("題", text, day="2026-12-29")
     assert page.count("```") == 2 and text in page
     for name in re.findall(r"`(docs/[^`]+)`", page):
         assert (REPO_ROOT / name).is_file(), name
+
+
+SCRIPT = "■ 終わらない日\nおにぎりは、まだ鞄の中だ。\n（台本の終わりの文）"
+
+
+def test_chatgpt_reads_the_whole_script(conf):
+    """2026-12-29 オーナー「台本全部を読ませたい」"""
+
+    def line(ch, kind, text):
+        return Line(ch, f"{ch}-s", kind, text, "読み", chapter_title=f"{ch}の題")
+
+    lines = [
+        line("ch0", "quote", "はたらけど"),
+        line("ch0", "narration", "片づかない日がある。"),
+        line("ch1", "transition", "ch1の題"),  # 章の題を読む段落は、二度書かない
+        line("ch1", "narration", "数字は39.5%だ。"),
+        line("ch1", "listener", "そんなに？"),
+    ]
+    assert script_text(lines).split("\n") == [
+        "■ ch0の題",
+        "（引用）はたらけど",
+        "片づかない日がある。",
+        "■ ch1の題",
+        "数字は39.5%だ。",
+        "（黒い猫）そんなに？",
+    ]
+    for again in (False, True):
+        text = thumb_prompt(HEAD, THESIS, read_thumbs(conf), SCRIPT, again=again)
+        assert f"\n{SCRIPT}\n（台本は、ここまでです）\n" in text
+        assert "台本を、初めから終わりまで読む" in text
+        assert "絵にする悩みは、「見る人の悩み」の1つだけ" in text  # 左に重ねる文字と、同じ悩み
+
+
+def test_a_picture_made_before_is_polished_instead_of_starting_over(conf):
+    """2026-12-29 オーナー「もう一往復くらい」：前に作った絵がある回は、絵を練り直す文になる。"""
+    first, again = (
+        thumb_prompt(HEAD, THESIS, read_thumbs(conf), SCRIPT, again=x) for x in (False, True)
+    )
+    assert "うまくいったサムネイルの絵です" in first and "前に作った絵" not in first
+    assert "この動画のサムネイルとして前に作った絵です" in again and "うまくいった" not in again
+    for text in (first, again):  # 進め方の番号は、とばない
+        steps = text.split("【進め方】")[-1]
+        numbers = [int(x) for x in re.findall(r"^(\d+)\. ", steps, re.M)]
+        assert numbers == list(range(1, len(numbers) + 1)) and len(numbers) >= 3
+    old = ["config/screens/E1/thumb_1.png", "config/screens/E1/thumb_2.png"]
+    page = thumb_markdown("題", again, day="2026-12-29", old=old)
+    assert all(f"`{x}`" in page for x in old) and "thumb_success_art" not in page
 
 
 def test_the_guide_shows_the_same_prompt_and_feelings():
@@ -286,8 +330,10 @@ def test_the_guide_shows_the_same_prompt_and_feelings():
         "work": side("work_overload"),
         "extra": side("after_work_mind"),
     }
+    script = "（ここに、台本の全文が入る）"
+    only_first = [x.removeprefix("〔初〕") for x in HEAD.splitlines() if x.startswith("〔初〕")]
     frames = re.findall(r"```text\n(.*?)\n```", DOC, re.S)
-    assert frames == [thumb_prompt(HEAD, first, conf)]
+    assert frames == [thumb_prompt(HEAD, first, conf, script, again=True), "\n".join(only_first)]
     table = dict(re.findall(r"^\| (.+?) \| (.+?) \|$", DOC, re.M))
     for tid, t in targets.items():
         if tid == "work_overload":  # 1 本目の動画の悩み。枠の中にある

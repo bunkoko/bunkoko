@@ -55,6 +55,7 @@ if TYPE_CHECKING:
 TEMPLATES = REPO_ROOT / "templates"
 PHOTO_EPISODES = 5  # 同じ写真は直近5回で使わない（SPEC §8.10）
 VOICE_STATES = {"script_done", "voiced", "rendered", "reviewed"}
+NO_SCRIPT = {"planned", "error"}  # 台本が無いか、書き直す前の台本だけが残っている
 # 画面・組み立て・キットは、音声のあと（voiced 以降）だけ。差し戻した回・取り消した回では動かさない
 AFTER_VOICE = {"voiced", "rendered", "reviewed"}
 # 不合格なら承認できないゲート。G3 の「人の確認へ」・G6・視聴の確かめは注意にとどめる（SPEC §8.8）
@@ -322,8 +323,8 @@ def screen_brief(
     """画面ごとに入れる要素の一覧を書き、プログラムが読む形を config/screens/<回> に置く。
 
     before は、前に書いた一覧。台本が変わっていなければ、AI を呼ばずにそのまま返す（オーナーが
-    ChatGPT に渡した一覧の番号と絵を、ずらさないため）。場面の空いた画面が残る一覧は、書き直す。
-    AI が 1 枚も書けなければ、何も書かずに止める。
+    ChatGPT に渡した一覧の番号と絵を、ずらさないため）。場面の空いた画面が残る一覧と、「おまかせ」の
+    画面がいまの決まりと違う一覧は、書き直す。AI が 1 枚も書けなければ、何も書かずに止める。
     """
     from koten.media import screen_brief as sb
     from koten.visuals.pictures import PicturesError, renew
@@ -331,30 +332,37 @@ def screen_brief(
 
     ep = _s_script(s, conn, episode_id)
     screens, listed = plan_screens(s, ep, day=day)
+    try:
+        old = load_screens(s.config_dir, episode_id)
+    except PicturesError as e:
+        raise ProduceError(str(e)) from e
     if before and not sb.same_screens(before, screens):
         raise ProduceError(
             "前に書いた画面の一覧が、いまの台本と合いません（先に git pull で受け取った絵をそろえ、"
             "書き直すときは --force。語りが変わらない画面は、絵と「はい」を持ち越します）"
         )
-    fresh = not before or sb.UNWRITTEN in before
-    people: dict[str, str] = {}
+    persona = _who(ep)
+    sb.leave_open(screens, ep.script, persona.split("・")[0])
+    fresh = not before or sb.UNWRITTEN in before or not sb.same_open(before, screens)
+    people = old.looks if old else {}
     problems: list[str] = []
     if fresh:
         conf = s.section("llm.scenes")
         if llm is None and not conf:
             raise ProduceError("AI の設定（settings の [llm.scenes]）がありません")
+        told = [x for x in screens if not x.scene]
+        drawn = old and any(not old.issues(p) for p in old.pictures)
         people, problems = sb.describe(
             screens,
             llm=llm or make_llm(conf),
             prompts_dir=TEMPLATES.parent / "prompts",
-            persona=_who(ep),
+            persona=persona,
+            looks=people if drawn else {},  # 受け取った絵の人と、同じ姿で頼む
         )
-        if not any(x.scene for x in screens):
+        if told and not any(x.scene for x in told):
             raise ProduceError(f"AI が画面の場面を書けず、一覧は書いていません（{problems[0]}）")
-    try:
-        kept, left = renew(load_screens(s.config_dir, episode_id), listed)
-    except PicturesError as e:
-        raise ProduceError(str(e)) from e
+    listed.looks = people
+    kept, left = renew(old, listed)
     todo = [p.n for p in listed.pictures if listed.issues(p)]
     if fresh:
         note = f"新しく頼むのは画面{spans(todo)} だけ。" if todo else "新しく頼む画面は無い。"
@@ -370,16 +378,33 @@ def screen_brief(
 
 
 def thumb_brief(s: Settings, conn: sqlite3.Connection, episode_id: str, *, day: str) -> str:
-    """サムネイルの絵を ChatGPT に頼む指示文のページ。回の的が無ければ空。AI は使わない。"""
-    from koten.media.thumbs import PROMPT_FILE, read_thumbs, thumb_markdown, thumb_prompt
+    """サムネイルの絵を ChatGPT に頼む指示文のページ。回の的が無ければ空。AI は使わない。
+
+    この回の絵をもう受け取っていれば（config/screens/<回>/thumb_*.png）、その絵を練り直す文にする。"""
+    from koten.media import thumbs as th
+    from koten.visuals.drawn import SCREENS_DIR
 
     ep = load_episode(conn, s.ssd_root, episode_id, s.config_dir)
     thesis = (ep.data.plan or {}).get("thesis") or {}
     if not thesis:
         return ""
-    head = (TEMPLATES / PROMPT_FILE).read_text("utf-8")
-    title = (thesis.get("work") or thesis)["target"]
-    return thumb_markdown(title, thumb_prompt(head, thesis, read_thumbs(s.config_dir)), day=day)
+    if ep.state in NO_SCRIPT:
+        raise ProduceError(f"{episode_id} は {ep.state}。台本（script_done）のあとで作ります")
+    head = (TEMPLATES / th.PROMPT_FILE).read_text("utf-8")
+    old = th.thumb_pictures(s.config_dir, episode_id)
+    prompt = th.thumb_prompt(
+        head,
+        thesis,
+        th.read_thumbs(s.config_dir),
+        th.script_text(spoken_lines(s, ep)),
+        again=bool(old),
+    )
+    return th.thumb_markdown(
+        (thesis.get("work") or thesis)["target"],
+        prompt,
+        day=day,
+        old=[f"config/{SCREENS_DIR}/{episode_id}/{p.name}" for p in old],
+    )
 
 
 def step_voice(

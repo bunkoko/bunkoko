@@ -9,13 +9,20 @@ from __future__ import annotations
 import json
 import re
 
+import pytest
+
 from koten.config import REPO_ROOT
 from koten.media.model import CardSpec, Line
 from koten.media.screen_brief import (
     HEAD_FILE,
+    OPEN,
+    Screen,
     build_screens,
     card_texts,
     describe,
+    leave_open,
+    same_open,
+    same_screens,
     screen_block,
     to_markdown,
 )
@@ -197,6 +204,92 @@ def test_a_screen_the_ai_cannot_write_is_left_blank_and_reported():
     assert "（まだ書いていない）" in screen_block(got[0]) and got[1].scene
 
 
+def script(marked: str = "", role: str = "coping", at: str = "ch0-s2") -> dict:
+    """LINES の元の台本。marked は、段落 at（ch0-s2 は、語りだけの画面 2）の頭に足す記号。"""
+    chapters: dict[str, list] = {}
+    for x in LINES:
+        text = (marked if x.seg_id == at else "") + x.display
+        chapters.setdefault(x.chapter_id, []).append({"seg_id": x.seg_id, "text": text})
+    return {"chapters": [{"role": role, "segments": segs} for segs in chapters.values()]}
+
+
+def test_chatgpt_invents_the_scene_except_for_facts():
+    """2026-12-29 オーナー「はい」：語り・数字・答えの画面は、たとえの場面を ChatGPT が考える。
+    研究・提案・昔の人・物語の画面は、事実が変わらないように、場面を書いて渡す。"""
+
+    def left_open(marked="", role="coping", at="ch0-s2"):
+        got = screens()
+        leave_open(got, script(marked, role, at))
+        return [x.n for x in got if x.scene == OPEN]
+
+    assert left_open() == [2, 3, 4, 5]  # 画面1 は、昔の人の言葉
+    assert left_open("{{stat_value:anzen@2025}}") == [2, 3, 4, 5]  # 数字は、場面を任せる
+    for told in ("finding_say:FN-a", "senjin:SJ-a", "proposal_say:t", "fact:F-a", "title:C-1"):
+        assert left_open("{{" + told + "}}") == [3, 4, 5], told  # 語りだけでも、事実の話は書く
+    assert left_open(role="story") == [3, 5]  # 物語の章の語りも（文字のある画面は種類で決まる）
+    # 引用した人を紹介する文が、語りだけの画面に出るときも書く。あとに続く考えの画面は任せる
+    assert left_open("{{saying_about:MG-a}}") == [2, 3, 4, 5]  # 紹介の文は、言葉の画面にある
+    assert left_open("{{saying_about:MG-a}}", at="ch2-s2") == [2, 3, 5]
+
+
+@pytest.mark.parametrize(
+    ("kinds", "scene"),
+    [
+        (("語りだけ", "数字", "昔と今の数字", "問い", "答え", "まとめ"), OPEN),
+        (("研究", "提案", "昔の人の言葉", "最近の人の言葉", "昔の人がしたこと"), ""),
+        (("物語の紹介", "物語の原文"), ""),
+    ],
+)
+def test_every_kind_of_screen_is_either_left_open_or_told(kinds, scene):
+    got = [Screen(i, "章", kind, 0.0, 10.0, "語り。", ["文字"]) for i, kind in enumerate(kinds, 1)]
+    leave_open(got, {"chapters": []})
+    assert [x.scene for x in got] == [scene] * len(kinds)
+
+
+def test_the_scenes_where_the_person_tries_a_proposal_are_told():
+    """提案を試す場面を任せると、提案に無い行い（書類を切る・捨てる）が絵で足される。"""
+
+    def told(texts: list[str], role: str) -> list[int]:
+        lines = [line(f"ch0-s{i}", long(t, 110)) for i, t in enumerate(texts, 1)]
+        got = build_screens(estimate_timing(lines, "E1"), [])
+        segs = [{"seg_id": x.seg_id, "text": t} for x, t in zip(lines, texts, strict=True)]
+        leave_open(got, {"chapters": [{"role": role, "segments": segs}]}, "Aさん")
+        return [x.n for x in got if not x.scene]
+
+    talk = ["Aさんは困る", "私なら。{{proposal_say:t}}", "Aさんなら上司に聞く", "先に残りを"]
+    assert told(talk, "coping_work") == [2, 3, 4]  # 提案のあとは、その試し方と使い分けの話
+    assert told(["私たちは困る", "Aさんは困っていた"], "stats_now") == []
+    assert told(["翌朝、Aさんは聞く", "束はまた残る", "Aさんは書きとめる"], "ending") == [1, 3]
+
+
+def test_the_ai_is_asked_only_for_the_scenes_that_are_not_left_open():
+    got, llm = screens(), DrawLLM(people=[{"name": "Aさん", "look": "無地の上着"}])
+    leave_open(got, script())
+    people, problems = describe(got, llm=llm, prompts_dir=REPO_ROOT / "prompts", persona="Aさん")
+    assert (people, problems, len(llm.prompts)) == ({}, [], 1)
+    assert [x.scene == OPEN for x in got] == [False, True, True, True, True]
+    assert got[0].items == ["机"] and not got[1].items  # 頼んでいない画面の答えは使わない
+    assert llm.prompts[0].count("・場面を書く）") == 1 and llm.prompts[0].count("・おまかせ）") == 4
+    # 任せた画面の語りにだけ名前が出る人も、どの画面でも同じ姿にする
+    for x in got:
+        x.talk = "Aさんが帰る。"
+    assert describe(got, llm=llm, prompts_dir=REPO_ROOT / "prompts", persona="Aさん")[0] == {
+        "Aさん": "無地の上着"
+    }
+
+
+def test_the_page_says_which_scenes_are_left_open():
+    got = screens()
+    leave_open(got, script())
+    describe(got, llm=DrawLLM(), prompts_dir=REPO_ROOT / "prompts")
+    page = to_markdown("題", got, head="{people}", day="2026-12-29")
+    assert page.count("\n場面：おまかせ\n") == 4 and "「場面：おまかせ」の 4 枚" in page
+    assert same_screens(page, got) and same_open(page, got)
+    # 前の決まりで書いた一覧（どの画面にも場面を書いた）は、語りは同じでも、書き直す
+    before = page.replace("場面：おまかせ", "場面：机の前に座る人")
+    assert same_screens(before, got) and not same_open(before, got)
+
+
 def test_a_person_who_comes_back_has_one_look_for_all_screens():
     looks = [
         {"name": "Aさん", "look": "短い上着を着た、丸い頭の人"},
@@ -207,8 +300,13 @@ def test_a_person_who_comes_back_has_one_look_for_all_screens():
     prompts = REPO_ROOT / "prompts"
     people, problems = describe(screens(), llm=llm, prompts_dir=prompts, persona="Aさん・会社員")
     assert people == {"Aさん": looks[0]["look"]} and problems == []
+    # 絵を受け取ったあとで書き直しても、前の姿のまま（1 本の動画の途中で、服が変わらない）
+    before = {"Aさん": "無地の長い上着", "健三": "着物"}
+    asked = {"prompts_dir": prompts, "persona": "Aさん・会社員"}
+    people, problems = describe(screens(), llm=llm, looks=before, **asked)
+    assert people == {"Aさん": "無地の長い上着"} and problems == []
     llm.people = []
-    people, problems = describe(screens(), llm=llm, prompts_dir=prompts, persona="Aさん・会社員")
+    people, problems = describe(screens(), llm=llm, **asked)
     assert not people and problems == ["people に、何枚もの画面に出るAさんの姿が無い"]
     assert problems[0] in llm.prompts[-1]  # 一度は書き直させる
 

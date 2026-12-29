@@ -25,7 +25,7 @@ from koten.media import produce
 from koten.media.model import MANIFEST, Shot, VoiceManifest, media_dir
 from koten.media.prepare import s_chapter_ranges
 from koten.media.s_screens import s_card_specs
-from koten.media.thumbs import thumb_specs
+from koten.media.thumbs import put_thumb, thumb_specs
 from koten.visuals.pictures import renew
 from koten.visuals.screens import GROUND, load_screens, put_screen
 from koten.voice.voicevox import VoicevoxClient
@@ -298,6 +298,7 @@ def test_scenes_brief_writes_the_list_for_chatgpt(s_produce, tmp_path, monkeypat
     assert (
         "{{" not in page and "場面：机の前に座る人" in page and "（まだ書いていない）" not in page
     )
+    assert "場面：おまかせ" in page
     specs = s_card_specs(p.episode().script, p.episode().resolver)
     for spec in specs:  # どの画面の文字も、台本と DB のまま入っている
         for x in spec.lines:
@@ -306,6 +307,8 @@ def test_scenes_brief_writes_the_list_for_chatgpt(s_produce, tmp_path, monkeypat
     thumb, thesis = out / f"{p.eid}-thumb.md", p.episode().data.plan["thesis"]
     text = thumb.read_text("utf-8")
     assert (thesis.get("work") or thesis)["target"] in text and thesis["answer"] in text
+    for x in produce.spoken_lines(p.s, p.episode()):  # 台本の全文が入っている
+        assert x.display in text and x.chapter_title in text
     # プログラムが読む一覧も置く。文字は、いまの台本と台帳のまま
     listed = load_screens(p.s.config_dir, p.eid)
     assert [(x.n, x.text) for x in listed.pictures] == [
@@ -324,6 +327,12 @@ def test_scenes_brief_writes_the_list_for_chatgpt(s_produce, tmp_path, monkeypat
     assert (out / f"{p.eid}.md").read_text("utf-8") == page
     assert thumb.is_file()  # 指示文は、いつも書く
     assert load_screens(p.s.config_dir, p.eid).pictures == listed.pictures
+    # 場面をぜんぶ書いていたころの一覧は、台本が同じでも、「おまかせ」に書き直す
+    before = page.replace("\n場面：おまかせ", "\n場面：机の前に座る人")
+    (out / f"{p.eid}.md").write_text(before, "utf-8")
+    res = p.cli("scenes", "brief", "--out", str(out))
+    assert res.exit_code == 0 and before != page, res.output
+    assert (out / f"{p.eid}.md").read_text("utf-8") == page
     # 台本と合わない一覧は、消さずに止まる（絵の番号がずれるため）
     changed = page.replace(f"\n語り：{listed.pictures[1].text}", "\n語り：前の台本の文。")
     (out / f"{p.eid}.md").write_text(changed, "utf-8")
@@ -332,12 +341,18 @@ def test_scenes_brief_writes_the_list_for_chatgpt(s_produce, tmp_path, monkeypat
     assert (out / f"{p.eid}.md").read_text("utf-8") == changed
     # 書き直すと、受け取った絵を持ち越し、新しく頼む画面だけを言う
     put_screen(listed, 1, _art(tmp_path))
+    listed.looks = {"Aさん": "無地の長い上着"}
+    listed.save()
+    llm.people = [{"name": "Aさん", "look": "えりの大きな上着"}]
     res = p.cli("scenes", "brief", "--out", str(out), "--force")
     last = len(listed.pictures)
     todo = f"画面2〜{last} だけ"
     assert res.exit_code == 0 and f"ChatGPT に頼むのは、{todo}" in res.output, res.output
     text = (out / f"{p.eid}.md").read_text("utf-8")
     assert f"新しく頼むのは{todo}" in text and "前の台本の文" not in text
+    # 受け取った絵がある回は、AI が別の姿を書いても、Aさんの姿を変えない
+    assert "\n・Aさん：無地の長い上着\n" in text and "えりの大きな" not in text
+    assert load_screens(p.s.config_dir, p.eid).looks == {"Aさん": "無地の長い上着"}
     # 場面の空いた画面が残る一覧は、「そのまま使える」と言わずに、AI にもう一度頼む
     blank = re.sub(r"\n場面：.*", "\n場面：（まだ書いていない）", text, count=1)
     (out / f"{p.eid}.md").write_text(blank, "utf-8")
@@ -345,6 +360,32 @@ def test_scenes_brief_writes_the_list_for_chatgpt(s_produce, tmp_path, monkeypat
     res = p.cli("scenes", "brief", "--out", str(out))
     assert res.exit_code == 0 and len(llm.prompts) > asked, res.output
     assert "（まだ書いていない）" not in (out / f"{p.eid}.md").read_text("utf-8")
+
+
+def test_the_thumbnail_request_alone_needs_no_ai(s_produce, tmp_path, monkeypatch):
+    """2026-12-29 オーナー「もう一往復くらい遂行したい。台本全部を読ませたい」"""
+    p, out = s_produce, tmp_path / "screens"
+    monkeypatch.setattr(produce, "make_llm", lambda *_: pytest.fail("AI は使わない"))
+
+    def page() -> str:
+        res = p.cli("scenes", "brief", "--thumb", "--episode", "latest", "--out", str(out))
+        assert res.exit_code == 0 and "サムネイルの指示文を書きました" in res.output, res.output
+        assert [x.name for x in out.iterdir()] == [f"{p.eid}-thumb.md"]
+        return (out / f"{p.eid}-thumb.md").read_text("utf-8")
+
+    first = page()
+    assert "うまくいったサムネイルの絵です" in first and "thumb_success_art.png" in first
+    assert load_screens(p.s.config_dir, p.eid) is None
+    # この回の絵を受け取ったあとは、その絵を練り直す文になる
+    put_thumb(p.s.config_dir, p.eid, drawing(tmp_path / "t.png", art=(1000, 60, 1400, 700)))
+    again = page()
+    assert "この動画のサムネイルとして前に作った絵です" in again
+    assert f"`config/screens/{p.eid}/thumb_1.png`" in again and "thumb_success_art" not in again
+    # 台本の書き直しが止まった回では、書き直す前の台本を渡さない
+    p.conn.execute("UPDATE episodes SET state = 'error'")
+    p.conn.commit()
+    res = p.cli("scenes", "brief", "--thumb", "--out", str(out))
+    assert res.exit_code == 2 and "台本（script_done）のあとで作ります" in res.output
 
 
 def _art(tmp_path: Path) -> Path:

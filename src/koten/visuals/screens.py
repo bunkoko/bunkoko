@@ -110,6 +110,7 @@ class ScreenSet(PictureSet):
     # 見本を作るため。動画には、いまの台帳の文字を使う
     specs: dict[str, CardSpec] = field(default_factory=dict)
     thumbs: list[ThumbSpec] = field(default_factory=list)
+    looks: dict[str, str] = field(default_factory=dict)  # くり返し出る人の姿（ChatGPT に渡した文）
 
     def issues(self, p: Picture) -> list[str]:
         path = self.path(p)
@@ -125,6 +126,7 @@ class ScreenSet(PictureSet):
         return super().to_dict() | {
             "specs": {k: asdict(v) for k, v in self.specs.items()},
             "thumbs": [asdict(x) for x in self.thumbs],
+            "looks": self.looks,
         }
 
     @classmethod
@@ -132,6 +134,7 @@ class ScreenSet(PictureSet):
         out = super().from_dict(data, folder)
         out.specs = {k: CardSpec(**v) for k, v in data["specs"].items()}
         out.thumbs = [ThumbSpec(**x) for x in data["thumbs"]]
+        out.looks = data.get("looks") or {}
         return out
 
 

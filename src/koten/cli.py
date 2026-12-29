@@ -3117,10 +3117,13 @@ def scenes_brief(
     episode: Annotated[str, typer.Option(help="回の ID（latest も可）")] = "latest",
     out: Annotated[Path, typer.Option(help="書き出すフォルダ")] = Path("docs/screens"),
     force: Annotated[bool, typer.Option("--force", help="前に書いた一覧を書き直す")] = False,
+    thumb_only: Annotated[
+        bool, typer.Option("--thumb", help="サムネイルの指示文だけを書く（AI を使わない）")
+    ] = False,
     settings: SettingsOpt = None,
 ) -> None:
-    """ChatGPT に貼る文を書く：サムネイルの指示文（名前の終わりが -thumb。毎回書き直す）と、
-    画面ごとに入れる要素（場面・描く物・文字）の一覧。
+    """ChatGPT に貼る文を書く：サムネイルの指示文（台本の全文が入る。名前の終わりが -thumb。毎回
+    書き直す）と、画面ごとに入れる要素（場面・描く物・文字）の一覧。
 
     同じ一覧を、絵を受け取るプログラムのために config/screens/<回> にも置く。前に書いた一覧が
     いまの台本と合えば、ChatGPT に貼る文は書き直さない。"""
@@ -3140,6 +3143,10 @@ def scenes_brief(
             page = path.with_name(f"{episode_id}-thumb.md")
             page.write_text(thumb, "utf-8")
             typer.echo(f"{page} に、サムネイルの指示文を書きました")
+        elif thumb_only:
+            raise ProduceError(f"{episode_id} は形式 S の回ではありません（指示文は形式 S だけ）")
+        if thumb_only:
+            return
         before = path.read_text("utf-8") if path.exists() and not force else ""
         brief = screen_brief(_settings(settings), conn, episode_id, day=day, before=before)
     except (ProduceError, KeyError, ValueError) as e:

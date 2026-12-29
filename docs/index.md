@@ -11,7 +11,7 @@ Obsidian で「docs」フォルダを開いたときの入口（2026-12-27 オ�
 | 動画のネタ帳 | [video_ideas](video_ideas.md) |
 | ChatGPT にサムネイルを作ってもらう情報と指示文 | [chatgpt_thumbnails](chatgpt_thumbnails.md) |
 | 動画の画面に入れる要素（ChatGPT に画面を作ってもらうとき） | [chatgpt_screens](chatgpt_screens.md) |
-| 台本ごとの、画面の要素の一覧 | 「screens」フォルダ（[見本](screens/sample-2026-12-28.md)） |
+| 台本ごとの、画面の要素の一覧と、サムネイルの指示文（名前の終わりが「-thumb」） | 「screens」フォルダ（[一覧の見本](screens/sample-2026-12-28.md)） |
 | 決めたことと進み具合の記録（とても長い。新しい記録はいちばん下） | [decisions](decisions.md) |
 
 ## 作り方を知りたいとき

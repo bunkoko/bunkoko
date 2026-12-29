@@ -3,8 +3,10 @@
 
 - 台本の順に、画面 1 枚ごとの時刻・語り・文字を並べる（build_screens）。文字（数字・引用・出典）は、
   台本の記号に DB の値を差し込んだものだけで、AI には書かせない
-- 場面・必ず描く物・くり返し出る人の姿は AI が書く（describe）。使えない答えの画面は空のまま
-  残し、注意に出す
+- 語りだけ・数字・答え・まとめの画面は「場面：おまかせ」と書き、たとえの場面を ChatGPT に考えて
+  もらう（leave_open。2026-12-29 オーナー「はい」）
+- 研究・提案・昔の人・物語の画面の場面と必ず描く物、くり返し出る人の姿は AI が書く（describe）。
+  使えない答えの画面は空のまま残し、注意に出す
 - docs/screens/<回>.md に書く（to_markdown）。オーナーが、枠の中を ChatGPT に貼る。同じ一覧を、
   プログラムが読む形でも残す（koten.visuals.screens）
 """
@@ -20,11 +22,19 @@ from typing import Any
 from koten.llm import ChatLLM, LLMError, fill, load_prompt, parse_json_object
 from koten.media.model import CardSpec, VoiceManifest
 from koten.sayings import ID as SAYING_ID
+from koten.script.placeholders import (
+    FINDING_KINDS,
+    PROPOSAL_KINDS,
+    REF_KINDS,
+    SENJIN_KINDS,
+    STORY_KINDS,
+    marks,
+)
 from koten.script.s_layers import ANSWER_HEAD, PROPOSAL_HEAD
 from koten.visuals.cards import line_chart_values, screen_notes, stat_source
 from koten.visuals.shots import HOLD_CARD, LISTENER_KIND
 
-PROMPT = "s_screens_v2"
+PROMPT = "s_screens_v3"
 HEAD_FILE = "screens_head.txt"  # templates の下。ChatGPT にはじめに貼る文
 MIN_TALK = 14.0  # 文字の無い画面を出す短いほうの秒数。オーナーが 1 枚ずつ頼むので、枚数を抑える
 MIN_TEXT = 8.0  # 文字のある画面を出す短いほうの秒数。足りなければ、すぐあとの語りの文まで出し続ける
@@ -34,6 +44,14 @@ SCENE_MIN, SCENE_MAX = 8, 100
 ITEMS_MAX, ITEM_LEN = 5, 24
 LOOK_MIN, LOOK_MAX = 4, 60  # くり返し出る人の姿（髪・服）の字数
 TALK = "語りだけ"
+OPEN = "おまかせ"  # 場面を ChatGPT に任せる画面の「場面」の行
+WRITE = "場面を書く"  # AI が場面を書く画面（AI に渡す一覧でだけ使う）
+OPEN_KINDS = frozenset({TALK, "数字", "昔と今の数字", "問い", "答え", "まとめ"})
+# 語りだけの画面でも、この記号のある段落と物語の章は、事実・研究・昔の人・作品の話なので、場面を書く
+TOLD_KINDS = frozenset(
+    ("fact", "quote", "quote_ja", "source", "author", "title", *REF_KINDS)
+    + (*FINDING_KINDS, *SENJIN_KINDS, *PROPOSAL_KINDS, *STORY_KINDS)
+)
 _WRITTEN = re.compile(r"[0-9０-９%％「」『』]")  # 絵の中に字や数を描かせる書き方
 
 SCHEMA: dict[str, Any] = {
@@ -251,6 +269,28 @@ def build_screens(
     return out
 
 
+def leave_open(screens: Sequence[Screen], script: Mapping[str, Any], name: str = "") -> None:
+    """場面を ChatGPT に任せる画面に「おまかせ」と書く。残りの画面の場面は、describe が書く。
+
+    name は例え話の人物の呼び名。その人が提案を試す所（提案のあとの段落と、おわりの章）は、提案に
+    無い行いが絵で足されないように、場面を書く。"""
+    told: set[str] = set()  # 事実・作品・提案の話の、段落の ID か、文の鍵
+    for ch in script["chapters"]:
+        proposed = False
+        for seg in ch["segments"]:
+            kinds = {kind for kind, _ in marks(seg["text"])}
+            tries = proposed or (ch.get("role") == "ending" and name and name in seg["text"])
+            if ch.get("role") == "story" or kinds & TOLD_KINDS or tries:
+                told.add(seg["seg_id"])
+            elif "saying_about" in kinds:  # 引用した人の紹介は、段落の始めの 1 文だけ
+                told.add(f"{seg['seg_id']}#0")
+            proposed = proposed or not kinds.isdisjoint(PROPOSAL_KINDS)
+    for x in screens:
+        facts = any(key in told or key.split("#")[0] in told for key in x.lines)
+        if x.kind in OPEN_KINDS and not (x.kind == TALK and facts):
+            x.scene = OPEN
+
+
 # --- 場面と、描く物（AI） --------------------------------------------------------
 
 
@@ -265,25 +305,29 @@ def _issues(scene: str, items: Sequence[str]) -> str:
 
 
 def _read_people(
-    rows: Any, scenes: Sequence[str], persona: str
+    rows: Any, shown: Sequence[str], persona: str, looks: Mapping[str, str]
 ) -> tuple[dict[str, str], list[str]]:
-    """くり返し出る人の姿。どの場面にも出てこない人は使わない。"""
-    seen: dict[str, str] = {}
+    """くり返し出る人の姿。shown は、画面ごとの語りと場面。どの画面にも出てこない人は使わない。
+    looks は、もう決まっている姿で、AI の答えより先に使う。"""
+    seen = {name: look for name, look in looks.items() if any(name in s for s in shown)}
     bad: list[str] = []
     for x in rows if isinstance(rows, list) else []:
         name, look = (str(x.get(k) or "").strip() for k in ("name", "look"))
-        if not name or not any(name in s for s in scenes):
+        if not name or name in seen or not any(name in s for s in shown):
             continue
         if LOOK_MIN <= len(look) <= LOOK_MAX and not _WRITTEN.search(look):
             seen[name] = look
         else:
             bad.append(f"people の{name}：姿は {LOOK_MIN}〜{LOOK_MAX}字で、字や数字を書かない")
-    if persona and sum(persona in s for s in scenes) > 1 and persona not in seen and not bad:
+    if persona and sum(persona in s for s in shown) > 1 and persona not in seen and not bad:
         bad.append(f"people に、何枚もの画面に出る{persona}の姿が無い")
     return seen, bad
 
 
-def _read_answer(raw: str, count: int) -> tuple[dict[int, tuple[str, list[str]]], Any, list[str]]:
+def _read_answer(
+    raw: str, numbers: Sequence[int]
+) -> tuple[dict[int, tuple[str, list[str]]], Any, list[str]]:
+    """画面の番号（numbers にあるものだけ）→ 場面と物、くり返し出る人の行、直す点。"""
     try:
         answer = parse_json_object(raw)
     except ValueError:
@@ -295,7 +339,7 @@ def _read_answer(raw: str, count: int) -> tuple[dict[int, tuple[str, list[str]]]
     bad: list[str] = []
     for x in rows:
         n = x.get("n") if isinstance(x, dict) else None
-        if not isinstance(n, int) or not 1 <= n <= count:
+        if n not in numbers:
             continue
         scene = str(x.get("scene") or "").strip()
         items = [str(i).strip() for i in x.get("items") or []]
@@ -303,7 +347,7 @@ def _read_answer(raw: str, count: int) -> tuple[dict[int, tuple[str, list[str]]]
             bad.append(f"画面{n}：{problem}")
         else:
             got[n] = (scene, items)
-    if missing := [str(n) for n in range(1, count + 1) if n not in got]:
+    if missing := [str(n) for n in numbers if n not in got]:
         bad.append(f"書けていない画面：{'・'.join(missing)}")
     return got, answer.get("people"), bad
 
@@ -314,13 +358,17 @@ def describe(
     llm: ChatLLM,
     prompts_dir: Path,
     persona: str = "",
+    looks: Mapping[str, str] | None = None,
     log: Callable[[str], None] = print,
 ) -> tuple[dict[str, str], list[str]]:
-    """画面ごとの場面と、描く物を AI に書かせて入れる。戻り値は、くり返し出る人の姿と、注意。
-    書けなかった画面は空のまま。persona は「名前・仕事・…」。"""
+    """場面の空いた画面の場面と、描く物を AI に書かせて入れる（leave_open のあとで呼ぶ）。戻り値は、
+    くり返し出る人の姿と、注意。書けなかった画面は空のまま。persona は「名前・仕事・…」。looks は、
+    もう絵を受け取った人の姿（一覧を書き直しても、変えない）。"""
     system, user = load_prompt(prompts_dir, PROMPT)
+    numbers = [x.n for x in screens if not x.scene]
     listing = "\n".join(
-        f"{x.n}. （{x.kind}・{x.seconds:.0f}秒・章「{x.chapter}」）語り：{x.talk}"
+        f"{x.n}. （{x.kind}・{x.seconds:.0f}秒・章「{x.chapter}」・{x.scene or WRITE}）"
+        + f"語り：{x.talk}"
         + (f"\n   文字：{' ／ '.join(x.texts)}" if x.texts else "")
         for x in screens
     )
@@ -334,11 +382,12 @@ def describe(
         except LLMError as e:
             log(f"画面の要素：AI を呼べませんでした：{e}")
             return people, problems or [f"AI を呼べなかった（{e}）"]
-        got, rows, problems = _read_answer(raw, len(screens))
+        got, rows, problems = _read_answer(raw, numbers)
         for x in screens:
             if x.n in got:
                 x.scene, x.items = got[x.n]
-        found, bad = _read_people(rows, [x.scene for x in screens], persona.split("・")[0])
+        shown = [x.talk + x.scene for x in screens]
+        found, bad = _read_people(rows, shown, persona.split("・")[0], looks or {})
         people |= found
         problems += bad
         if not problems:
@@ -373,13 +422,22 @@ def screen_block(x: Screen) -> str:
 
 
 _LISTED = re.compile(
-    r"^【画面(\d+)】(.+?)（\d+:\d\d〜\d+:\d\d）$.*?^語り：(.*?)(?=\n\n【画面|\n```)", re.M | re.S
+    r"^【画面(\d+)】(.+?)（\d+:\d\d〜\d+:\d\d）\n場面：(.*?)$"
+    r".*?^語り：(.*?)(?=\n\n【画面|\n```)",
+    re.M | re.S,
 )
 
 
 def same_screens(page: str, screens: Sequence[Screen]) -> bool:
     """前に書いた一覧（to_markdown）の画面が、いまの台本の画面と、番号・種類・語りまで同じか。"""
-    return _LISTED.findall(page) == [(str(x.n), x.kind, x.talk) for x in screens]
+    listed = [(n, kind, talk) for n, kind, _, talk in _LISTED.findall(page)]
+    return listed == [(str(x.n), x.kind, x.talk) for x in screens]
+
+
+def same_open(page: str, screens: Sequence[Screen]) -> bool:
+    """前に書いた一覧の「おまかせ」の画面が、いまの決まりと同じか（leave_open のあとで呼ぶ）。"""
+    listed = [scene == OPEN for _, _, scene, _ in _LISTED.findall(page)]
+    return listed == [x.scene == OPEN for x in screens]
 
 
 def to_markdown(
@@ -395,6 +453,7 @@ def to_markdown(
     looks = "\n".join(f"・{name}：{look}" for name, look in (people or {}).items())
     plain = sum(1 for x in screens if not x.texts)
     titled = sum(1 for x in screens if x.kind == TALK and x.texts)  # 章の題だけ
+    free = sum(1 for x in screens if x.scene == OPEN)
     last = screens[-1]
     out = [
         f"# 画面に入れる要素：{title}",
@@ -405,9 +464,14 @@ def to_markdown(
         "声を作る前なら字数からの見積もり。",
         "- 使い方：ChatGPT に見本の絵 2 枚（`docs/brand/img/scene_bicycle.jpg` と "
         "`docs/brand/img/scene_counter.jpg`）を添付し、「枠1」を貼る。そのあと、章ごとの枠を上から"
-        "順に貼る。チャットを新しくしたら、見本の絵と「枠1」をもう一度渡す。",
-        "- 「文字」の行は、確かめた数字・引用・出典。一字も変えない（「／」は、行の変わり目）。"
-        "「場面」と「入れる物」は案なので、変えてよい。",
+        "順に貼る。",
+        "- チャットを新しくしたら、見本の絵と「枠1」をもう一度渡し、使ったたとえを 1 行で書いて送る"
+        "（例：もう使ったたとえ：書類があふれる蛇口・大きな弁当箱）。同じたとえの絵を、くり返さない"
+        "ため。",
+        "- 「文字」の行は、確かめた数字・引用・出典。一字も変えない（「／」は、行の変わり目）。",
+        f"- 「場面：おまかせ」の {free} 枚は、ChatGPT がたとえの場面を考える。残りの "
+        f"{len(screens) - free} 枚（研究・提案・昔の人・物語など）は、調べたこと・行い・時代が"
+        "変わらないように、書いてある場面を描いてもらう。",
         *([f"- {note}"] if note else []),
         "",
         "## 枠1　はじめに貼る文",
