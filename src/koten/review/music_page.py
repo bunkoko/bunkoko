@@ -231,7 +231,7 @@ def _row(s: Song, heard: bool) -> str:
     button = f'<button type="button" class="play" data-n="{s.n}">聞く</button>'
     if not heard:
         button = '<span class="lost">聞けない</span>'
-        by = "ファイルが HDD に無いか、中身が替わっている。動画で使うなら、もう一度ダウンロードする"
+        by = "ファイルが HDD に無いか、中身が替わっている。動画で使いたいときは、Claude に伝える"
     return (
         f'<li>{button}<span class="name">{s.n} 番「{title}」<small>{by}</small></span>'
         f'<label class="use"><input type="checkbox" data-use="{s.n}"'
