@@ -85,6 +85,8 @@ svg.chart .dots { stroke-width: 24px; }
 .meta .label { font-size: 30px; }
 .meta .license { font-size: 25px; }
 .meta .note { font-size: clamp(24px, calc(var(--fs) * 0.5), 34px); color: var(--ink); }
+/* 訳した言葉（「訳は筆者」などの印がある）に添える元の言葉は、小さく */
+.meta .label:not(:empty) ~ .note { font-size: 24px; color: var(--muted); }
 
 /* 章の題。題だけの画面では、上の 2 割に置く */
 .title_card .text { font-size: min(var(--fs), 88px); }

@@ -77,11 +77,10 @@ LISTENER_PROBLEMS = {
     "listener_claim": "猫が、説明・数・研究・提案・事実・評価を言っている",
     "listener_off": "猫の言葉が置き場所に合わない・前を指す・長い",
 }
-# 昔の人の言葉（名言）から始まる章の、語りの文にだけ付く問題（判定役の schema は写しに足す）
+# 名言から始まる章の、語りの文にだけ付く問題（判定役の schema は写しに足す）
 SAYING_PROBLEMS = {
     "saying_overreach": (
-        "章のはじめの昔の人の言葉の意味を変えているか、言葉に無いことを、その人の考えや経歴のように"
-        "言っている"
+        "章のはじめの名言の意味を変えているか、言葉に無いことを、その人の考えや経歴のように言っている"
     ),
 }
 PROBLEMS = {**BASE_PROBLEMS, **LISTENER_PROBLEMS, **SAYING_PROBLEMS}
@@ -123,7 +122,7 @@ S_LISTENER_JUDGE_NOTE = (
 )
 # 名言から始まる章だけ、user の文の後ろにつなぐ
 S_SAYING_JUDGE_NOTE = (
-    "\n\nこの章は、昔の人の言葉「{text}」から始まります（番号つきの文の前に、画面と声に出ます）。"
+    "\n\nこの章は、{who}の言葉「{text}」から始まります（番号つきの文の前に、画面と声に出ます）。"
     "言葉の意味は「{meaning}」です。番号つきの文について、次も見てください。\n"
     "- saying_overreach：この言葉の意味を変えている。または、この言葉に無いことを、言った人の考え・"
     "気持ち・経歴のように言っている。言葉から受け取ったことを、今の私たちの話として言うのはよい。"
@@ -276,7 +275,9 @@ class SJudge:
         extra: dict[str, str] = {}
         if sid := saying_of(ch, data):
             row = data.sayings[sid]
-            user += fill(S_SAYING_JUDGE_NOTE, text=row.inline, meaning=row.meaning_ja)
+            user += fill(
+                S_SAYING_JUDGE_NOTE, who=row.person_ja, text=row.inline, meaning=row.meaning_ja
+            )
             extra |= SAYING_PROBLEMS
         if listener:
             user += S_LISTENER_JUDGE_NOTE

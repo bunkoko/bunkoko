@@ -147,6 +147,7 @@ def test_chapter_title_newline_is_one_line():
 
 def test_description_order_and_first_two_lines():
     kit = _kit(
+        quoted=["エマ・サンプル　見本大学の講演（2005年）　訳は筆者　https://example.org/a"],
         data_sources=["厚生労働省「労働安全衛生調査」（2025年）　https://www.mhlw.go.jp/x.html"],
         background_sources=["『三木清全集』第1巻　https://dl.ndl.go.jp/pid/1"],
         books=[{"title": "嫉妬の本", "url": "https://www.amazon.co.jp/dp/0000000000"}],
@@ -160,6 +161,8 @@ def test_description_order_and_first_two_lines():
     order = [
         "▼目次",
         "▼この動画で読んだ古典",
+        "▼この動画で引用した言葉",
+        "・エマ・サンプル　見本大学の講演（2005年）　訳は筆者　https://example.org/a",
         "▼この動画で使った調査・データ",
         "▼背景と昔の資料の出典",
         "（広告）",
@@ -189,6 +192,7 @@ def test_description_skips_empty_sections():
     text = build_description(_kit(hashtags=[]), _manifest([("a", 60.0), ("b", 60.0)]))
     for heading in ("▼目次", "▼この動画で使った調査・データ", "▼背景と昔の資料の出典"):
         assert heading not in text
+    assert "▼この動画で引用した言葉" not in text
     assert "（広告）" not in text and "▼参考にした本" not in text
     assert "#" not in text
     assert "▼この動画で読んだ古典" in text

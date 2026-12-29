@@ -13,10 +13,10 @@
 はじめの章で使える記号・要る記号は、企画の入り方（layout の opening。koten.plan.layout。無い企画は
 今までの「数字から」）で変わる：数字から＝統計の名前と動き（要る）、人の一場面から＝統計の名前と
 動き（要らない。人物の呼び名は s_checks が見る）、回の問いから＝統計の名前と動きに回の問いの記号を
-足す（問いが要る。答え・提案は使えない）、名言から＝昔の人の言葉と、誰の言葉か（どちらも要る。統計の
+足す（問いが要る。答え・提案は使えない）、名言から＝名言と、誰の言葉か（どちらも要る。統計の
 名前と動きは使ってよい）。名言の行が使えなくなった回は「数字から」で書く（layout_of）。
 
-企画が名言を置いた対処法の章（saying_id。saying_of）も、昔の人の言葉と、誰の言葉かの記号が要る。
+企画が名言を置いた対処法の章（saying_id。saying_of）も、名言と、誰の言葉かの記号が要る。
 
 数字の 2 章で、語りが数まで読むのは頭の統計 1 つ（lead_stat。今の数字の章は、あと 1 つまで読んで
 よい）。ほかの統計の数・年・出典は、画面と説明欄に出す（s_layers.stat_units）。
@@ -377,7 +377,7 @@ def _saying_needs(chapter: dict[str, Any], data: EpisodeData) -> list[Need]:
         Need(
             ("saying",),
             sid,
-            f"昔の人の言葉（{mark('saying', sid)}）を、章のはじめの段落に、記号だけで置く",
+            f"名言（{mark('saying', sid)}）を、章のはじめの段落に、記号だけで置く",
         ),
         Need(
             ("saying_about",),
@@ -389,7 +389,7 @@ def _saying_needs(chapter: dict[str, Any], data: EpisodeData) -> list[Need]:
 
 def _opening_needs(chapter: dict[str, Any], data: EpisodeData) -> list[Need]:
     """はじめの章の要る記号（入り方ごと）。人の一場面から＝無し（人物の呼び名は s_checks が見る）、
-    名言から＝昔の人の言葉と、誰の言葉か、
+    名言から＝名言と、誰の言葉か、
     回の問いから＝回の問い（後半の問いがあれば続きも。回の問いの無い企画は数字からと同じ）、
     数字から＝統計の名前と動き（動きの記号が無ければ名前）。"""
     opening = layout_of(data)["opening"]

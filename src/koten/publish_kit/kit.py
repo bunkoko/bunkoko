@@ -150,7 +150,8 @@ def build_description(
 ) -> str:
     """説明欄（SPEC §8.11 の①〜⑪の順）。空の節は見出しごと出さない。
 
-    ①つかみ ②約束（この2つで最初の2行） ③▼目次 ④▼この動画で読んだ古典
+    ①つかみ ②約束（この2つで最初の2行） ③▼目次 ④▼この動画で読んだ古典（最近の人の言葉を
+    引用した回は、その下に▼この動画で引用した言葉）
     ⑤▼この動画で使った調査・データ（形式 S は、その下に▼数字と研究のくわしい説明）
     ⑥▼背景と昔の資料の出典
     ⑦（広告）・Amazon アソシエイトの文言・▼参考にした本（作り方の節は 2026-12-20 オーナー 質問1 で
@@ -179,6 +180,7 @@ def build_description(
         _lines([kit.hook, kit.promise]),
         _section("▼目次", toc),
         _section("▼この動画で読んだ古典", _lines([_classic_line(c) for c in kit.classics])),
+        _section("▼この動画で引用した言葉", _bullets(kit.quoted)),
         _section("▼この動画で使った調査・データ", _bullets(kit.data_sources)),
         (
             ([PINNED_LINE] if _plain_lines(kit.details) else [])
@@ -196,7 +198,7 @@ def build_description(
     try:
         _check(text, kit, toc)
     except DescriptionTooLong as e:
-        a, b = len("\n".join(blocks[4])), len("\n".join(blocks[3]))
+        a, b = len("\n".join(blocks[5])), len("\n".join(blocks[4]))
         e.sizes = (a, b, max(0, len(text) - a - b))
         raise
     return text

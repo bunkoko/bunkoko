@@ -193,7 +193,7 @@ COPY_KINDS = {  # 書き写しを見る記号の文
     "finding_say": "研究の短い一文",
     "senjin": "昔の人の行い",
     "senjin_who": "昔の人の「どんな人か」",
-    "saying": "昔の人の言葉",
+    "saying": "名言",
     "saying_about": "誰の言葉か",
     "synopsis": "あらすじ",
     "scene": "人物の状況",
@@ -523,14 +523,37 @@ def _title_issues(chapter: dict[str, Any], names: list[str]) -> list[str]:
     ]
 
 
+QUOTED_RUN = 8  # この字数だけ続けて同じなら、引用した言葉を使ったとみなす（repeats_quote）
+
+
+def quoted_names(data: EpisodeData) -> set[str]:
+    """引用した最近の人の名前（全部の名前と、姓だけ）。見出しと動画のタイトルに出さない。"""
+    names = {m.person_ja for m in data.sayings.values() if m.quoted}
+    return names | {n.split("・")[-1] for n in names}
+
+
+def repeats_quote(text: str, data: EpisodeData) -> bool:
+    """引用した最近の人の言葉を、そのまま QUOTED_RUN 字続けて使っているか（読点と空白は除く）。
+    動画のタイトルに、引用した言葉を出さない（言葉を、動画を見せるための看板にしない）。"""
+    bare, *quotes = (
+        re.sub(r"[、。\s]", "", x)
+        for x in (text, *(m.text_ja for m in data.sayings.values() if m.quoted))
+    )
+    return any(
+        words[i : i + QUOTED_RUN] in bare
+        for words in quotes
+        for i in range(max(len(words) - QUOTED_RUN, 0) + 1)
+    )
+
+
 def _typed_names(data: EpisodeData) -> list[str]:
     """記号で入れる名前（AI の文に直接書かない）：A〜D の G1 と同じ著者名・訳者名・『作品名』
     （gates._names。1 字の名前は普通の語と区別できないので除く）と、台本で読む先人と、名言を言った
     人の名前（同じく 2 字から）・名言の『作品名』。"""
     rows = [*data.senjin.values(), *data.sayings.values()]
     people = {r.person_ja for r in rows if len(r.person_ja or "") >= 2}
-    books = {f"『{m.source_title}』" for m in data.sayings.values()}
-    return sorted(_names(data) | people | books)
+    books = {f"『{m.source_title}』" for m in data.sayings.values() if not m.quoted}
+    return sorted(_names(data) | people | books | quoted_names(data))
 
 
 def _name_issues(
@@ -950,8 +973,9 @@ def _story_after_issues(text: str) -> list[str]:
 
 
 def _saying_issues(ch: dict[str, Any], body: list[dict[str, Any]], data: EpisodeData) -> list[str]:
-    """昔の人の言葉の置き方：言葉は、章のはじめの段落に記号だけで一度。誰の言葉かの記号は、すぐ次の
-    段落の頭に一度（「、」「と」で続けない）。記号が無いのは、要る記号の検査が見る。"""
+    """名言の置き方：言葉は、章のはじめの段落に記号だけで一度。誰の言葉かの記号は、すぐ次の段落の頭に
+    一度（「、」「と」で続けない）。最近の人の言葉（引用の行）は、同じ段落で、語り手の考えを言葉より
+    長く話す（引用の決まり。docs/sayings.md）。記号が無いのは、要る記号の検査が見る。"""
     sid = saying_of(ch, data)
     if sid is None:
         return []
@@ -964,16 +988,23 @@ def _saying_issues(ch: dict[str, Any], body: list[dict[str, Any]], data: Episode
     said, about = mark("saying", sid), mark("saying_about", sid)
     if (at := places("saying")) and (at != [0] or not PLACEHOLDER.fullmatch(texts[0])):
         out.append(
-            f"{CHECK}昔の人の言葉：{said} は、章のはじめの段落に、記号だけで一度だけ置く（前後に"
-            "言葉を足さない）"
+            f"{CHECK}名言：{said} は、章のはじめの段落に、記号だけで一度だけ置く（前後に言葉を"
+            "足さない）"
         )
     if at := places("saying_about"):
         first = PLACEHOLDER.match(texts[at[0]])
         alone = first and marks(first.group(0)) == [("saying_about", sid)]
         if at != [1] or not alone or SAY_CONTINUES.match(texts[1], first.end()):
             out.append(
-                f"{CHECK}昔の人の言葉：{about} は「。」で終わる一文なので、言葉のすぐ次の段落の頭に"
+                f"{CHECK}名言：{about} は「。」で終わる一文なので、言葉のすぐ次の段落の頭に"
                 "一度だけ置き、あとは新しい文にする"
+            )
+        own = len(PLACEHOLDER.sub("", texts[at[0]]).strip())
+        row = data.sayings[sid]
+        if row.quoted and own <= len(row.text_ja):
+            out.append(
+                f"{CHECK}名言：{about} と同じ段落で、引用した言葉（{len(row.text_ja)} 字）より"
+                f"長く、自分の考えを話す（いま {own} 字）"
             )
     return out
 

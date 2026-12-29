@@ -24,7 +24,7 @@ from koten.script.s_layers import ANSWER_HEAD, PROPOSAL_HEAD
 from koten.visuals.cards import line_chart_values, screen_notes, stat_source
 from koten.visuals.shots import HOLD_CARD, LISTENER_KIND
 
-PROMPT = "s_screens_v1"
+PROMPT = "s_screens_v2"
 HEAD_FILE = "screens_head.txt"  # templates の下。ChatGPT にはじめに貼る文
 MIN_TALK = 14.0  # 文字の無い画面を出す短いほうの秒数。オーナーが 1 枚ずつ頼むので、枚数を抑える
 MIN_TEXT = 8.0  # 文字のある画面を出す短いほうの秒数。足りなければ、すぐあとの語りの文まで出し続ける
@@ -147,11 +147,12 @@ def card_texts(spec: CardSpec, ref: str = "") -> tuple[str, list[str]]:
         return _stat_texts(spec)
     if spec.type == "screen_card":
         return _line_kind(spec.lines), [x["text"] for x in spec.lines if x["text"]]
-    said = bool(SAYING_ID.match(ref))
-    note = f"今の言葉：{spec.note}" if said and spec.note else spec.note
     lines = "／".join(x.strip() for x in spec.text.split("\n") if x.strip())
-    found = [lines, spec.source, spec.label, note]
-    return "昔の人の言葉" if said else "物語の原文", [x for x in found if x]
+    kind, note = "物語の原文", spec.note
+    if SAYING_ID.match(ref):  # 名言。最近の人の言葉のカードにだけ「訳は筆者」がある
+        kind = "最近の人の言葉" if spec.label else "昔の人の言葉"
+        note = note and f"{'元の言葉' if spec.label else '今の言葉'}：{note}"
+    return kind, [x for x in (lines, spec.source, spec.label, note) if x]
 
 
 @dataclass

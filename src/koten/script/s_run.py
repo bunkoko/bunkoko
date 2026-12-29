@@ -66,7 +66,13 @@ from koten.script.run import (
     facts_record,
     findings_record,
 )
-from koten.script.s_checks import headline_issues, s_chapter_issues, s_script_issues
+from koten.script.s_checks import (
+    headline_issues,
+    quoted_names,
+    repeats_quote,
+    s_chapter_issues,
+    s_script_issues,
+)
 from koten.script.s_judge import SJudge
 from koten.script.s_layers import description_lines, screen_items
 from koten.script.s_listener import CAT_PREFIX, is_listener
@@ -508,7 +514,11 @@ def run_s_script(
     # 題と問いかけは A〜D の決まりに加えて、章の見出しと同じ決まり（数字・数の言い方・研究と調査の
     # 言葉・効き目を入れない。s_checks.headline_issues）で見る
     title = drafted_title(drafts)
-    bad = gates.title_issues(title, data) + (headline_issues(title, "タイトル") if title else [])
+    # 引用した最近の人の名前と言葉を、動画を見せるための看板にしない（docs/sayings.md）
+    bad = gates.title_issues(title, data)
+    bad += headline_issues(title, "タイトル", sorted(quoted_names(data))) if title else []
+    if title and repeats_quote(title, data):
+        bad.append("タイトルに、引用した言葉を入れない")
     if bad:
         # 直らないタイトル案は使わず、悩みの文を仮のタイトルにする（確認のときに人が直す）
         script["title"] = data.plan["worries"][0]["text"]
@@ -561,7 +571,7 @@ def render_s(script: dict[str, Any], data: EpisodeData) -> list[str]:
                 continue  # 見出しは上の行
             text = r(seg["text"])
             if seg["kind"] == "quote":
-                what = "昔の人の言葉" if is_saying(seg) else "物語の一節"
+                what = "名言" if is_saying(seg) else "物語の一節"
                 lines.append(f"  【{what}】「{text}」")
             elif is_listener(seg):
                 lines.append(f"  {CAT_PREFIX}{text}")

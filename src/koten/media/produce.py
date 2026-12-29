@@ -1553,6 +1553,7 @@ def step_review(
         head += f"「{c.section}」" if c.section else ""
         text = "　".join(x for x in (head, c.place, c.base_book, c.url, c.label) if x)
         sources.append({"kind": "古典", "text": text, "license": c.license})
+    sources += [{"kind": "引用した言葉", "text": t, "license": ""} for t in kit.quoted]
     sources += [{"kind": "調査・データ", "text": t, "license": ""} for t in kit.data_sources]
     sources += [
         {"kind": "背景・昔の資料", "text": t, "license": ""} for t in kit.background_sources

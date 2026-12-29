@@ -11,11 +11,12 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from koten.authors import author_label, translator_label
 from koten.findings import FINDING_SEC
 from koten.media.model import CardSpec, ClassicSource, KitInput, Line, split_sentences
+from koten.sayings import TRANSLATED, Saying
 from koten.script.placeholders import (
     FINDING_SAY_KINDS,
     SENJIN_KINDS,
@@ -30,9 +31,6 @@ from koten.script.placeholders import (
 from koten.stats.keys import parse_key
 from koten.stats.series import DERIVED
 from koten.survey_publishers import Publishers, credit
-
-if TYPE_CHECKING:
-    from koten.sayings import Saying
 
 # 画面に出すライセンスの短い表示（R7。詳しくは説明欄）
 LICENSE_NOTE = {
@@ -228,15 +226,16 @@ def quote_card_spec(seg: dict[str, Any], c: dict[str, Any], note: str = "") -> C
 
 
 def saying_card_spec(seg: dict[str, Any], row: Saying) -> CardSpec:
-    """昔の人の短い言葉（名言）の引用カード。昔の言葉づかいの行は、今の言葉（gloss_ja）を下に小さく
-    添える。"""
+    """短い言葉（名言）の引用カード。昔の言葉づかいの行は、今の言葉（gloss_ja）を下に小さく添える。
+    最近の人の言葉（引用の行）は、「訳は筆者」と元の言葉を添える（権利の表示は無い）。"""
     return CardSpec(
         seg_id=seg["seg_id"],
         type="quote_card",
         text=row.shown,
         source=row.source_ja,
         license_note=LICENSE_NOTE.get(row.license, ""),
-        note=row.gloss_ja,
+        label=TRANSLATED if row.quoted else "",
+        note=row.original if row.quoted else row.gloss_ja,
     )
 
 
@@ -340,14 +339,19 @@ def _hook(script: dict[str, Any], resolver: Resolver) -> str:
 
     統計・研究の記号が入った語りは使わない（説明欄に調査の数値を書かない。D-036）。
     形式 S の記号は {{stat_name:…}} のように {{stat や {{finding で始まる（R7）。
-    昔の人の言葉から始まる回は、その言葉を頭に付ける（次の語りは「誰の言葉か」なので）。
+    名言から始まる回は、その言葉を頭に付ける（次の語りは「誰の言葉か」なので）。最近の人の言葉（引用の
+    行）は、動画を見せるための看板にしないので、言葉と「誰の言葉か」の段落をとばす。
     """
     numbers = S_NUMBER_PLACEHOLDERS if script.get("format") == "S" else NUMBER_PLACEHOLDERS
     lead = ""
     for ch in script["chapters"]:
         for seg in ch["segments"]:
             if is_saying(seg):
-                lead = f"「{resolver.resolve(seg['text'])}」"
+                row = resolver.sayings.get(marks(seg["text"])[0][1])
+                if row and row.quoted:
+                    numbers = (*numbers, "{{saying_about:")
+                else:
+                    lead = f"「{resolver.resolve(seg['text'])}」"
             if seg["kind"] == "narration" and not any(p in seg["text"] for p in numbers):
                 return lead + "".join(split_sentences(resolver.resolve(seg["text"]))[:2])
         break
@@ -378,7 +382,8 @@ def kit_input(
     cands = [resolver.candidates[c] for c in ids["quotes"] if c in resolver.candidates]
     worry = next(iter(resolver.worries.values()), "")
     said = [resolver.sayings[m] for m in ids["sayings"] if m in resolver.sayings]
-    promise = promise_line(worry, stats=bool(ids["stats"]), classics=bool(cands or said))
+    old = [m for m in said if not m.quoted]
+    promise = promise_line(worry, stats=bool(ids["stats"]), classics=bool(cands or old))
 
     classics: list[ClassicSource] = []
     seen_works: set[str] = set()
@@ -427,7 +432,7 @@ def kit_input(
             url=m.source_url,
             license=m.license,
         )
-        for m in said
+        for m in old
     ]
 
     data_sources = _data_lines(script, resolver, ids["stats"], publishers)
@@ -494,6 +499,7 @@ def kit_input(
         hook=_hook(script, resolver),
         promise=promise,
         classics=classics,
+        quoted=[f"{m.source_ja}　{TRANSLATED}　{m.source_url}" for m in said if m.quoted],
         data_sources=data_sources,
         background_sources=background,
         books=books,

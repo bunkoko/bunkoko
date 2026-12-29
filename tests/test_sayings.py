@@ -38,6 +38,7 @@ def saying(n: int = 1, **kw) -> Saying:
         person_ja="夏目漱石",
         person_id="aozora:person:000148",
         form="文",
+        original="",
         text_ja="とかくに人の世は住みにくい。",
         reading_ja="",
         meaning_ja="人の世は、とにかく暮らしにくいものだ",
@@ -54,6 +55,32 @@ def saying(n: int = 1, **kw) -> Saying:
         source_url="https://www.aozora.gr.jp/cards/000148/card776.html",
         license="PD_JP",
         evidence="青空文庫の本文の「一」で、一字ずつ合うことを確かめた。",
+    )
+    return replace(base, **kw)
+
+
+def quoted(**kw) -> Saying:
+    """権利の残る、最近の人の言葉の行（人も講演も、実在しない例）。"""
+    base = saying(
+        saying_id="MG-sample-road",
+        targets=("future_worry_stuck",),
+        themes=(),
+        person_ja="エマ・サンプル",
+        person_id="",
+        original="you can't see the whole road in the morning; you only see it in the evening.",
+        text_ja="朝に、道のぜんぶは見えない。見えるのは、夕方になってからだ。",
+        meaning_ja="歩いてきた道の形は、歩いたあとで分かる",
+        about_ja="エマ・サンプルが、2005年、見本大学の卒業式の講演で話した言葉だ。",
+        source_ja="エマ・サンプル　見本大学の卒業式の講演（2005年）",
+        source_title="見本大学の卒業式の講演",
+        source_where="講演の終わりのほう",
+        author_ja="",
+        base_book="",
+        first_pub="2005年6月12日",
+        work_id="",
+        source_url="https://example.org/speech",
+        license="引用",
+        evidence="見本大学のページの、講演の全文。",
     )
     return replace(base, **kw)
 
@@ -119,6 +146,7 @@ def test_no_file_is_an_empty_list_and_rows_round_trip(config):
         ({"source_ja": "『草枕』"}, "source_ja に"),
         ({"license": "COPYRIGHTED"}, "R1"),
         ({"license": ""}, "R1"),
+        ({"original": "It is hard to live in this world."}, "「引用」の行だけに書く"),
         ({"source_url": "https://ja.wikipedia.org/wiki/草枕"}, "ウィキペディア"),
         ({"evidence": ""}, "evidence が空"),
         ({"status": "ok"}, "status は"),
@@ -127,6 +155,48 @@ def test_no_file_is_an_empty_list_and_rows_round_trip(config):
 )
 def test_rows_that_break_a_rule_stop_everything(config, change, message):
     assert message in problems(config, saying(1, **change))
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"original": ""}, "original（元の言葉）は 15〜220字"),
+        ({"original": "One day is short. Two are long. Three are enough."}, "original は 2 文まで"),
+        ({"original": "you can't see … it in the evening."}, "original の途中を省かない"),
+        ({"original": "you can't see [the road] in the morning."}, "original の途中を省かない"),
+        ({"text_ja": "朝は見えない。昼も見えない。夕方に見える。"}, "text_ja は 2 文まで"),
+        ({"source_ja": "エマ・サンプル　見本大学の卒業式の講演"}, "first_pub（話した年月日・"),
+        ({"source_ja": "見本大学の卒業式の講演（2005年）"}, "person_ja（人の名前）"),
+        ({"first_pub": ""}, "first_pub（話した年月日・"),
+        ({"source_title": ""}, "source_title（講演や本の題）が空"),
+        ({"source_where": ""}, "source_where"),
+        ({"work_id": "aozora:000776"}, "work_id を空にする"),
+        ({"translator_ja": "訳した人"}, "translator_ja を空にする"),
+        ({"form": "詩歌", "reading_ja": "あさに。"}, "引用の行の form は 文"),
+        ({"about_ja": "エマ・サンプルが、2006年、見本大学の講演で話した言葉だ。"}, "初出の欄"),
+        ({"source_url": "https://en.wikipedia.org/wiki/Road"}, "ウィキペディア"),
+    ],
+)
+def test_recent_words_are_short_and_name_their_source(config, change, message):
+    assert message in problems(config, quoted(**change))
+
+
+def test_recent_words_need_the_owners_eyes_on_the_original(config):
+    """最近の人の言葉（2026-12-29 オーナー「はい。英語は日本語に翻訳して欲しい」）。"""
+    row = quoted()
+    write_sayings(config, [saying(), row])
+    assert read_sayings(config, target_ids=TARGETS) == [saying(), row]
+    assert row.quoted and not saying().quoted
+    with pytest.raises(SayingsError, match="公式のページと見比べた"):
+        accept_sayings([row], [row.saying_id], day="2026-12-29")
+    (done,) = accept_sayings([row], [row.saying_id], day="2026-12-29", read=[row.saying_id])
+    assert done.owner_ok() and usable([done]) == [done]
+    assert not replace(done, original=row.original.replace("whole ", "")).owner_ok()
+
+
+def test_the_new_column_keeps_the_answers_already_given():
+    """元の言葉（original）の無い行の指紋は、欄を足す前と同じ（押してもらった「はい」が外れない）。"""
+    assert saying_sha(saying()) == "f7e31f606e67cb2f"
 
 
 def test_a_title_and_a_job_before_the_name_are_not_talk_of_research(config):

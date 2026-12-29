@@ -6208,7 +6208,7 @@ def stats_list(
 
 sayings_app = typer.Typer(
     no_args_is_help=True,
-    help="名言の台帳（config/sayings.csv。動画や話題の始めに出す、昔の人の短い言葉。docs/sayings.md）",
+    help="名言の台帳（config/sayings.csv。動画や話題の始めに出す、短い言葉。docs/sayings.md）",
 )
 app.add_typer(sayings_app, name="sayings")
 
@@ -6266,7 +6266,10 @@ def sayings_check(
     if problems:
         typer.secho("\n".join(problems), fg="red", err=True)
         raise typer.Exit(1)
-    typer.echo(f"{len(rows)} 個の言葉が、どれも本文と一字ずつ合い、権利の判定も合った")
+    quoted = sum(r.quoted for r in rows)
+    typer.echo(f"{len(rows) - quoted} 個の言葉が、どれも本文と一字ずつ合い、権利の判定も合った")
+    if quoted:
+        typer.echo(f"最近の人の言葉 {quoted} 個は、オーナーがページで元の言葉と見比べる")
 
 
 @sayings_app.command("page")

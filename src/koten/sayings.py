@@ -1,17 +1,32 @@
-"""名言の台帳（config/sayings.csv）：動画や話題の始めに出す、昔の人の短い言葉の、オーナーが
-確かめた一覧（docs/sayings.md。設計は docs/superpowers/specs/2026-12-28-sayings-design.md）。
+"""名言の台帳（config/sayings.csv）：動画や話題の始めに出す短い言葉の、オーナーが確かめた一覧
+（docs/sayings.md。設計は docs/superpowers/specs/2026-12-28-sayings-design.md）。
 
 2026-12-28 オーナー：「偉人の名言なども引用、話題の最初の言葉などにしたい」、仕組みを作ることに
-「はい」。
+「はい」。行は 2 種類ある。
+
+権利の切れた言葉（昔の人）：
 
 - 言葉（text_ja）は、本（青空文庫の本文）に一字ずつ合う、一続きの文だけ。照らし合わせは
   check_text（uv run koten sayings check）
 - 短歌・俳句・詩（form が「詩歌」）は、本文の行のまま。行の区切りは「／」で書き、画面では改行する
 - 詩歌と、旧仮名・旧字の言葉は、声の読み（reading_ja）を必ず書く。画面は本文の字のまま
 - 権利は license.py で判定して使えるものだけ（R1・R5。訳した人の没年も見る）
+
+権利の残る言葉（最近の外国の人。license の欄が「引用」。SPEC R1 の例外。2026-12-29 オーナー「はい。
+英語は日本語に翻訳して欲しい。それはあなたが行っていいです。」）：
+
+- 本人の講演・本・公式の記録にある、続いた一文か二文だけ。元の言葉を original に、訳を text_ja に
+  書く。元の言葉は、本人が話した・書いた言葉のまま（ほかの人が訳した文は使わない）
+- 出典に、名前・場所か題・年を必ず入れる。「訳は筆者」（TRANSLATED）は、画面と説明欄にプログラムが
+  足す
+- オーナーが、元の言葉を公式のページと見比べた印（read）が無ければ使えない（accept_sayings）
+
+どちらも：
+
 - 誰の何の言葉か（about_ja）は 1 文。人の名前を必ず入れ、年は初出の欄にある年だけ
 - 使えるのは、オーナーが「はい」と押した行だけ（checked_by がオーナーで、印のあとで言葉・出典が
   変わっていない）
+- 1 本の動画に 1 つだけ
 - 行の並びは、面白い順。企画は、最近の回で使っていない行を、的 → テーマの順に合わせて選ぶ
 """
 
@@ -44,6 +59,7 @@ COLUMNS = (
     "person_ja",
     "person_id",
     "form",
+    "original",
     "text_ja",
     "reading_ja",
     "meaning_ja",
@@ -76,6 +92,12 @@ STATUSES = ("verified", "draft")
 PROSE, VERSE = "文", "詩歌"
 VERSE_BREAK = "／"  # 詩歌の行の区切り（画面では改行する）
 NAME_BREAK = "・"  # 書いた人・訳した人が 2 人以上のときの区切り
+QUOTED = "引用"  # license の欄：権利の残る言葉を、引用の決まりを守って短く引く行
+TRANSLATED = "訳は筆者"  # 引用の行の出典に、画面と説明欄で添える（prepare.py）
+QUOTED_SENTENCES = 2  # 引いてよい文の数
+ORIGINAL_MIN, ORIGINAL_MAX = 15, 220
+# 引用の行では使わない欄（青空文庫の本文の行だけのもの）
+BOOK_ONLY = ("person_id", "work_id", "base_book", "translator_ja", "author_ja")
 TEXT_MIN, TEXT_MAX = 8, 90
 READING_MAX = 160
 ABOUT_MIN, ABOUT_MAX = 12, 80
@@ -103,6 +125,7 @@ class Saying:
     person_ja: str
     person_id: str
     form: str
+    original: str
     text_ja: str
     reading_ja: str
     meaning_ja: str
@@ -124,6 +147,11 @@ class Saying:
     checked_at: str = ""
     checked_sha: str = ""
     note: str = ""
+
+    @property
+    def quoted(self) -> bool:
+        """権利の残る、最近の人の言葉か（引用の決まりを守って出す行）。"""
+        return self.license == QUOTED
 
     @property
     def example(self) -> str:
@@ -158,8 +186,11 @@ class Saying:
 
 
 def saying_sha(s: Saying) -> str:
-    """オーナーが確かめた言葉と出典の指紋。"""
+    """オーナーが確かめた言葉と出典の指紋。元の言葉（original）は、ある行だけ入れる（あとから足した
+    欄なので、無い行の前の印をそのまま使えるように）。"""
     body = {f.name: getattr(s, f.name) for f in fields(s) if f.name not in SHA_SKIP}
+    if not s.original:
+        del body["original"]
     return text_sha(json.dumps(body, ensure_ascii=False, sort_keys=True))
 
 
@@ -187,7 +218,7 @@ def _about_problems(s: Saying) -> list[str]:
     titles = re.findall("『([^』]+)』", about)
     if bad := [t for t in titles if t not in s.source_title]:
         out.append(f"about_ja の『{bad[0]}』が、作品の題（source_title）に無い")
-    if s.form == PROSE and not titles:
+    if s.form == PROSE and not titles and not s.quoted:
         out.append("about_ja に『作品の題』（source_title）を入れる")
     if POLITE_END.search(about.rstrip("。")):
         out.append("about_ja を、です・ますで終えない")
@@ -200,6 +231,56 @@ def _about_problems(s: Saying) -> list[str]:
     for label, words in (("効き目", EFFECT_WORDS), ("研究と調査", RESEARCH_WORDS)):
         if hit := next((w for w in words if w in told), None):
             out.append(f"about_ja に{label}の言葉（「{hit}」）を書かない")
+    return out
+
+
+def _sentences(text: str, ends: str) -> int:
+    """文の数（終わりの記号の数。終わりに記号が無ければ、そこまでを 1 文と数える）。"""
+    return len([x for x in re.split(f"[{ends}]+", text) if re.search(r"\w", x)])
+
+
+def _book_problems(s: Saying) -> list[str]:
+    """権利の切れた言葉の行：青空文庫の作品と、使える権利の判定。"""
+    out = []
+    if s.original:
+        out.append(f"original（元の言葉）は、license が「{QUOTED}」の行だけに書く")
+    if s.person_id and not PERSON_ID.match(s.person_id):
+        out.append(f"person_id は aozora:person:6桁の数字 の形（{s.person_id}）")
+    if not WORK_ID.match(s.work_id):
+        out.append(f"work_id は aozora:6桁の数字 の形（{s.work_id}）")
+    if not s.author_ja:
+        out.append("author_ja（作品を書いた人）が空")
+    if not s.base_book:
+        out.append("base_book（青空文庫の底本）が空")
+    if s.license not in set(License) or not is_usable(s.license):
+        got = s.license or "空"
+        out.append(f"license は、画面に原文を出せるもの（R1）か「{QUOTED}」だけ（{got}）")
+    return out
+
+
+def _quote_problems(s: Saying) -> list[str]:
+    """権利の残る言葉の行：短く、途中を省かず、出どころと訳した所を同じ画面に出せる。"""
+    out = []
+    if extra := [c for c in BOOK_ONLY if getattr(s, c)]:
+        out.append(f"引用の行では {'・'.join(extra)} を空にする")
+    if s.form != PROSE:
+        out.append(f"引用の行の form は {PROSE}")
+    if not ORIGINAL_MIN <= len(s.original) <= ORIGINAL_MAX:
+        out.append(
+            f"original（元の言葉）は {ORIGINAL_MIN}〜{ORIGINAL_MAX}字（いま {len(s.original)}字）"
+        )
+    if re.search(r"\.\.|…|\[", s.original):
+        out.append("original の途中を省かない")
+    for name, text, ends in (("original", s.original, ".!?"), ("text_ja", s.text_ja, "。！？")):
+        if _sentences(text, ends) > QUOTED_SENTENCES:
+            out.append(f"{name} は {QUOTED_SENTENCES} 文まで（引用は短くする）")
+    if not s.source_title:
+        out.append("source_title（講演や本の題）が空")
+    years = YEAR.findall(s.first_pub)
+    if not years or not any(y in s.source_ja for y in years):
+        out.append("source_ja に、first_pub（話した年月日・出た年）の年を入れる")
+    if not s.source_where:
+        out.append("source_where（どの話のどのあたりの言葉か）が空")
     return out
 
 
@@ -222,10 +303,7 @@ def row_problems(
         out.append(f"テーマの一覧（themes.yaml）に無い（{'・'.join(bad)}）")
     if not s.person_ja:
         out.append("person_ja が空")
-    if s.person_id and not PERSON_ID.match(s.person_id):
-        out.append(f"person_id は aozora:person:6桁の数字 の形（{s.person_id}）")
-    if not WORK_ID.match(s.work_id):
-        out.append(f"work_id は aozora:6桁の数字 の形（{s.work_id}）")
+    out += _quote_problems(s) if s.quoted else _book_problems(s)
     if s.form not in (PROSE, VERSE):
         out.append(f"form は {PROSE} か {VERSE}（{s.form or '空'}）")
     if not TEXT_MIN <= len(s.text_ja) <= TEXT_MAX:
@@ -251,12 +329,6 @@ def row_problems(
         out.append("source_ja に person_ja（人の名前）を入れる")
     elif miss := [t for t in s.translator_ja.split(NAME_BREAK) if t and t not in s.source_ja]:
         out.append(f"source_ja に訳した人（{miss[0]}）を入れる")
-    if not s.author_ja:
-        out.append("author_ja（作品を書いた人）が空")
-    if not s.base_book:
-        out.append("base_book（青空文庫の底本）が空")
-    if s.license not in set(License) or not is_usable(s.license):
-        out.append(f"license は、画面に原文を出せるもの（R1）だけ（{s.license or '空'}）")
     out += wikipedia_problems(s.source_url, s.evidence)
     if not s.source_url.startswith("https://"):
         out.append("source_url は https:// で始める")
@@ -311,11 +383,20 @@ def write_sayings(config_dir: Path, rows: Iterable[Saying]) -> None:
         w.writerows(row_of(s) for s in rows)
 
 
-def accept_sayings(rows: Sequence[Saying], ids: Collection[str], *, day: str) -> list[Saying]:
-    """オーナーが「はい」と言った行に印を付けた並び（ほかの行はそのまま）。"""
-    known = {s.saying_id for s in rows}
-    if missing := sorted(set(ids) - known):
+def accept_sayings(
+    rows: Sequence[Saying], ids: Collection[str], *, day: str, read: Collection[str] = ()
+) -> list[Saying]:
+    """オーナーが「はい」と言った行に印を付けた並び（ほかの行はそのまま）。
+
+    read は、オーナーが元の言葉（original）を公式のページと見比べた行。引用の行には必ず要る。"""
+    known = {s.saying_id: s for s in rows}
+    if missing := sorted(set(ids) - set(known)):
         raise SayingsError(f"名言の台帳に無い：{'・'.join(missing)}")
+    if unread := [i for i in ids if known[i].quoted and i not in read]:
+        raise SayingsError(
+            f"{'・'.join(unread)}：最近の人の言葉は、オーナーがページ（koten sayings page）で、"
+            "元の言葉を公式のページと見比べた印を付けてから使う"
+        )
     out = []
     for s in rows:
         if s.saying_id in ids:

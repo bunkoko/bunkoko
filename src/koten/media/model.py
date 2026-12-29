@@ -304,6 +304,7 @@ class KitInput:
     hook: str  # ①つかみ：冒頭のナレーションの最初の1〜2文
     promise: str  # ②約束の1文（プログラムが決める）
     classics: list[ClassicSource] = field(default_factory=list)  # ④
+    quoted: list[str] = field(default_factory=list)  # ④の下：引用した最近の人の言葉の出典の行
     data_sources: list[str] = field(
         default_factory=list
     )  # ⑤調査・統計・研究の出典の行（数値は書かない）

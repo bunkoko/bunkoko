@@ -14,9 +14,9 @@ from koten.ingest.aozora import AozoraWork
 from koten.plan.targets import read_targets
 from koten.sayings import SayingsError, read_sayings, saying_sha, write_sayings
 from koten.sayings_check import check_sources
-from koten.sayings_page import accept_answers, sayings_page
+from koten.sayings_page import accept_answers, jump_url, sayings_page
 from tests.s_fixture import config_copy, settings_in
-from tests.test_sayings import BODY, saying
+from tests.test_sayings import BODY, quoted, saying
 
 RUN = CliRunner()
 SOSEKI = {
@@ -51,6 +51,7 @@ def check(row, w=None, body=BODY) -> list[str]:
 
 def test_a_row_that_matches_the_book_has_no_problem():
     assert check(saying(), work()) == []
+    assert check(quoted()) == []  # 最近の人の言葉は、本文と照らさない（オーナーが見比べる）
 
 
 @pytest.mark.parametrize(
@@ -99,6 +100,30 @@ def test_page_shows_the_words_and_the_worry_and_escapes():
     assert html.count("</script>") == 1  # 差し込んだ文で <script> が閉じない
     assert saying_sha(row) in html
     assert 'memo.addEventListener("input"' in html  # 書き込みは、押し終える前でも残る
+
+
+def test_recent_words_open_the_official_page_at_the_sentence():
+    row = quoted()
+    # 引用符と「'」の無い、いちばん長く続いた語で指す（「'」はページによって字が違う）
+    assert jump_url(row.source_url, row.original) == (
+        "https://example.org/speech#:~:text=see%20the%20whole%20road%20in%20the%20morning%3B%20you"
+        "%20only%20see%20it%20in%20the%20evening."
+    )
+    assert jump_url("https://example.org/a", "a well-known road by the sea").endswith(
+        "well%2Dknown%20road%20by%20the%20sea"
+    )
+    assert jump_url("https://example.org/a", "Don't stop.") == "https://example.org/a"
+    html = sayings_page([saying(), row], {})
+    assert row.original in html and "see%20the%20whole%20road" in html
+
+
+def test_recent_words_need_the_mark_of_having_compared():
+    row = quoted()
+    a = {"k": row.saying_id, "sha": saying_sha(row), "v": "ok"}
+    rows, yes, notes = accept_answers([row], [a], day="2026-12-29")
+    assert (rows, yes) == ([row], []) and "見比べた印が無い" in notes[0]
+    rows, yes, notes = accept_answers([row], [{**a, "read": True}], day="2026-12-29")
+    assert rows[0].owner_ok() and yes == [row.saying_id] and notes == []
 
 
 def test_answers_mark_only_the_rows_said_yes_and_unchanged():

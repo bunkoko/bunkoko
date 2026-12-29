@@ -1044,7 +1044,7 @@ def g2_license(data: EpisodeData) -> dict[str, Any]:
     issues += [
         f"{sid}：名言のライセンス {m.license} は使えない（R1）"
         for sid, m in data.sayings.items()
-        if not is_usable(m.license)
+        if not (m.quoted or is_usable(m.license))  # 引用の行は R1 の例外（台帳の決まりで確かめた）
     ]
     return _gate(issues)
 

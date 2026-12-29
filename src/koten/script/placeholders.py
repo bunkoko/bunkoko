@@ -32,7 +32,7 @@
 - {{senjin:<SJ-…>}}・{{senjin_name:<SJ-…>}}・{{senjin_who:<SJ-…>}}・{{senjin_src:<SJ-…>}}
   先人のしたこと・名前・どんな人か（短い言い方）・出典
 - {{saying:<MG-…>}}・{{saying_about:<MG-…>}}・{{saying_src:<MG-…>}}
-  昔の人の言葉（名言の台帳 config/sayings.csv。声は確かめた読みで読む）・それが誰の、いつの、何の
+  名言（名言の台帳 config/sayings.csv の言葉。声は確かめた読みで読む）・それが誰の、いつの、何の
   言葉かの一文・出典。言葉は、章の始めの、記号だけの段落に置く
 - {{question:<的>}}・{{question2:<的>}}・{{answer:<的>}}・{{proposal:<的>}}
   的の一覧（回の企画の thesis）の問い（前半・後半）・答え・提案
@@ -80,7 +80,7 @@ FINDING_SAY_KINDS = (
 )
 FINDING_KINDS = ("finding", "finding_src", "finding_pop", "finding_limits", *FINDING_SAY_KINDS)
 SENJIN_KINDS = ("senjin", "senjin_name", "senjin_who", "senjin_src")
-SAYING_KINDS = ("saying", "saying_about", "saying_src")  # 昔の人の言葉（名言の台帳）
+SAYING_KINDS = ("saying", "saying_about", "saying_src")  # 名言の台帳
 PROPOSAL_KINDS = ("proposal", "proposal_say")  # 提案の文と、短い文に分けた言い方
 THESIS_KINDS = ("question", "question2", "answer", *PROPOSAL_KINDS)
 STORY_KINDS = ("synopsis", "scene")  # あらすじ・人物の状況（種類の名前は台帳の行の part と同じ）
@@ -137,7 +137,7 @@ def stat_keys(text: str) -> list[str]:
 
 
 def is_saying(seg: dict[str, Any]) -> bool:
-    """昔の人の短い言葉（名言）の段落か（kind が quote で、記号が {{saying:ID}} の段）。"""
+    """名言の段落か（kind が quote で、記号が {{saying:ID}} の段）。"""
     return seg.get("kind") == "quote" and (seg.get("text") or "").startswith("{{saying:")
 
 

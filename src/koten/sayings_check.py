@@ -3,6 +3,8 @@
 - 作品の番号・人・初出・底本が、青空文庫の一覧と合うか
 - 権利を license.py で判定し直して、台帳の判定と同じか（R1・R3・R4。訳した人の没年も見る）
 - 言葉が本文に一字ずつあるか
+
+権利の残る言葉（引用の行）は見ない。オーナーが、公式のページと見比べる（koten.sayings_page）。
 """
 
 from __future__ import annotations
@@ -51,6 +53,8 @@ def check_sources(
     """台帳の行の問題（空なら、すべて本文と権利が合う）。"""
     out = []
     for s in rows:
+        if s.quoted:
+            continue
         m = WORK_ID.match(s.work_id)
         w = listed.get(m[1]) if m else None
         if w is None:
