@@ -4,6 +4,7 @@ Playwright（Chromium）が無ければ、ブラウザで開いて確かめる�
 """
 
 import json
+import re
 
 import pytest
 
@@ -90,6 +91,52 @@ def test_thesis_section_escaped(tmp_path):
     assert "<b>仕事は" not in html
     assert html.index("承認できません") < html.index("この回の筋") < html.index("音声と台本")
     assert html.index("この回の筋") < html.index("台本の全文")
+
+
+END = "動画の終わり。音楽が少しずつ消える"
+
+
+@pytest.mark.parametrize(
+    ("plays", "quiet", "want"),
+    [
+        (
+            [(1, 0.0, 186.0), (2, 185.0, 400.0)],
+            [(95.0, 99.5)],
+            ["01:35 ごろ：引用した言葉を読むあいだ、音楽が消える", "03:05 ごろ：2 番の曲に替わる",
+             f"06:20 ごろ：{END}"],
+        ),
+        # 曲が 1 つだけなら、「替わる」と言わない
+        (
+            [(9, 0.0, 86.0), (9, 85.0, 233.0)],
+            [],
+            ["01:25 ごろ：9 番の曲が、頭からもう一度流れる", f"03:33 ごろ：{END}"],
+        ),
+        # 引用した言葉から始まる動画では、まだ流れていない音楽を「消える」と言わない
+        (
+            [(1, 7.8, 186.7)],
+            [(0.0, 7.8)],
+            ["00:07 ごろ：引用した言葉を読み終わって、音楽が流れ始める", f"02:46 ごろ：{END}"],
+        ),
+        # 引用した言葉で終わる動画では、音楽は戻らない
+        (
+            [(1, 0.0, 200.0)],
+            [(180.0, 200.0)],
+            ["03:00 ごろ：引用した言葉を読むあいだ、音楽が消える（動画の終わりまで）"],
+        ),
+    ],
+)  # fmt: skip
+def test_where_to_listen_for_the_music(tmp_path, plays, quiet, want):
+    music = {
+        "songs": [
+            {"n": n, "title": f"曲{n}", "artist": "作者", "level": "ふつう"}
+            for n in sorted({n for n, _, _ in plays})
+        ],
+        "plays": [{"n": n, "start": a, "end": b} for n, a, b in plays],
+        "quiet": [list(x) for x in quiet],
+    }
+    out = build_review_html(bundle(tmp_path, music=music), out_path(tmp_path))
+    part = out.read_text("utf-8").split("音楽を確かめる所：")[1].split("</ul>")[0]
+    assert re.findall(r"<li>(.*?)</li>", part) == want
 
 
 def test_no_thesis_no_section(tmp_path):

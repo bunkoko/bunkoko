@@ -210,6 +210,31 @@ def test_scenes():
     assert [s.key for s in mp.scenes(m)] == ["start"]
 
 
+def test_the_page_tells_where_there_is_no_music():
+    m = _manifest()
+
+    def html() -> str:
+        return mp.page(
+            [song(1)],
+            mp.scenes(m),
+            repo=Path("/x"),
+            voice=-21.0,
+            per_episode=2,
+            made_at=datetime(2026, 12, 30, 9, 5),
+            voiced_at=datetime(2026, 12, 17),
+        )
+
+    hush = "昔の人や有名な人の言葉を読むあいだは、音楽が消えます。"
+    assert f"<p>{hush}</p>" in html()
+    m.chapters[0].segments[0].kind = "quote"  # 引用した言葉（0〜20 秒）から始まる動画
+    start = "「動画の始め」では、言葉を読み終わる 20 秒ごろから、音楽が流れ始めます。"
+    assert f"<p>{hush}{start}</p>" in html()
+    for ch in m.chapters:
+        for seg in ch.segments:
+            seg.kind = "narration"
+    assert hush not in html()
+
+
 def test_try_makes_the_page_with_the_newest_voice(env, monkeypatch):
     monkeypatch.setattr(mp, "OPENING", 15.0)  # 長さの決まりは test_scenes で確かめる
     env.bgm.mkdir(parents=True)

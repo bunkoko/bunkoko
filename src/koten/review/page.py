@@ -320,15 +320,11 @@ def _music(b: ReviewBundle) -> str:
         f"<li>{_e(m['n'])} 番「{_e(m['title'])}」{_e(m['artist'])}（大きさ：{_e(m['level'])}）</li>"
         for m in songs
     )
-    plays, quiet = b.music.get("plays") or [], b.music.get("quiet") or []
-    places = [(p["start"], f"{p['n']} 番の曲に替わる") for p in plays[1:]]
     hush = "引用した言葉を読むあいだ"
     if (b.human_take or {}).get("audio_path"):
         hush = "引用した言葉か、録音した一言のあいだ"
-    places += [(a, f"{hush}、音楽が消える") for a, _ in quiet]
-    if plays:
-        places.append((max(0, plays[-1]["end"] - 20), "動画の終わり。音楽が少しずつ消える"))
-    rows = "".join(f"<li>{_clock(t)} ごろ：{_e(what)}</li>" for t, what in sorted(places))
+    places = _music_places(b.music.get("plays") or [], b.music.get("quiet") or [], hush)
+    rows = "".join(f"<li>{_clock(t)} ごろ：{_e(what)}</li>" for t, what in places)
     return _section(
         title,
         f"<ul>{items}</ul>\n<p>動画を再生して、音楽を確かめる所：</p>\n"
@@ -336,6 +332,26 @@ def _music(b: ReviewBundle) -> str:
         '<p class="small">「音声と台本」と「章ごとの音声」の節の音には、音楽は入っていません。'
         "曲を替えたいときは、「1 番と 4 番の曲にして」のように、Claude に伝えてください。</p>",
     )
+
+
+def _music_places(
+    plays: list[dict[str, Any]], quiet: list[list[float]], hush: str
+) -> list[tuple[float, str]]:
+    """音楽を聞いて確かめる所（動画の頭からの秒と、そこで起きること。早い順）。"""
+    out: list[tuple[float, str]] = []
+    end = plays[-1]["end"] if plays else 0
+    if plays and plays[0]["start"] > 0:
+        out.append((plays[0]["start"], "引用した言葉を読み終わって、音楽が流れ始める"))
+    for before, p in zip(plays, plays[1:], strict=False):
+        same = p["n"] == before["n"]
+        what = "番の曲が、頭からもう一度流れる" if same else "番の曲に替わる"
+        out.append((p["start"], f"{p['n']} {what}"))
+    for a, b in quiet:
+        if a > 0:  # 動画の頭からなら、まだ流れていない
+            out.append((a, f"{hush}、音楽が消える{'（動画の終わりまで）' if b >= end else ''}"))
+    if plays and not (quiet and quiet[-1][1] >= end):
+        out.append((max(0, end - 20), "動画の終わり。音楽が少しずつ消える"))
+    return sorted(out)
 
 
 def _sync(items: list[dict[str, Any]], base: Path) -> str:

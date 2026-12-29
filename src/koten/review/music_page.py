@@ -53,7 +53,8 @@ class Scene:
     label: str  # ページに出す名前
     start: float
     end: float
-    quiet: tuple[float, float] | None = None  # 音楽が消えるあいだ
+    quiet: tuple[float, float] | None = None  # この場面で聞く、音楽が消えるあいだ
+    silent: tuple[tuple[float, float], ...] = ()  # 場面の中の、音楽が消えるあいだの全部
 
 
 def scenes(manifest: VoiceManifest) -> list[Scene]:
@@ -71,7 +72,9 @@ def scenes(manifest: VoiceManifest) -> list[Scene]:
             found.append(Scene("quote", "引用した言葉を読む所", max(before), until, (a, b)))
     if found:
         out.append(min(found, key=lambda x: x.end - x.start))
-    return out
+    hush = quiet_spans(manifest)
+    inside = [tuple((a, b) for a, b in hush if a < s.end and b > s.start) for s in out]
+    return [replace(s, silent=x) for s, x in zip(out, inside, strict=True)]
 
 
 def _paragraphs(manifest: VoiceManifest) -> list[tuple[float, float]]:
@@ -186,7 +189,6 @@ def page(
         "after": after,
     }
     rows = "\n".join(_row(s, s.n not in lost) for s in songs)
-    quoted = any(s.quiet for s in found)
     return _PAGE.format(
         style=_STYLE,
         script=_SCRIPT,
@@ -196,12 +198,7 @@ def page(
         scenes=_radios("scene", [(s.key, f"{s.label}（{_length(s)}）") for s in found], "start"),
         levels=_radios("level", [(x, x) for x in LEVELS], level),
         rows=rows,
-        quote_note=(
-            "<p>「引用した言葉を読む所」では、昔の人や有名な人の言葉を読むあいだ、音楽が消えます。"
-            "</p>"
-            if quoted
-            else ""
-        ),
+        quote_note=_quote_note(found),
         hidden_note=(
             f"<p>「使わない」と決めた曲（{'・'.join(f'{n} 番' for n in hidden)}）は、出して"
             "いません。聞き直したいときは、Claude に伝えてください。</p>"
@@ -210,6 +207,21 @@ def page(
         ),
         rest=round(REST),
     )
+
+
+def _quote_note(found: Sequence[Scene]) -> str:
+    """引用した言葉のあいだは、音楽が消えること。動画がその言葉から始まるなら、流れ始める時刻も
+    （どの曲を押しても、初めは語りだけが聞こえるため）。"""
+    if not any(s.silent for s in found):
+        return ""
+    text = "昔の人や有名な人の言葉を読むあいだは、音楽が消えます。"
+    first = found[0]
+    if first.silent and first.silent[0][0] <= first.start:
+        text += (
+            f"「{first.label}」では、言葉を読み終わる {first.silent[0][1] - first.start:.0f} 秒"
+            "ごろから、音楽が流れ始めます。"
+        )
+    return f"<p>{text}</p>"
 
 
 def _length(s: Scene) -> str:
