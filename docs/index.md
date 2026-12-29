@@ -8,6 +8,7 @@ Obsidian で「docs」フォルダを開いたときの入口（2026-12-27 オ�
 |---|---|
 | ブランドの手引き（名前・ねらい・語り方・見た目・背景） | [brand](brand/brand.md) |
 | ChatGPT にブランドを理解してもらう手順 | [for_chatgpt](brand/for_chatgpt.md) |
+| 残っている仕事（1 本目の公開まで・そのあと） | [tasks](tasks.md) |
 | 動画のネタ帳 | [video_ideas](video_ideas.md) |
 | ChatGPT にサムネイルを作ってもらう情報と指示文 | [chatgpt_thumbnails](chatgpt_thumbnails.md) |
 | 動画の画面に入れる要素（ChatGPT に画面を作ってもらうとき） | [chatgpt_screens](chatgpt_screens.md) |
@@ -21,7 +22,8 @@ Obsidian で「docs」フォルダを開いたときの入口（2026-12-27 オ�
 | 全体の仕様 | [SPEC](SPEC.md) |
 | 台本の作り | [script_s](script_s.md) |
 | 声・画面・動画の書き出し | [m6_design](m6_design.md) |
-| 名言（動画の始めに引用する、昔の人の言葉） | [sayings](sayings.md) |
+| 動画の作り方・確かめ方・公開の日にすること | [m6_guide](m6_guide.md) |
+| 名言（動画の始めか、答えの章の始めに引用する、昔の人か最近の外国の人の短い言葉） | [sayings](sayings.md) |
 | Claude が場面の絵を描くとき（予備） | [scene_pictures](scene_pictures.md) |
 | 統計と研究の確かめ方 | [sources_check](sources_check.md) |
 

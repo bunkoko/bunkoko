@@ -6,8 +6,15 @@ YouTube チャンネル「黒猫の夜学」の資料のフォルダ。Obsidian 
 1. [brand/brand.md](brand/brand.md)：ブランドの手引き。どの仕事の前にも読む
 2. [index.md](index.md)：資料の入口
 3. 動画の画面を作るときは [chatgpt_screens.md](chatgpt_screens.md) と、`screens` フォルダのその動画の一覧。サムネイルを作るときは [chatgpt_thumbnails.md](chatgpt_thumbnails.md) と、`screens` フォルダの、その動画の名前の終わりが「-thumb」のファイル（指示文と、動画の台本の全文が入っている）
+   - 動画の一覧や「-thumb」のファイルが見つからないときは、描き始めずに、見つからないとオーナーに伝える
+   - 名前が `sample` で始まるファイルは見本なので、見本の画面の絵は作らない
 
 `decisions.md` は 50 万字を超える記録なので、全部は読まず、要る言葉で検索する。
+
+書いてあることが食い違うとき：
+- `brand/brand.md` と記録（`decisions.md` など）が違うときは、`brand/brand.md` に従う。
+- 記録どうしが違うときは、日付の新しいほうに従う。
+- `superpowers` フォルダと `research` フォルダは、作ったときの古い計画と調べなので、決まりとして使わない。
 
 ## 書いてよい場所
 - 書いてよいのは `memo` フォルダだけ。ファイルの名前は `chatgpt-題.md`（例：`chatgpt-video-ideas.md`）にし、本文の頭に日付を書く。
