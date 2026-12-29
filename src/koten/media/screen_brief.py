@@ -5,7 +5,8 @@
   台本の記号に DB の値を差し込んだものだけで、AI には書かせない
 - 場面・必ず描く物・くり返し出る人の姿は AI が書く（describe）。使えない答えの画面は空のまま
   残し、注意に出す
-- docs/screens/<回>.md に書く（to_markdown）。オーナーが、枠の中を ChatGPT に貼る
+- docs/screens/<回>.md に書く（to_markdown）。オーナーが、枠の中を ChatGPT に貼る。同じ一覧を、
+  プログラムが読む形でも残す（koten.visuals.screens）
 """
 
 from __future__ import annotations
@@ -80,13 +81,26 @@ class Screen:
     texts: list[str] = field(default_factory=list)  # 画面に出す文字（一字も変えない）
     scene: str = ""
     items: list[str] = field(default_factory=list)
+    chapter_id: str = ""
+    lines: list[str] = field(default_factory=list)  # 中の文の鍵（段落の ID#何番目の文か）
+    title_card: str = ""  # 章の題の段落の ID（題を出す画面だけ）
+    text_card: str = ""  # 文字の段落の ID（文字のある画面だけ）
 
 
-def _join(texts: Sequence[str]) -> str:
+@dataclass(frozen=True)
+class _Said:
+    """語りの 1 文。"""
+
+    at: float  # 動画の頭から
+    text: str
+    key: str
+
+
+def _join(lines: Sequence[_Said]) -> str:
     """語りをつなぐ。句点で終わらない文（歌・引用）のあとは、一字空ける。"""
     out = ""
-    for text in texts:
-        out += ("　" if out and text and out[-1] not in "。！？」　" else "") + text
+    for x in lines:
+        out += ("　" if out and x.text and out[-1] not in "。！？」　" else "") + x.text
     return out
 
 
@@ -149,11 +163,7 @@ class _Block:
     chapter: str
     spec: CardSpec | None
     ref: str
-    lines: list[tuple[float, str]]  # 文の始まりと、文
-
-    @property
-    def talk(self) -> str:
-        return _join([text for _, text in self.lines])
+    lines: list[_Said]
 
 
 def _blocks(manifest: VoiceManifest, by: Mapping[str, CardSpec]) -> list[_Block]:
@@ -162,35 +172,38 @@ def _blocks(manifest: VoiceManifest, by: Mapping[str, CardSpec]) -> list[_Block]
         for seg in ch.segments:
             if seg.kind == LISTENER_KIND:
                 continue  # 猫の一言のあいだは、前の画面を出したまま
-            lines = [(ch.offset + x.start, x.display) for x in seg.sentences]
-            lines = lines or [(ch.offset + seg.start, seg.display)]
+            said = [(x.start, x.display) for x in seg.sentences] or [(seg.start, seg.display)]
+            lines = [
+                _Said(ch.offset + at, text, f"{seg.seg_id}#{i}")
+                for i, (at, text) in enumerate(said)
+            ]
             spec = by.get(seg.seg_id)
             last = out[-1] if out else None
             if spec is None and last and last.spec is None and last.chapter_id == ch.chapter_id:
                 last.lines += lines
                 continue
             ref = str((seg.visual or {}).get("ref") or "")
-            out.append(_Block(lines[0][0], ch.chapter_id, ch.title, spec, ref, lines))
+            out.append(_Block(lines[0].at, ch.chapter_id, ch.title, spec, ref, lines))
     for a, b in zip(out, out[1:], strict=False):  # 読み終わる前に、文字の画面を消さない
         if a.spec is None or a.spec.type == "title_card" or b.spec or a.chapter_id != b.chapter_id:
             continue
         while len(b.lines) > 1 and b.start - a.start < MIN_TEXT:
             a.lines.append(b.lines.pop(0))
-            b.start = b.lines[0][0]
+            b.start = b.lines[0].at
     return out
 
 
-def _split(block: _Block, end: float, min_talk: float) -> list[tuple[float, str]]:
+def _split(block: _Block, end: float, min_talk: float) -> list[list[_Said]]:
     """文字の無い語りを、文の切れ目で min_talk 秒以上に分ける。足りない終わりは、前に足す。"""
-    out: list[tuple[float, str]] = []
-    for at, text in block.lines:
-        if out and at - out[-1][0] < min_talk:
-            out[-1] = (out[-1][0], _join([out[-1][1], text]))
+    out: list[list[_Said]] = []
+    for line in block.lines:
+        if out and line.at - out[-1][0].at < min_talk:
+            out[-1].append(line)
         else:
-            out.append((at, text))
-    if len(out) > 1 and end - out[-1][0] < min_talk:
-        text = out.pop()[1]
-        out[-1] = (out[-1][0], _join([out[-1][1], text]))
+            out.append([line])
+    if len(out) > 1 and end - out[-1][0].at < min_talk:
+        last = out.pop()
+        out[-1] += last
     return out
 
 
@@ -202,30 +215,38 @@ def build_screens(
     blocks = _blocks(manifest, {x.seg_id: x for x in specs})
     ends = [b.start for b in blocks[1:]] + [manifest.total_sec]
     out: list[Screen] = []
-    head: tuple[float, list[str], str] | None = None  # 次の画面に入れる、章の題と短い語り
+    said: list[list[_Said]] = []  # 画面ごとの語り
+    title: tuple[float, CardSpec] | None = None  # 次の画面に入れる章の題
+    short: list[_Said] = []  # 題のすぐあとの短い語り（次の画面に入れる）
     for block, end in zip(blocks, ends, strict=True):
         spec, length = block.spec, end - block.start
         if spec is not None and spec.type == "title_card":
-            head = (block.start, [f"{TITLE_HEAD}{spec.title}"], "")
+            title, short = (block.start, spec), []
             continue
-        held = out[-1] if out and head is None and out[-1].texts else None
-        if spec is None and held and length < HOLD_CARD:
-            held.talk = _join([held.talk, block.talk])
-            held.seconds = end - held.start
-            continue
-        if spec is None and head and length < SHORT_TALK and end < manifest.total_sec:
-            head = (head[0], head[1], _join([head[2], block.talk]))
+        if spec is None and title is None and out and length < HOLD_CARD:
+            last = out[-1]
+            if last.texts and last.chapter_id == block.chapter_id:
+                said[-1] += block.lines
+                last.seconds = end - last.start
+                continue
+        if spec is None and title and length < SHORT_TALK and end < manifest.total_sec:
+            short += block.lines
             continue
         kind, texts = card_texts(spec, block.ref) if spec else (TALK, [])
-        parts = [(block.start, block.talk)] if spec else _split(block, end, min_talk)
-        if head:
-            parts[0] = (head[0], _join([head[2], parts[0][1]]))
-            texts = [*head[1], *texts]
-            head = None
-        cuts = [at for at, _ in parts[1:]] + [end]
-        for (at, talk), until in zip(parts, cuts, strict=True):
-            out.append(Screen(len(out) + 1, block.chapter, kind, at, until - at, talk, texts))
-            texts = []  # 章の題は、分けた語りの始めの画面だけ
+        parts = [block.lines] if spec else _split(block, end, min_talk)
+        starts = [part[0].at for part in parts] + [end]
+        for i, part in enumerate(parts):
+            x = Screen(len(out) + 1, block.chapter, kind, starts[i], 0.0, "", texts)
+            x.chapter_id, x.text_card = block.chapter_id, spec.seg_id if spec else ""
+            if i == 0 and title:
+                x.start, x.title_card = title[0], title[1].seg_id
+                x.texts, part = [f"{TITLE_HEAD}{title[1].title}", *texts], short + part
+                title, short = None, []
+            x.seconds = starts[i + 1] - x.start
+            out.append(x)
+            said.append(list(part))
+    for x, lines in zip(out, said, strict=True):
+        x.talk, x.lines = _join(lines), [line.key for line in lines]
     return out
 
 

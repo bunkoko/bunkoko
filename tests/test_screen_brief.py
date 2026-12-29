@@ -98,6 +98,30 @@ def test_titles_and_short_talk_do_not_become_their_own_screens():
     assert talk.texts == ["章の題：答えの章"]
 
 
+def test_each_screen_knows_its_sentences_and_cards():
+    """絵を動画に入れるときは、文の鍵から、本物の声の時刻に合わせる（koten.visuals.screens）。"""
+    got = screens()
+    assert [x.lines for x in got] == [
+        ["ch0-s1#0", "ch0-s2#0"],
+        ["ch0-s2#1", "ch0-s2#2"],
+        ["ch1-s2#0", "ch1-s3#0", "ch1-s5#0"],
+        ["ch2-s2#0"],
+        ["ch2-s3#0"],
+    ]
+    assert [(x.title_card, x.text_card) for x in got] == [
+        ("", "ch0-s1"), ("", ""), ("ch1-s1", "ch1-s3"), ("ch2-s1", ""), ("", "ch2-s3"),
+    ]  # fmt: skip
+    assert [x.chapter_id for x in got] == ["ch0", "ch0", "ch1", "ch2", "ch2"]
+
+
+def test_a_short_end_of_the_talk_joins_the_screen_before():
+    parts = [long(name, 105) for name in "甲乙丙"]  # 15 秒ずつ
+    lines = [line("ch0-s1", "".join(parts) + "短い終わり。")]
+    got = build_screens(estimate_timing(lines, "E20261228-01"), [])
+    assert [x.talk for x in got] == [parts[0], parts[1], parts[2] + "短い終わり。"]
+    assert [x.lines for x in got] == [["ch0-s1#0"], ["ch0-s1#1"], ["ch0-s1#2", "ch0-s1#3"]]
+
+
 def test_a_text_screen_stays_until_it_can_be_read():
     lines = [
         line("ch0-s1", "短い歌", "quote", "MG-takuboku-te"),  # 句点で終わらない
