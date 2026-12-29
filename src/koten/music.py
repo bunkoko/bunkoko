@@ -5,7 +5,7 @@
 - 使うのは、YouTube の公式の「オーディオ ライブラリ」の「帰属表示が不要」の曲だけ。ほかの音源・
   ほかの決まりの行は、読むときに止める
 - 一覧に入るのは、オーナーが Mac で「帰属表示が不要」と確かめた曲だけ（checked_by がオーナー）
-- 曲のファイルは HDD（settings の bgm_dir）だけに置く。GitHub に入れるのは、この一覧だけ。
+- 曲のファイルは HDD（settings の bgm_dir）に置く。GitHub に入れるのは、この一覧だけ。
   一覧を書くのは Mac だけ（クラウドでは書かない。両方で書くと、つなぐときにぶつかる）
 - 動画に流すのは、オーナーが聞いて選んだ曲（use が「はい」）だけ。1 曲も無ければ、音楽なし
 - sha は曲のファイルの中身の指紋。入れ替わったファイルは使わない
@@ -15,10 +15,11 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import itertools
 import re
 import shutil
 import unicodedata
-from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 
@@ -200,7 +201,7 @@ def look_for_songs(
         if p.suffix.lower() == ".mp3" and not p.name.startswith(".") and p.name not in listed
     ]
     seen: set[str] = set()
-    n = next_number(songs)
+    numbers = free_numbers(songs, bgm)
     for p in [*paths, *placed]:
         title, artist = title_artist(p.name)
         try:
@@ -225,13 +226,20 @@ def look_for_songs(
         if seconds < MIN_SECONDS:
             found.short.append((title, seconds))
             continue
-        found.new.append(NewSong(n, p, sha, title, artist, seconds, marked))
-        n += 1
+        found.new.append(NewSong(next(numbers), p, sha, title, artist, seconds, marked))
     return found
 
 
-def next_number(songs: Sequence[Song]) -> int:
-    return max((s.n for s in songs), default=0) + 1
+def _file_name(n: int) -> str:
+    return f"{n:03d}.mp3"
+
+
+def free_numbers(songs: Sequence[Song], bgm: Path) -> Iterator[int]:
+    """新しい曲に付ける番号。HDD に同じ名前のファイルがある番号は飛ばす（オーナーが前から置いている
+    曲を、上書きしないため）。"""
+    for n in itertools.count(max((s.n for s in songs), default=0) + 1):
+        if not (bgm / _file_name(n)).exists():
+            yield n
 
 
 def copy_song(src: Path, dest: Path, sha: str) -> None:
@@ -250,7 +258,7 @@ def add_songs(songs: Sequence[Song], new: Sequence[NewSong], bgm: Path, *, day: 
     HDD でのファイルの名前は番号（003.mp3）。曲名の記号や、同じ名前のちがう曲に困らないように。"""
     out = list(songs)
     for x in new:
-        name = f"{x.n:03d}.mp3"
+        name = _file_name(x.n)
         copy_song(x.path, bgm / name, x.sha)
         out.append(
             Song(
@@ -273,6 +281,13 @@ def add_songs(songs: Sequence[Song], new: Sequence[NewSong], bgm: Path, *, day: 
 def _check_numbers(songs: Sequence[Song], numbers: Iterable[int]) -> None:
     if missing := sorted(set(numbers) - {s.n for s in songs}):
         raise MusicLedgerError(f"一覧に無い番号です：{'・'.join(map(str, missing))}")
+
+
+def songs_mark(songs: Iterable[Song]) -> str:
+    """番号と曲の組み合わせの目印。聞き比べのページを作ったあとに、同じ番号が別の曲になったことに
+    気づくため（外した曲の番号は、次に入れる曲が使う）。"""
+    text = "\n".join(f"{s.n}:{s.sha}" for s in sorted(songs, key=lambda s: s.n))
+    return hashlib.sha256(text.encode()).hexdigest()[:8]
 
 
 def choose(

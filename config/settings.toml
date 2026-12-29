@@ -7,8 +7,9 @@
 # （--whole-card で SD カードのほかのものも HDD のいちばん上へ写す）
 hdd_root = "/Volumes/HD-NRLD-A/koten"
 ssd_root = "~/koten-hot"
-# 自分の写真と BGM。内蔵 SSD の空きを使わないよう HDD に置く（D-032）。使うのは動画の書き出し（M6）と
-# 写真を数えるとき（episode visuals）だけで、検索と API は読まない。koten backup で控えも取る
+# 自分の写真と BGM。内蔵 SSD の空きを使わないよう HDD に置く（D-032）。使うのは動画の書き出し（M6）・
+# 写真を数えるとき（episode visuals）・音楽のコマンド（koten music）だけで、検索と API は読まない。
+# koten backup で控えも取る
 photos_dir = "/Volumes/HD-NRLD-A/koten/media/bg"
 bgm_dir = "/Volumes/HD-NRLD-A/koten/media/bgm"
 

@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -91,6 +91,27 @@ def choose_for(conn: sqlite3.Connection, episode_id: str, songs: Sequence[Song])
         )
 
 
+def take_back(conn: sqlite3.Connection, shas: Collection[str]) -> tuple[list[str], list[str]]:
+    """曲を「使わない」にしたか、外したとき：曲の入った承認済みの回の承認を外す。
+    （承認を外した回, 曲の入った公開済みの回）を返す。公開した動画は変えられないので、
+    知らせるだけ。"""
+    marks = ",".join("?" * len(shas))
+    rows = conn.execute(
+        "SELECT DISTINCT episode_id, state FROM media_usage JOIN episodes USING (episode_id) "
+        f"WHERE kind = ? AND state IN ('reviewed', 'published') AND path IN ({marks}) "
+        "ORDER BY episode_id",
+        (KIND, *shas),
+    ).fetchall()
+    taken = [r["episode_id"] for r in rows if r["state"] == "reviewed"]
+    why = "動画の曲を使わないことにした。動画を作り直して、もう一度確かめて承認する"
+    with conn:
+        conn.executemany(
+            "UPDATE episodes SET state = 'rendered', state_msg = ? WHERE episode_id = ?",
+            [(why, eid) for eid in taken],
+        )
+    return taken, [r["episode_id"] for r in rows if r["state"] == "published"]
+
+
 def last_used(
     conn: sqlite3.Connection, songs: Sequence[Song], episode_id: str = ""
 ) -> dict[int, tuple[int, str]]:
@@ -145,7 +166,7 @@ def tune_of(s: Settings, song: Song, level: str | None = None) -> Tune:
     if file_sha(path) != song.sha:
         raise MusicError(
             f"{song.n} 番の曲「{song.title}」のファイルの中身が、一覧に入れたときと違います"
-            f"（{path}）"
+            f"（{path}）。ターミナルの文字をコピーして、Claude の会話に貼ってください"
         )
     level = (song.level if level is None else level) or NORMAL
     size = under_db(s.section("music"), level)

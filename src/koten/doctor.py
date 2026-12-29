@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import platform
 import shutil
+import subprocess
 import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -120,7 +121,11 @@ def check_embed(s: Settings) -> Check:
 
 def check_ffmpeg() -> Check:
     path = shutil.which("ffmpeg")
-    return Check("ffmpeg", OK if path else NG, path or "見つかりません（brew install ffmpeg）")
+    if not path:
+        return Check("ffmpeg", NG, "見つかりません（brew install ffmpeg）")
+    # 「ffmpeg version 8.0 Copyright …」の 3 つ目の語が版
+    words = subprocess.run([path, "-version"], capture_output=True, text=True).stdout.split()
+    return Check("ffmpeg", OK, f"{path}（版 {words[2] if len(words) > 2 else '不明'}）")
 
 
 def check_python(system: str | None = None, machine: str | None = None) -> Check:

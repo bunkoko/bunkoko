@@ -151,6 +151,21 @@ def test_new_songs_are_found_and_added_with_the_number_as_the_name(folders):
     assert again.new == [] and [s.n for s in again.known] == [5, 6]
 
 
+def test_the_owners_own_files_on_the_hdd_are_not_overwritten(folders):
+    """曲の置き場所には、オーナーが前から持っている曲もある。同じ名前になる番号は飛ばす。"""
+    folder, bgm = folders
+    _put(folder, "Rain - A.mp3", "x", 2)
+    _put(folder, "Night - B.mp3", "y", 1)
+    _put(bgm, "001.mp3", "前からある曲", 90)
+    _put(bgm, "003.mp3", "前からある曲 2", 90)
+    got = _look(folder, bgm, marked=lambda p: p.parent == folder)
+    assert [x.n for x in got.new] == [2, 4] and got.unmarked == 2
+    rows = add_songs([], got.new, bgm, day="2026-12-30")
+    assert [(s.n, s.file) for s in rows] == [(2, "002.mp3"), (4, "004.mp3")]
+    assert (bgm / "001.mp3").read_text("utf-8") == "前からある曲"
+    assert (bgm / "003.mp3").read_text("utf-8") == "前からある曲 2"
+
+
 def test_old_files_and_other_sounds_are_only_counted(folders):
     folder, bgm = folders
     _put(folder, "old.mp3", "a", 15)

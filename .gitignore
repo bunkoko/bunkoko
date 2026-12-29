@@ -13,7 +13,7 @@ data/
 *.npy
 *.mp4
 *.wav
-# 音楽の曲は HDD だけに置く（「オーディオ ライブラリ」の決まりで、曲だけを配れない。docs/music.md）
+# 音楽の曲は GitHub に置かない（「オーディオ ライブラリ」の決まりで、曲だけを配れない。docs/music.md）
 *.mp3
 *.m4a
 *.flac

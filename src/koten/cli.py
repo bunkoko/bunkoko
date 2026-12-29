@@ -5152,36 +5152,52 @@ def _media_errors() -> tuple[type[Exception], ...]:
 def _run_steps(episode: str, steps: list[str], settings: str | None) -> None:
     """動画づくりの段を順に動かす。どこかで止まったら、理由を出して終わる（前の段の結果は残る）。"""
     from koten.db import connect
-    from koten.media import produce
+    from koten.runlock import BusyError, hold, lock_path
 
     s = _settings(settings)
     conn = connect(s.ssd_root)
     episode = _episode_id(episode, conn)
     try:
-        for step in steps:
-            typer.secho(f"── {step}", bold=True)
-            if step == "voice":
-                m = produce.step_voice(s, conn, episode, log=typer.echo)
-                typer.echo(f"音声：{produce._mmss(m.total_sec)}（{len(m.chapters)} 章）")
-            elif step == "visuals":
-                produce.step_visuals(s, conn, episode, log=typer.echo)
-            elif step == "render":
-                out, issues = produce.step_render(s, conn, episode, log=typer.echo)
-                typer.echo(f"動画：{out}")
-                for x in issues:
-                    typer.secho(f"G7：{x}", fg="yellow")
-            elif step == "kit":
-                produce.step_kit(s, conn, episode, log=typer.echo)
-            elif step == "review":
-                _, current = _episode_claims(s, episode)
-                holds = _episode_holds(s, conn, episode, current)
-                out, blockers = produce.step_review(s, conn, episode, holds=holds, log=typer.echo)
-                for b in blockers:
-                    typer.secho(f"承認できない理由：{b}", fg="red")
-                typer.echo(f"ブラウザで開く：open {out}")
+        # 同じ回を 2 つのターミナルで同時に作ると、途中のファイルを消し合う
+        with hold(lock_path(s.ssd_root, f"produce-{episode}")):
+            for step in steps:
+                typer.secho(f"── {step}", bold=True)
+                _run_step(s, conn, episode, step)
+    except BusyError as e:
+        typer.secho(
+            f"ほかのターミナルで、{episode} の動画を作っている途中です。終わってから、もう一度"
+            "貼ってください。",
+            fg="red",
+            err=True,
+        )
+        raise typer.Exit(1) from e
     except _media_errors() as e:
         typer.secho(str(e), fg="red", err=True)
         raise typer.Exit(1) from e
+
+
+def _run_step(s: Settings, conn, episode: str, step: str) -> None:
+    from koten.media import produce
+
+    if step == "voice":
+        m = produce.step_voice(s, conn, episode, log=typer.echo)
+        typer.echo(f"音声：{produce._mmss(m.total_sec)}（{len(m.chapters)} 章）")
+    elif step == "visuals":
+        produce.step_visuals(s, conn, episode, log=typer.echo)
+    elif step == "render":
+        out, issues = produce.step_render(s, conn, episode, log=typer.echo)
+        typer.echo(f"動画：{out}")
+        for x in issues:
+            typer.secho(f"G7：{x}", fg="yellow")
+    elif step == "kit":
+        produce.step_kit(s, conn, episode, log=typer.echo)
+    elif step == "review":
+        _, current = _episode_claims(s, episode)
+        holds = _episode_holds(s, conn, episode, current)
+        out, blockers = produce.step_review(s, conn, episode, holds=holds, log=typer.echo)
+        for b in blockers:
+            typer.secho(f"承認できない理由：{b}", fg="red")
+        typer.echo(f"ブラウザで開く：open {out}")
 
 
 @app.command("voice")
@@ -6373,6 +6389,28 @@ def _music_hdd(s: Settings) -> Path:
         ) from e
 
 
+def _take_back(s: Settings, songs) -> None:
+    """使わないことにした曲の入った、承認済みの動画の承認を外し、作り直し方を出す。"""
+    from koten.db import connect
+    from koten.media.episode_music import take_back
+
+    if not songs:
+        return
+    taken, published = take_back(connect(s.ssd_root), [x.sha for x in songs])
+    for eid in taken:
+        typer.secho(
+            f"承認済みの動画 {eid} に、使わないことにした曲が入っています。承認を外しました。"
+            f"動画を作り直す：uv run koten produce --episode {eid} --from render",
+            fg="yellow",
+        )
+    for eid in published:
+        typer.secho(
+            f"公開した動画 {eid} にも、使わないことにした曲が入っています。"
+            "「帰属表示が不要」でない曲だったときは、Claude に伝えてください。",
+            fg="yellow",
+        )
+
+
 def _song_line(x) -> str:
     by = f"（{x.artist}）" if x.artist else "（作者の名前は、ファイルの名前に無い）"
     return f"{x.n} 番「{x.title}」{by}{x.seconds // 60} 分 {x.seconds % 60:02d} 秒"
@@ -6467,8 +6505,8 @@ def music_add(
 
     if found.unmarked:
         typer.echo(
-            f"HDD の曲のフォルダに、「オーディオ ライブラリ」の印の無い曲が {found.unmarked} 個"
-            f"あります。動画には使いません（{bgm}）"
+            f"HDD の曲のフォルダに、「オーディオ ライブラリ」の曲だと分かる情報の無い曲が "
+            f"{found.unmarked} 個あります。動画には使いません（{bgm}）"
         )
 
     marked = [x for x in found.new if x.marked]
@@ -6497,8 +6535,8 @@ def music_add(
             ]
     for x in found.new:
         if not x.marked and _ask_song(
-            f"{_song_line(x)}\nYouTube の「オーディオ ライブラリ」の印が、ファイルにありません。"
-            f"「オーディオ ライブラリ」で「{LICENSE}」と出ていた曲ですか？",
+            f"{_song_line(x)}\nファイルの中に、YouTube の「オーディオ ライブラリ」の曲だと分かる"
+            f"情報がありません。「オーディオ ライブラリ」で「{LICENSE}」と出ていた曲ですか？",
             "はい（入れる）",
             "いいえ・分からない（入れない）",
         ):
@@ -6639,20 +6677,30 @@ def music_choose(
     use: Annotated[list[int] | None, typer.Option(help="動画で使う曲の番号（何度でも）")] = None,
     drop: Annotated[list[int] | None, typer.Option(help="使わない曲の番号（何度でも）")] = None,
     level: Annotated[str, typer.Option(help="音楽の大きさ（小さめ・ふつう・大きめ）")] = "ふつう",
+    page: Annotated[
+        str, typer.Option(help="聞き比べのページが書く、曲の目印（曲が替わっていたら止める）")
+    ] = "",
     settings: SettingsOpt = None,
 ) -> None:
     """オーナーが聞いて決めた「使う・使わない」を一覧に書く（聞き比べのページが作る 1 行）。"""
-    from koten.music import MusicLedgerError, choose, write_music
+    from koten.music import MusicLedgerError, choose, songs_mark, write_music
 
     s = _settings(settings)
     songs = _songs(s)
     if not use and not drop:
         raise _music_stop("使う曲の番号（--use）か、使わない曲の番号（--drop）を書いてください")
+    named = [x for x in songs if x.n in {*(use or []), *(drop or [])}]
+    if page and page != songs_mark(named):
+        raise _music_stop(
+            "聞き比べのページを作ったあとに、曲の一覧が替わりました。何も書いていません。"
+            "聞き比べのページをもう一度作る：uv run koten music try --episode latest"
+        )
     try:
         songs = choose(songs, use=use or [], drop=drop or [], level=level)
     except MusicLedgerError as e:
         raise _music_stop(str(e)) from e
     write_music(s.config_dir, songs)
+    _take_back(s, [x for x in songs if x.n in (drop or [])])
     usable = [x for x in songs if x.usable]
     names = "・".join(f"{x.n} 番「{x.title}」" for x in usable)
     if usable:
@@ -6680,6 +6728,7 @@ def music_remove(
     for x in gone:
         (bgm_dir(s) / x.file).unlink(missing_ok=True)
         typer.echo(f"外しました：{_song_line(x)}")
+    _take_back(s, gone)
     typer.echo(
         "「ダウンロード」フォルダに同じ曲が残っていたら、ゴミ箱に入れてください（残っていると、"
         "次に曲を入れるときに、また尋ねます）。"

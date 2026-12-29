@@ -94,6 +94,17 @@ def render_episode(
         shutil.rmtree(tmp)  # 前に途中で止まったときの残り
     tmp.mkdir(parents=True)
     try:
+        sound, inside = ["-map", "0:v:0", "-map", "1:a:0"], None
+        if music:  # 画面より先に作る（曲を開けないとき、画面を全部作ったあとで止まらない）
+            log(f"音楽を重ねる：{'・'.join(f'「{t.title}」' for t in music)}")
+            try:
+                maker = BedMaker(manifest, media, tmp / "music", ffmpeg_path)
+                bed = maker.write(tmp / "music.wav", music)
+                inside = record(maker, music)
+            except MusicError as e:
+                raise RenderError(str(e)) from e
+            sound = ["-i", str(bed), "-filter_complex", mix_filter(1, 2)]
+            sound += ["-map", "0:v:0", "-map", "[a]"]
         videos: list[tuple[ChapterTiming, Path]] = []
         for ch, chapter_shots, counts in plan:
             parts = []
@@ -127,17 +138,6 @@ def render_episode(
         )
         wav_list = tmp / "episode-audio.txt"
         wav_list.write_text("".join(_file_line(media / ch.wav) for ch, _ in videos), "utf-8")
-        sound, inside = ["-map", "0:v:0", "-map", "1:a:0"], None
-        if music:
-            log(f"音楽を重ねる：{'・'.join(f'「{t.title}」' for t in music)}")
-            try:
-                maker = BedMaker(manifest, media, tmp / "music", ffmpeg_path)
-                bed = maker.write(tmp / "music.wav", music)
-                inside = record(maker, music)
-            except MusicError as e:
-                raise RenderError(str(e)) from e
-            sound = ["-i", str(bed), "-filter_complex", mix_filter(1, 2)]
-            sound += ["-map", "0:v:0", "-map", "[a]"]
         _run(
             [ffmpeg_path, *_concat_input(video_list), *_concat_input(wav_list), *sound]
             + ["-c:v", "copy", *AUDIO, "-movflags", "+faststart", str(final_tmp)],

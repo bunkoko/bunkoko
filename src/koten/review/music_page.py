@@ -17,7 +17,7 @@ import html
 import json
 import shlex
 import shutil
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
@@ -25,7 +25,7 @@ from pathlib import Path
 import numpy as np
 
 from koten.media.model import VoiceManifest
-from koten.music import LEVELS, MUSIC_FILE, NORMAL, Song
+from koten.music import LEVELS, MUSIC_FILE, NORMAL, Song, songs_mark
 from koten.render.music import (
     FADE_END,
     QUIET_FADE,
@@ -62,7 +62,7 @@ def scenes(manifest: VoiceManifest) -> list[Scene]:
     end = next((b for _, b in spans if b >= OPENING), spans[-1][1])
     out = [Scene("start", "動画の始め", 0.0, min(end + TAIL, total))]
     found = []
-    for a, b in quiet_spans(manifest):
+    for a, b in quiet_spans(manifest, ("quote",)):
         before = [x for x, _ in spans if x <= a - AROUND]
         after = [y for _, y in spans if y >= b + AROUND]
         if before and after:
@@ -143,7 +143,7 @@ def _add(voice: np.ndarray, bed: np.ndarray) -> np.ndarray:
 # --- ページ --------------------------------------------------------------------
 
 
-def command_parts(repo: Path, voice: float) -> tuple[str, str]:
+def command_parts(repo: Path, songs: Iterable[Song], voice: float) -> tuple[str, str]:
     """ターミナルに貼る 1 行の、始めと終わり（あいだに、選んだ曲の番号が入る）。
 
     選んだ結果を一覧に書き、一覧だけを GitHub に入れる。もう一度貼っても困らない。語りの大きさ
@@ -151,8 +151,9 @@ def command_parts(repo: Path, voice: float) -> tuple[str, str]:
     where, name = shlex.quote(str(repo)), f"config/{MUSIC_FILE}"
     message = f"音楽の曲を選んだ・語りの大きさ{voice:.1f}LUFS"
     return (
-        f"cd {where} && uv run koten music choose",
-        f" && {{ git diff --quiet HEAD -- {name} || git commit -qm {message} -- {name}; }}"
+        f"cd {where} && uv run koten music choose --page {songs_mark(songs)}",
+        f" && git add {name}"
+        f" && {{ git diff --cached --quiet -- {name} || git commit -qm {message} -- {name}; }}"
         " && git pull -q --no-rebase --no-edit && git push -q && echo 終わりました",
     )
 
@@ -167,7 +168,7 @@ def page(
     made_at: datetime,
     voiced_at: datetime,
 ) -> str:
-    before, after = command_parts(repo, voice)
+    before, after = command_parts(repo, songs, voice)
     chosen = [s for s in songs if s.usable]
     level = next((s.level for s in chosen if s.level), NORMAL)
     data = {
@@ -431,6 +432,7 @@ _PAGE = """<!DOCTYPE html>
 <span id="copied" hidden>コピーしました。ターミナルに貼って、Enter を押してください。</span>
 <span id="by-hand" hidden>コピーできませんでした。枠の中の文字を選んで、⌘C でコピーしてください。</span></p>
 <code id="line"></code>
+<p>台本を作り直す 1 行など、ほかの 1 行がターミナルで動いているあいだは、終わるのを待ってから貼ってください。</p>
 <p>「終わりました」と出たら、ページを閉じてください。HDD は、ページを閉じてから取り外してください。</p>
 </div>
 <script type="application/json" id="data">{data}</script>

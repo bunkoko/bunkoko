@@ -87,10 +87,22 @@ def test_choosing_again_takes_back_the_approval(conn):
     assert state("E1") == "rendered" and em.chosen(conn, "E1") == [song(2).sha]
     em.choose_for(conn, "E4", [])  # まだ動画を作っていない回は、状態を変えない
     assert state("E4") == "planned" and em.chosen(conn, "E4") == []
-    for eid, message in (("E2", "変えられません"), ("E9", "ありません")):
+    conn.execute("UPDATE episodes SET state = 'published' WHERE episode_id = 'E3'")
+    for eid, message in (("E2", "変えられません"), ("E3", "変えられません"), ("E9", "ありません")):
         with pytest.raises(ReviewError, match=message):
             em.choose_for(conn, eid, yes(1))
         assert em.chosen(conn, eid) is None
+
+
+def test_a_song_put_aside_takes_back_the_approval(conn):
+    """使わないことにした曲の入った、承認済みの動画の承認を外す。公開した動画は知らせるだけ。"""
+    for eid in ("E1", "E2", "E3", "E4"):
+        em.save_choice(conn, eid, yes(1, 2))
+    conn.execute("UPDATE episodes SET state = 'published' WHERE episode_id = 'E3'")
+    assert em.take_back(conn, [song(9).sha]) == ([], [])
+    assert em.take_back(conn, [song(2).sha, song(9).sha]) == (["E1"], ["E3"])
+    states = dict(conn.execute("SELECT episode_id, state FROM episodes").fetchall())
+    assert states == {"E1": "rendered", "E2": "discarded", "E3": "published", "E4": "planned"}
 
 
 def test_no_songs_means_no_music_and_nothing_is_written(conn):

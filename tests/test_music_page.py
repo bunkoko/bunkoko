@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from koten.music import LEVELS
+from koten.music import LEVELS, songs_mark
 from koten.render.music import RATE, save_wav
 from koten.review import music_page as mp
 from tests.test_music import song
@@ -103,7 +103,8 @@ def test_switching_keeps_the_place_in_the_narration(page):
 
 def test_the_line_has_every_song(page):
     # いまの選びが初めから入っている
-    head = "cd /Users/x/koten && uv run koten music choose"
+    mark = songs_mark([song(1), song(2), song(3)])
+    head = f"cd /Users/x/koten && uv run koten music choose --page {mark}"
     line = lambda: page.text_content("#line")  # noqa: E731
     assert line().startswith(f"{head} --use 1 --drop 2 --drop 3 --level 大きめ && ")
     assert line().endswith(" && echo 終わりました") and "語りの大きさ-20.8LUFS" in line()

@@ -3,7 +3,7 @@
 動画と同じ長さの wav を 1 つ作るところまで。語りとの重ね合わせは、koten.render.ffmpeg の最後の所
 （mix_filter）でする。語りの音には、ここでは触らない。
 
-1. quiet_spans：昔の人や有名な人の言葉（引用の段落）を読むあいだは、音楽を消す
+1. quiet_spans：昔の人や有名な人の言葉（引用の段落）を読むあいだと、人の一言のあいだは、音楽を消す
 2. plan_plays：どの曲を、いつからいつまで流すか。1 の静けさの中か、章の変わり目で替える
 3. loudness・tune_gain：語りと曲の大きさを LUFS（人の耳で感じる大きさ）で測り、倍率を決める
 4. BedMaker：語りと曲を一度だけ測ってほどき、「曲だけの音」を何通りでも書く
@@ -16,7 +16,7 @@ import math
 import re
 import subprocess
 import wave
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Collection, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -33,13 +33,16 @@ MIN_PLAY = 45.0  # 1 つの曲を、これより短く切らない（秒）
 FADE_START, FADE_END = 1.0, 4.0  # 動画の始めと終わり（秒）
 FADE_IN, FADE_OUT = 1.5, 3.0  # 章の変わり目で曲が替わるとき（秒）
 OVERLAP = 1.0  # 章の変わり目で、前の曲が次の曲の頭に重なる長さ（秒）
+# 読むあいだ音楽を消す段落：引用の言葉と、人の一言（録った声の大きさは、語りとそろっていない）
+QUIET_KINDS = ("quote", "human_take")
 QUIET_FADE = 2.0  # 引用の言葉の前に消え、あとに戻るまで（秒）
 
 STEREO = f"aresample={RATE},aformat=sample_fmts=fltp:channel_layouts=stereo"
 PEAK_ROOM = 4.0  # 曲のいちばん大きい 3 秒でも、決めた大きさからこれだけしか超えない（LU）
 SILENT = -69.0  # ebur128 は、音の無いものを −70 と答える
-# 語りはモノラルなので、両方の耳に 0.707 倍で入る（ffmpeg の決まり）。1.0 までの残りより小さく
-MAX_AMPLITUDE = 0.28
+# 語りはモノラルなので、両方の耳に 0.707 倍で入る（ffmpeg の決まり。24kHz から 48kHz に直すときの
+# はみ出しを入れても、雑音で測って 0.79 まで）。曲を足しても 1.0 を超えない大きさ
+MAX_AMPLITUDE = 0.2
 
 
 class MusicError(RuntimeError):
@@ -86,14 +89,16 @@ def mix_filter(voice: int, music: int) -> str:
 # --- 引用の言葉のあいだは消す ------------------------------------------------------
 
 
-def quiet_spans(manifest: VoiceManifest) -> list[tuple[float, float]]:
-    """音楽を消すあいだ（動画の頭からの秒。早い順）：昔の人や有名な人の言葉を読む段落。
+def quiet_spans(
+    manifest: VoiceManifest, kinds: Collection[str] = QUIET_KINDS
+) -> list[tuple[float, float]]:
+    """音楽を消すあいだ（動画の頭からの秒。早い順）：昔の人や有名な人の言葉を読む段落と、人の一言。
 
     消えて戻る前に次の引用が来るなら、つないで 1 つにする（ふくらんですぐ消える音にしない）。"""
     out: list[tuple[float, float]] = []
     for ch in manifest.chapters:
         for seg in ch.segments:
-            if seg.kind != "quote":
+            if seg.kind not in kinds:
                 continue
             a, b = ch.offset + seg.start, ch.offset + seg.end
             if out and a - out[-1][1] < 3 * QUIET_FADE:

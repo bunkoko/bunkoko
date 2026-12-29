@@ -322,7 +322,10 @@ def _music(b: ReviewBundle) -> str:
     )
     plays, quiet = b.music.get("plays") or [], b.music.get("quiet") or []
     places = [(p["start"], f"{p['n']} 番の曲に替わる") for p in plays[1:]]
-    places += [(a, "引用した言葉を読むあいだ、音楽が消える") for a, _ in quiet]
+    hush = "引用した言葉を読むあいだ"
+    if (b.human_take or {}).get("audio_path"):
+        hush = "引用した言葉か、録音した一言のあいだ"
+    places += [(a, f"{hush}、音楽が消える") for a, _ in quiet]
     if plays:
         places.append((max(0, plays[-1]["end"] - 20), "動画の終わり。音楽が少しずつ消える"))
     rows = "".join(f"<li>{_clock(t)} ごろ：{_e(what)}</li>" for t, what in sorted(places))

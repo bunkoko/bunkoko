@@ -18,11 +18,13 @@ from koten.cli import app
 from koten.config import DEFAULT_CONFIG_DIR, load_settings
 from koten.db import connect
 from koten.media import produce
+from koten.media.episode_music import chosen, save_choice
 from koten.media.model import MANIFEST, media_dir
 from koten.media.prepare import NOTICE_ADVICE, used_ids
 from koten.render.ffmpeg import probe_duration
 from koten.voice.voicevox import VoicevoxClient
 from tests.m4_corpus import build
+from tests.test_music import song
 from tests.test_script import planned, run
 from tests.test_voice_synth import ENDPOINT, FakeEngine
 
@@ -94,6 +96,7 @@ def test_produce_from_script_to_approval(env, tmp_path):
     engine = FakeEngine()
     client = VoicevoxClient(ENDPOINT, 3, client=httpx.Client(transport=httpx.MockTransport(engine)))
     logs: list[str] = []
+    save_choice(conn, eid, [song(1)])
 
     # 音声：同じ speaker が両方に渡る・時刻が残る・状態が voiced
     m = produce.step_voice(s, conn, eid, client=client, log=logs.append)
@@ -120,6 +123,7 @@ def test_produce_from_script_to_approval(env, tmp_path):
         )
     }
     assert used == set(shots.photos_used)
+    assert chosen(conn, eid) == [song(1).sha]  # この回の曲の選びは、声と画面を作り直しても残る
 
     # 組み立て：長さが音声と合う。G7（章の長さ）は、この小さな台本では範囲の外になる
     out, issues = produce.step_render(s, conn, eid, log=logs.append)

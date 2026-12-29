@@ -14,7 +14,7 @@ from typer.testing import CliRunner
 from koten.cli import app
 from koten.config import load_settings
 from koten.db import connect
-from koten.media.episode_music import chosen
+from koten.media.episode_music import chosen, save_choice
 from koten.media.model import (
     MANIFEST,
     ChapterTiming,
@@ -24,9 +24,10 @@ from koten.media.model import (
     exports_dir,
     media_dir,
 )
-from koten.music import load_music, write_music
+from koten.music import load_music, songs_mark, write_music
 from koten.render.music import RATE
 from koten.review import music_page as mp
+from koten.runlock import hold, lock_path
 from tests.test_music import song
 
 pytestmark = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg がありません")
@@ -130,7 +131,7 @@ def test_add_one_by_one_and_stop(env):
 def test_a_file_without_the_library_mark_is_asked_alone(env):
     _mp3(env.downloads, "Mine.mp3", library=False)
     res = env.add("0\n")
-    assert "「オーディオ ライブラリ」の印が、ファイルにありません" in res.output
+    assert "「オーディオ ライブラリ」の曲だと分かる情報がありません" in res.output
     assert "作者の名前は、ファイルの名前に無い" in res.output
     assert res.exit_code == 2 and "曲がまだ 1 曲もありません" in res.output
 
@@ -258,8 +259,10 @@ def test_try_makes_the_page_with_the_newest_voice(env, monkeypatch):
     assert "3 番の曲「曲3」のファイルが、HDD にありません" in again
 
 
-def test_the_line_from_the_page_commits_only_the_list(env, tmp_path):
-    """ページが作る 1 行を、本物の git で動かす（uv は、一覧を書き換えるだけの置き換え）。"""
+@pytest.mark.parametrize("listed", [True, False])
+def test_the_line_from_the_page_commits_only_the_list(env, tmp_path, listed):
+    """ページが作る 1 行を、本物の git で動かす（uv は、一覧を書き換えるだけの置き換え）。
+    listed が False なら、一覧がまだ GitHub に無いとき。"""
     repo, remote, tools = tmp_path / "ko ten", tmp_path / "remote.git", tmp_path / "bin"
     tools.mkdir()
     (tools / "uv").write_text('#!/bin/sh\necho "$@" > config/music.csv\n', "utf-8")
@@ -270,7 +273,8 @@ def test_the_line_from_the_page_commits_only_the_list(env, tmp_path):
     subprocess.run([*git, "init", "-q", "--bare", str(remote)], check=True)
     subprocess.run([*git, "init", "-q", str(repo)], check=True)
     (repo / "config").mkdir()
-    (repo / "config/music.csv").write_text("前\n", "utf-8")
+    if listed:
+        (repo / "config/music.csv").write_text("前\n", "utf-8")
     (repo / "ほか.txt").write_text("前\n", "utf-8")
     for args in (["add", "."], ["commit", "-qm", "始め"], ["remote", "add", "origin", str(remote)],
                  ["push", "-q", "-u", "origin", "HEAD"]):  # fmt: skip
@@ -278,7 +282,7 @@ def test_the_line_from_the_page_commits_only_the_list(env, tmp_path):
     (repo / "ほか.txt").write_text("直している途中\n", "utf-8")
     subprocess.run([*git, "add", "ほか.txt"], cwd=repo, check=True)
 
-    before, after = mp.command_parts(repo, -21.34)
+    before, after = mp.command_parts(repo, [song(1), song(2)], -21.34)
     line = f"{before} --use 1 --drop 2 --level ふつう{after}"
     path = {"PATH": f"{tools}{os.pathsep}{os.environ['PATH']}"}
     for _ in range(2):  # もう一度貼っても困らない
@@ -293,7 +297,8 @@ def test_the_line_from_the_page_commits_only_the_list(env, tmp_path):
     ).stdout.split()  # fmt: skip
     assert log[:2] == ["音楽の曲を選んだ・語りの大きさ-21.3LUFS", "config/music.csv"]
     assert (repo / "config/music.csv").read_text("utf-8").strip() == (
-        "run koten music choose --use 1 --drop 2 --level ふつう"
+        f"run koten music choose --page {songs_mark([song(2), song(1)])}"
+        " --use 1 --drop 2 --level ふつう"
     )
 
 
@@ -329,6 +334,59 @@ def test_choose_list_remove_and_pick(env):
     assert res.exit_code == 0 and [s.n for s in env.songs()] == [1, 3]
     assert not (env.bgm / "002.mp3").exists() and (env.bgm / "003.mp3").exists()
     assert "動画で使う曲：なし" in env.run("choose", "--drop", "1", "--drop", "3").output
+
+
+def test_an_old_page_does_not_choose_another_song(env):
+    """外した曲の番号は、次に入れる曲が使う。前に開いたページの 1 行が、別の曲を選ばないように。"""
+    write_music(env.path.parent, [song(1), song(2)])
+    old = ["--page", songs_mark([song(1), song(2)])]
+    write_music(env.path.parent, [song(1), song(2, sha="f" * 16), song(3)])
+    res = env.run("choose", *old, "--use", "2", "--drop", "1")
+    assert res.exit_code == 2 and "ページをもう一度作る" in res.output
+    assert not any(x.use for x in env.songs())
+    # 曲が増えただけなら、前に開いたページの 1 行も使える
+    write_music(env.path.parent, [song(1), song(2), song(3)])
+    assert env.run("choose", *old, "--use", "2", "--drop", "1").exit_code == 0
+    assert [x.use for x in env.songs()] == ["いいえ", "はい", ""]
+
+
+def test_a_song_put_aside_takes_back_the_approval(env):
+    env.bgm.mkdir(parents=True)
+    rows = [song(n, file=f"00{n}.mp3", use="はい") for n in (1, 2, 3)]
+    write_music(env.path.parent, rows)
+    for x in rows:
+        (env.bgm / x.file).write_text("曲", "utf-8")
+
+    def state(eid: str) -> str:
+        return env.conn.execute(
+            "SELECT state FROM episodes WHERE episode_id = ?", (eid,)
+        ).fetchone()[0]
+
+    for eid, day, to in (("E1", "2026-12-28", "published"), ("E2", "2026-12-30", "reviewed")):
+        env.episode(eid, day)
+        save_choice(env.conn, eid, rows[:2])
+        env.conn.execute("UPDATE episodes SET state = ? WHERE episode_id = ?", (to, eid))
+        env.conn.commit()
+    # 動画に入っていない曲なら、何も変わらない
+    assert "承認" not in env.run("choose", "--use", "1", "--use", "2", "--drop", "3").output
+    out = env.run("remove", "--n", "2").output
+    assert "承認済みの動画 E2 に" in out and "--episode E2 --from render" in out
+    assert "公開した動画 E1 にも" in out
+    assert (state("E1"), state("E2")) == ("published", "rendered")
+    env.conn.execute("UPDATE episodes SET state = 'reviewed' WHERE episode_id = 'E2'")
+    env.conn.commit()
+    assert "承認を外しました" in env.run("choose", "--use", "3", "--drop", "1").output
+    assert state("E2") == "rendered"
+
+
+def test_two_terminals_do_not_make_the_same_video(env):
+    """同じ回をもう 1 つのターミナルで作っているあいだは、待つように言って止まる。"""
+    env.episode("E1", "2026-12-30")
+    ask = ["render", "--episode", "latest", "--settings", str(env.path)]
+    with hold(lock_path(env.s.ssd_root, "produce-E1")):
+        res = CliRunner().invoke(app, ask)
+    assert res.exit_code == 1 and "ほかのターミナルで、E1 の動画を作っている途中" in res.output
+    assert "ほかのターミナル" not in CliRunner().invoke(app, ask).output  # 終われば動く
 
 
 def test_a_broken_list_tells_what_to_do(env):
