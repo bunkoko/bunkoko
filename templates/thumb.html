@@ -4,16 +4,18 @@
 <meta charset="utf-8">
 <!--
   サムネイル（1280×720。koten.visuals.cards.render_thumbnails が値を差し込んで撮る）。
-  body の class：主役（number・worry・question）、地（light・dark）、場面（templates/thumb/ の
-  場面の絵の名前）。
-  左に主役の言葉か数字、右に場面の絵と黒い猫。黒地では猫に白いふちを付ける。
-  絵は templates/thumb/ の SVG（docs/research/2026-12-22-black-cat/thumb_parts.py が書き出す）を
-  そのまま入れる。外のフォント・画像・スクリプトは読まない。
-  #fit の中が枠に収まるまで --fs を下げる。数字の 1 枚で小さくなるのは数字だけ。
+  文字の置き方は、オーナーが選んだ成功例（docs/brand/img/thumb_success.png）と同じ：左に、小さい行と、
+  幅いっぱいの大きい行（.big）。大きい行の言葉に空色を付ける。
+  body の class：主役（number・worry・question）、地（light・dark）、絵（picture＝ChatGPT の絵、
+  ほかは templates/thumb/ の場面の絵の名前）。
+  ChatGPT の絵（.art）は全面に敷く。左は背景の色だけなので、その上に文字を置く。--panel は、文字を
+  置ける幅（絵のいちばん左まで）。行の大きさ（--big・--small）は、置ける幅と高さに合わせて
+  render_thumbnails が決める。行の区切りの無い文（.free）だけは、#fit に収まるまで --fs を下げる。
+  外のフォント・画像・スクリプトは読まない。
 -->
 <style>
-  :root { --fs: 84px; --ink: #161616; --ground: #f2f2f0; --paper: #cfcfcf; --sub: #555555; --sky: #86cff5; --rim: transparent; }
-  .dark { --ink: #ffffff; --ground: #161616; --paper: #5c5c5c; --sub: #bdbdbd; --rim: #ffffff; }
+  :root { --fs: 84px; --big: 108px; --small: 54px; --panel: ${panel}px; --ink: #161616; --ground: ${ground}; --paper: #cfcfcf; --sub: #555555; --sky: #86cff5; --rim: transparent; }
+  .dark { --ink: #ffffff; --paper: #5c5c5c; --sub: #bdbdbd; --rim: #ffffff; }
   * { margin: 0; padding: 0; box-sizing: border-box; }
   html, body { width: 1280px; height: 720px; overflow: hidden; }
   body {
@@ -23,8 +25,9 @@
       "Yu Gothic", "YuGothic", "IPAexGothic", "IPAGothic", sans-serif;
     font-feature-settings: "palt";
   }
+  .art { position: absolute; left: 0; top: 0; width: 1280px; height: 720px; }
   svg { position: absolute; left: 700px; top: 50px; width: 560px; height: 640px; overflow: visible; }
-  .number svg { left: 772px; top: 96px; width: 482px; height: 550px; }
+  .number svg { left: 772px; top: 96px; width: 482px; height: 550px; } /* 座る猫は背が高い */
   .ink { fill: var(--ink); }
   .line { fill: none; stroke: var(--ink); stroke-linecap: round; }
   .pale { fill: none; stroke: var(--paper); stroke-linecap: round; }
@@ -40,42 +43,24 @@
   .doors .pose { transform: translate(444px, 177px) translate(-340px, -101px); }
   .plain .pose { transform: translate(281px, 401px) scale(1.7) translate(-340px, -101px); }
 
-  main {
-    position: absolute;
-    left: 64px; top: 56px;
-    width: 640px; height: 608px;
-    display: flex; flex-direction: column; justify-content: center;
-  }
-  #fit { flex: none; width: 640px; height: 608px; display: flex; align-items: center; }
-  .words {
-    font-size: var(--fs);
-    font-weight: 900;
-    line-height: 1.28;
-    word-break: auto-phrase;
-    text-wrap: balance;
-  }
-  .words span { display: block; white-space: nowrap; }
-  mark { color: inherit; white-space: nowrap; background: linear-gradient(transparent 58%, var(--sky) 58%, var(--sky) 94%, transparent 94%); }
-
-  .number #fit { height: 280px; }
-  .number .words { line-height: 1.1; white-space: nowrap; letter-spacing: -0.02em; }
-  .number .words small { font-size: 0.52em; }
-  .number mark { background: linear-gradient(transparent 56%, var(--sky) 56%, var(--sky) 92%, transparent 92%); }
+  main { position: absolute; left: 48px; top: 48px; width: var(--panel); height: 624px; }
+  .number main { height: 560px; }
+  #fit { width: 100%; height: 100%; display: flex; align-items: center; }
+  .words { font-weight: 900; }
+  .row { display: block; width: max-content; white-space: nowrap; font-size: var(--small); line-height: 1.34; }
+  .row.big { font-size: var(--big); line-height: 1.26; }
+  .row.label { width: var(--panel); white-space: normal; font-size: 34px; line-height: 1.45; word-break: auto-phrase; text-wrap: balance; }
+  .row.big small { font-size: 0.56em; }
+  .free { font-size: var(--fs); line-height: 1.28; word-break: auto-phrase; text-wrap: balance; }
+  mark { color: inherit; background: linear-gradient(transparent 56%, var(--sky) 56%, var(--sky) 95%, transparent 95%); }
   .dark mark { color: var(--sky); background: none; }
-  .label, .year, .source { display: none; font-weight: 700; word-break: auto-phrase; }
-  .number .label, .number .year, .number .source { display: block; }
-  .label { width: 690px; font-size: 34px; line-height: 1.45; text-wrap: balance; }
-  .year { font-size: 40px; line-height: 1.5; }
-  .source { font-size: 28px; line-height: 1.4; color: var(--sub); }
+  .source { display: none; position: absolute; left: 48px; bottom: 32px; width: var(--panel); font-weight: 700; font-size: 24px; line-height: 1.4; color: var(--sub); }
+  .number .source { display: block; }
 </style>
 </head>
 <body class="${mode}">
-<svg viewBox="0 0 560 640">${scene}<g class="pose">${cat}</g></svg>
-<main>
-  <p class="label">${label}</p>
-  <div id="fit"><div class="words">${words}</div></div>
-  <p class="year">${year}</p>
-  <p class="source">出典：${source}</p>
-</main>
+${art}
+<main><div id="fit"><div class="${layout}">${words}</div></div></main>
+<p class="source">${year}　出典：${source}</p>
 </body>
 </html>

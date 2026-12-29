@@ -27,6 +27,7 @@ from koten.media.prepare import s_chapter_ranges
 from koten.media.s_screens import s_card_specs
 from koten.media.thumbs import thumb_specs
 from koten.voice.voicevox import VoicevoxClient
+from tests.test_drawn import drawing
 from tests.test_pictures import loop_svg, once_svg, still_svg
 from tests.test_placeholders_s import (  # noqa: F401
     SERIES_SAY,
@@ -289,7 +290,13 @@ def test_scenes_brief_writes_the_list_for_chatgpt(s_produce, tmp_path, monkeypat
     for spec in specs:  # どの画面の文字も、台本と DB のまま入っている
         for x in spec.lines:
             assert f"・{x['text']}" in page
+    # サムネイルの指示文も、回の的から書く
+    thumb, thesis = out / f"{p.eid}-thumb.md", p.episode().data.plan["thesis"]
+    text = thumb.read_text("utf-8")
+    assert (thesis.get("work") or thesis)["target"] in text and thesis["answer"] in text
+    thumb.unlink()
     assert p.cli("scenes", "brief", "--out", str(out)).exit_code == 2  # 前の一覧を消さない
+    assert thumb.is_file()  # 指示文だけは、一覧があっても書く
     assert p.cli("scenes", "brief", "--out", str(out), "--force").exit_code == 0
 
 
@@ -388,11 +395,20 @@ def test_kit_has_details(s_produce):
     ep = p.episode()
     specs = thumb_specs(ep.script, ep.data.plan, ep.resolver, p.s.config_dir, [])
     thesis = ep.data.plan["thesis"]
-    assert specs[2].text == (thesis.get("work") or thesis)["target"]
-    assert specs[4].text == thesis["question_first"]
+    main = thesis.get("work") or thesis
+    assert (specs[2].text, specs[4].text) == (main["target"], main["question_first"])
     number = specs[0]
     assert number.label in {x.say_ja for x in ep.resolver.short.values()}
     assert number.text and number.year.endswith("年") and number.source
+
+    # ChatGPT の絵を置くと、その絵の上に、同じ文字で 3 枚（2026-12-29 オーナー）
+    source = drawing(p.media() / "保存した絵.png", art=(940, 50, 1340, 740))
+    res = p.cli("scenes", "put", str(source), "--thumb", "--episode", "latest")
+    assert res.exit_code == 0 and f"screens/{p.eid}/thumb_1.png" in res.output, res.output
+    produce.step_kit(p.s, p.conn, p.eid, log=log)
+    thumbs = json.loads((p.media() / "kit" / "thumbs.json").read_text("utf-8"))
+    assert thumbs == [f"kit/thumb_{n}.png" for n in range(1, 4)]
+    assert not (p.media() / "kit" / "thumb_4.png").exists()
 
 
 @needs_render

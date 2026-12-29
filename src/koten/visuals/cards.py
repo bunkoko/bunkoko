@@ -9,6 +9,8 @@
   切らずにそのまま撮って、警告を出す
 - 比べる2点の折れ線（line_chart）は、点の数から座標の文字をコードが作り、テンプレートの SVG に
   差し込む（line_chart_values。数の文字は DB のまま）
+- サムネイルは、ChatGPT の絵（koten.visuals.drawn がそろえた PNG）を全面に敷き、左の空いた所に
+  確かめた文字を重ねる。絵がまだ無い回は、templates/thumb/ の場面の絵を使う
 - 系列の数のカード（chart の系列の1点・line_chart）は、出典の下に画面の注（答えの
   screen_year_notes）を 1 行に 1 つ、小さい字で出す（screen_notes。2026-12-01 オーナー）
 - ブラウザは1回だけ起こして、全部を撮る
@@ -28,6 +30,7 @@ from typing import TYPE_CHECKING, Any
 
 from koten.media.model import CardSpec, ThumbSpec
 from koten.stats.series import to_decimal
+from koten.visuals.drawn import DrawnError, look, read_rgb
 
 if TYPE_CHECKING:
     from koten.visuals.listener import CatFrame
@@ -54,8 +57,7 @@ SIZES = {
     "yoko": (60, 54, 49, 44, 40, 36, 33, 30, 27, 24),  # 横書きの一節（英訳など）
     "title_card": (112, 100, 88, 78, 68, 60, 52, 46),
     "chart": (52, 48, 44, 40, 36, 32, 28, 25),
-    "thumb": (84, 78, 72, 66, 61, 56, 51, 46),
-    "number": (250, 225, 200, 180, 160, 140, 120, 100),  # サムネイルの数字
+    "thumb": (84, 78, 72, 66, 61, 56, 51, 46),  # 行の区切りの無いサムネイルの文
 }
 # 画面の文字のカード（stat の行の大きさ）
 SIZES["screen_card"] = (60, 54, 48, 43, 39, 35, 32, 29, 26, 23)
@@ -63,6 +65,10 @@ SIZES["listener"] = (38, 34, 30, 27, 24)  # 聞き手の猫の吹き出し
 SIZES["line_chart"] = SIZES["chart"]  # 折れ線のカードの見出しと出典（線と点の大きさは決まり）
 DESIGN_HEIGHT = 1080  # カードのテンプレートの基準の高さ
 THUMB_SIZE = (1280, 720)
+THUMB_LEFT, THUMB_GAP = 48, 28  # 文字の左の余白・文字と絵のあいだ（px）
+THUMB_PANEL = 640  # 文字を置く幅（場面の絵のとき。ChatGPT の絵のときも、これより広げない）
+THUMB_BIG, THUMB_SMALL = 150, 0.62  # 大きい行の上限（px）・小さい行の上限（大きい行との比）
+THUMB_READABLE = 40  # 小さい行がこれより小さいと、スマホの一覧で読めない
 
 PHOTO_MIME = {
     ".jpg": "image/jpeg",
@@ -89,6 +95,21 @@ _FITS_JS = """() => {
   return w <= b.width + 1 && h <= b.height + 1;
 }"""
 _SET_SIZE_JS = "px => document.documentElement.style.setProperty('--fs', px + 'px')"
+# サムネイルの行：幅いっぱいになる大きさを測って決め、高さが余らなければ同じ比で縮める
+_FIT_ROWS_JS = """([most, ratio]) => {
+  const root = document.documentElement.style, box = document.getElementById('fit');
+  const set = (big, small) => {
+    root.setProperty('--big', big + 'px'); root.setProperty('--small', small + 'px');
+  };
+  const widest = rows => Math.max(1, ...[...box.querySelectorAll(rows)].map(e => e.scrollWidth));
+  set(100, 100);
+  let big = Math.min(most, box.clientWidth / widest('.row.big') * 100);
+  let small = Math.min(big * ratio, box.clientWidth / widest('.row:not(.big):not(.label)') * 100);
+  set(big, small);
+  const shrink = Math.min(1, box.clientHeight / box.firstElementChild.offsetHeight);
+  set(big *= shrink, small *= shrink);
+  return box.querySelector('.row:not(.big):not(.label)') ? small : big;
+}"""
 
 
 class CardError(RuntimeError):
@@ -331,31 +352,56 @@ def thumb_page(spec: ThumbSpec, template: str, parts: Mapping[str, str]) -> str:
     """ThumbSpec から、差し込み済みの HTML を作る。parts は絵の部品（名前 → SVG の中身）。"""
     if spec.kind not in THUMB_CATS:
         raise CardError(f"サムネイルの種類「{spec.kind}」はありません（{'・'.join(THUMB_CATS)}）")
-    if spec.scene not in parts:
-        raise CardError(f"サムネイルの場面の絵がありません：templates/thumb/{spec.scene}.svg")
-    cat = THUMB_CATS[spec.kind]
-    text = spec.text.strip()
-    if spec.kind == "number":  # 数字だけ大きく色を付け、単位は小さく（1時間54分 も同じ）
-        words = re.sub(
-            r"([−-]?\d[\d.,]*)|([^\d−-]+)",
-            lambda m: f"<mark>{m[1]}</mark>" if m[1] else f"<small>{html.escape(m[2])}</small>",
-            text,
-        )
+    if spec.picture:
+        try:
+            seen = look(read_rgb(Path(spec.picture)))
+        except DrawnError as e:
+            raise CardError(f"サムネイルの絵を使えません：{e}") from e
+        art = f'<img class="art" alt="" src="{photo_data_uri(Path(spec.picture))}">'
+        room = round(seen.left * THUMB_SIZE[0]) - THUMB_LEFT - THUMB_GAP
+        panel, ground, dark, scene = min(room, THUMB_PANEL), seen.ground, seen.dark, "picture"
     else:
-        words = html.escape(text)
-        if spec.lines:
-            marked = re.sub(r"\[([^\]]*)\]", r"<mark>\1</mark>", html.escape(spec.lines))
-            words = "".join(f"<span>{x}</span>" for x in re.split(r"(?<!<)/", marked))
+        if spec.scene not in parts:
+            raise CardError(f"サムネイルの場面の絵がありません：templates/thumb/{spec.scene}.svg")
+        cat = THUMB_CATS[spec.kind]
+        cat = "cat_sit" if spec.scene in THUMB_FLOOR and cat == "cat_loaf" else cat
+        art = (
+            f'<svg viewBox="0 0 560 640">{parts[spec.scene]}<g class="pose">{parts[cat]}</g></svg>'
+        )
+        panel, dark, scene = THUMB_PANEL, spec.dark, spec.scene
+        ground = "#161616" if dark else "#f2f2f0"
+    rows = _thumb_rows(spec)
     values = {
-        "mode": f"{spec.kind} {'dark' if spec.dark else 'light'} {spec.scene}",
-        "words": words,
-        "label": spec.label,
+        "mode": f"{spec.kind} {'dark' if dark else 'light'} {scene}",
+        "layout": "words" if rows else "words free",
+        "words": rows or html.escape(spec.text.strip()),
+        "art": art,
+        "panel": panel,
+        "ground": ground,
         "year": spec.year,
         "source": spec.source,
-        "scene": parts[spec.scene],
-        "cat": parts["cat_sit" if spec.scene in THUMB_FLOOR and cat == "cat_loaf" else cat],
     }
-    return fill(template, values, raw=("words", "scene", "cat"))
+    return fill(template, values, raw=("words", "art"))
+
+
+def _thumb_rows(spec: ThumbSpec) -> str:
+    """サムネイルの文字の行。行の区切りが無ければ空（数字は、短い言い方と大きい数の 2 行）。"""
+    if spec.lines:
+        marked = re.sub(r"\[([^\]]*)\]", r"<mark>\1</mark>", html.escape(spec.lines))
+        rows = re.split(r"(?<!<)/", marked)
+        return "".join(
+            f'<span class="row{" big" if x.startswith("*") else ""}">{x.removeprefix("*")}</span>'
+            for x in rows
+        )
+    if spec.kind != "number":
+        return ""
+    value = re.sub(  # 数字だけに色を付け、単位は小さく（1時間54分 も同じ）
+        r"([−-]?\d[\d.,]*)|([^\d−-]+)",
+        lambda m: f"<mark>{m[1]}</mark>" if m[1] else f"<small>{html.escape(m[2])}</small>",
+        spec.text.strip(),
+    )
+    label = f'<span class="row label">{html.escape(spec.label)}</span>' if spec.label else ""
+    return f'{label}<span class="row big">{value}</span>'
 
 
 def photo_data_uri(path: Path) -> str:
@@ -579,10 +625,7 @@ def render_thumbnails(
     """
     parts = {p.stem: p.read_text("utf-8") for p in (templates_dir / THUMB_PARTS).glob("*.svg")}
     template = _read_template(templates_dir, THUMB_TEMPLATE, {}) if specs else ""
-    pages = [
-        (thumb_page(spec, template, parts), SIZES["number" if spec.kind == "number" else "thumb"])
-        for spec in specs
-    ]
+    pages = [thumb_page(spec, template, parts) for spec in specs]
     for old in (media / "kit").glob("thumb_[0-9]*.png"):
         old.unlink()
     if not pages:
@@ -591,14 +634,27 @@ def render_thumbnails(
     out: list[str] = []
     with _browser() as browser:
         page = _new_page(browser, width, height, height)
-        for n, (content, sizes) in enumerate(pages, start=1):
-            png, fitted = _shoot(page, content, sizes)
+        for n, content in enumerate(pages, start=1):
             rel = f"kit/thumb_{n}.png"
-            _write(media / rel, png)
+            _write(media / rel, _shoot_thumb(page, content, rel, warnings, log))
             out.append(rel)
-            if not fitted:
-                _warn(f"{rel}：言葉が長く、いちばん小さい文字でも枠に収まりません", warnings, log)
     return out
+
+
+def _shoot_thumb(
+    page: Any, content: str, rel: str, warnings: list[str] | None, log: Callable[[str], None]
+) -> bytes:
+    """サムネイルを 1 枚撮る。行の大きさは、文字を置ける幅と高さに合わせる。"""
+    if '<div class="words free">' in content:
+        png, fitted = _shoot(page, content, SIZES["thumb"])
+        if not fitted:
+            _warn(f"{rel}：言葉が長く、いちばん小さい文字でも枠に収まりません", warnings, log)
+        return png
+    page.set_content(content, wait_until="load")
+    page.evaluate("() => document.fonts.ready.then(() => true)")
+    if page.evaluate(_FIT_ROWS_JS, [THUMB_BIG, THUMB_SMALL]) < THUMB_READABLE:
+        _warn(f"{rel}：文字が小さく、スマホの一覧では読みにくいかもしれません", warnings, log)
+    return page.screenshot(type="png")
 
 
 def _warn(msg: str, warnings: list[str] | None, log: Callable[[str], None]) -> None:

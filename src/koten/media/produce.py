@@ -287,6 +287,19 @@ def screen_brief(
     return sb.to_markdown(title, screens, head=head, day=day, people=people), problems
 
 
+def thumb_brief(s: Settings, conn: sqlite3.Connection, episode_id: str, *, day: str) -> str:
+    """サムネイルの絵を ChatGPT に頼む指示文のページ。回の的が無ければ空。AI は使わない。"""
+    from koten.media.thumbs import PROMPT_FILE, read_thumbs, thumb_markdown, thumb_prompt
+
+    ep = load_episode(conn, s.ssd_root, episode_id, s.config_dir)
+    thesis = (ep.data.plan or {}).get("thesis") or {}
+    if not thesis:
+        return ""
+    head = (TEMPLATES / PROMPT_FILE).read_text("utf-8")
+    title = (thesis.get("work") or thesis)["target"]
+    return thumb_markdown(title, thumb_prompt(head, thesis, read_thumbs(s.config_dir)), day=day)
+
+
 def step_voice(
     s: Settings,
     conn: sqlite3.Connection,
@@ -894,7 +907,7 @@ def _kit(s: Settings, ep: Episode, conn: sqlite3.Connection):
 def step_kit(
     s: Settings, conn: sqlite3.Connection, episode_id: str, *, log: Callable[[str], None] = print
 ) -> dict[str, Any]:
-    from koten.media.thumbs import thumb_specs
+    from koten.media.thumbs import thumb_pictures, thumb_specs
     from koten.publish_kit.kit import write_kit
     from koten.visuals.cards import render_thumbnails
 
@@ -915,7 +928,8 @@ def step_kit(
             f"（{paths['pinned_comment']}）に分けました。公開のあとで、この文をコメントに貼って、"
             "いちばん上に固定してください"
         )
-    specs = thumb_specs(ep.script, ep.data.plan, ep.resolver, s.config_dir, warnings)
+    drawn = thumb_pictures(s.config_dir, episode_id)
+    specs = thumb_specs(ep.script, ep.data.plan, ep.resolver, s.config_dir, warnings, drawn)
     thumbs = render_thumbnails(specs, media, templates_dir=TEMPLATES, warnings=warnings, log=log)
     (media / THUMBS).write_text(json.dumps(thumbs, ensure_ascii=False), "utf-8")
     _save_warnings(media, "kit", warnings)

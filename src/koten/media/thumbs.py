@@ -1,26 +1,37 @@
-"""サムネイルの中身（2026-12-22 オーナー「1.はい」：黒い猫と場面の絵。写真と昔の人の名前は無し）。
+"""サムネイルの中身と、ChatGPT に絵を頼む指示文（2026-12-29 オーナーの制作方針。
+docs/chatgpt_thumbnails.md）。
 
-- 主役は「数字」「悩みの言葉」「回の問い」の 3 通り。それぞれ明るい地と黒地を作る（1 回に 6 枚。
-  オーナーが目で選ぶ）
+- 絵は ChatGPT に描いてもらう。場面は指定せず、動画の中身・見る人の悩み・伝えたい気持ち・ブランドの
+  決まりを渡す（thumb_prompt。文は templates/thumb_head.txt）。受け取った絵は
+  config/screens/<回>/thumb_<番号>.png に置く（koten scenes put --thumb）
+- 主役は「数字」「悩みの言葉」「回の問い」の 3 通り。絵が 1 枚なら 3 枚、2 枚なら 6 枚を作り、
+  オーナーが目で 1 枚を選ぶ。絵がまだ無い回は、プログラムの場面の絵で、明るい地と黒地の 6 枚
 - 文と数は、確かめ済みの台帳のものを記号と同じ読み方（Resolver）で入れる。ここで文を作らない・
   縮めない。数字の 1 枚には、誰の何の数か・年・出典も一緒に出す
-- 場面と、行の区切り・色を付ける言葉は config/thumbs.yaml。無い回は、猫だけの絵・改行は自動・
-  色なしにして、確認画面の「注意」に出す
+- 行の区切りと大きさ・色を付ける言葉・伝えたい気持ちは config/thumbs.yaml。無い回は、改行は
+  自動・色なしにして、確認画面の「注意」に出す
 """
 
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 import yaml
 
+from koten.llm import fill
 from koten.media.model import ThumbSpec
 from koten.script.placeholders import Resolver, UnresolvedPlaceholder, index_base, marks
 
 THUMBS_FILE = "thumbs.yaml"
+PROMPT_FILE = "thumb_head.txt"  # templates の下。ChatGPT に貼る指示文
 PLAIN = "plain"  # 場面の絵の無いテーマ：何も無い台と猫
+PICTURE_SIZE = (1536, 864)  # 受け取った絵をそろえる大きさ
+GROUNDS = ("#f2f2f0", "#161616")  # 明るい地と黒地
+PICTURES_DIR = "screens"  # config の下。ChatGPT の絵の置き場所（回ごと）
+_MARKS = re.compile(r"[/\[\]*]")
 
 
 def read_thumbs(config_dir: Path) -> dict[str, Any]:
@@ -30,33 +41,65 @@ def read_thumbs(config_dir: Path) -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
+def thumb_pictures(config_dir: Path, episode_id: str) -> list[Path]:
+    """この回のサムネイルのために、ChatGPT に描いてもらった絵（番号の順）。"""
+    folder = config_dir / PICTURES_DIR / episode_id
+    found = [
+        (int(m[1]), p)
+        for p in folder.glob("thumb_*.png")
+        if (m := re.fullmatch(r"thumb_(\d+)", p.stem))
+    ]
+    return [p for _, p in sorted(found)]
+
+
+def put_thumb(
+    config_dir: Path, episode_id: str, source: Path, n: int = 0
+) -> tuple[Path, list[str]]:
+    """オーナーが保存した絵をそろえて置く（n を省くと、いちばん後ろの番号）。置いた場所と、注意。"""
+    from koten.visuals.drawn import take_in
+
+    last = thumb_pictures(config_dir, episode_id)[-1:]
+    n = n or (int(last[0].stem.removeprefix("thumb_")) if last else 0) + 1
+    dest = config_dir / PICTURES_DIR / episode_id / f"thumb_{n}.png"
+    return dest, take_in(source, dest, size=PICTURE_SIZE, grounds=GROUNDS, text_left=True)
+
+
 def thumb_specs(
     script: dict[str, Any],
     plan: dict[str, Any],
     resolver: Resolver,
     config_dir: Path,
     warnings: list[str],
+    pictures: Sequence[Path] = (),
 ) -> list[ThumbSpec]:
-    """回のサムネイルの中身。数字・悩みの言葉・回の問いの順に、明るい地と黒地。
+    """回のサムネイルの中身。絵ごとに、数字・悩みの言葉・回の問いの順。
 
-    形式 A〜D の回は、的も短い言い方も無いので、悩みの言葉だけ（2 枚）。"""
+    pictures は ChatGPT の絵。無い回は、プログラムの場面の絵で、明るい地と黒地。
+    形式 A〜D の回は、的も短い言い方も無いので、悩みの言葉だけ。"""
     conf = read_thumbs(config_dir)
-    scene = _scene(list(script.get("theme") or []), conf, warnings)
     thesis = plan.get("thesis") or {}
     words: list[ThumbSpec] = []
-    if number := _number(script, resolver):
+    if number := _number(script, resolver, conf):
         words.append(number)
     elif thesis:
         warnings.append("サムネイル：画面に出す数字が無いので、「数字」のサムネイルは作りません")
     if thesis:
-        work = thesis.get("work") or thesis  # 仕事の面の的があれば、その悩みの言葉（具体的なほう）
-        words.append(_words(conf, work, "worry", warnings))
-        words.append(_words(conf, thesis, "question", warnings))
+        words += [_words(conf, _main(thesis), kind, warnings) for kind in ("worry", "question")]
     elif worry := next(iter(resolver.worries.values()), ""):
         words.append(ThumbSpec("worry", worry))
-    for w in words:
-        w.scene = scene
-    return [ThumbSpec(**{**vars(w), "dark": dark}) for w in words for dark in (False, True)]
+    if pictures:
+        return [ThumbSpec(**{**vars(w), "picture": str(p)}) for p in pictures for w in words]
+    scene = _scene(list(script.get("theme") or []), conf, warnings)
+    return [
+        ThumbSpec(**{**vars(w), "scene": scene, "dark": dark})
+        for w in words
+        for dark in (False, True)
+    ]
+
+
+def _main(thesis: dict[str, Any]) -> dict[str, Any]:
+    """絵と文字の元にする的：仕事の面の的があれば、そちら（動画で先に話す、具体的なほう）。"""
+    return thesis.get("work") or thesis
 
 
 def _scene(themes: list[str], conf: dict[str, Any], warnings: list[str]) -> str:
@@ -73,7 +116,7 @@ def _words(
     conf: dict[str, Any], target: dict[str, Any], kind: str, warnings: list[str]
 ) -> ThumbSpec:
     """悩みの言葉か回の問いの 1 枚。文は企画の的の文のまま。行の区切りは config/thumbs.yaml。"""
-    by_id = (conf.get("lines") or {}).get(target.get("target_id")) or {}
+    by_id = (conf.get("targets") or {}).get(target.get("target_id")) or {}
     if kind == "worry":
         text, lines = target["target"], by_id.get("worry") or ""
     else:
@@ -90,13 +133,15 @@ def _words(
 
 
 def plain_text(lines: str) -> str:
-    """行の区切りと色の印を取った文。"""
-    return re.sub(r"[/\[\]]", "", lines)
+    """行の区切り・大きい行・色の印を取った文。"""
+    return _MARKS.sub("", lines)
 
 
-def _number(script: dict[str, Any], resolver: Resolver) -> ThumbSpec | None:
+def _number(script: dict[str, Any], resolver: Resolver, conf: dict[str, Any]) -> ThumbSpec | None:
     """画面に最初に出る数字。比べる行は新しいほうの年の数。それだけでは正しく伝わらない数字
-    （指数と、「兵庫県を除く」のような年の注の要る数）は飛ばす。"""
+    （指数と、「兵庫県を除く」のような年の注の要る数）は飛ばす。
+
+    config/thumbs.yaml の numbers に確かめた言い方があれば、数をその文に入れて出す。"""
     for ch in script.get("chapters") or []:
         for item in ch.get("screen") or []:
             if item["kind"] != "stat":
@@ -111,9 +156,12 @@ def _number(script: dict[str, Any], resolver: Resolver) -> ThumbSpec | None:
             if index_base(stat.get("unit") or "") is not None or stat.get("year_notes"):
                 continue
             try:
+                value = resolver.value("stat_value", key)
+                phrase = (conf.get("numbers") or {}).get(key) or ""
                 return ThumbSpec(
                     "number",
-                    resolver.value("stat_value", key),
+                    value,
+                    fill(phrase, value=value),
                     label=resolver.value("stat_name", names[0]),
                     year=resolver.value("stat_year", key),
                     source=resolver.value("stat_src", key),
@@ -121,3 +169,40 @@ def _number(script: dict[str, Any], resolver: Resolver) -> ThumbSpec | None:
             except UnresolvedPlaceholder:
                 continue
     return None
+
+
+# --- ChatGPT に貼る指示文 -------------------------------------------------------
+
+
+def thumb_prompt(head: str, thesis: dict[str, Any], conf: dict[str, Any]) -> str:
+    """企画の的から、ChatGPT に貼る指示文を作る。文は的の一覧のまま、気持ちは config/thumbs.yaml。
+
+    「動画で話すこと」は、語る順（仕事の面 → 気持ちの面 → もう一つ）の、悩みと答えの組。"""
+    main = _main(thesis)
+    known = (conf.get("targets") or {}).get(main.get("target_id")) or {}
+    order = [t for t in (thesis.get("work"), thesis, thesis.get("extra")) if t]
+    talk = [
+        f"　{n}. 「{t['target']}」には、「{t['answer']}」と答える" for n, t in enumerate(order, 1)
+    ]
+    return fill(
+        head,
+        worry=main["target"],
+        feel=known.get("feel") or "この悩みの重さと、少し笑って肩の力が抜ける感じ",
+        talk="\n".join(talk),
+    ).strip()
+
+
+def thumb_markdown(title: str, prompt: str, *, day: str) -> str:
+    """docs/screens に書く、台本ごとの指示文のページ。"""
+    return f"""# サムネイルの指示文：{title}
+
+- 書いた日：{day}
+- 使い方：ChatGPT で新しいチャットを開き、絵 2 枚を順に添付して、枠の中を貼る。
+  - 1 枚目：`docs/brand/img/thumb_success_art.png`
+  - 2 枚目：`docs/brand/img/cat_poses.png`
+- 別の絵の出し方・直しの頼み方・保存する前に見る所は、`docs` フォルダの chatgpt_thumbnails にある。
+
+```text
+{prompt}
+```
+"""

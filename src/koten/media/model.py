@@ -267,12 +267,13 @@ class ShotList:
 class ThumbSpec:
     kind: str  # 主役：number（数字）・worry（悩みの言葉）・question（回の問い）
     text: str  # 主役の言葉か数（確かめ済みの文・DB の値のまま）
-    lines: str = ""  # text に行の区切り「/」と色を付ける言葉の「[ ]」を入れたもの（無ければ自動）
+    lines: str = ""  # 行の区切り「/」・大きい行の頭の「*」・色の「[ ]」を入れた文（無ければ自動）
     label: str = ""  # number：誰の何の数か（確かめた短い言い方）
     year: str = ""  # number：いつの数か（「2025年」）
     source: str = ""  # number：出典（調査名と作成機関）
-    scene: str = "plain"  # 場面の絵（templates/thumb/<名前>.svg）
-    dark: bool = False  # 黒地
+    scene: str = "plain"  # 場面の絵（templates/thumb/<名前>.svg）。picture があれば使わない
+    dark: bool = False  # 黒地（picture があれば、絵の背景の色で決まる）
+    picture: str = ""  # ChatGPT の絵（絶対パス。koten.visuals.drawn がそろえた PNG）
 
 
 # --- 5. 公開用キット ------------------------------------------------------------

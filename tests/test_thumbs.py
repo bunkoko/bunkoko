@@ -1,39 +1,61 @@
-"""サムネイル（koten.media.thumbs・render_thumbnails・templates/thumb.html・config/thumbs.yaml）。"""
+"""サムネイル（koten.media.thumbs・render_thumbnails・templates/thumb.html・config/thumbs.yaml）と、
+ChatGPT に絵を頼む指示文（templates/thumb_head.txt・docs/chatgpt_thumbnails.md）。"""
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
 import pytest
 import yaml
 
-from koten.config import DEFAULT_CONFIG_DIR
+from koten.config import DEFAULT_CONFIG_DIR, REPO_ROOT
 from koten.media.model import ThumbSpec
-from koten.media.thumbs import plain_text, read_thumbs, thumb_specs
+from koten.media.thumbs import (
+    plain_text,
+    put_thumb,
+    read_thumbs,
+    thumb_markdown,
+    thumb_pictures,
+    thumb_prompt,
+    thumb_specs,
+)
 from koten.plan.targets import read_targets
 from koten.script.placeholders import Resolver
 from koten.shortlines import ShortLine
 from koten.visuals.cards import CardError, render_thumbnails, thumb_page
+from tests.test_drawn import drawing
 from tests.test_visuals import TEMPLATES, _png_size, chromium  # noqa: F401  fixture
 
 PARTS = {p.stem: p.read_text("utf-8") for p in (TEMPLATES / "thumb").glob("*.svg")}
 TPL = (TEMPLATES / "thumb.html").read_text("utf-8")
+HEAD = (TEMPLATES / "thumb_head.txt").read_text("utf-8")
+DOC = (REPO_ROOT / "docs" / "chatgpt_thumbnails.md").read_text("utf-8")
 
 THESIS = {
     "target_id": "t_mind",
     "target": "終わらない日に、自分を責めてしまう",
     "question_no": 2,
     "question_first": "責めることは、誠実さと同じなのか",
-    "work": {"target_id": "t_work", "target": "仕事の量が多すぎて、やり切れない"},
+    "answer": "要るのは記録だ",
+    "work": {
+        "target_id": "t_work",
+        "target": "仕事の量が多すぎて、やり切れない",
+        "question_no": 2,
+        "question_first": "どれも同じ丁寧さで仕上げるのか",
+        "answer": "どこまでやるかを決める",
+    },
 }
 CONF = """
 scenes: {仕事の量: desk}
-lines:
-  t_work: {worry: "仕事の量が/多すぎて、/[やり切れない]"}
-  t_mind:
-    worry: "使わない"
-    questions: ["別の問い", "責めることは、/[誠実さ]と/同じなのか"]
+numbers: {first: "強いストレスの人の/*[{value}]が/『仕事の量』を挙げた"}
+targets:
+  t_work:
+    feel: 減らない量
+    worry: "仕事の量が/多すぎて、/*[やり切れない]"
+    questions: ["別の問い", "どれも/*[同じ丁寧さ]で/仕上げるのか"]
+  t_mind: {worry: "使わない", questions: ["使わない", "使わない"]}
 """
 
 
@@ -78,9 +100,14 @@ def test_three_leads_on_light_and_dark(conf):
     # 数字：画面に最初に出る数。誰の何の数か・年・出典も台帳から
     assert (number.text, number.label, number.year) == ("39.5%", "firstの短い言い方", "2025年")
     assert number.source == "ある調査（省）"
-    # 悩みの言葉は仕事の面の的、問いは回の問い。文は確かめ済みのまま、区切りだけ足す
+    # 確かめた言い方がある数字は、台帳の数を入れたその文で出す
+    assert number.lines == "強いストレスの人の/*[39.5%]が/『仕事の量』を挙げた"
+    # 悩みの言葉も問いも、仕事の面の的から（動画で先に話すほう）。文は確かめ済みのまま
     assert worry.text == THESIS["work"]["target"] == plain_text(worry.lines)
-    assert question.text == THESIS["question_first"] == plain_text(question.lines)
+    assert question.text == THESIS["work"]["question_first"] == plain_text(question.lines)
+    alone = {k: v for k, v in THESIS.items() if k != "work"}  # 仕事の面の的が無い回
+    specs = thumb_specs(_script("first"), {"thesis": alone}, r, conf, warnings)
+    assert specs[2].text == THESIS["target"] and specs[4].text == THESIS["question_first"]
 
 
 def test_numbers_that_do_not_stand_alone_are_skipped(conf):
@@ -90,7 +117,36 @@ def test_numbers_that_do_not_stand_alone_are_skipped(conf):
     )
     del r.short["stat:nolabel"]
     specs = thumb_specs(_script("idx", "nolabel", "noted", "ok"), {"thesis": THESIS}, r, conf, [])
-    assert specs[0].text == "2%"
+    assert (specs[0].text, specs[0].lines) == ("2%", "")
+
+
+def test_drawn_pictures_replace_the_program_scene(conf):
+    """ChatGPT の絵があれば、絵ごとに 3 通り。番号の順（10 は 2 のあと）。"""
+    folder = conf / "screens" / "E1"
+    for n in (10, 2):
+        drawing(folder / f"thumb_{n}.png", art=(1000, 60, 1400, 700))
+    (folder / "thumb_x.png").write_bytes(b"")
+    found = thumb_pictures(conf, "E1")
+    assert [p.name for p in found] == ["thumb_2.png", "thumb_10.png"]
+    warnings: list[str] = []
+    args = (_script("first", theme="孤独"), {"thesis": THESIS}, _resolver(first=_stat("39.5")))
+    specs = thumb_specs(*args, conf, warnings, found)
+    assert [(x.kind, Path(x.picture).name) for x in specs] == [
+        (k, name)
+        for name in ("thumb_2.png", "thumb_10.png")
+        for k in ("number", "worry", "question")
+    ]
+    assert warnings == []  # 場面の絵が無いテーマでも、注意は要らない
+    assert thumb_pictures(conf, "E2") == []
+
+
+def test_put_thumb_adds_or_replaces(conf, tmp_path):
+    source = drawing(tmp_path / "保存した絵.png", art=(1000, 60, 1400, 700))
+    first, notes = put_thumb(conf, "E1", source)
+    second, _ = put_thumb(conf, "E1", source)
+    again, _ = put_thumb(conf, "E1", source, 1)
+    assert [x.name for x in (first, second, again)] == ["thumb_1.png", "thumb_2.png", "thumb_1.png"]
+    assert notes == [] and thumb_pictures(conf, "E1") == [first, second]
 
 
 def test_missing_scene_lines_and_number_are_warned_not_fatal(tmp_path):
@@ -104,7 +160,7 @@ def test_missing_scene_lines_and_number_are_warned_not_fatal(tmp_path):
 
 
 def test_changed_target_text_is_never_replaced_by_the_old_lines(conf):
-    thesis = {**THESIS, "work": {"target_id": "t_work", "target": "文が変わった"}}
+    thesis = {**THESIS, "work": {**THESIS["work"], "target": "文が変わった"}}
     warnings: list[str] = []
     specs = thumb_specs(_script(), {"thesis": thesis}, _resolver(), conf, warnings)
     assert specs[0].text == "文が変わった" and specs[0].lines == ""
@@ -116,38 +172,131 @@ def test_formats_without_a_target_use_the_worry(conf):
     assert [(x.kind, x.text) for x in specs] == [("worry", "悩みの元の文")] * 2
 
 
+def _rows(lines: str) -> list[str]:
+    return [re.sub(r"[\[\]]", "", x) for x in lines.split("/")]
+
+
 def test_real_lines_match_the_checked_texts():
-    """config/thumbs.yaml の行は、印を取ると的の一覧の文と同じ。1 行 10 字まで、5 行まで。"""
+    """config/thumbs.yaml の行は、印を取ると的の一覧の文と同じ。大きい行は 1 つで、色の言葉がある。
+
+    1 行 15 字まで・4 行までなら、どの行もスマホの一覧で読める大きさになる。"""
     conf = read_thumbs(DEFAULT_CONFIG_DIR)
     targets = {t.target_id: t for t in read_targets(DEFAULT_CONFIG_DIR).targets}
-    assert set(conf["lines"]) == set(targets)
+    assert set(conf["targets"]) == set(targets)
+    found = []
     for tid, t in targets.items():
-        entry = conf["lines"][tid]
-        rows = [(entry["worry"], t.target)]
-        rows += list(zip(entry["questions"], [q.first for q in t.questions], strict=True))
-        for lines, text in rows:
-            assert plain_text(lines) == text
-            assert len(re.findall(r"\[[^/\[\]]+\]", lines)) == 1, lines
-            parts = lines.replace("[", "").replace("]", "").split("/")
-            assert len(parts) <= 5 and max(map(len, parts)) <= 10, lines
+        entry = conf["targets"][tid]
+        found += [(entry["worry"], t.target)]
+        found += list(zip(entry["questions"], [q.first for q in t.questions], strict=True))
+        assert 10 <= len(entry["feel"]) <= 60, tid
+    for lines, text in found:
+        assert plain_text(lines) == text
+    for lines in [x for x, _ in found] + list(conf["numbers"].values()):
+        rows = _rows(lines)
+        big = [x for x in rows if x.startswith("*")]
+        marks = re.findall(r"\[[^/\[\]]+\]", lines)
+        assert len(big) == 1 and len(big[0]) <= 11 and len(marks) == 1, lines
+        assert plain_text(marks[0]) in big[0] and len(rows) <= 4, lines
+        assert max(len(x) for x in rows if x not in big) <= 15, lines
     # 的のあるテーマは、どれも場面の絵がある（猫だけの絵にならない）
     themes = {x for t in targets.values() for x in t.themes}
     assert themes <= set(conf["scenes"]) and set(conf["scenes"].values()) <= set(PARTS)
 
 
+def test_the_number_phrase_is_the_checked_one():
+    """数字の言い方は、確かめの記録で「ok」になった文のまま（縮めない）。"""
+    conf = read_thumbs(DEFAULT_CONFIG_DIR)
+    assert set(conf["numbers"]) == {"anzen_stress_workload@2025"}
+    said = plain_text(conf["numbers"]["anzen_stress_workload@2025"]).replace("{value}", "39.5%")
+    record = REPO_ROOT / "docs" / "checks" / "2026-12-20-thumbnail-phrases-short.json"
+    rows = {x["id"]: x for x in _dicts(json.loads(record.read_text("utf-8"))) if "id" in x}
+    assert rows["U2"]["verdict"] == "ok"
+    assert re.sub(r"[／/\s]", "", rows["U2"]["text"]) == said
+
+
+def _dicts(x):
+    if isinstance(x, dict):
+        yield x
+    for y in x.values() if isinstance(x, dict) else x if isinstance(x, list) else ():
+        yield from _dicts(y)
+
+
 def test_thumb_page_marks_and_escapes():
     page = thumb_page(
-        ThumbSpec("worry", "a<b、/c", "[a<b]、/c", scene="desk", dark=True), TPL, PARTS
+        ThumbSpec("worry", "a<b、/c", "[a<b]、/*c", scene="desk", dark=True), TPL, PARTS
     )
-    assert "<span><mark>a&lt;b</mark>、</span><span>c</span>" in page
+    assert '<span class="row"><mark>a&lt;b</mark>、</span><span class="row big">c</span>' in page
     assert '<body class="worry dark desk">' in page and "a<b" not in page
     page = thumb_page(ThumbSpec("number", "1時間54分", label="<x>"), TPL, PARTS)
     assert "<mark>1</mark><small>時間</small><mark>54</mark><small>分</small>" in page
-    assert "&lt;x&gt;" in page and '<body class="number light plain">' in page
+    assert '<span class="row label">&lt;x&gt;</span>' in page
+    assert '<body class="number light plain">' in page
+    page = thumb_page(ThumbSpec("question", "a<b"), TPL, PARTS)  # 行の区切りの無い文
+    assert '<div class="words free">a&lt;b</div>' in page
     with pytest.raises(CardError, match="種類「z」"):
         thumb_page(ThumbSpec("z", "x"), TPL, PARTS)
     with pytest.raises(CardError, match="場面の絵がありません"):
         thumb_page(ThumbSpec("worry", "x", scene="moon"), TPL, PARTS)
+
+
+def test_thumb_page_puts_the_words_left_of_the_picture(tmp_path):
+    """文字を置く幅は、絵のいちばん左まで。地の明るさは、絵の背景の色で決まる。"""
+    light = drawing(tmp_path / "a.png", art=(960, 60, 1400, 700))
+    page = thumb_page(ThumbSpec("worry", "x", "*x", picture=str(light)), TPL, PARTS)
+    assert '<body class="worry light picture">' in page and "<svg" not in page
+    assert '<img class="art" alt="" src="data:image/png;base64,' in page
+    assert "--panel: 640px" in page and "--ground: #f2f2f0" in page
+    wide = drawing(tmp_path / "b.png", art=(480, 60, 1400, 700), ground="#161616", ink="#ffffff")
+    page = thumb_page(ThumbSpec("worry", "x", "*x", picture=str(wide)), TPL, PARTS)
+    assert '<body class="worry dark picture">' in page and "--panel: 324px" in page
+    with pytest.raises(CardError, match="絵を使えません"):
+        thumb_page(ThumbSpec("worry", "x", picture=str(tmp_path / "無い.png")), TPL, PARTS)
+
+
+# --- ChatGPT に貼る指示文 -------------------------------------------------------
+
+
+def test_prompt_hands_over_the_content_and_leaves_the_scene_open(conf):
+    text = thumb_prompt(HEAD, THESIS, read_thumbs(conf))
+    assert "この悩みです）：仕事の量が多すぎて、やり切れない\n" in text
+    # 動画で話すことは、語る順の、悩みと答えの組
+    assert (
+        "　1. 「仕事の量が多すぎて、やり切れない」には、「どこまでやるかを決める」と答える\n"
+        in text
+    )
+    assert "　2. 「" + THESIS["target"] + "」には、「" + THESIS["answer"] + "」と答える\n" in text
+    assert "絵で伝えたい気持ち：減らない量\n" in text
+    assert not re.search(r"\{\w+\}", text)
+    page = thumb_markdown("題", text, day="2026-12-29")
+    assert page.count("```") == 2 and text in page
+    for name in re.findall(r"`(docs/[^`]+)`", page):
+        assert (REPO_ROOT / name).is_file(), name
+
+
+def test_the_guide_shows_the_same_prompt_and_feelings():
+    """docs/chatgpt_thumbnails.md の枠は、ひな型に 1 本目の動画の中身を入れた文。表は設定と同じ。"""
+    conf = read_thumbs(DEFAULT_CONFIG_DIR)
+    targets = {t.target_id: t for t in read_targets(DEFAULT_CONFIG_DIR).targets}
+
+    def side(tid):
+        return {"target_id": tid, "target": targets[tid].target, "answer": targets[tid].answer}
+
+    first = {
+        **side("overload_mind"),
+        "work": side("work_overload"),
+        "extra": side("after_work_mind"),
+    }
+    frames = re.findall(r"```text\n(.*?)\n```", DOC, re.S)
+    assert frames == [thumb_prompt(HEAD, first, conf)]
+    table = dict(re.findall(r"^\| (.+?) \| (.+?) \|$", DOC, re.M))
+    for tid, t in targets.items():
+        if tid == "work_overload":  # 1 本目の動画の悩み。枠の中にある
+            continue
+        # 表に載せるのは、オーナーが「はい」と言った悩みだけ
+        assert table.get(t.target) == (conf["targets"][tid]["feel"] if t.checked_by else None), tid
+    for name in re.findall(r"`(docs/[^`]+\.(?:png|jpg|json))`|\((brand/[^)]+)\)", DOC):
+        path = name[0] or f"docs/{name[1]}"
+        assert (REPO_ROOT / path).is_file(), path
 
 
 def test_cat_on_the_floor_sits_instead_of_hanging_its_tail():
@@ -172,16 +321,34 @@ def test_render_thumbnails_writes_pngs_and_removes_the_old_ones(tmp_path, chromi
     (kit / "description.txt").write_text("説明", "utf-8")
     targets = yaml.safe_load((DEFAULT_CONFIG_DIR / "coping_targets.yaml").read_text("utf-8"))
     longest = max((q["first"] for t in targets["targets"] for q in t["questions"]), key=len)
+    picture = drawing(tmp_path / "a.png", art=(960, 60, 1400, 700))
     specs = [
         ThumbSpec(
             "number", "1時間54分", label="夫が家事や育児にかける時間", year="2021年", source="x"
         ),
         ThumbSpec("question", longest, dark=True),
+        ThumbSpec(
+            "worry",
+            "やり切れない",
+            "仕事の量が多すぎて、毎日/*[やり切れない]",
+            picture=str(picture),
+        ),
     ]
     warnings: list[str] = []
     out = render_thumbnails(
         specs, tmp_path, templates_dir=TEMPLATES, warnings=warnings, log=lambda _: None
     )
-    assert out == ["kit/thumb_1.png", "kit/thumb_2.png"] and warnings == []
+    assert out == [f"kit/thumb_{n}.png" for n in (1, 2, 3)] and warnings == []
     assert all(_png_size(tmp_path / rel) == (1280, 720) for rel in out)
     assert not (kit / "thumb_6.png").exists() and (kit / "description.txt").exists()
+
+
+def test_small_words_are_warned(tmp_path, chromium):  # noqa: F811
+    """絵が左まで広がって、文字がスマホで読めない大きさになったら、注意に出す。"""
+    picture = drawing(tmp_path / "a.png", art=(420, 60, 1400, 700))
+    spec = ThumbSpec("worry", "x", "仕事の量が多すぎて、毎日/*[やり切れない]", picture=str(picture))
+    warnings: list[str] = []
+    render_thumbnails(
+        [spec], tmp_path, templates_dir=TEMPLATES, warnings=warnings, log=lambda _: None
+    )
+    assert len(warnings) == 1 and "読みにくい" in warnings[0]

@@ -3100,20 +3100,26 @@ def scenes_brief(
     force: Annotated[bool, typer.Option("--force", help="前に書いた一覧を書き直す")] = False,
     settings: SettingsOpt = None,
 ) -> None:
-    """画面ごとに入れる要素（場面・描く物・文字）の一覧を書く。枠の中を ChatGPT に貼る。"""
+    """ChatGPT に貼る文を書く：サムネイルの指示文（名前の終わりが -thumb。毎回書き直す）と、
+    画面ごとに入れる要素（場面・描く物・文字）の一覧。"""
     from datetime import datetime
     from zoneinfo import ZoneInfo
 
-    from koten.media.produce import ProduceError, screen_brief
+    from koten.media.produce import ProduceError, screen_brief, thumb_brief
 
     conn = _connect_ssd(settings)
     episode_id = _episode_id(episode, conn)
     path = out / f"{episode_id}.md"
-    if path.exists() and not force:
-        typer.secho(f"{path} はもうあります（書き直すときは --force）", fg="red", err=True)
-        raise typer.Exit(2)
     day = datetime.now(ZoneInfo("Asia/Tokyo")).date().isoformat()
     try:
+        if thumb := thumb_brief(_settings(settings), conn, episode_id, day=day):
+            out.mkdir(parents=True, exist_ok=True)
+            page = path.with_name(f"{episode_id}-thumb.md")
+            page.write_text(thumb, "utf-8")
+            typer.echo(f"{page} に、サムネイルの指示文を書きました")
+        if path.exists() and not force:
+            typer.secho(f"{path} はもうあります（書き直すときは --force）", fg="red", err=True)
+            raise typer.Exit(2)
         text, problems = screen_brief(_settings(settings), conn, episode_id, day=day)
     except (ProduceError, KeyError, ValueError) as e:
         typer.secho(str(e), fg="red", err=True)
@@ -3123,6 +3129,42 @@ def scenes_brief(
     for p in problems:
         typer.secho(f"注意：{p}", fg="yellow")
     typer.echo(f"{path} に書きました。中の枠を、上から順に ChatGPT に貼ってください")
+
+
+@scenes_app.command("put")
+def scenes_put(
+    pictures: Annotated[list[Path], typer.Argument(help="ChatGPT の絵を手で保存したファイル")],
+    episode: Annotated[str, typer.Option(help="回の ID（latest も可）")],
+    thumb: Annotated[bool, typer.Option("--thumb", help="サムネイルの絵")] = False,
+    number: Annotated[
+        list[int] | None,
+        typer.Option("--n", help="絵の番号（絵と同じ数だけ。省くと、いちばん後ろに足す）"),
+    ] = None,
+    settings: SettingsOpt = None,
+) -> None:
+    """ChatGPT に描いてもらった絵を、文字を重ねられる形にそろえて config/screens/<回> に置く。"""
+    from koten.media.thumbs import put_thumb
+    from koten.visuals.drawn import DrawnError
+
+    if not thumb:
+        typer.secho("いまは --thumb（サムネイルの絵）だけ使えます", fg="red", err=True)
+        raise typer.Exit(2)
+    if number and len(number) != len(pictures):
+        typer.secho("--n は、絵と同じ数だけ書いてください", fg="red", err=True)
+        raise typer.Exit(2)
+    if episode.strip().lower() in LATEST:
+        episode = _episode_id(episode, _connect_ssd(settings))
+    config_dir = _settings(settings).config_dir
+    for source, n in zip(pictures, number or [0] * len(pictures), strict=True):
+        try:
+            dest, notes = put_thumb(config_dir, episode, source, n)
+        except DrawnError as e:
+            typer.secho(str(e), fg="red", err=True)
+            raise typer.Exit(2) from e
+        typer.echo(f"{source.name} → {dest}")
+        for x in notes:
+            typer.secho(f"　注意：{x}", fg="yellow")
+    typer.echo(f"config/screens/{episode} を git add・commit・push する")
 
 
 @scenes_app.command("page")
