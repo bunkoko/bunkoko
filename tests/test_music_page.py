@@ -31,7 +31,7 @@ def browser():
 
 @pytest.fixture
 def page(browser, tmp_path):
-    songs = [song(1, use="はい", level="大きめ"), song(2), song(3, use="いいえ")]
+    songs = [song(1, use="はい", level="大きめ"), song(2), song(3, use="いいえ"), song(4)]
     found = [
         mp.Scene("start", "動画の始め", 0.0, 60.4),
         mp.Scene("quote", "引用した言葉を読む所", 90.0, 131.0, (105.0, 117.0)),
@@ -44,6 +44,7 @@ def page(browser, tmp_path):
         per_episode=2,
         made_at=datetime(2026, 12, 30, 9, 5),
         voiced_at=datetime(2026, 12, 17),
+        lost=[4],
     )
     (tmp_path / "index.html").write_text(html, "utf-8")
     tone = (np.sin(np.arange(20 * RATE) / 20) * 200).astype("<i2")
@@ -103,16 +104,17 @@ def test_switching_keeps_the_place_in_the_narration(page):
 
 def test_the_line_has_every_song(page):
     # いまの選びが初めから入っている
-    mark = songs_mark([song(1), song(2), song(3)])
+    mark = songs_mark([song(1), song(2), song(3), song(4)])
     head = f"cd /Users/x/koten && uv run koten music choose --page {mark}"
     line = lambda: page.text_content("#line")  # noqa: E731
-    assert line().startswith(f"{head} --use 1 --drop 2 --drop 3 --level 大きめ && ")
+    assert line().startswith(f"{head} --use 1 --drop 2 --drop 3 --drop 4 --level 大きめ && ")
     assert line().endswith(" && echo 終わりました") and "語りの大きさ-20.8LUFS" in line()
     assert "4 曲以上を選ぶと" in page.text_content("#count")
     page.uncheck('[data-use="1"]')
     assert page.is_hidden("#line") and page.is_visible("#not-ready")
     page.check("#none")
-    assert line().startswith(f"{head} --drop 1 --drop 2 --drop 3 && ")
+    # ファイルが無くて聞けない曲（4 番）も「使わない」にする
+    assert line().startswith(f"{head} --drop 1 --drop 2 --drop 3 --drop 4 && ")
     page.check('[data-use="2"]')
     assert not page.is_checked("#none")
     page.click("#copy")

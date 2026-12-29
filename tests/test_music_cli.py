@@ -76,7 +76,7 @@ class Env:
 @pytest.fixture
 def env(tmp_path, monkeypatch):
     # 長さだけは、短い音でも 3 分と答える（長い曲を作ると遅いので）
-    monkeypatch.setattr("koten.render.ffmpeg.probe_duration", lambda p, ffprobe="": 180.0)
+    monkeypatch.setattr("koten.render.music.song_seconds", lambda p: 180.0)
     return Env(tmp_path)
 
 
@@ -106,6 +106,7 @@ def test_add_all_with_one_answer(env):
     res = env.add("\n１\n")
     assert res.exit_code == 0, res.output
     assert "1・2 番の曲は、どれも、" in res.output and "1 か 0 か q を打って" in res.output
+    assert "「ダウンロード」フォルダを見ます" in res.output and "入れなかった曲" not in res.output
     assert "2 曲を入れました（一覧の曲は、合わせて 2 曲）" in res.output
     assert [(s.n, s.title, s.artist, s.file, s.use) for s in env.songs()] == [
         (1, "Rain", "A", "001.mp3", ""),
@@ -126,6 +127,10 @@ def test_add_one_by_one_and_stop(env):
     res = env.add("いいえ\n0\nはい\n")
     assert res.exit_code == 0, res.output
     assert [(s.n, s.title) for s in env.songs()] == [(2, "Night")]  # 見せた番号のまま
+    # 断った曲は、残しておくと次にまた尋ねるので、名前を出して移してもらう。オーナーの
+    # 録音などが混ざっていることもあるので、「ゴミ箱に」とだけは言わない
+    assert "入れなかった曲：「Rain」。" in res.output
+    assert "いるファイルはほかのフォルダに" in res.output
 
 
 def test_a_file_without_the_library_mark_is_asked_alone(env):
@@ -242,6 +247,7 @@ def test_try_makes_the_page_with_the_newest_voice(env, monkeypatch):
         mixed = _read(old / f"quote-2-{level}.wav")
         assert len(mixed) == len(voice)
         assert np.array_equal(mixed[quiet], voice[quiet])  # 引用の言葉のあいだは、語りだけ
+        assert np.array_equal(mixed[-1], voice[-1])  # 終わりで、音楽をぷつっと切らない
     plain = _read(old / "start-0.wav")
     loud = [np.abs(_read(old / f"start-1-{k}.wav") - plain).max() for k in range(3)]
     assert loud[0] < loud[1] < loud[2]  # 小さめ・ふつう・大きめ
@@ -251,18 +257,23 @@ def test_try_makes_the_page_with_the_newest_voice(env, monkeypatch):
     html = (old / "index.html").read_text("utf-8")
     assert "<b>" not in html.split("</style>")[1].split("<script")[0]
     assert "1 番「Rain &lt;/script&gt;&lt;b&gt;」" in html and html.count("</script>") == 2
-    assert "語りの大きさ-" in html and "曲3" not in html
-    # 「使わない」と決めた曲は、--all を付けたときだけ聞き直す
+    assert "語りの大きさ-" in html
+    # 「使わない」と決めた曲は出さず、ファイルの無い曲は、聞くボタンの無い行で出す
+    assert "曲3" not in html and "「使わない」と決めた曲（3 番）は、出していません" in html
+    assert "4 番「曲4」" in html and html.count(">聞けない<") == 1
+    # どれも「使わない」なら、聞き直すために全部出す
     write_music(env.path.parent, [song(3, use="いいえ")])
-    assert "--all を付けてください" in env.run("try", "--no-open").output
-    again = env.run("try", "--all", "--no-open").output
+    again = env.run("try", "--no-open").output
     assert "3 番の曲「曲3」のファイルが、HDD にありません" in again
+    assert "音楽を入れないことにしたときは、Claude に" in again
 
 
-@pytest.mark.parametrize("listed", [True, False])
-def test_the_line_from_the_page_commits_only_the_list(env, tmp_path, listed):
+@pytest.mark.parametrize(("shell", "listed"), [("bash", True), ("bash", False), ("zsh", True)])
+def test_the_line_from_the_page_commits_only_the_list(env, tmp_path, shell, listed):
     """ページが作る 1 行を、本物の git で動かす（uv は、一覧を書き換えるだけの置き換え）。
-    listed が False なら、一覧がまだ GitHub に無いとき。"""
+    listed が False なら、一覧がまだ GitHub に無いとき。Mac のターミナルは zsh。"""
+    if not shutil.which(shell):
+        pytest.skip(f"{shell} がありません")
     repo, remote, tools = tmp_path / "ko ten", tmp_path / "remote.git", tmp_path / "bin"
     tools.mkdir()
     (tools / "uv").write_text('#!/bin/sh\necho "$@" > config/music.csv\n', "utf-8")
@@ -287,7 +298,7 @@ def test_the_line_from_the_page_commits_only_the_list(env, tmp_path, listed):
     path = {"PATH": f"{tools}{os.pathsep}{os.environ['PATH']}"}
     for _ in range(2):  # もう一度貼っても困らない
         r = subprocess.run(
-            ["bash", "-c", line], cwd=tmp_path, env=os.environ | who | path, capture_output=True,
+            [shell, "-c", line], cwd=tmp_path, env=os.environ | who | path, capture_output=True,
             text=True,
         )  # fmt: skip
         assert r.returncode == 0 and r.stdout.endswith("終わりました\n"), r.stderr
@@ -327,6 +338,8 @@ def test_choose_list_remove_and_pick(env):
     assert "--from render" in res.output
     out = env.run("list").output
     assert "○ 3 番「曲3」" in out and "最後に使った動画 E20261230-01" in out and "× 2 番" in out
+    res = env.run("pick", "--episode", "latest", "--song", "3", "--song", "1")
+    assert "1 番「曲1」・3 番「曲3」" in res.output  # 動画で流れる順
     env.run("pick", "--episode", "latest", "--none")
     assert chosen(env.conn, "E20261230-01") == []
 

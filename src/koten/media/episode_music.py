@@ -161,7 +161,8 @@ def tune_of(s: Settings, song: Song, level: str | None = None) -> Tune:
         raise MusicError(
             f"{song.n} 番の曲「{song.title}」のファイルが、HDD にありません（{path}）。"
             "YouTube の「オーディオ ライブラリ」で同じ曲をダウンロードして、"
-            "曲を入れる 1 行（koten music add）をもう一度貼ってください"
+            "曲を入れる 1 行（koten music add）をもう一度貼ってください。使わないことにした曲なら、"
+            "Claude に伝えてください"
         )
     if file_sha(path) != song.sha:
         raise MusicError(

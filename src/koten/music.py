@@ -35,8 +35,10 @@ MIN_SECONDS = 120  # これより短い曲は入れない（10 分を超える�
 NEW_DAYS = 14  # 「ダウンロード」フォルダでは、これより新しいファイルだけを見る
 # ダウンロードの途中のファイル（Chrome・Safari・Firefox）
 UNFINISHED = (".crdownload", ".download", ".part")
+UNFINISHED_DAYS = 1  # これより古い途中のファイルは、やめたダウンロードの残り
 _SHA = re.compile(r"[0-9a-f]{16}$")
 _DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+_NUMBER = re.compile(r"\d{3,}$")  # HDD でのファイルの名前（003.mp3）
 _COPY = re.compile(r"\s*\(\d+\)$")  # 同じ名前を 2 度ダウンロードしたときの「 (1)」
 
 
@@ -188,17 +190,17 @@ def look_for_songs(
         if p.name.startswith("."):
             continue
         if suffix in UNFINISHED:
-            found.unfinished += 1
+            found.unfinished += now - _arrived(p) <= UNFINISHED_DAYS * 86400
         elif suffix == ".mp3" and p.is_file() and now - _arrived(p) <= NEW_DAYS * 86400:
             paths.append(p)
         elif suffix in (".mp3", ".m4a", ".aac", ".wav", ".flac", ".ogg", ".aiff"):
             found.others += 1
     paths.sort(key=lambda p: (_arrived(p), p.name))
-    listed = {s.file for s in songs}
+    # 番号だけの名前は、前に入れた曲の残り（曲名が分からないので、尋ねない）
     placed = [
         p
         for p in (sorted(bgm.iterdir()) if bgm.is_dir() and bgm != folder else ())
-        if p.suffix.lower() == ".mp3" and not p.name.startswith(".") and p.name not in listed
+        if p.suffix.lower() == ".mp3" and not p.name.startswith(".") and not _NUMBER.match(p.stem)
     ]
     seen: set[str] = set()
     numbers = free_numbers(songs, bgm)

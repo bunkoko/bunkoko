@@ -152,14 +152,15 @@ def test_new_songs_are_found_and_added_with_the_number_as_the_name(folders):
 
 
 def test_the_owners_own_files_on_the_hdd_are_not_overwritten(folders):
-    """曲の置き場所には、オーナーが前から持っている曲もある。同じ名前になる番号は飛ばす。"""
+    """曲の置き場所には、オーナーが前から持っている曲もある。同じ名前になる番号は飛ばす。
+    番号だけの名前のファイルは、曲名が分からないので、尋ねない。"""
     folder, bgm = folders
     _put(folder, "Rain - A.mp3", "x", 2)
     _put(folder, "Night - B.mp3", "y", 1)
     _put(bgm, "001.mp3", "前からある曲", 90)
     _put(bgm, "003.mp3", "前からある曲 2", 90)
-    got = _look(folder, bgm, marked=lambda p: p.parent == folder)
-    assert [x.n for x in got.new] == [2, 4] and got.unmarked == 2
+    got = _look(folder, bgm)
+    assert [(x.n, x.title) for x in got.new] == [(2, "Rain"), (4, "Night")]
     rows = add_songs([], got.new, bgm, day="2026-12-30")
     assert [(s.n, s.file) for s in rows] == [(2, "002.mp3"), (4, "004.mp3")]
     assert (bgm / "001.mp3").read_text("utf-8") == "前からある曲"
@@ -170,7 +171,8 @@ def test_old_files_and_other_sounds_are_only_counted(folders):
     folder, bgm = folders
     _put(folder, "old.mp3", "a", 15)
     _put(folder, "ボイスメモ.m4a", "b")
-    _put(folder, "半分.mp3.crdownload", "c")
+    _put(folder, "半分.mp3.crdownload", "c", 0.5)
+    _put(folder, "前にやめた.mp3.crdownload", "c", 2)
     _put(folder, ".隠し.mp3", "d")
     _put(folder, "写真.jpg", "e")
     (folder / "フォルダ.mp3").mkdir()

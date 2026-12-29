@@ -9,7 +9,7 @@
    koten.visuals.moving が作った短い動画を頭から出し、終わったら止めるか、くり返す
 2. 章ごとにショットをつなぐ（concat demuxer。どのショットも同じ設定で作るので、
    つなぎ直さずに済む）
-3. 章の映像に章の wav をのせて render/<chapter_id>.mp4（AAC 192k）
+3. 章の映像に章の wav をのせて render/<chapter_id>.mp4（音は AAC）
 4. 章の映像をつなぎ（-c copy）、章の wav をつないだ音を AAC にして render/<episode_id>.mp4。
    音楽を流す回は、ここで語りの下に重ねる（koten.render.music。章ごとの mp4 は語りだけ）。
    できた長さを ffprobe で確かめる
@@ -42,8 +42,9 @@ ZOOM_OVERSAMPLE = 2
 # https://support.google.com/youtube/answer/1722171?hl=ja （色空間）
 TO_BT709 = "out_color_matrix=bt709:out_range=tv"  # 画像を動画の色に直す scale に足す
 SAY_BT709 = "setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709"
-# 音は AAC 192k。サンプリング周波数とチャンネルは YouTube の勧める 48kHz・ステレオにそろえる
-AUDIO = ["-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2"]
+# 音は YouTube の勧める AAC・384 kbps・48kHz・ステレオ（同じページの「推奨音声ビットレート」）。
+# 192 kbps だと、小さく流す音楽が粗くなる（測ると、音のくずれが 13 dB 大きい）
+AUDIO = ["-c:a", "aac", "-b:a", "384k", "-ar", "48000", "-ac", "2"]
 TIME_TOL = 0.01  # ショットの区切りと章の長さの食い違いを許す幅（秒）
 WAV_TOL = 0.05  # 章の wav の長さと manifest の食い違いを許す幅（秒）
 DURATION_TOL = 0.1  # できた動画の長さと音声の長さの食い違いを許す幅（秒）

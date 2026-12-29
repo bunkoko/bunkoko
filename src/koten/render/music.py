@@ -94,17 +94,21 @@ def quiet_spans(
 ) -> list[tuple[float, float]]:
     """音楽を消すあいだ（動画の頭からの秒。早い順）：昔の人や有名な人の言葉を読む段落と、人の一言。
 
-    消えて戻る前に次の引用が来るなら、つないで 1 つにする（ふくらんですぐ消える音にしない）。"""
+    ふくらんですぐ消える音にしない：消えて戻る前に次の引用が来るなら、つないで 1 つにする。動画の
+    始めのすぐあとの引用は始めから、終わりのすぐ前の引用は終わりまで消す。"""
     out: list[tuple[float, float]] = []
+    near = 3 * QUIET_FADE
     for ch in manifest.chapters:
         for seg in ch.segments:
             if seg.kind not in kinds:
                 continue
             a, b = ch.offset + seg.start, ch.offset + seg.end
-            if out and a - out[-1][1] < 3 * QUIET_FADE:
-                out[-1] = (out[-1][0], b)
+            if a - (out[-1][1] if out else 0.0) < near:
+                out = [*out[:-1], (out[-1][0] if out else 0.0, b)]
             else:
                 out.append((a, b))
+    if out and manifest.total_sec - out[-1][1] < near:
+        out[-1] = (out[-1][0], manifest.total_sec)
     return out
 
 
@@ -181,6 +185,20 @@ def _fill(
 
 
 # --- 曲のファイル ----------------------------------------------------------------
+
+
+def song_seconds(path: Path, ffmpeg: str = "ffmpeg") -> float:
+    """曲の長さ（秒）。ほどいた音の数で数える。長さの書いていない MP3 では、ffprobe の答えが、
+    本当の長さの 2 倍を超えることがある（静かに始まる 3 分の曲を、7 分 30 秒と答えた）。"""
+    rate = 8000
+    r = subprocess.run(
+        [ffmpeg, "-hide_banner", "-nostdin", "-v", "error", "-i", str(path), "-vn", "-ac", "1"]
+        + ["-ar", str(rate), "-f", "s16le", "-c:a", "pcm_s16le", "-"],
+        capture_output=True,
+    )
+    if r.returncode != 0 or not r.stdout:
+        raise MusicError(f"曲を読めません（ffmpeg：{_last(r.stderr.decode('utf-8', 'replace'))}）")
+    return len(r.stdout) / 2 / rate
 
 
 def from_library(path: Path, ffprobe: str = "ffprobe") -> bool:

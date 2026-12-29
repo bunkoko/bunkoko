@@ -17,7 +17,7 @@ import html
 import json
 import shlex
 import shutil
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
@@ -29,6 +29,7 @@ from koten.music import LEVELS, MUSIC_FILE, NORMAL, Song, songs_mark
 from koten.render.music import (
     FADE_END,
     QUIET_FADE,
+    RATE,
     BedMaker,
     Play,
     Tune,
@@ -41,7 +42,7 @@ AROUND = 12.0  # 「引用の言葉を読む所」：言葉の前と後ろに、
 ENDING = 15.0  # 「動画の終わり」：最後の言葉が終わる前に、少なくともこれだけ（秒）
 REST = 5.0  # 「動画の終わり」の見本で、最後の言葉のあとに残す余韻（秒）
 TAIL = 0.5  # 段落の終わりのあとに残す間（秒）
-CUT_IN = 0.3  # 動画の途中から始まる場面で、曲の入り（秒）
+CUT = 0.3  # 動画の途中を切り出した場面で、曲を出す・消す長さ（秒。ぷつっと鳴らさない）
 
 
 @dataclass(frozen=True)
@@ -100,8 +101,10 @@ def write_sounds(
             plays = _around_quiet(maker, tune, s) if s.quiet else None
             for level in LEVELS:
                 one = replace(tune, under_db=under_db[level], level=level)
-                bed = maker.bed([one], start=s.start, end=s.end, plays=plays)
-                mixed = _add(voices[s.key], np.concatenate(list(bed)))
+                bed = np.concatenate(list(maker.bed([one], start=s.start, end=s.end, plays=plays)))
+                down = np.linspace(1, 0, round(CUT * RATE))[:, None]
+                bed[-len(down) :] = bed[-len(down) :] * down
+                mixed = _add(voices[s.key], bed)
                 save_wav(out / sound_name(s.key, tune.n, level), [mixed])
     _write_endings(maker, replace(tunes[0], under_db=under_db[NORMAL], level=NORMAL), out)
     return found
@@ -115,7 +118,7 @@ def _around_quiet(maker: BedMaker, tune: Tune, scene: Scene) -> list[Play]:
     song, before = maker.opened(tune), a - scene.start
     skip = song.size.loudest_end - 1.5 - (before - QUIET_FADE) / 2
     skip = min(max(0.0, skip), max(0.0, song.seconds - before))
-    return [Play(0, scene.start, a, CUT_IN, 0.0, skip), Play(0, b, scene.end, 0.0, 0.0)]
+    return [Play(0, scene.start, a, CUT, 0.0, skip), Play(0, b, scene.end, 0.0, 0.0)]
 
 
 def _write_endings(maker: BedMaker, tune: Tune, out: Path) -> None:
@@ -127,7 +130,7 @@ def _write_endings(maker: BedMaker, tune: Tune, out: Path) -> None:
     voice = maker.voice_piece(start, total)
     for name, end in (("end-now", total), ("end-rest", max(total, last + REST))):
         skip = max(0.0, min(30.0, maker.opened(tune).seconds - (end - start)))
-        plays = [Play(0, start, end, CUT_IN, FADE_END, skip)]
+        plays = [Play(0, start, end, CUT, FADE_END, skip)]
         bed = np.concatenate(list(maker.bed([tune], start=start, end=end, plays=plays)))
         save_wav(out / f"{name}.wav", [_add(voice, bed)])
 
@@ -167,7 +170,11 @@ def page(
     per_episode: int,
     made_at: datetime,
     voiced_at: datetime,
+    lost: Collection[int] = (),
+    hidden: Sequence[int] = (),
 ) -> str:
+    """songs はページに出す曲。lost はファイルが無くて聞けない曲の番号（選び直しはできる）、
+    hidden は「使わない」と決めてあってページに出さない曲の番号。"""
     before, after = command_parts(repo, songs, voice)
     chosen = [s for s in songs if s.usable]
     level = next((s.level for s in chosen if s.level), NORMAL)
@@ -178,7 +185,7 @@ def page(
         "before": before,
         "after": after,
     }
-    rows = "\n".join(_row(s) for s in songs)
+    rows = "\n".join(_row(s, s.n not in lost) for s in songs)
     quoted = any(s.quiet for s in found)
     return _PAGE.format(
         style=_STYLE,
@@ -193,6 +200,12 @@ def page(
             "<p>「引用した言葉を読む所」では、昔の人や有名な人の言葉を読むあいだ、音楽が消えます。"
             "</p>"
             if quoted
+            else ""
+        ),
+        hidden_note=(
+            f"<p>「使わない」と決めた曲（{'・'.join(f'{n} 番' for n in hidden)}）は、出して"
+            "いません。聞き直したいときは、Claude に伝えてください。</p>"
+            if hidden
             else ""
         ),
         rest=round(REST),
@@ -211,13 +224,16 @@ def _radios(name: str, items: Sequence[tuple[str, str]], on: str) -> str:
     )
 
 
-def _row(s: Song) -> str:
+def _row(s: Song, heard: bool) -> str:
     title, artist = html.escape(s.title), html.escape(s.artist)
     time = f"{s.seconds // 60} 分 {s.seconds % 60:02d} 秒"
     by = f"{artist}・{time}" if artist else time
+    button = f'<button type="button" class="play" data-n="{s.n}">聞く</button>'
+    if not heard:
+        button = '<span class="lost">聞けない</span>'
+        by = "ファイルが HDD に無いか、中身が替わっている。動画で使うなら、もう一度ダウンロードする"
     return (
-        f'<li><button type="button" class="play" data-n="{s.n}">聞く</button>'
-        f'<span class="name">{s.n} 番「{title}」<small>{by}</small></span>'
+        f'<li>{button}<span class="name">{s.n} 番「{title}」<small>{by}</small></span>'
         f'<label class="use"><input type="checkbox" data-use="{s.n}"'
         f"{' checked' if s.usable else ''}> 動画で使う</label></li>"
     )
@@ -249,6 +265,7 @@ ul { list-style: none; margin: .8em 0; padding: 0; }
 li { display: flex; align-items: center; gap: 14px; padding: 8px 12px; margin: 6px 0;
   background: #262b31; border: 2px solid transparent; border-radius: 10px; }
 li.now { border-color: #86cff5; }
+.lost { min-width: 6.2em; text-align: center; color: #b9b3a6; }
 .name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .name small { display: block; }
 .use { white-space: nowrap; }
@@ -269,7 +286,7 @@ _SCRIPT = """
   const $ = (id) => document.getElementById(id);
   const picked = (name) => document.querySelector(`input[name="${name}"]:checked`);
   const audio = $("audio");
-  const rows = [...document.querySelectorAll("li")];
+  const rows = [...document.querySelectorAll("li")].filter((x) => x.querySelector(".play"));
   const uses = [...document.querySelectorAll("[data-use]")];
   let now = "";      // 流している行（"0" は音楽なし、"end-now" は終わり方の見本）
   let waiting = 0;   // 入れ替えた音の、続きから流す所（秒）。頭からなら 0
@@ -283,7 +300,7 @@ _SCRIPT = """
   };
   const name = (n) => {
     if (n === "end-now") return "動画の終わり・今のまま";
-    if (n === "end-rest") return "動画の終わり・余韻を残す";
+    if (n === "end-rest") return "動画の終わり・余韻を足す";
     const scene = picked("scene").parentElement.textContent.trim();
     if (n === "0") return `音楽なし・${scene}`;
     return `${D.songs.find((x) => String(x.n) === n).name}・${picked("level").value}・${scene}`;
@@ -404,6 +421,7 @@ _PAGE = """<!DOCTYPE html>
 <span class="name">音楽なし<small>語りだけ</small></span></li>
 {rows}
 </ul>
+{hidden_note}
 <audio id="audio" controls preload="auto"></audio>
 <p id="now" aria-live="polite"></p>
 <p id="trouble" hidden>音を開けません。外付けの HDD がつながっているかを確かめて、「聞く」をもう一度押してください。</p>
@@ -423,7 +441,7 @@ _PAGE = """<!DOCTYPE html>
 <small>最後の言葉のあと、最後の画面を {rest} 秒残し、音楽が少しずつ消える</small></span></li>
 </ul>
 <p>余韻を足すと、2 本目の動画からは、足した {rest} 秒に、前の動画への案内（YouTube の「終了画面」）を出せます。</p>
-<p>「1.はい」か「1.いいえ」を、Claude に伝えてください。</p>
+<p>「余韻は、はい」か「余韻は、いいえ」と、Claude に伝えてください。</p>
 
 <h2>ウ　選んだ曲を伝える</h2>
 <p id="not-ready">曲にチェックを入れるか、「どの曲も使わない」にチェックを入れると、ターミナルに貼る 1 行が出ます。</p>
@@ -433,7 +451,7 @@ _PAGE = """<!DOCTYPE html>
 <span id="by-hand" hidden>コピーできませんでした。枠の中の文字を選んで、⌘C でコピーしてください。</span></p>
 <code id="line"></code>
 <p>台本を作り直す 1 行など、ほかの 1 行がターミナルで動いているあいだは、終わるのを待ってから貼ってください。</p>
-<p>「終わりました」と出たら、ページを閉じてください。HDD は、ページを閉じてから取り外してください。</p>
+<p>「終わりました」と出たら、Claude に伝えてください。HDD は、ページを閉じてから取り外してください。</p>
 </div>
 <script type="application/json" id="data">{data}</script>
 <script>{script}</script>

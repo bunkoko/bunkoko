@@ -6452,15 +6452,24 @@ def music_add(
     from zoneinfo import ZoneInfo
 
     from koten.media.episode_music import bgm_dir
-    from koten.music import LICENSE, MIN_SECONDS, SOURCE, add_songs, look_for_songs, write_music
-    from koten.render.ffmpeg import probe_duration
-    from koten.render.music import from_library
+    from koten.music import (
+        LICENSE,
+        MIN_SECONDS,
+        NEW_DAYS,
+        SOURCE,
+        add_songs,
+        look_for_songs,
+        write_music,
+    )
+    from koten.render.music import from_library, song_seconds
 
     s = _settings(settings)
     _music_hdd(s)
     songs, bgm, folder = _songs(s), bgm_dir(s), from_.expanduser()
+    # Mac の画面では、Downloads フォルダの名前が「ダウンロード」と出る
+    called = "ダウンロード" if folder.name == "Downloads" else folder.name
     typer.echo(
-        f"「{folder.name}」フォルダを見ます。Mac が、フォルダを見てもよいかを尋ねたら、「許可」を"
+        f"「{called}」フォルダを見ます。Mac が、フォルダを見てもよいかを尋ねたら、「許可」を"
         "押してください。"
     )
     bgm.mkdir(parents=True, exist_ok=True)
@@ -6470,12 +6479,12 @@ def music_add(
             bgm,
             songs,
             now=time.time(),
-            seconds_of=probe_duration,
+            seconds_of=song_seconds,
             is_marked=from_library,
         )
     except PermissionError as e:
         raise _music_stop(
-            f"「{folder.name}」フォルダを開けませんでした。「システム設定」→「プライバシーと"
+            f"「{called}」フォルダを開けませんでした。「システム設定」→「プライバシーと"
             "セキュリティ」→「ファイルとフォルダ」→「ターミナル」で、「ダウンロード」フォルダを"
             "オンにしてから、同じ 1 行をもう一度貼ってください。何も変わっていません。"
         ) from e
@@ -6500,7 +6509,8 @@ def music_add(
         )
     if found.others:
         typer.echo(
-            f"見なかった音のファイル：{found.others} 個（14 日より前のもの・MP3 でないもの）"
+            f"見なかった音のファイル：{found.others} 個（{NEW_DAYS} 日より前のもの・MP3 でない"
+            "もの）。入れたい曲が出てこないときは、もう一度ダウンロードしてください。"
         )
 
     if found.unmarked:
@@ -6548,6 +6558,12 @@ def music_add(
         except OSError as e:
             raise _music_stop(f"曲を写せませんでした：{e}") from e
         write_music(s.config_dir, songs)
+    if refused := [x for x in found.new if x not in accepted]:
+        typer.echo(
+            f"\n入れなかった曲：{'・'.join(f'「{x.title}」' for x in refused)}。"
+            f"「{called}」フォルダに残っていると、次に曲を入れるときに、また尋ねます。いらない"
+            "ファイルはゴミ箱に、いるファイルはほかのフォルダに移してください。"
+        )
     if not songs:
         raise _music_stop(
             f"曲がまだ 1 曲もありません。YouTube Studio の「オーディオ ライブラリ」で曲を"
@@ -6624,11 +6640,8 @@ def music_try(
     hdd, songs = _music_hdd(s), _songs(s)
     if not songs:
         raise _music_stop("曲がまだありません。先に uv run koten music add で曲を入れてください。")
-    shown = [x for x in songs if all_ or x.use != NO]
-    if not shown:
-        raise _music_stop(
-            "一覧の曲は、どれも「使わない」になっています。聞き直すときは、--all を付けてください。"
-        )
+    # 「使わない」と決めた曲は出さない。どれも「使わない」なら、聞き直すために全部出す
+    shown = [x for x in songs if all_ or x.use != NO] or songs
     eid = _voiced_episode(connect(s.ssd_root), hdd, episode)
     media, out = media_dir(hdd, eid), exports_dir(hdd, eid)
     out.mkdir(parents=True, exist_ok=True)
@@ -6640,7 +6653,9 @@ def music_try(
         except MusicError as e:  # 1 曲が無くても、ほかの曲は聞ける
             typer.secho(str(e), fg="yellow", err=True)
     if not tunes:
-        raise _music_stop("聞ける曲がありません。")
+        raise _music_stop(
+            "聞ける曲がありません。音楽を入れないことにしたときは、Claude に伝えてください。"
+        )
     manifest = VoiceManifest.load(media / MANIFEST)
     try:
         with tempfile.TemporaryDirectory(prefix="music-", dir=out) as tmp:
@@ -6653,13 +6668,15 @@ def music_try(
             found = write_sounds(maker, tunes, sizes, new, typer.echo)
             voiced = datetime.fromtimestamp((media / MANIFEST).stat().st_mtime)
             html = page(
-                ready,
+                shown,
                 found,
                 repo=REPO_ROOT,
                 voice=maker.voice,
                 per_episode=per_episode(s),
                 made_at=datetime.now(),
                 voiced_at=voiced,
+                lost=[x.n for x in shown if x not in ready],
+                hidden=[x.n for x in songs if x not in shown],
             )
             (new / "index.html").write_text(html, "utf-8")
             replace_folder(new, out / "music")
@@ -6731,7 +6748,7 @@ def music_remove(
     _take_back(s, gone)
     typer.echo(
         "「ダウンロード」フォルダに同じ曲が残っていたら、ゴミ箱に入れてください（残っていると、"
-        "次に曲を入れるときに、また尋ねます）。"
+        "次に曲を入れるときに、また尋ねます）。聞き比べのページを開いていたら、閉じてください。"
     )
 
 
@@ -6758,7 +6775,7 @@ def music_pick(
             f"「使う」と決めた曲ではありません：{'・'.join(map(str, missing))} 番"
             "（uv run koten music list で確かめられます）"
         )
-    chosen = [usable[n] for n in dict.fromkeys(song or [])]
+    chosen = [usable[n] for n in sorted(set(song or []))]  # 動画で流れる順（番号の順）
     try:
         choose_for(conn, eid, chosen)
     except ReviewError as e:

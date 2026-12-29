@@ -151,7 +151,7 @@ def test_the_recorded_words_of_the_owner_are_silent_too():
     """録った声の大きさは語りとそろっていないので、人の一言のあいだも音楽を消す。"""
     m = _manifest([(30.0, [(0.0, 9.0), (9.6, 24.0)]), (30.0, [(0.0, 9.0), (9.6, 28.8)])], [(0, 1)])
     m.chapters[1].segments[1].kind = "human_take"
-    assert quiet_spans(m) == [(9.6, 24.0), (39.6, 58.8)]
+    assert quiet_spans(m) == [(9.6, 24.0), (39.6, 60.0)]
     assert quiet_spans(m, ("quote",)) == [(9.6, 24.0)]
 
 
@@ -159,6 +159,25 @@ def test_two_quotes_close_together_are_one_silence():
     m = _manifest([(60.0, [(0.0, 9.0), (10.0, 20.0), (21.0, 24.0), (25.0, 40.0)])],
                   quotes=[(0, 1), (0, 3)])  # fmt: skip
     assert quiet_spans(m) == [(10.0, 40.0)]
+
+
+@pytest.mark.parametrize(
+    ("first", "last", "want"),
+    [
+        # 語りが 5 秒だけ流れて引用に入る・引用のあとの語りが 5 秒だけ：音楽を一瞬だけ鳴らさない
+        (5.0, 55.0, [(0.0, 20.0), (40.0, 60.0)]),
+        (7.0, 53.0, [(7.0, 20.0), (40.0, 53.0)]),
+    ],
+)
+def test_music_does_not_come_in_for_a_moment(first, last, want):
+    m = _manifest(
+        [(60.0, [(0.0, first - 0.6), (first, 20.0), (20.6, 39.4), (40.0, last), (last + 0.6, 59)])],
+        quotes=[(0, 1), (0, 3)],
+    )
+    quiet = quiet_spans(m)
+    assert quiet == want
+    plays = plan_plays(60.0, [0.0], [180.0], quiet)
+    assert [(p.start, p.end) for p in plays] == [(want[0][1] if want[0][0] == 0 else 0.0, 60.0)]
 
 
 def test_volume_goes_to_zero_and_comes_back():
@@ -246,6 +265,19 @@ def _read(path: Path) -> np.ndarray:
 
 def _rms_db(x: np.ndarray) -> float:
     return 20 * math.log10(max(float(np.sqrt(np.mean(np.square(x)))), 1e-9))
+
+
+@needs_ffmpeg
+def test_song_seconds_counts_the_sound(tmp_path):
+    """長さの書いていない MP3（可変ビットレート）でも、本当の長さを答える。"""
+    path = tmp_path / "静かに始まる.mp3"
+    sound = "anoisesrc=d=40:a=0.3:r=44100,volume='if(lt(t,10),0.001,1)':eval=frame"
+    cmd = ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", sound, "-q:a", "2", "-write_xing", "0"]
+    subprocess.run([*cmd, str(path)], check=True)
+    assert music.song_seconds(path) == pytest.approx(40, abs=0.2)
+    (tmp_path / "こわれた.mp3").write_text("音ではない", "utf-8")
+    with pytest.raises(MusicError, match="曲を読めません"):
+        music.song_seconds(tmp_path / "こわれた.mp3")
 
 
 @needs_ffmpeg

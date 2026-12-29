@@ -209,7 +209,7 @@ Claude が絵を描くのは、オーナーに頼まれたときだけ（予備�
     （1.00→1.06 程度）。カード（still）は動かさない。
   - 色は、YouTube の勧める BT.709 にそろえ、動画にもそう書く（`TO_BT709`・`SAY_BT709`。動く絵の動画も同じ）。
     書かないと色が少しずれて見え、ショットごとにちがうと、つなぎ目で明るさが変わる（decisions.md 2026-12-29）。
-  - 章ごとにショットをつなぎ（concat demuxer）、章の wav をのせて render/<chapter_id>.mp4（AAC 192k）。
+  - 章ごとにショットをつなぎ（concat demuxer）、章の wav をのせて render/<chapter_id>.mp4（音は AAC 384 kbps。YouTube の勧めるステレオの値）。
   - 章をつないで render/<episode_id>.mp4（-c copy）。できた長さを ffprobe で確かめる。
   - 途中のファイルは render/tmp/ に置き、終わったら消す。
 - `probe_duration(path: Path, ffprobe="ffprobe") -> float`
