@@ -394,6 +394,51 @@ def test_encode_shot_back_to_back_overlays_leave_no_empty_frame(tmp_path, motion
     assert all(x > 220 for x in levels[:5]) and all(140 < x < 200 for x in levels[5:]), levels
 
 
+def _colour_and_tags(path: Path) -> tuple[list[int], str]:
+    """BT.709 の動画として見たときの真ん中の色（赤・緑・青）と、動画に書いた色の決まり。"""
+    look = f"crop=2:2:{W // 2}:{H // 2},scale=in_color_matrix=bt709:in_range=tv,format=rgb24"
+    cmd = ["ffmpeg", "-v", "error", "-nostdin", "-i", str(path), "-vf", look, "-frames:v", "1"]
+    raw = subprocess.run([*cmd, "-f", "rawvideo", "-"], check=True, capture_output=True).stdout
+    keys = "color_range,color_space,color_transfer,color_primaries"
+    ask = ["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries", f"stream={keys}"]
+    tags = subprocess.run([*ask, "-of", "csv=p=0", str(path)], capture_output=True, text=True)
+    return list(raw[:3]), tags.stdout.strip()
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("motion", ["still", "zoom", "play"])
+@pytest.mark.parametrize("over", ["none", "still", "moving"])
+def test_encode_shot_keeps_the_colours(tmp_path, motion, over):
+    """画像の色が、YouTube の勧める BT.709 の動画でも同じに見え、動画にも BT.709 と書いてある。
+
+    書いておかないと、見る側が BT.709 とみなし、赤や水色がずれて見える。写真（JPEG）や動く絵を
+    はさんでも、明るさの範囲は変わらない（新しい ffmpeg で、つなぎ目の明るさが変わらない）。
+    """
+    media, colour, gray = tmp_path / "m", (228, 87, 46), "0x808080"
+    name = "0x{:02x}{:02x}{:02x}".format(*colour)
+    source = f"color=c={{}}:s={W}x{H},format=rgb24"
+    base = source.format(name if over == "none" else gray)
+    if motion == "play":  # 前の作り方の、色の決まりが BT.601 の動画
+        clip = media / "scenes" / "a.mp4"
+        clip.parent.mkdir(parents=True)
+        make = ["-frames:v", "4", "-vf", "format=yuv420p", "-colorspace", "smpte170m"]
+        cmd = ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", base, *make, "-c:v", "libx264"]
+        subprocess.run([*cmd, str(clip)], check=True)
+        base = "scenes/a.mp4"
+    else:
+        base = _image(media / "cards" / ("a.jpg" if motion == "zoom" else "a.png"), base)
+    layers = []
+    if over != "none":
+        layers = [_still(media / _image(media / "o" / "a.png", source.format(name)), 0.0, 0.4)]
+        layers[0] |= {"rate": FPS} if over == "moving" else {}
+    out = tmp_path / "o.mp4"
+    shots = ShotList(EP, W, H, FPS, [])
+    _encode_shot("ffmpeg", media / base, motion, 12, shots, "2M", out, layers, loop=(0, 4))
+    got, tags = _colour_and_tags(out)
+    assert max(abs(a - b) for a, b in zip(got, colour, strict=True)) <= 6, got
+    assert tags == "tv,bt709,bt709,bt709"
+
+
 @needs_ffmpeg
 def test_encode_shot_without_overlay_keeps_the_command(tmp_path, monkeypatch):
     from koten.render import ffmpeg as mod

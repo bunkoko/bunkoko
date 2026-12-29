@@ -412,7 +412,7 @@ _PAGE = """<!DOCTYPE html>
 <p id="count" aria-live="polite"></p>
 
 <h2>イ　動画の終わり方を聞く</h2>
-<p>質問：動画の最後に、{rest} 秒の余韻を足してよいですか？</p>
+<p>質問1：動画の最後に、{rest} 秒の余韻を足してよいですか？</p>
 <ul>
 <li><button type="button" class="play" data-n="end-now">聞く</button>
 <span class="name">今のまま（いいえ）
@@ -421,7 +421,8 @@ _PAGE = """<!DOCTYPE html>
 <span class="name">余韻を足す（はい）
 <small>最後の言葉のあと、最後の画面を {rest} 秒残し、音楽が少しずつ消える</small></span></li>
 </ul>
-<p>「はい」か「いいえ」を、Claude に伝えてください。</p>
+<p>余韻を足すと、2 本目の動画からは、足した {rest} 秒に、前の動画への案内（YouTube の「終了画面」）を出せます。</p>
+<p>「1.はい」か「1.いいえ」を、Claude に伝えてください。</p>
 
 <h2>ウ　選んだ曲を伝える</h2>
 <p id="not-ready">曲にチェックを入れるか、「どの曲も使わない」にチェックを入れると、ターミナルに貼る 1 行が出ます。</p>

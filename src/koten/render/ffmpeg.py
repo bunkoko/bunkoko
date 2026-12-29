@@ -2,7 +2,7 @@
 
 流れ（途中のファイルは render/tmp/ に置き、終わったら消す）：
 
-1. ショットごとに、画像から長さちょうどの動画を作る（libx264・yuv420p・同じ大きさと fps）。
+1. ショットごとに、画像から長さちょうどの動画を作る（libx264・yuv420p・BT.709・同じ大きさと fps）。
    フレーム数は、章の頭からの時刻を round(t*fps) で区切った差にする
    （足すと round(章の長さ*fps)。ショットごとに丸めると、ずれがたまる）。
    写真（zoom）は zoompan でゆっくり寄る。カード（still）は動かさない。動く場面の絵（play）は、
@@ -36,6 +36,12 @@ from koten.render.music import RECORD, BedMaker, MusicError, Tune, mix_filter, r
 ZOOM_END = 1.06  # 写真はショットのあいだに 1.00 → 1.06 倍へゆっくり寄る
 # zoompan は切り抜きの位置を整数に丸めるので、2倍に広げてから寄る（揺れを減らす）
 ZOOM_OVERSAMPLE = 2
+# 色は YouTube の勧める BT.709 にそろえ、動画にもそう書く。書かないと、YouTube は BT.709 とみなす
+# のに ffmpeg は画像を BT.601 で直すので、色が少しずれて見える。ショットごとに色の決まりや明るさの
+# 範囲がちがうと、つないだあとで、つなぎ目の画面の明るさも変わる（新しい ffmpeg と JPEG の写真）。
+# https://support.google.com/youtube/answer/1722171?hl=ja （色空間）
+TO_BT709 = "out_color_matrix=bt709:out_range=tv"  # 画像を動画の色に直す scale に足す
+SAY_BT709 = "setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709"
 # 音は AAC 192k。サンプリング周波数とチャンネルは YouTube の勧める 48kHz・ステレオにそろえる
 AUDIO = ["-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2"]
 TIME_TOL = 0.01  # ショットの区切りと章の長さの食い違いを許す幅（秒）
@@ -331,14 +337,14 @@ def _encode_shot(
     その間だけ、全面に重ねる（聞き手の猫。画面は切り替えない）。"rate" のあるものは動く重ね絵
     （_moving_input）。無ければコマンドは重ね絵が無かった頃と同じ。
 
-    どのショットも同じ設定（大きさ・fps・libx264・yuv420p・ビットレート）で作るので、
+    どのショットも同じ設定（大きさ・fps・libx264・yuv420p・BT.709・ビットレート）で作るので、
     章の中でも章のあいだでも、つなぎ直さずに（-c copy で）つなげる。
     """
     w, h, fps = shots.width, shots.height, shots.fps
     if motion == "still":
         # カード：同じ絵を n フレーム
         src = ["-loop", "1", "-framerate", str(fps), "-i", str(image)]
-        vf = f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h}"
+        vf = f"scale={w}:{h}:force_original_aspect_ratio=increase:{TO_BT709},crop={w}:{h}"
     elif motion == "play":
         src = ["-i", str(image)]
         first, around = loop
@@ -352,14 +358,14 @@ def _encode_shot(
             )
         vf = (
             f"{again},settb=1/{fps},setpts=N,"  # 1 コマ＝1。小数の切り捨てで重ね絵とずれない
-            f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h}"
+            f"scale={w}:{h}:force_original_aspect_ratio=increase:{TO_BT709},crop={w}:{h}"
         )
     else:
         # 写真：1枚から zoompan で n フレーム。真ん中に向かって 1.00 → ZOOM_END 倍
         src = ["-i", str(image)]
         bw, bh = w * ZOOM_OVERSAMPLE, h * ZOOM_OVERSAMPLE
         vf = (
-            f"scale={bw}:{bh}:force_original_aspect_ratio=increase,crop={bw}:{bh},"
+            f"scale={bw}:{bh}:force_original_aspect_ratio=increase:{TO_BT709},crop={bw}:{bh},"
             f"zoompan=z='1+{ZOOM_END - 1:.4f}*on/{n}':x='(iw-iw/zoom)/2':y='(ih-ih/zoom)/2'"
             f":d={n}:s={w}x{h}:fps={fps}"
         )
@@ -378,10 +384,10 @@ def _encode_shot(
                 inputs += read
             else:
                 inputs += ["-i", o["image"]]  # 1 枚だけ読む（overlay は最後の絵を出し続ける）
-                chain = f"scale={w}:{h}"
+                chain = f"scale={w}:{h}:{TO_BT709}"
                 place = f"0:0:enable='between(n,{first},{end - 1})'"
             graph += [f"[{i}:v]{chain}[o{i}]", f"[b{i - 1}][o{i}]overlay={place}[b{i}]"]
-        graph.append(f"[b{len(overlays)}]format=yuv420p[v]")
+        graph.append(f"[b{len(overlays)}]format=yuv420p,{SAY_BT709}[v]")
         _run(
             [ffmpeg, *inputs, "-filter_complex", ";".join(graph), "-map", "[v]", *encode]
             + ["-frames:v", str(n), str(out)],
@@ -389,8 +395,8 @@ def _encode_shot(
         )
         return
     _run(
-        [ffmpeg, *src, "-vf", f"{vf},setsar=1,format=yuv420p", *encode, "-frames:v", str(n)]
-        + [str(out)],
+        [ffmpeg, *src, "-vf", f"{vf},setsar=1,format=yuv420p,{SAY_BT709}", *encode]
+        + ["-frames:v", str(n), str(out)],
         f"ショット（{image.name}）",
     )
 
@@ -418,6 +424,7 @@ def _moving_input(o: dict[str, Any], first: int, end: int, fps: int) -> tuple[li
     if o.get("fade_out"):
         out = o["fade_out"]
         chain.append(f"fade=t=out:st={count / fps - out:.4f}:d={out:g}:alpha=1")
+    chain += [f"scale={TO_BT709}", "format=yuva420p"]
     chain.append(f"setpts=N+{first}")  # fps の処理のあとは、1 コマ＝1
     place = "0:0"
     if "dx" in o:

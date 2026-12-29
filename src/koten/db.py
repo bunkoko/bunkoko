@@ -66,11 +66,12 @@ CREATE TABLE IF NOT EXISTS episodes (
     published_at TEXT
 );
 
--- 回で使った素材（M6）：自分の写真は同じものを直近5回で使わない（SPEC §8.10）
+-- 回で使った素材（M6）：自分の写真は同じものを直近5回で使わない（SPEC §8.10）。音楽の曲は、
+-- しばらく使っていないものから選ぶ（koten.media.episode_music）
 CREATE TABLE IF NOT EXISTS media_usage (
     episode_id TEXT NOT NULL,
-    kind TEXT NOT NULL,                  -- photo
-    path TEXT NOT NULL,                  -- photos_dir からの相対パス
+    kind TEXT NOT NULL,                  -- photo / visuals / music
+    path TEXT NOT NULL,                  -- photos_dir からの相対パス。music は曲のファイルの指紋
     PRIMARY KEY (episode_id, kind, path)
 );
 

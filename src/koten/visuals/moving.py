@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from koten.render.ffmpeg import SAY_BT709, TO_BT709
 from koten.visuals.cards import DESIGN_HEIGHT, CardError, _browser, _new_page, safe_name
 
 MAX_PLAY = 8.0  # 1 回だけの動きの長さの上限（秒）
@@ -113,7 +114,8 @@ def _film(page: Any, cdp: Any, exe: str, svg: str, frames: int, fps: int, dest: 
     tmp = dest.with_suffix(".tmp.mp4")
     cmd = [exe, "-hide_banner", "-nostdin", "-v", "error", "-y"]
     cmd += ["-f", "image2pipe", "-c:v", "mjpeg", "-framerate", str(fps), "-i", "-"]
-    cmd += ["-c:v", "libx264", "-crf", "12", "-preset", "fast", "-pix_fmt", "yuv420p", str(tmp)]
+    cmd += ["-vf", f"scale={TO_BT709},format=yuv420p,{SAY_BT709}"]
+    cmd += ["-c:v", "libx264", "-crf", "12", "-preset", "fast", str(tmp)]
     shot = {"format": "jpeg", "quality": 97, "optimizeForSpeed": True}
     run = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
     try:
