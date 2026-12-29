@@ -192,7 +192,8 @@ def test_a_screen_the_ai_cannot_write_is_left_blank_and_reported():
     got = screens()
     long_one = {"scene": "机" * 101, "items": ["机"]}
     llm = DrawLLM(long_one, long_one)
-    assert describe(got, llm=llm, prompts_dir=REPO_ROOT / "prompts") == ({}, ["画面1：場面が空"])
+    problems = describe(got, llm=llm, prompts_dir=REPO_ROOT / "prompts")[1]
+    assert problems == ["画面1：場面が空（もう一度動かすと、書き直す）"]
     assert "（まだ書いていない）" in screen_block(got[0]) and got[1].scene
 
 

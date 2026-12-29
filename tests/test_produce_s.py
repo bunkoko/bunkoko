@@ -22,10 +22,12 @@ from koten.cli import app
 from koten.config import Settings, load_settings
 from koten.db import connect
 from koten.media import produce
-from koten.media.model import media_dir
+from koten.media.model import MANIFEST, Shot, VoiceManifest, media_dir
 from koten.media.prepare import s_chapter_ranges
 from koten.media.s_screens import s_card_specs
 from koten.media.thumbs import thumb_specs
+from koten.visuals.pictures import renew
+from koten.visuals.screens import GROUND, load_screens, put_screen
 from koten.voice.voicevox import VoicevoxClient
 from tests.test_drawn import drawing
 from tests.test_pictures import loop_svg, once_svg, still_svg
@@ -280,8 +282,18 @@ def test_scenes_brief_writes_the_list_for_chatgpt(s_produce, tmp_path, monkeypat
     with p.s.path.open("a", encoding="utf-8") as f:
         f.write('\n[llm.scenes]\nprovider = "claude_cli"\n')
     out = tmp_path / "screens"
+    # AI を呼べなければ、場面の空いた一覧を書かずに止まる
+    broken = DrawLLM(*[{"scene": "机"}] * 99)
+    broken.complete = lambda *_: "読めない答え"
+    monkeypatch.setattr(produce, "make_llm", lambda conf, model=None: broken)
     res = p.cli("scenes", "brief", "--episode", "latest", "--out", str(out))
-    assert res.exit_code == 0, res.output
+    assert res.exit_code == 2 and "一覧は書いていません" in res.output
+    assert not (out / f"{p.eid}.md").exists()
+    assert load_screens(p.s.config_dir, p.eid) is None
+
+    monkeypatch.setattr(produce, "make_llm", lambda conf, model=None: llm)
+    res = p.cli("scenes", "brief", "--episode", "latest", "--out", str(out))
+    assert res.exit_code == 0 and "上から順に ChatGPT に貼って" in res.output, res.output
     page = (out / f"{p.eid}.md").read_text("utf-8")
     assert (
         "{{" not in page and "場面：机の前に座る人" in page and "（まだ書いていない）" not in page
@@ -294,10 +306,103 @@ def test_scenes_brief_writes_the_list_for_chatgpt(s_produce, tmp_path, monkeypat
     thumb, thesis = out / f"{p.eid}-thumb.md", p.episode().data.plan["thesis"]
     text = thumb.read_text("utf-8")
     assert (thesis.get("work") or thesis)["target"] in text and thesis["answer"] in text
+    # プログラムが読む一覧も置く。文字は、いまの台本と台帳のまま
+    listed = load_screens(p.s.config_dir, p.eid)
+    assert [(x.n, x.text) for x in listed.pictures] == [
+        (int(n), talk) for n, talk in re.findall(r"【画面(\d+)】.*?\n語り：(.*?)\n", page, re.S)
+    ]
+    assert list(listed.specs.values()) == specs
+    main = p.episode().data.plan["thesis"]
+    assert (main.get("work") or main)["target"] in [x.text for x in listed.thumbs]
+
+    # もう一度動かしても、台本が同じなら、AI を呼ばず、ChatGPT に渡した一覧を書き直さない
     thumb.unlink()
-    assert p.cli("scenes", "brief", "--out", str(out)).exit_code == 2  # 前の一覧を消さない
-    assert thumb.is_file()  # 指示文だけは、一覧があっても書く
-    assert p.cli("scenes", "brief", "--out", str(out), "--force").exit_code == 0
+    (listed.folder / "index.json").unlink()
+    asked = len(llm.prompts)
+    res = p.cli("scenes", "brief", "--out", str(out))
+    assert res.exit_code == 0 and len(llm.prompts) == asked, res.output
+    assert (out / f"{p.eid}.md").read_text("utf-8") == page
+    assert thumb.is_file()  # 指示文は、いつも書く
+    assert load_screens(p.s.config_dir, p.eid).pictures == listed.pictures
+    # 台本と合わない一覧は、消さずに止まる（絵の番号がずれるため）
+    changed = page.replace(f"\n語り：{listed.pictures[1].text}", "\n語り：前の台本の文。")
+    (out / f"{p.eid}.md").write_text(changed, "utf-8")
+    res = p.cli("scenes", "brief", "--out", str(out))
+    assert res.exit_code == 2 and "--force" in res.output
+    assert (out / f"{p.eid}.md").read_text("utf-8") == changed
+    # 書き直すと、受け取った絵を持ち越し、新しく頼む画面だけを言う
+    put_screen(listed, 1, _art(tmp_path))
+    res = p.cli("scenes", "brief", "--out", str(out), "--force")
+    last = len(listed.pictures)
+    todo = f"画面2〜{last} だけ"
+    assert res.exit_code == 0 and f"ChatGPT に頼むのは、{todo}" in res.output, res.output
+    text = (out / f"{p.eid}.md").read_text("utf-8")
+    assert f"新しく頼むのは{todo}" in text and "前の台本の文" not in text
+    # 場面の空いた画面が残る一覧は、「そのまま使える」と言わずに、AI にもう一度頼む
+    blank = re.sub(r"\n場面：.*", "\n場面：（まだ書いていない）", text, count=1)
+    (out / f"{p.eid}.md").write_text(blank, "utf-8")
+    asked = len(llm.prompts)
+    res = p.cli("scenes", "brief", "--out", str(out))
+    assert res.exit_code == 0 and len(llm.prompts) > asked, res.output
+    assert "（まだ書いていない）" not in (out / f"{p.eid}.md").read_text("utf-8")
+
+
+def _art(tmp_path: Path) -> Path:
+    """ChatGPT から保存した絵の代わり。"""
+    return drawing(tmp_path / "a.png", art=(940, 200, 1340, 740), ground=GROUND, ink="#eee7d8")
+
+
+@needs_render
+def test_accepted_pictures_stay_when_only_the_voice_changes(s_produce, tmp_path):
+    """オーナーの一言を録っても、読みを直しても、「はい」の絵は外れない。"""
+    from koten.visuals.pictures import accept_pictures, load_pictures
+
+    p = s_produce
+    listed = produce.plan_screens(p.s, p.episode(), day="2026-12-29")[1]
+    renew(None, listed)
+    first = put_screen(listed, 1, _art(tmp_path))[0]
+    for x in listed.pictures[1:]:
+        shutil.copy(first, listed.path(x))
+    numbers = [x.n for x in listed.pictures]
+    accept_pictures(listed, numbers, day="2026-12-29")
+
+    def ready() -> tuple[list[int], list[str]]:
+        notes: list[str] = []
+        return list(produce._ready_screens(p.s, p.episode(), notes)[1]), notes
+
+    assert ready() == (numbers, [])
+    row = p.episode().script
+    ch = next(x for x in row["chapters"] if len(x["segments"]) > 2)
+    said = next(x for x in ch["segments"] if x["kind"] == "narration")
+    display = next(
+        x.display for x in produce.spoken_lines(p.s, p.episode()) if x.seg_id == said["seg_id"]
+    )
+    (p.s.config_dir / "readings.csv").write_text(
+        f"key,reading,note\n{p.eid}:{said['seg_id']},よみ。よみ。{display}よみ。,\n", "utf-8"
+    )
+    take = {
+        "chapter_id": ch["chapter_id"],
+        "text": "私も同じでした。",
+        "audio_path": "voice/human_take.wav",
+        "skip": False,
+    }
+    with p.conn:
+        p.conn.execute(
+            "UPDATE episodes SET human_take = ? WHERE episode_id = ?",
+            (json.dumps(take, ensure_ascii=False), p.eid),
+        )
+    lines = produce.spoken_lines(p.s, p.episode())
+    assert {"human_take"} <= {x.kind for x in lines}
+    assert any(x.reading.startswith("よみ。") for x in lines)
+    assert ready() == (numbers, [])
+
+    # Claude が描いた「はい」の絵もある回は、使わない枚数を言う
+    assert p.cli("scenes", "todo", "--episode", p.eid).exit_code == 0
+    drawn = load_pictures(p.s.config_dir, p.eid)
+    drawn.path(drawn.pictures[0]).write_text(still_svg(), "utf-8")
+    accept_pictures(drawn, [1], day="2026-12-29")
+    got, notes = ready()
+    assert got == numbers and len(notes) == 1 and "Claude が描いた「はい」の絵 1 枚" in notes[0]
 
 
 @needs_render
@@ -350,7 +455,7 @@ def test_visuals_use_the_pictures_drawn_for_this_script(s_produce):
     assert found and found.persona and all(x.text and "{{" not in x.text for x in found.pictures)
     draw = (still_svg, once_svg, loop_svg)  # 動かない絵・1 回だけ動く絵・くり返す絵
     for x in found.pictures:
-        found.svg(x).write_text(draw[x.n % 3](), "utf-8")
+        found.path(x).write_text(draw[x.n % 3](), "utf-8")
 
     produce.step_voice(p.s, p.conn, p.eid, client=p.client(), log=log)
     llm = PickLLM()
@@ -372,11 +477,86 @@ def test_visuals_use_the_pictures_drawn_for_this_script(s_produce):
     assert issues == [] and out.is_file()
 
     # 絵が 1 枚だけ使えなくなったら、その所だけ、いつも使う絵で埋めて、注意に出す
-    found.svg(found.pictures[0]).write_text(still_svg("#123456"), "utf-8")
+    found.path(found.pictures[0]).write_text(still_svg("#123456"), "utf-8")
     shots = produce.step_visuals(p.s, p.conn, p.eid, llm=llm, log=log)
     names = [Path(x.image).name[:2] for x in shots.shots if x.kind == "scene"]
     assert "01" not in names and names[-1] == found.pictures[-1].name
     assert any("1 枚は使えません" in w for w in produce.load_warnings(p.media()))
+
+
+def _add_cat(p: SProduce) -> None:
+    """はじめの章の 2 つ目の段落のあとに、聞き手の猫の一言を入れる。"""
+    script = p.episode().script
+    ch = script["chapters"][0]
+    cat = {"seg_id": f"{ch['chapter_id']}-l1", "kind": "listener", "slot": "open", "text": "へえ。"}
+    ch["segments"].insert(2, cat)
+    with p.conn:
+        p.conn.execute(
+            "UPDATE episodes SET script_json = ? WHERE episode_id = ?",
+            (json.dumps(script, ensure_ascii=False), p.eid),
+        )
+    voice = 'speaker_id = 3\nlistener_speaker_id = 58\nlistener_credit = "VOICEVOX:猫使ビィ"\n'
+    text = p.s.path.read_text("utf-8").replace("speaker_id = 3\n", voice, 1)
+    cats = produce.TEMPLATES.parent / "config" / "assets" / "cat"
+    path = p.s.path.with_name("cat.toml")
+    path.write_text(f'{text}\n[listener]\ncat_dir = "{cats}"\n', "utf-8")
+    p.s = load_settings(path)
+
+
+@needs_render
+def test_visuals_put_the_words_on_chatgpt_pictures(s_produce, tmp_path):
+    """2026-12-29 オーナー「質問3:はい」：ChatGPT の絵に、いまの台帳の文字を重ねて動画に出す。"""
+    p, llm = s_produce, PickLLM()
+    log = lambda _: None  # noqa: E731
+    _add_cat(p)
+    listed = produce.plan_screens(p.s, p.episode(), day="2026-12-29")[1]
+    renew(None, listed)
+    first = put_screen(listed, 1, _art(tmp_path))[0]
+    for x in listed.pictures[1:]:
+        shutil.copy(first, listed.path(x))
+    produce.step_voice(p.s, p.conn, p.eid, client=p.client(), listener_client=p.client(), log=log)
+    manifest = VoiceManifest.load(p.media() / MANIFEST)
+
+    def visuals() -> list[Shot]:
+        shots = produce.step_visuals(p.s, p.conn, p.eid, llm=llm, log=log).shots
+        for ch in manifest.chapters:  # 章の頭から終わりまで、すき間なく並ぶ
+            here = [x for x in shots if x.chapter_id == ch.chapter_id]
+            ends = [x.start + x.duration for x in here]
+            assert here[0].start == 0 and ends[-1] == pytest.approx(ch.duration)
+            assert [x.start for x in here[1:]] == pytest.approx(ends[:-1])
+        assert all(x.overlays for x in shots)  # どの画面にも猫がいる
+        return shots
+
+    assert not any(x.image.startswith("screens/") for x in visuals())  # 「はい」の前は使わない
+    last = len(listed.pictures)
+    notes = produce.load_warnings(p.media())
+    assert any(f"オーナーがまだ確かめていない：画面1〜{last}" in w for w in notes)
+
+    assert p.cli("scenes", "accept", "--episode", p.eid, "--all").exit_code == 0
+    llm.calls = 0
+    shots = visuals()
+    assert llm.calls == 0 and all(x.image.startswith("screens/") for x in shots)
+    assert not any("ChatGPT の絵" in w for w in produce.load_warnings(p.media()))
+    assert len({x.image for x in shots}) == len(shots)
+    # 題を重ねた絵でも、猫は、線の上ではなく隅に座る
+    places = {Path(o["image"]).stem for x in shots for o in x.overlays}
+    assert "idle-top" not in places and places & {"idle-left", "idle-right"}
+    # 語りだけの画面と、文字の画面を 1 枚ずつ使えなくすると、その所だけ埋めて、注意に出す
+    talk, text = (
+        next(x for x in listed.pictures if x.layout == name).n for name in ("title", "text")
+    )
+    listed = load_screens(p.s.config_dir, p.eid)
+    for n in (talk, text):
+        listed.path(listed.pictures[n - 1]).unlink()
+    shots = visuals()
+    found = {x.image for x in shots}
+    assert not found & {f"screens/{talk:02d}-title.png", f"screens/{text:02d}-text.png"}
+    assert f"cards/{listed.pictures[text - 1].text_card}.png" in found
+    assert f"cards/{listed.pictures[talk - 1].title_card}.png" in found
+    assert llm.calls and sum(x.startswith("scenes/") for x in found) == 1
+    assert any("2 枚は、ChatGPT の絵なしで" in w for w in produce.load_warnings(p.media()))
+    out, issues = produce.step_render(p.s, p.conn, p.eid, log=log)
+    assert issues == [] and out.is_file()
 
 
 @needs_render

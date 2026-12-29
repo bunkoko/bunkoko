@@ -24,13 +24,13 @@ import yaml
 from koten.llm import fill
 from koten.media.model import ThumbSpec
 from koten.script.placeholders import Resolver, UnresolvedPlaceholder, index_base, marks
+from koten.visuals.drawn import SCREENS_DIR, take_in
 
 THUMBS_FILE = "thumbs.yaml"
 PROMPT_FILE = "thumb_head.txt"  # templates の下。ChatGPT に貼る指示文
 PLAIN = "plain"  # 場面の絵の無いテーマ：何も無い台と猫
-PICTURE_SIZE = (1536, 864)  # 受け取った絵をそろえる大きさ
 GROUNDS = ("#f2f2f0", "#161616")  # 明るい地と黒地
-PICTURES_DIR = "screens"  # config の下。ChatGPT の絵の置き場所（回ごと）
+CLEAR = {"右下の角（一覧で、動画の長さの表示に隠れる所）": (0.87, 0.87, 1.0, 1.0)}
 _MARKS = re.compile(r"[/\[\]*]")
 
 
@@ -43,7 +43,7 @@ def read_thumbs(config_dir: Path) -> dict[str, Any]:
 
 def thumb_pictures(config_dir: Path, episode_id: str) -> list[Path]:
     """この回のサムネイルのために、ChatGPT に描いてもらった絵（番号の順）。"""
-    folder = config_dir / PICTURES_DIR / episode_id
+    folder = config_dir / SCREENS_DIR / episode_id
     found = [
         (int(m[1]), p)
         for p in folder.glob("thumb_*.png")
@@ -56,12 +56,10 @@ def put_thumb(
     config_dir: Path, episode_id: str, source: Path, n: int = 0
 ) -> tuple[Path, list[str]]:
     """オーナーが保存した絵をそろえて置く（n を省くと、いちばん後ろの番号）。置いた場所と、注意。"""
-    from koten.visuals.drawn import take_in
-
     last = thumb_pictures(config_dir, episode_id)[-1:]
     n = n or (int(last[0].stem.removeprefix("thumb_")) if last else 0) + 1
-    dest = config_dir / PICTURES_DIR / episode_id / f"thumb_{n}.png"
-    return dest, take_in(source, dest, size=PICTURE_SIZE, grounds=GROUNDS, text_left=True)
+    dest = config_dir / SCREENS_DIR / episode_id / f"thumb_{n}.png"
+    return dest, take_in(source, dest, grounds=GROUNDS, text_left=True, clear=CLEAR)
 
 
 def thumb_specs(
@@ -74,9 +72,34 @@ def thumb_specs(
 ) -> list[ThumbSpec]:
     """回のサムネイルの中身。絵ごとに、数字・悩みの言葉・回の問いの順。
 
-    pictures は ChatGPT の絵。無い回は、プログラムの場面の絵で、明るい地と黒地。
-    形式 A〜D の回は、的も短い言い方も無いので、悩みの言葉だけ。"""
+    pictures は ChatGPT の絵。無い回は、プログラムの場面の絵で、明るい地と黒地。"""
     conf = read_thumbs(config_dir)
+    words = thumb_words(script, plan, resolver, conf, warnings)
+    if pictures:
+        return on_pictures(words, pictures)
+    scene = _scene(list(script.get("theme") or []), conf, warnings)
+    return [
+        ThumbSpec(**{**vars(w), "scene": scene, "dark": dark})
+        for w in words
+        for dark in (False, True)
+    ]
+
+
+def on_pictures(words: Sequence[ThumbSpec], pictures: Sequence[Path]) -> list[ThumbSpec]:
+    """絵ごとに、同じ文字を重ねる。"""
+    return [ThumbSpec(**{**vars(w), "picture": str(p)}) for p in pictures for w in words]
+
+
+def thumb_words(
+    script: dict[str, Any],
+    plan: dict[str, Any],
+    resolver: Resolver,
+    conf: dict[str, Any],
+    warnings: list[str],
+) -> list[ThumbSpec]:
+    """サムネイルの文字（絵はまだ決めない）。数字・悩みの言葉・回の問いの順。
+
+    形式 A〜D の回は、的も短い言い方も無いので、悩みの言葉だけ。"""
     thesis = plan.get("thesis") or {}
     words: list[ThumbSpec] = []
     if number := _number(script, resolver, conf):
@@ -87,14 +110,7 @@ def thumb_specs(
         words += [_words(conf, _main(thesis), kind, warnings) for kind in ("worry", "question")]
     elif worry := next(iter(resolver.worries.values()), ""):
         words.append(ThumbSpec("worry", worry))
-    if pictures:
-        return [ThumbSpec(**{**vars(w), "picture": str(p)}) for p in pictures for w in words]
-    scene = _scene(list(script.get("theme") or []), conf, warnings)
-    return [
-        ThumbSpec(**{**vars(w), "scene": scene, "dark": dark})
-        for w in words
-        for dark in (False, True)
-    ]
+    return words
 
 
 def _main(thesis: dict[str, Any]) -> dict[str, Any]:

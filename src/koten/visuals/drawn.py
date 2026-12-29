@@ -8,26 +8,31 @@
 - 文字を重ねる側（左）に文字が描いてあれば、背景の色で塗って消す
 - 256 色の PNG にして軽くする（git に入れるため）
 
-直せない所（右下の角や文字の場所に絵がある、など）は、文にして返す。絵を使うかどうかは、
-文字を重ねた姿をオーナーが見て決める。読み書きは ffmpeg（動画づくりに要るので、必ずある）。
+直せない所（空けておく所に絵がある、など）は、文にして返す。絵を使うかどうかは、文字を重ねた姿を
+オーナーが見て決める。読み書きは ffmpeg（動画づくりに要るので、必ずある）。
 """
 
 from __future__ import annotations
 
 import shutil
 import subprocess
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 
+SCREENS_DIR = "screens"  # config の下。受け取った絵の置き場所（回ごと）
+PICTURE_SIZE = (1536, 864)  # 受け取った絵をそろえる大きさ
 WIDE = 16 / 9
-FLAT = 12  # 背景の色とのちがいがこれまでなら、背景の色むら（0〜255）
+QUIET, FLAT = 4, 12  # 背景の色とのちがい（0〜255）が QUIET までなら色むら、FLAT からは描いた物
 SEEN = 28  # 背景の色とのちがいがこれを超えたら、描いた物
 NEAR_RULE = 26  # 決まりの背景の色とのちがいがこれまでなら、決まりの色にする
 GAP = 0.02  # 左の文字と絵のあいだの、何も無い縦の帯の幅（画面の幅との比）
 TEXT_REACH = 0.35  # 描いた物がこれより左にあれば、文字とみなす
-CORNER = (0.87, 0.87)  # 右下の角。動画の長さの表示で隠れる
+CROWDED = 0.002  # 空けておく所に、画面のこれより広く描いてあれば知らせる
+WHOLE = (0.0, 1.0)
+Box = tuple[float, float, float, float]  # 左・上・右・下（画面の幅・高さとの比）
 
 
 class DrawnError(RuntimeError):
@@ -125,6 +130,14 @@ def _span(marks: np.ndarray) -> tuple[int, int] | None:
     return (int(found[0]), int(found[-1]) + 1) if len(found) else None
 
 
+def left_edge(rgb: np.ndarray, band: tuple[float, float] = WHOLE) -> float:
+    """band（上・下の比）の高さで、描いた物のいちばん左（比）。何も無ければ 1。"""
+    seen = _away(rgb, _ground(rgb)) > SEEN
+    h, w = seen.shape
+    x = _span(seen[round(h * band[0]) : round(h * band[1])].sum(axis=0))
+    return x[0] / w if x else 1.0
+
+
 def look(rgb: np.ndarray) -> Look:
     ground = _ground(rgb)
     seen = _away(rgb, ground) > SEEN
@@ -136,6 +149,16 @@ def look(rgb: np.ndarray) -> Look:
 
 
 # --- そろえる -----------------------------------------------------------------
+
+
+def _even(rgb: np.ndarray, ground: np.ndarray, color: np.ndarray) -> np.ndarray:
+    """背景の色むらを消して、背景を color にする。色むらと描いた物のあいだは、少しずつつなぐ
+    （ぼかした光の縁を、輪の形に切らないため）。"""
+    far = np.maximum(_away(rgb, ground) - QUIET, 0)[..., None]
+    keep = np.minimum(far / (FLAT - QUIET), 1)
+    near = np.maximum(1 - far / (2 * SEEN), 0)  # 背景に近い色ほど、背景の色に合わせてずらす
+    out = ground + (rgb.astype(np.int16) - ground) * keep + (color - ground) * near
+    return np.clip(out, 0, 255).round().astype(np.uint8)
 
 
 def _widen(rgb: np.ndarray, ground: np.ndarray, *, left_only: bool) -> np.ndarray:
@@ -176,14 +199,17 @@ def take_in(
     source: Path,
     dest: Path,
     *,
-    size: tuple[int, int],
     grounds: tuple[str, ...],
     text_left: bool,
+    text_band: tuple[float, float] = WHOLE,
+    clear: Mapping[str, Box] | None = None,
+    size: tuple[int, int] = PICTURE_SIZE,
     ffmpeg: str = "ffmpeg",
 ) -> list[str]:
     """オーナーが保存した絵を、そろえて dest に書く。気になる所を文で返す。
 
-    grounds は決まりの背景の色、text_left は、左に文字を重ねる絵かどうか。"""
+    grounds は決まりの背景の色、text_left は、左に文字を重ねる絵かどうか、text_band は文字を重ねる
+    高さ、clear は空けておく所（名前 → 場所）。"""
     rgb = read_rgb(source, ffmpeg=ffmpeg)
     ground = _ground(rgb)
     notes: list[str] = []
@@ -193,23 +219,23 @@ def take_in(
         notes.append(f"背景の色（{_hex(ground)}）が、決まりの色（{'・'.join(grounds)}）とちがう")
         color = ground
     rgb = _widen(rgb, ground, left_only=text_left)
-    away = _away(rgb, ground)
-    flat = rgb.copy()
-    flat[away <= FLAT] = color.astype(np.uint8)
+    flat = _even(rgb, ground, color)
     if text_left:
-        end = _text_end(away > SEEN)
+        end = _text_end(_away(rgb, ground) > SEEN)
         if end is None:
-            notes.append("左の文字と絵が離れていないので、文字を消せない")
+            notes.append("左に描いてある物が、絵とつながっているので消せない")
         elif end:
             flat[:, :end] = color.astype(np.uint8)
             notes.append("左に描いてあった物を、文字とみなして消した（絵の一部でないか見る）")
-    found = look(flat)
-    if text_left:
-        seen = _away(flat, color) > SEEN
-        h, w = seen.shape
-        if seen[round(h * CORNER[1]) :, round(w * CORNER[0]) :].sum() > 0.002 * h * w:
-            notes.append("右下の角に絵がある（一覧で、動画の長さの表示に隠れる）")
-        if found.left < 0.45:
-            notes.append("絵が左まで広がっているので、文字が小さくなる")
+    look(flat)  # 何も描いていない絵は受け取らない
+    seen = _away(flat, color) > SEEN
+    h, w = seen.shape
+    for name, (x0, y0, x1, y1) in (clear or {}).items():
+        if seen[round(h * y0) : round(h * y1), round(w * x0) : round(w * x1)].sum() > (
+            CROWDED * h * w
+        ):
+            notes.append(f"{name}に絵がある")
+    if text_left and left_edge(flat, text_band) < 0.45:
+        notes.append("絵が左まで広がっているので、文字が小さくなるか、絵に重なる")
     write_png(flat, dest, size, ffmpeg=ffmpeg)
     return notes

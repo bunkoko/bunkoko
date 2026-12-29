@@ -19,7 +19,7 @@ from koten.media.model import Line, Shot, ShotList
 from koten.render.ffmpeg import RenderError, _encode_shot, _plan
 from koten.visuals import pictures as pc
 from koten.visuals.moving import Motion, read_motion, render_moving
-from koten.visuals.pictures_page import accept_answers, answer_key, pictures_page
+from koten.visuals.pictures_page import accept_answers, pictures_page
 from koten.visuals.shots import HOLD_CARD, build_scene_shots, picture_beats
 from koten.visuals.strips import words_of
 from tests.s_fixture import settings_in
@@ -82,7 +82,7 @@ def drawn(tmp_path, *svgs: str, lines=LINES) -> pc.PictureSet:
     new = pc.PictureSet(EID, "2026-12-28", pc.pictures_dir(tmp_path, EID), split(lines), "Aさん")
     pc.renew(None, new)
     for p, svg in zip(new.pictures, svgs, strict=False):
-        new.svg(p).write_text(svg, "utf-8")
+        new.path(p).write_text(svg, "utf-8")
     return new
 
 
@@ -127,10 +127,10 @@ def test_the_same_narration_keeps_its_picture(tmp_path):
     new = pc.PictureSet(EID, "2026-12-29", old.folder, split(lines))
     assert pc.renew(pc.load_pictures(tmp_path, EID), new) == (3, 1)
     got = pc.load_pictures(tmp_path, EID)
-    assert [got.svg(p).is_file() for p in got.pictures] == [False, True, True, True]
+    assert [got.path(p).is_file() for p in got.pictures] == [False, True, True, True]
     assert [got.checked(p) for p in got.pictures] == [False, False, False, True]
     assert (
-        got.pictures[3].title == "窓" and 'fill="#000033"' in got.svg(got.pictures[3]).read_text()
+        got.pictures[3].title == "窓" and 'fill="#000033"' in got.path(got.pictures[3]).read_text()
     )
     moved = list((got.folder / "old").iterdir())  # 合わなくなった絵は消さない
     assert len(moved) == 1 and 'fill="#000000"' in moved[0].read_text("utf-8")
@@ -194,12 +194,12 @@ def test_only_checked_pictures_of_the_same_narration_are_used(tmp_path):
         "オーナーがまだ確かめていない（1・2・3 枚目）",
         "まだ描いていない（4 枚目）",
     ]
-    with pytest.raises(pc.PicturesError, match="4 枚目はまだ描いていない、9 枚目は無い"):
+    with pytest.raises(pc.PicturesError, match="4 枚目：まだ描いていない、9 番は無い"):
         pc.accept_pictures(found, [1, 4, 9], day="2026-12-28")
     assert not any(found.checked(p) for p in pc.load_pictures(tmp_path, EID).pictures)
     pc.accept_pictures(found, [1, 2, 3], day="2026-12-28")
     # 印のあとで描き直した絵と、印のあとで語りが変わった絵は使わない
-    found.svg(found.pictures[0]).write_text(still_svg("#ffffff"), "utf-8")
+    found.path(found.pictures[0]).write_text(still_svg("#ffffff"), "utf-8")
     lines = [*LINES]
     lines[3] = line("ch1-s4", long("変えた文", 105))
     good, why = pc.usable_pictures(found, pc.estimate_timing(lines, EID))
@@ -385,7 +385,7 @@ def test_the_page_shows_pictures_in_the_order_of_the_narration(tmp_path):
 
 
 def answer(found, p, v: str = "ok", note: str = "") -> dict:
-    return {"k": answer_key(found, p), "n": p.n, "v": v, "note": note}
+    return {"k": found.mark(p), "n": p.n, "v": v, "note": note}
 
 
 def test_answers_from_the_page(tmp_path):
@@ -397,7 +397,7 @@ def test_answers_from_the_page(tmp_path):
         "c": answer(found, three),
         "d": {"k": "03", "v": "ok"},  # 別の回や、前の版のページの答え
     }
-    found.svg(three).write_text(still_svg("#ffffff"), "utf-8")  # 答えたあとで描き直し
+    found.path(three).write_text(still_svg("#ffffff"), "utf-8")  # 答えたあとで描き直し
     done, notes = accept_answers(found, answers, day="2026-12-28")
     assert [p.n for p in done] == [1]
     assert notes == [
@@ -428,10 +428,10 @@ def test_an_old_yes_does_not_reach_a_picture_of_other_narration(tmp_path):
     assert [p.text[:2] for p in new.pictures] == ["始め", "続き", "足し", "終わ", "別の"]
     assert [new.checked(p) for p in new.pictures] == [True, True, False, True, True]
     for p, svg in zip(new.pictures, [*svgs[:2], still_svg("#ffffff"), *svgs[2:]], strict=True):
-        new.svg(p).write_text(svg, "utf-8")  # 正しく付け替えた絵には、前の「はい」が残る
+        new.path(p).write_text(svg, "utf-8")  # 正しく付け替えた絵には、前の「はい」が残る
     assert [p.n for p in accept_answers(new, answers, day="2026-12-29")[0]] == [1, 2, 4, 5]
     for p, svg in zip(new.pictures, [*svgs, svgs[3]], strict=True):
-        new.svg(p).write_text(svg, "utf-8")  # 番号のまま書き出すと、ずれた絵の答えは合わない
+        new.path(p).write_text(svg, "utf-8")  # 番号のまま書き出すと、ずれた絵の答えは合わない
     assert [p.n for p in accept_answers(new, answers, day="2026-12-29")[0]] == [1, 2, 5]
 
 
@@ -461,7 +461,7 @@ def test_commands_for_the_pictures_of_a_script(settings_file, tmp_path):
     assert code == 0 and "△  1" in text and "×  4" in text and "まだ描いていない" in text
     assert "4 枚のうち、オーナーが確かめた絵 0 枚" in text
     code, text = run("accept", "--episode", EID, "--all")
-    assert code == 2 and "4 枚目はまだ描いていない" in text
+    assert code == 2 and "4 枚目：まだ描いていない" in text
     code, text = run("accept", "--episode", EID, "--n", "1", "--n", "2")
     assert code == 0 and "2 枚に" in text and f"config/pictures/{EID}" in text
     path = tmp_path / "answers.json"
@@ -483,4 +483,4 @@ def test_commands_for_the_pictures_of_a_script(settings_file, tmp_path):
     for args in (["--episode", EID], ["--episode", EID, "--all", "--n", "1"], ["--n", "1"], []):
         assert run("accept", *args)[0] == 2
     code, text = run("list", "--episode", "E20260101-01")
-    assert code == 2 and "scenes todo" in text
+    assert code == 2 and "まだありません" in text

@@ -345,7 +345,7 @@ def describe(
         feedback = "\n前の答えの直す点（ほかの画面も含めて、全部を答え直す）：\n" + "\n".join(
             f"- {x}" for x in problems
         )
-    blank = [f"画面{x.n}：場面が空" for x in screens if not x.scene]
+    blank = [f"画面{x.n}：場面が空（もう一度動かすと、書き直す）" for x in screens if not x.scene]
     return people, blank + [x for x in problems if x.startswith("people")]
 
 
@@ -356,16 +356,29 @@ def clock(sec: float) -> str:
     return f"{int(sec) // 60}:{int(sec) % 60:02d}"
 
 
+UNWRITTEN = "（まだ書いていない）"  # AI が場面を書けなかった画面
+
+
 def screen_block(x: Screen) -> str:
     """ChatGPT に貼る、画面 1 枚の要素。"""
     out = [f"【画面{x.n}】{x.kind}（{clock(x.start)}〜{clock(x.start + x.seconds)}）"]
-    out.append(f"場面：{x.scene or '（まだ書いていない）'}")
+    out.append(f"場面：{x.scene or UNWRITTEN}")
     if x.items:
         out.append(f"入れる物：{'・'.join(x.items)}")
     if x.texts:
         out += ["文字：", *(f"・{t}" for t in x.texts)]
     out.append(f"語り：{x.talk}")
     return "\n".join(out)
+
+
+_LISTED = re.compile(
+    r"^【画面(\d+)】(.+?)（\d+:\d\d〜\d+:\d\d）$.*?^語り：(.*?)(?=\n\n【画面|\n```)", re.M | re.S
+)
+
+
+def same_screens(page: str, screens: Sequence[Screen]) -> bool:
+    """前に書いた一覧（to_markdown）の画面が、いまの台本の画面と、番号・種類・語りまで同じか。"""
+    return _LISTED.findall(page) == [(str(x.n), x.kind, x.talk) for x in screens]
 
 
 def to_markdown(
@@ -375,7 +388,9 @@ def to_markdown(
     head: str,
     day: str,
     people: Mapping[str, str] | None = None,
+    note: str = "",
 ) -> str:
+    """note は、頭に足す 1 行（前の一覧から持ち越した絵があるときの、新しく頼む画面など）。"""
     looks = "\n".join(f"・{name}：{look}" for name, look in (people or {}).items())
     plain = sum(1 for x in screens if not x.texts)
     titled = sum(1 for x in screens if x.kind == TALK and x.texts)  # 章の題だけ
@@ -392,6 +407,7 @@ def to_markdown(
         "順に貼る。チャットを新しくしたら、見本の絵と「枠1」をもう一度渡す。",
         "- 「文字」の行は、確かめた数字・引用・出典。一字も変えない（「／」は、行の変わり目）。"
         "「場面」と「入れる物」は案なので、変えてよい。",
+        *([f"- {note}"] if note else []),
         "",
         "## 枠1　はじめに貼る文",
         "",

@@ -50,7 +50,7 @@
     white-space: pre-line;
     overflow-wrap: anywhere;
   }
-  .meta { flex: none; color: var(--muted); }
+  .meta { flex: none; color: var(--muted); line-break: strict; word-break: auto-phrase; } /* 「楽にならな／い。」と切らない */
   .meta div:empty { display: none; }
   .source { color: var(--ink); font-size: 34px; }
   .label { color: var(--sub); font-size: 27px; }

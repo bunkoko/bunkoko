@@ -17,6 +17,7 @@
 | オ | クラウドの Claude | ページのデータベースの `pictures` を JSON にして `uv run koten scenes accept --episode <回> --from その JSON` → commit・push。「直す」の絵は描き直して、もう一度エへ（描き直した絵には、前の「はい」を使わない） |
 | カ | Mac | `git pull` → `uv run koten produce --episode latest` |
 
+- ChatGPT の画面の一覧（[chatgpt_screens](chatgpt_screens.md)）もある回は、`look`・`list`・`page`・`accept` に `--claude` を付ける。動画には ChatGPT の絵を使う。
 - 台本を書き直したら、もう一度アをする。絵の番号がずれたときは、draw.py の関数の番号も付け替えてから動かす（動かすと、全部の番号の絵を書き直すため）。語りが同じ所の絵と印は持ち越し、語りが変わった絵は `config/pictures/<回>/old/` に移る。
 - 確かめていない絵・描いていない絵があっても動画は作れる。その所は、前後の絵を続けるか、いつも使う絵（`config/narration_scenes.csv` の 45 枚）で埋めて、注意に出す。
 

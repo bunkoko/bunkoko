@@ -82,25 +82,26 @@ def _runs(ch: ChapterTiming, cards: dict[str, str]) -> list[Run]:
     return runs
 
 
-def _kinds(manifest: VoiceManifest) -> dict[str, str]:
-    return {
+def card_kinds(manifest: VoiceManifest) -> dict[str, str]:
+    """段落の ID → その段落の文字の画面のショットの種類。"""
+    kinds = {
         seg.seg_id: (seg.visual or {}).get("type") or ""
         for ch in manifest.chapters
         for seg in ch.segments
     }
+    return {k: v if v in CARD_KINDS else "title_card" for k, v in kinds.items()}
 
 
 def _card_shot(
     ch: ChapterTiming, start: float, end: float, sid: str, cards: dict[str, str], kinds: dict
 ) -> Shot:
-    kind = kinds.get(sid, "")
     return Shot(
         chapter_id=ch.chapter_id,
         start=start,
         duration=end - start,
         image=cards[sid],
         motion="still",
-        kind=kind if kind in CARD_KINDS else "title_card",
+        kind=kinds[sid],
         seg_ids=[sid],
     )
 
@@ -124,7 +125,7 @@ def build_shots(
         raise ValueError("写真が0枚です（写真が無いときは、色だけの予備の画像を1枚渡してください）")
     if not 0 < min_shot <= max_shot:
         raise ValueError(f"min_shot（{min_shot}）と max_shot（{max_shot}）の大きさが合いません")
-    kinds = _kinds(manifest)
+    kinds = card_kinds(manifest)
     shots: list[Shot] = []
     used = 0  # 当てた写真の数（回の中で通しで数える）
     for ch in manifest.chapters:
@@ -306,7 +307,7 @@ def build_scene_shots(
         beats = narration_beats(manifest, cards, min_shot=min_shot)
     if len(images) != len(beats):
         raise ValueError(f"場面の絵の数（{len(images)}）が、語りの区切り（{len(beats)}）と違います")
-    kinds = _kinds(manifest)
+    kinds = card_kinds(manifest)
     by_run: dict[str, list[tuple[Beat, str]]] = {}
     for beat, image in zip(beats, images, strict=True):
         by_run.setdefault(beat.run, []).append((beat, image))

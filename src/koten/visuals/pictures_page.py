@@ -1,20 +1,21 @@
 """その台本のために描いた絵を、オーナーがスマホで確かめるページ（koten scenes page）。
 
-語りの順に、絵と、その絵が出ているあいだの語りを並べる。押した答えは、ページのデータベースの
-pictures/<鍵> に残る。鍵は絵と語りの指紋（answer_key）なので、答えたあとで絵を描き直したり、語りが
-変わったり、番号がずれたりした絵には、前の「はい」を使わない（accept_answers）。
+語りの順に、絵と、その絵が出ているあいだの語りを並べる。ChatGPT の絵（koten.visuals.screens）は、
+文字と黒い猫を重ねた姿の画像で見せる。押した答えは、ページのデータベースの pictures/<鍵> に残る。
+鍵は絵と語りの指紋（PictureSet.mark）なので、答えたあとで絵を描き直したり、語りが変わったり、番号が
+ずれたりした絵には、前の「はい」を使わない（accept_answers）。
 """
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
-from koten.visuals.pictures import Picture, PictureSet, accept_pictures, picture_rows
+from koten.visuals.moving import read_motion
+from koten.visuals.pictures import Picture, PictureSet, accept_pictures
 
 TEMPLATE = Path(__file__).with_name("pictures_page.html")
 ITEMS_MARK = "/*ITEMS*/[]"
@@ -32,28 +33,27 @@ def own_ids(svg: str, name: str) -> str:
     return re.sub(r"url\(#([^)]+)\)", rf"url(#p{name}-\1)", svg)
 
 
-def answer_key(found: PictureSet, p: Picture) -> str:
-    """答えの鍵：いまの絵と、その絵が出ているあいだの語りの指紋。"""
-    return hashlib.sha256(f"{found.sha(p)}\n{p.text}".encode()).hexdigest()[:16]
-
-
-def pictures_page(found: PictureSet) -> str:
+def pictures_page(found: PictureSet, images: Mapping[int, list[str]] | None = None) -> str:
+    """images は、SVG でない絵の、絵の番号 → 見せる画像（ページからの相対パス）。"""
     items = []
-    for row in picture_rows(found):
-        p: Picture = row["picture"]
+    for p in found.pictures:
+        issues = found.issues(p)
+        svg = found.path(p).read_text("utf-8") if images is None and not issues else ""
         items.append(
             {
-                "k": answer_key(found, p),
+                "k": found.mark(p),
                 "n": p.n,
+                "name": p.label,
                 "sha": found.sha(p),
                 "chapter": p.chapter,
                 "seconds": p.seconds,
                 "title": p.title,
                 "text": p.text,
                 "before": p.before,
-                "svg": "" if row["issues"] else own_ids(row["svg"], p.name),
-                "moves": row["motion"] is not None,
-                "issues": row["issues"],
+                "svg": own_ids(svg, p.name),
+                "images": (images or {}).get(p.n, []),
+                "moves": bool(svg) and read_motion(svg) is not None,
+                "issues": issues,
             }
         )
     html = TEMPLATE.read_text("utf-8")
@@ -73,7 +73,7 @@ def accept_answers(
     （印を付けた絵・「直す」と使わなかった答えの説明）を返す。
     """
     rows = list(answers.values() if isinstance(answers, Mapping) else answers)
-    by_key = {answer_key(found, p): p for p in found.pictures}
+    by_key = {found.mark(p): p for p in found.pictures}
     yes: list[int] = []
     notes: list[str] = []
     unused = 0
@@ -86,7 +86,7 @@ def accept_answers(
             yes.append(p.n)
         else:
             p.checked_by = p.checked_at = p.checked_sha = ""
-            notes.append(f"{p.n} 枚目：直す　{a.get('note') or '（書き込みなし）'}")
+            notes.append(f"{p.label}：直す　{a.get('note') or '（書き込みなし）'}")
     if unused:
         notes.append(f"いまの絵と語りに合わない答え {unused} 件は使わない")
     done = accept_pictures(found, sorted(yes), day=day) if yes else []

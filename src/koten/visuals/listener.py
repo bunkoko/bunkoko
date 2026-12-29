@@ -38,6 +38,15 @@ class CatFrame:
         return f"overlays/{safe_name(self.name)}.png"
 
 
+def cat_corners(manifest: VoiceManifest) -> dict[str, str]:
+    """章 → 猫が座る隅。章ごとに左右を入れかえる。猫のいない回は、どの章も空の文字。"""
+    listens = any(seg.kind == LISTENER_KIND for ch in manifest.chapters for seg in ch.segments)
+    return {
+        ch.chapter_id: CORNERS[n % len(CORNERS)] if listens else ""
+        for n, ch in enumerate(manifest.chapters)
+    }
+
+
 def place_cat(
     shots: ShotList,
     manifest: VoiceManifest,
@@ -51,16 +60,17 @@ def place_cat(
     title_cards は章の題のカードの段落の ID、slots は猫の段の ID → 台本の slot。
     idle が False（猫の絵が無い）なら、話すあいだの吹き出しだけを出す。
     """
-    if not any(seg.kind == LISTENER_KIND for ch in manifest.chapters for seg in ch.segments):
+    corners = cat_corners(manifest)
+    if not any(corners.values()):
         return []
     frames: dict[str, CatFrame] = {}
-    for n, ch in enumerate(manifest.chapters):
+    for ch in manifest.chapters:
         cats = [seg for seg in ch.segments if seg.kind == LISTENER_KIND]
         for shot in shots.shots:
             if shot.chapter_id != ch.chapter_id:
                 continue
             on_title = any(sid in title_cards for sid in shot.seg_ids)
-            place = TOP if on_title else CORNERS[n % len(CORNERS)]
+            place = TOP if on_title else corners[ch.chapter_id]
             rest = CatFrame(f"{IDLE}-{place}", IDLE, place)
             at = 0.0
             for seg in cats:

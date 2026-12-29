@@ -16,6 +16,7 @@
         voice/manifest.json        VoiceManifest
         cards/<名前>.png           カードの画像（1920×1080）
         photos/<名前>.jpg          この回に使う写真（1920×1080 に切り抜いたもの。形式 A〜D）
+        screens/<番号>-<姿>.png    ChatGPT の絵に、確かめた文字を重ねた画面（形式 S）
         scenes/<名前>.png          この回に使う場面の絵（形式 S）。選んだ結果は scenes.json
         visuals/shots.json         ShotList
         render/<chapter_id>.mp4    章ごとの動画

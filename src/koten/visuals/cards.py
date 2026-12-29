@@ -275,6 +275,29 @@ def phrases(text: str, *, dot: bool = False) -> str:
     return "".join(out)
 
 
+# 行の頭（koten.script.s_layers の *_HEAD）→ class。答えの画面で、どれが答えかを見せるため
+_ROLES = {"問い：": "question", "答え：": "answer", "提案：": "proposal"}
+_LINE_HEAD = re.compile(r'^(<span class="ph(?: keep)?">)([^<：]{1,24}：)')
+
+
+def _line(kind: str, text: str) -> str:
+    """画面の 1 行の HTML。数字の行は、数（num）と年（when）に、ほかの行は「調べた人：」のような
+    頭（head）に印を付ける（絵に重ねるときの見た目 on_picture.css が使う）。"""
+    if kind == "stat":
+        name, gap, figures = text.rpartition("　")
+        if gap:
+            shown = re.sub(
+                r"（[^（）]*）",
+                r'<span class="when">\g<0></span>',
+                html.escape(figures, quote=True),
+            )
+            return f'{phrases(name + gap)}<span class="ph keep num">{shown}</span>'
+    body = phrases(text, dot=kind in ("finding", "source"))
+    if kind in ("thesis", "finding", "senjin"):
+        body = _LINE_HEAD.sub(r'\1<span class="head">\2</span>', body)
+    return body
+
+
 def screen_lines(lines: list[dict[str, str]]) -> str:
     """screen_card の行の並びの HTML。文はここで 1 つずつエスケープし、class に使うのは決まった
     kind の名前だけ（知らない kind は text）。空の文の行は出さない。"""
@@ -285,8 +308,9 @@ def screen_lines(lines: list[dict[str, str]]) -> str:
             continue
         kind = item.get("kind")
         cls = kind if kind in SCREEN_KINDS else "text"
-        dot = cls in ("finding", "source")
-        out.append(f'<div class="line {cls}">{phrases(text, dot=dot)}</div>')
+        role = next((v for k, v in _ROLES.items() if cls == "thesis" and text.startswith(k)), "")
+        names = f"{cls} {role}".strip()
+        out.append(f'<div class="line {names}">{_line(cls, text)}</div>')
     return "\n".join(out)
 
 

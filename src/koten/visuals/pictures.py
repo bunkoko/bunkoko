@@ -20,7 +20,7 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar, Self
 from xml.etree import ElementTree
 
 from koten.media.model import (
@@ -31,7 +31,7 @@ from koten.media.model import (
     VoiceManifest,
     pair_sentences,
 )
-from koten.visuals.listener import CORNERS
+from koten.visuals.listener import cat_corners
 from koten.visuals.moving import read_motion
 from koten.visuals.shots import LISTENER_KIND, Beat, narration_beats, picture_beats
 
@@ -42,6 +42,7 @@ OWNER = "オーナー"
 CHARS_PER_SEC = 7.0  # 語りの速さの見積もり（1 分 420 字）
 MIN_SEC = 9.0  # 1 枚の絵を出す短いほうの秒数（区間が短ければ、これより短い）
 MAX_BYTES = 400_000
+NOT_DRAWN = "まだ描いていない"
 
 _TAGS = {
     "svg", "defs", "g", "rect", "circle", "ellipse", "line", "polyline", "polygon", "path",
@@ -83,37 +84,84 @@ class Picture:
     def name(self) -> str:
         return f"{self.n:02d}"
 
+    @property
+    def label(self) -> str:
+        return f"{self.n} 枚目"
+
+    @property
+    def layout(self) -> str:
+        """文字の置き方。この絵には文字を重ねない（重ねる絵は koten.visuals.screens）。"""
+        return ""
+
 
 @dataclass
 class PictureSet:
+    ITEM: ClassVar[type[Picture]] = Picture
+    SUFFIX: ClassVar[str] = ".svg"
+
     episode_id: str
     made: str
     folder: Path
     pictures: list[Picture] = field(default_factory=list)
     persona: str = ""  # 例え話の人物（呼び名・仕事・暮らし）。どの絵でも同じ人に描くため
 
-    def svg(self, p: Picture) -> Path:
-        return self.folder / f"{p.name}.svg"
+    def path(self, p: Picture) -> Path:
+        return self.folder / f"{p.name}{self.SUFFIX}"
+
+    def issues(self, p: Picture) -> list[str]:
+        """絵の問題。空なら使える。"""
+        path = self.path(p)
+        return picture_issues(path.read_text("utf-8")) if path.is_file() else [NOT_DRAWN]
 
     def sha(self, p: Picture) -> str:
-        """いまの SVG の指紋。まだ描いていなければ空。"""
-        path = self.svg(p)
+        """いまの絵の指紋。まだ描いていなければ空。"""
+        path = self.path(p)
         return hashlib.sha256(path.read_bytes()).hexdigest()[:16] if path.is_file() else ""
 
-    def checked(self, p: Picture) -> bool:
-        """オーナーが確かめた絵で、そのあと描き直していない。"""
-        return p.checked_by == OWNER and bool(p.checked_sha) and p.checked_sha == self.sha(p)
+    def mark(self, p: Picture) -> str:
+        """いまの絵と、その絵が出ているあいだの語り（と文字の置き方）の指紋。オーナーの答えと印は、
+        これに付ける。絵を描き直しても、語りが変わっても、番号がずれても、前の「はい」は使わない。"""
+        body = "\n".join((self.sha(p), p.layout, p.text))
+        return hashlib.sha256(body.encode()).hexdigest()[:16]
 
-    def save(self) -> None:
-        self.folder.mkdir(parents=True, exist_ok=True)
-        data = {
+    def checked(self, p: Picture) -> bool:
+        """オーナーが確かめた絵で、そのあと、絵も語りも変わっていない。"""
+        return p.checked_by == OWNER and p.checked_sha == self.mark(p)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
             "episode_id": self.episode_id,
             "made": self.made,
             "persona": self.persona,
             "pictures": [asdict(p) for p in self.pictures],
         }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any], folder: Path) -> Self:
+        found = [cls.ITEM(**x) for x in data["pictures"]]
+        about = (str(data[k]) for k in ("episode_id", "made"))
+        return cls(*about, folder, found, str(data.get("persona") or ""))
+
+    @classmethod
+    def load(cls, folder: Path, episode_id: str) -> Self | None:
+        """回の絵の一覧。まだ作っていない回は None。"""
+        path = folder / INDEX
+        if not path.is_file():
+            return None
+        try:
+            out = cls.from_dict(json.loads(path.read_text("utf-8")), folder)
+        except (ValueError, KeyError, TypeError) as e:
+            raise PicturesError(f"{path} を読めません（{e}）") from e
+        if out.episode_id != episode_id:
+            raise PicturesError(f"{path} は別の回（{out.episode_id}）の絵の一覧です")
+        if [p.n for p in out.pictures] != list(range(1, len(out.pictures) + 1)):
+            raise PicturesError(f"{path} の番号 n が、1 からの続き番号になっていません")
+        return out
+
+    def save(self) -> None:
+        self.folder.mkdir(parents=True, exist_ok=True)
         tmp = self.folder / f"{INDEX}.tmp"
-        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1) + "\n", "utf-8")
+        tmp.write_text(json.dumps(self.to_dict(), ensure_ascii=False, indent=1) + "\n", "utf-8")
         tmp.replace(self.folder / INDEX)
 
 
@@ -122,23 +170,7 @@ def pictures_dir(config_dir: Path, episode_id: str) -> Path:
 
 
 def load_pictures(config_dir: Path, episode_id: str) -> PictureSet | None:
-    """回の絵の一覧。まだ作っていない回は None。"""
-    folder = pictures_dir(config_dir, episode_id)
-    path = folder / INDEX
-    if not path.is_file():
-        return None
-    try:
-        data = json.loads(path.read_text("utf-8"))
-        found = [Picture(**x) for x in data["pictures"]]
-        about = (str(data[k]) for k in ("episode_id", "made"))
-        out = PictureSet(*about, folder, found, str(data.get("persona") or ""))
-    except (ValueError, KeyError, TypeError) as e:
-        raise PicturesError(f"{path} を読めません（{e}）") from e
-    if out.episode_id != episode_id:
-        raise PicturesError(f"{path} は別の回（{out.episode_id}）の絵の一覧です")
-    if [p.n for p in found] != list(range(1, len(found) + 1)):
-        raise PicturesError(f"{path} の番号 n が、1 からの続き番号になっていません")
-    return out
+    return PictureSet.load(pictures_dir(config_dir, episode_id), episode_id)
 
 
 # --- 区切り -------------------------------------------------------------------
@@ -200,11 +232,7 @@ def split_narration(
         for seg in ch.segments
         for i, sent in enumerate(seg.sentences)
     }
-    listens = any(seg.kind == LISTENER_KIND for ch in manifest.chapters for seg in ch.segments)
-    corner = {
-        ch.chapter_id: CORNERS[n % len(CORNERS)] if listens else ""
-        for n, ch in enumerate(manifest.chapters)
-    }
+    corner = cat_corners(manifest)
     out: list[Picture] = []
     for beat in narration_beats(manifest, dict(cards), min_shot=min_sec):
         if not beat.lines:
@@ -231,20 +259,32 @@ def split_narration(
     return out
 
 
+def same_place(a: Picture, b: Picture) -> bool:
+    """同じ語りで、文字の置き方も同じか（描いた絵を、そのまま使えるか）。"""
+    return (a.text, a.layout) == (b.text, b.layout)
+
+
+def put_aside(found: PictureSet, p: Picture, body: bytes) -> None:
+    """使わなくなった絵を、old フォルダに残す。"""
+    (found.folder / OLD_DIR).mkdir(exist_ok=True)
+    name = f"{p.name}-{hashlib.sha256(body).hexdigest()[:8]}{found.SUFFIX}"
+    (found.folder / OLD_DIR / name).write_bytes(body)
+
+
 def renew(old: PictureSet | None, new: PictureSet) -> tuple[int, int]:
-    """新しい区切りを書く。語りが同じ絵は、描いた絵と印を持ち越す。
+    """新しい区切りを書く。語りと文字の置き方が同じ絵は、描いた絵と印を持ち越す。
 
     語りが変わって合わなくなった絵は old フォルダに残す。（持ち越した数, 残した数）を返す。
     """
     drawn: list[tuple[Picture, bytes]] = []
     for p in old.pictures if old else []:
-        if old.svg(p).is_file():
-            drawn.append((p, old.svg(p).read_bytes()))
+        if old.path(p).is_file():
+            drawn.append((p, old.path(p).read_bytes()))
     new.folder.mkdir(parents=True, exist_ok=True)
     left = list(drawn)
     kept: list[tuple[Picture, bytes]] = []
     for p in new.pictures:
-        found = next((x for x in left if x[0].text == p.text), None)
+        found = next((x for x in left if same_place(x[0], p)), None)
         if found is None:
             continue
         left.remove(found)
@@ -253,13 +293,11 @@ def renew(old: PictureSet | None, new: PictureSet) -> tuple[int, int]:
         p.checked_at, p.checked_sha = was.checked_at, was.checked_sha
         kept.append((p, found[1]))
     for was, body in left:
-        (new.folder / OLD_DIR).mkdir(exist_ok=True)
-        mark = hashlib.sha256(body).hexdigest()[:8]
-        (new.folder / OLD_DIR / f"{was.name}-{mark}.svg").write_bytes(body)
+        put_aside(new, was, body)
     for was, _ in drawn:
-        old.svg(was).unlink()
+        old.path(was).unlink()
     for p, body in kept:
-        new.svg(p).write_bytes(body)
+        new.path(p).write_bytes(body)
     new.save()
     return len(kept), len(left)
 
@@ -344,16 +382,14 @@ def accept_pictures(found: PictureSet, numbers: Sequence[int], *, day: str) -> l
     for n in numbers:
         p = by_n.get(n)
         if p is None:
-            bad.append(f"{n} 枚目は無い")
-        elif not found.svg(p).is_file():
-            bad.append(f"{n} 枚目はまだ描いていない")
-        elif issues := picture_issues(found.svg(p).read_text("utf-8")):
-            bad.append(f"{n} 枚目：{'／'.join(issues)}")
+            bad.append(f"{n} 番は無い")
+        elif issues := found.issues(p):
+            bad.append(f"{p.label}：{'／'.join(issues)}")
     if bad:
         raise PicturesError("印を付けられない絵があります（" + "、".join(bad) + "）")
     got = [by_n[n] for n in dict.fromkeys(numbers)]
     for p in got:
-        p.checked_by, p.checked_at, p.checked_sha = OWNER, day, found.sha(p)
+        p.checked_by, p.checked_at, p.checked_sha = OWNER, day, found.mark(p)
     found.save()
     return got
 
@@ -372,13 +408,14 @@ def usable_pictures(found: PictureSet, manifest: VoiceManifest) -> tuple[list[Pi
     good: list[Picture] = []
     why: dict[str, list[int]] = {}
     for p in found.pictures:
-        if not found.svg(p).is_file():
-            reason = "まだ描いていない"
+        issues = found.issues(p)
+        if issues == [NOT_DRAWN]:
+            reason = NOT_DRAWN
         elif not found.checked(p):
             reason = "オーナーがまだ確かめていない"
         elif "".join(said.get(k, "") for k in p.lines) != p.text:
             reason = "描いたあとで語りが変わった"
-        elif picture_issues(found.svg(p).read_text("utf-8")):
+        elif issues:
             reason = "絵のファイルに問題がある"
         else:
             good.append(p)
@@ -403,22 +440,3 @@ def unlisted(found: PictureSet, beats: Sequence[Beat]) -> list[Beat]:
     """絵の一覧に無い語りのある区切り（一覧を作ったあとで足した語りなど）。"""
     known = {k for p in found.pictures for k in p.lines}
     return [b for b in beats if any(k not in known for k in b.lines)]
-
-
-def picture_rows(found: PictureSet) -> list[dict[str, Any]]:
-    """一覧とページのための、絵ごとの状態。"""
-    rows = []
-    for p in found.pictures:
-        path = found.svg(p)
-        svg = path.read_text("utf-8") if path.is_file() else ""
-        issues = picture_issues(svg) if path.is_file() else ["まだ描いていない"]
-        rows.append(
-            {
-                "picture": p,
-                "svg": svg,
-                "issues": issues,
-                "checked": found.checked(p),
-                "motion": None if issues else read_motion(svg),
-            }
-        )
-    return rows

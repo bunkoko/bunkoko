@@ -3035,31 +3035,50 @@ app.add_typer(scenes_app, name="scenes")
 SceneEpisodeOpt = Annotated[
     str | None,
     typer.Option(
-        help="回の ID（latest も可）。書くと、その台本のために描いた絵（config/pictures）を見る"
+        help="回の ID（latest も可）。書くと、その台本のための絵（ChatGPT の画面の絵か、Claude が"
+        "描いた絵）を見る"
+    ),
+]
+SceneSetOpt = Annotated[
+    bool | None,
+    typer.Option(
+        "--claude/--chatgpt",
+        help="Claude が描いた絵（config/pictures）か、ChatGPT の画面の絵（config/screens）か。"
+        "両方の一覧がある回だけ、書く",
     ),
 ]
 
 
-def _pictures(settings: str | None, episode: str):
-    """その台本のために描いた絵の一覧。回の ID を書けば DB を開かない（クラウドで動かすため）。"""
+def _pictures(settings: str | None, episode: str, claude: bool | None = None):
+    """その台本の絵の一覧。claude は、Claude が描いた絵か（None は、あるほう。両方あれば止める）。
+
+    回の ID を書けば DB を開かない（クラウドで動かすため）。"""
     from koten.visuals.pictures import PicturesError, load_pictures
+    from koten.visuals.screens import load_screens
 
     if episode.strip().lower() in LATEST:
         episode = _episode_id(episode, _connect_ssd(settings))
+    config_dir = _settings(settings).config_dir
     try:
-        found = load_pictures(_settings(settings).config_dir, episode)
+        screens = None if claude else load_screens(config_dir, episode)
+        drawn = None if claude is False else load_pictures(config_dir, episode)
     except PicturesError as e:
         typer.secho(str(e), fg="red", err=True)
         raise typer.Exit(2) from e
-    if found is None:
-        typer.secho(
-            f"{episode} の絵の一覧がまだありません"
-            "（uv run koten scenes todo --episode latest が先）",
-            fg="red",
-            err=True,
-        )
-        raise typer.Exit(2)
-    return found
+    if found := (screens or drawn) if not (screens and drawn) else None:
+        return found
+    if screens:
+        why = "ChatGPT の絵と、Claude が描いた絵の両方があります。--chatgpt か --claude を足す"
+    else:
+        first = f"uv run koten scenes {'todo' if claude else 'brief'} --episode latest"
+        why = f"絵の一覧がまだありません。Mac で {first} が先"
+    typer.secho(f"{episode}：{why}", fg="red", err=True)
+    raise typer.Exit(2)
+
+
+def _to_push(folder: Path) -> str:
+    """git add する所（config フォルダのある所から）。"""
+    return f"{folder.relative_to(folder.parents[2])} を git add・commit・push する"
 
 
 @scenes_app.command("todo")
@@ -3090,7 +3109,7 @@ def scenes_todo(
     typer.echo(f"描く絵 {len(found.pictures)} 枚（合わせて約 {total / 60:.1f} 分）")
     if kept or left:
         typer.echo(f"前の一覧から、描いた絵 {kept} 枚を持ち越し、{left} 枚を old に移した")
-    typer.echo(f"config/pictures/{found.episode_id} を git add・commit・push する")
+    typer.echo(_to_push(found.folder))
 
 
 @scenes_app.command("brief")
@@ -3101,11 +3120,15 @@ def scenes_brief(
     settings: SettingsOpt = None,
 ) -> None:
     """ChatGPT に貼る文を書く：サムネイルの指示文（名前の終わりが -thumb。毎回書き直す）と、
-    画面ごとに入れる要素（場面・描く物・文字）の一覧。"""
+    画面ごとに入れる要素（場面・描く物・文字）の一覧。
+
+    同じ一覧を、絵を受け取るプログラムのために config/screens/<回> にも置く。前に書いた一覧が
+    いまの台本と合えば、ChatGPT に貼る文は書き直さない。"""
     from datetime import datetime
     from zoneinfo import ZoneInfo
 
     from koten.media.produce import ProduceError, screen_brief, thumb_brief
+    from koten.visuals.screens import spans
 
     conn = _connect_ssd(settings)
     episode_id = _episode_id(episode, conn)
@@ -3117,18 +3140,30 @@ def scenes_brief(
             page = path.with_name(f"{episode_id}-thumb.md")
             page.write_text(thumb, "utf-8")
             typer.echo(f"{page} に、サムネイルの指示文を書きました")
-        if path.exists() and not force:
-            typer.secho(f"{path} はもうあります（書き直すときは --force）", fg="red", err=True)
-            raise typer.Exit(2)
-        text, problems = screen_brief(_settings(settings), conn, episode_id, day=day)
+        before = path.read_text("utf-8") if path.exists() and not force else ""
+        brief = screen_brief(_settings(settings), conn, episode_id, day=day, before=before)
     except (ProduceError, KeyError, ValueError) as e:
         typer.secho(str(e), fg="red", err=True)
         raise typer.Exit(2) from e
-    out.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, "utf-8")
-    for p in problems:
+    if brief.text == before:
+        typer.echo(f"{path} は、いまの台本と合うので、そのまま使えます（書き直すときは --force）")
+    else:
+        out.mkdir(parents=True, exist_ok=True)
+        path.write_text(brief.text, "utf-8")
+        typer.echo(f"{path} に書きました")
+    for p in brief.problems:
         typer.secho(f"注意：{p}", fg="yellow")
-    typer.echo(f"{path} に書きました。中の枠を、上から順に ChatGPT に貼ってください")
+    if brief.left:
+        typer.echo(f"語りが変わった絵 {brief.left} 枚を old に移しました")
+    if not brief.todo:
+        typer.echo("どの画面にも、受け取った絵があります")
+    elif brief.kept:
+        typer.echo(
+            f"ChatGPT に頼むのは、画面{spans(brief.todo)} だけです（ほかは受け取った絵を使います）"
+        )
+    else:
+        typer.echo("中の枠を、上から順に ChatGPT に貼ってください")
+    typer.echo(f"{out} と config/screens/{episode_id} を git add・commit・push する")
 
 
 @scenes_app.command("put")
@@ -3138,27 +3173,38 @@ def scenes_put(
     thumb: Annotated[bool, typer.Option("--thumb", help="サムネイルの絵")] = False,
     number: Annotated[
         list[int] | None,
-        typer.Option("--n", help="絵の番号（絵と同じ数だけ。省くと、いちばん後ろに足す）"),
+        typer.Option(
+            "--n",
+            help="画面の番号（絵と同じ数だけ、同じ順に。--thumb のときは、サムネイルの絵の番号で、"
+            "省くと、いちばん後ろに足す）",
+        ),
     ] = None,
     settings: SettingsOpt = None,
 ) -> None:
     """ChatGPT に描いてもらった絵を、文字を重ねられる形にそろえて config/screens/<回> に置く。"""
     from koten.media.thumbs import put_thumb
     from koten.visuals.drawn import DrawnError
+    from koten.visuals.pictures import PicturesError
+    from koten.visuals.screens import put_screen
 
-    if not thumb:
-        typer.secho("いまは --thumb（サムネイルの絵）だけ使えます", fg="red", err=True)
-        raise typer.Exit(2)
-    if number and len(number) != len(pictures):
+    numbers = number or ([0] * len(pictures) if thumb else [])
+    if len(numbers) != len(pictures):
         typer.secho("--n は、絵と同じ数だけ書いてください", fg="red", err=True)
+        raise typer.Exit(2)
+    if len(set(number or [])) != len(number or []):
+        typer.secho("--n に、同じ番号が 2 つあります", fg="red", err=True)
         raise typer.Exit(2)
     if episode.strip().lower() in LATEST:
         episode = _episode_id(episode, _connect_ssd(settings))
     config_dir = _settings(settings).config_dir
-    for source, n in zip(pictures, number or [0] * len(pictures), strict=True):
+    found = None if thumb else _pictures(settings, episode, False)
+    for source, n in zip(pictures, numbers, strict=True):
         try:
-            dest, notes = put_thumb(config_dir, episode, source, n)
-        except DrawnError as e:
+            if found is None:
+                dest, notes = put_thumb(config_dir, episode, source, n)
+            else:
+                dest, notes = put_screen(found, n, source)
+        except (DrawnError, PicturesError) as e:
             typer.secho(str(e), fg="red", err=True)
             raise typer.Exit(2) from e
         typer.echo(f"{source.name} → {dest}")
@@ -3171,14 +3217,28 @@ def scenes_put(
 def scenes_page(
     episode: Annotated[str, typer.Option(help="回の ID（latest も可）")],
     out: Annotated[Path, typer.Option(help="書き出すフォルダ（index.html を書く）")],
+    claude: SceneSetOpt = None,
     settings: SettingsOpt = None,
 ) -> None:
-    """その台本のために描いた絵を、オーナーがスマホで確かめるページを書き出す。"""
-    from koten.visuals.pictures_page import pictures_page
+    """その台本のための絵を、オーナーがスマホで確かめるページを書き出す。
 
-    found = _pictures(settings, episode)
+    ChatGPT の画面の絵は、文字と黒い猫を重ねた姿の画像（out の screens）も書く。"""
+    from koten.media.produce import TEMPLATES, cat_images
+    from koten.visuals.cards import CardError
+    from koten.visuals.pictures_page import pictures_page
+    from koten.visuals.screens import ScreenSet, look_screens
+
+    found = _pictures(settings, episode, claude)
     out.mkdir(parents=True, exist_ok=True)
-    (out / "index.html").write_text(pictures_page(found), "utf-8")
+    images = None
+    if isinstance(found, ScreenSet):
+        cats = cat_images(_settings(settings))
+        try:
+            images = look_screens(found, out, cats=cats, templates_dir=TEMPLATES, log=typer.echo)
+        except CardError as e:
+            typer.secho(str(e), fg="red", err=True)
+            raise typer.Exit(2) from e
+    (out / "index.html").write_text(pictures_page(found, images), "utf-8")
     typer.echo(f"{out / 'index.html'}（絵 {len(found.pictures)} 枚）")
 
 
@@ -3193,36 +3253,52 @@ def scenes_look(
         list[float] | None,
         typer.Option("--at", help="この秒の姿を、猫を重ねて大きく出す（何度でも。--n と一緒に）"),
     ] = None,
+    claude: SceneSetOpt = None,
     settings: SettingsOpt = None,
 ) -> None:
-    """描いた絵の動きを、何コマかずつ並べた画像にする（描いた人が、見せる前に確かめる）。"""
+    """絵を並べた画像を書く（オーナーに見せる前に確かめる）。
+
+    ChatGPT の画面の絵は、文字と黒い猫を重ねた姿。サムネイルの絵があれば、文字を重ねた姿も。
+    Claude が描いた絵は、動きを何コマかずつ。"""
     from koten.media.produce import TEMPLATES, cat_images
-    from koten.visuals.cards import CardError, render_overlays
+    from koten.media.thumbs import on_pictures, thumb_pictures
+    from koten.visuals.cards import CardError, render_overlays, render_thumbnails
     from koten.visuals.listener import IDLE, CatFrame
-    from koten.visuals.strips import big_frame, film_strips, words_of
+    from koten.visuals.screens import ScreenSet, look_screens
+    from koten.visuals.strips import big_frame, contact_sheets, film_strips, words_of
 
     if at and not number:
         typer.secho("--at には、どの絵かを --n で書いてください", fg="red", err=True)
         raise typer.Exit(2)
-    found = _pictures(settings, episode)
-    drawn = [p for p in found.pictures if not number or p.n in number]
-    drawn = [p for p in drawn if found.svg(p).is_file()]
-    if not drawn:
+    found = _pictures(settings, episode, claude)
+    s = _settings(settings)
+    found.pictures = [p for p in found.pictures if not number or p.n in number]
+    drawn = [p for p in found.pictures if found.path(p).is_file()]
+    thumbs = []
+    if isinstance(found, ScreenSet) and not number:
+        thumbs = on_pictures(found.thumbs, thumb_pictures(s.config_dir, found.episode_id))
+    if not drawn and not thumbs:
         typer.secho("描いた絵がまだありません", fg="red", err=True)
         raise typer.Exit(2)
     try:
-        if at:
-            cats = cat_images(_settings(settings))
+        if isinstance(found, ScreenSet):
+            common = {"templates_dir": TEMPLATES, "log": typer.echo}
+            images = look_screens(found, out, cats=cat_images(s), **common)
+            shown = [(p.label, out / x) for p in drawn for x in images[p.n]]
+            shown += [("サムネイル", out / x) for x in render_thumbnails(thumbs, out, **common)]
+            written = contact_sheets(shown, out)
+        elif at:
+            cats = cat_images(s)
             places = sorted({p.cat for p in drawn if p.cat}) if cats else []
             sits = [CatFrame(f"{IDLE}-{x}", IDLE, x) for x in places]
             render_overlays(sits, out, cats=cats, templates_dir=TEMPLATES)
             cat = {f.place: out / f.image for f in sits}
             written = [
-                big_frame(found.svg(p), t, out, cat=cat.get(p.cat)) for p in drawn for t in at
+                big_frame(found.path(p), t, out, cat=cat.get(p.cat)) for p in drawn for t in at
             ]
         else:
             words = {p.name: words_of(p) for p in drawn}
-            written = film_strips({p.name: found.svg(p) for p in drawn}, out, words=words)
+            written = film_strips({p.name: found.path(p) for p in drawn}, out, words=words)
     except (CardError, ValueError) as e:
         typer.secho(str(e), fg="red", err=True)
         raise typer.Exit(2) from e
@@ -3231,23 +3307,24 @@ def scenes_look(
 
 
 @scenes_app.command("list")
-def scenes_list(episode: SceneEpisodeOpt = None, settings: SettingsOpt = None) -> None:
+def scenes_list(
+    episode: SceneEpisodeOpt = None, claude: SceneSetOpt = None, settings: SettingsOpt = None
+) -> None:
     """場面の絵の一覧。○ はオーナーが確かめた絵、△ はまだの絵（動画には使わない）。"""
     from koten.media.produce import TEMPLATES
     from koten.visuals.scenes import ScenesError, load_scenes
 
     s = _settings(settings)
     if episode:
-        from koten.visuals.pictures import picture_rows
-
-        rows = picture_rows(_pictures(settings, episode))
-        for r in rows:
-            p = r["picture"]
-            mark = "○" if r["checked"] else "×" if r["issues"] else "△"
-            why = f"（{'／'.join(r['issues'])}）" if r["issues"] else ""
+        found = _pictures(settings, episode, claude)
+        good = 0
+        for p in found.pictures:
+            issues = found.issues(p)
+            mark = "×" if issues else "○" if found.checked(p) else "△"
+            good += mark == "○"
+            why = f"（{'／'.join(issues)}）" if issues else ""
             typer.echo(f"{mark} {p.n:2d}　{p.title or p.text[:30]}{why}")
-        good = sum(r["checked"] and not r["issues"] for r in rows)
-        typer.echo(f"{len(rows)} 枚のうち、オーナーが確かめた絵 {good} 枚")
+        typer.echo(f"{len(found.pictures)} 枚のうち、オーナーが確かめた絵 {good} 枚")
         return
     try:
         scenes = load_scenes(s.config_dir, TEMPLATES)
@@ -3274,6 +3351,7 @@ def scenes_accept(
         Path | None,
         typer.Option("--from", help="--episode のページで押した答え（データベースの JSON）"),
     ] = None,
+    claude: SceneSetOpt = None,
     settings: SettingsOpt = None,
 ) -> None:
     """オーナーが見て「使ってよい」と言った絵に印を付ける（日付は Asia/Tokyo の今日）。"""
@@ -3295,7 +3373,7 @@ def scenes_accept(
         from koten.visuals.pictures import PicturesError, accept_pictures
         from koten.visuals.pictures_page import accept_answers
 
-        found = _pictures(settings, episode)
+        found = _pictures(settings, episode, claude)
         notes: list[str] = []
         try:
             if from_:
@@ -3309,7 +3387,7 @@ def scenes_accept(
         typer.echo(f"{len(done)} 枚に、オーナーが確かめた印を付けた（{day}）")
         for x in notes:
             typer.echo(x)
-        typer.echo(f"config/pictures/{found.episode_id} を git add・commit・push する")
+        typer.echo(_to_push(found.folder))
         return
     try:
         ids = scene_id or [x.scene_id for x in load_scenes(s.config_dir, TEMPLATES)]

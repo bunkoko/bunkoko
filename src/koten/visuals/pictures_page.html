@@ -37,6 +37,7 @@ h2 { font-size: 19px; line-height: 1.45; margin: 12px 0 0; padding-top: 16px; bo
 .shot { display: grid; gap: 10px; scroll-margin-top: 90px; }
 .pic { position: relative; background: #1c2024; aspect-ratio: 16 / 9; border-radius: 10px; overflow: hidden; }
 .pic svg { display: block; width: 100%; height: 100%; }
+.pic img { display: block; width: 100%; height: 100%; }
 .pic p { margin: 0; padding: 16px; color: #eee7d8; }
 .again { position: absolute; right: 8px; bottom: 8px; font-size: 13px; padding: 4px 12px; background: rgba(28,32,36,.82); color: #eee7d8; border: 1px solid rgba(238,231,216,.45); border-radius: 999px; }
 .no { font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -63,7 +64,7 @@ textarea { width: 100%; min-height: 5em; font: inherit; font-size: 16px; padding
   <span id="save" class="save" role="status">保存先に接続中…</span>
 </div></header>
 <main id="main">
-  <p class="lead">語りの順に並んでいます。絵は、画面に入ると動きます。動画で使ってよければ「はい」、描き直してほしければ「直す」を押して、どう直すかを書いてください。</p>
+  <p id="lead" class="lead"></p>
 </main>
 <script>
 "use strict";
@@ -77,6 +78,13 @@ function el(tag, attrs, ...kids) {
   e.append(...kids.filter((x) => x != null));
   return e;
 }
+// 絵があるか：SVG の絵か、文字と猫を重ねた姿の画像
+const hasPicture = (it) => !!it.svg || it.images.length > 0;
+$("lead").textContent = "語りの順に並んでいます。"
+  + (ITEMS.some((it) => it.images.length)
+    ? "文字と黒い猫は、絵にあとから重ねたものです。1つの画面で文字が替わる所は、画像を2枚並べています。"
+    : "絵は、画面に入ると動きます。")
+  + "動画で使ってよければ「はい」、描き直してほしければ「直す」を押して、どう直すかを書いてください。";
 const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
 let local = {}, pending = {}, db = null, dbState = "wait", storeOk = true, timer = 0;
 try { const x = JSON.parse(localStorage.getItem(KEY) || "{}"); local = x.local || {}; pending = x.pending || {}; } catch (e) { storeOk = false; }
@@ -93,7 +101,7 @@ function status() {
   else if (n) text = `送信中…（${n} 件）`;
   else if (Object.keys(local).length) text = "保存しました";
   s.textContent = text; s.className = "save" + (bad ? " ng" : "");
-  const drawn = ITEMS.filter((it) => it.svg);
+  const drawn = ITEMS.filter(hasPicture);
   const yes = drawn.filter((it) => (answerOf(it) || {}).v === "ok").length;
   const ng = drawn.filter((it) => (answerOf(it) || {}).v === "ng").length;
   $("count").textContent = `${drawn.length} 枚のうち　はい ${yes}・直す ${ng}`;
@@ -135,7 +143,10 @@ const main = $("main");
 let chapter = "";
 for (const it of ITEMS) {
   if (it.chapter !== chapter) { chapter = it.chapter; main.append(el("h2", {}, chapter)); }
-  const pic = el("div", { class: "pic", role: "img", "aria-label": it.title || `${it.n} 枚目の絵` });
+  const name = it.title || `${it.name}の絵`;
+  const shots = it.images.map((src) => el("div", { class: "pic" }, el("img", { src, alt: name, loading: "lazy" })));
+  const pic = el("div", { class: "pic", role: "img", "aria-label": name });
+  if (!shots.length) shots.push(pic);
   if (it.svg) {
     pic.innerHTML = it.svg;
     if (it.moves) {
@@ -160,18 +171,18 @@ for (const it of ITEMS) {
   fix.addEventListener("click", () => { say(it, "ng", memo.value.trim()); memo.focus(); });
   memo.addEventListener("input", () => say(it, "ng", memo.value.trim()));
   main.append(el("section", { class: "shot" },
-    pic,
-    el("span", { class: "no" }, `${it.n} 枚目（約 ${Math.round(it.seconds)} 秒）${it.title ? "　" + it.title : ""}`),
+    ...shots,
+    el("span", { class: "no" }, `${it.name}（約 ${Math.round(it.seconds)} 秒）${it.title ? "　" + it.title : ""}`),
     it.before ? el("p", { class: "before" }, "すぐ前に、文字の画面と一緒に読む語り：" + it.before) : null,
     el("p", { class: "say" }, it.text),
-    it.svg ? el("div", { class: "choose" }, yes, fix) : null,
-    it.svg ? label : null,
+    hasPicture(it) ? el("div", { class: "choose" }, yes, fix) : null,
+    hasPicture(it) ? label : null,
   ));
   it.draw();
 }
 const rest = el("button", { id: "rest", type: "button" });
 rest.addEventListener("click", () => {
-  for (const it of ITEMS) if (it.svg && !answerOf(it)) say(it, "ok", "");
+  for (const it of ITEMS) if (hasPicture(it) && !answerOf(it)) say(it, "ok", "");
 });
 main.append(el("div", { class: "all" }, rest));
 status();

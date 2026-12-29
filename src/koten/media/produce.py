@@ -12,7 +12,7 @@ import os
 import shutil
 import sqlite3
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -46,8 +46,10 @@ from koten.stats.estat import ESTAT_API_CREDIT
 
 if TYPE_CHECKING:
     from koten.media.model import Line
+    from koten.media.screen_brief import Screen
     from koten.visuals.pictures import PictureSet
     from koten.visuals.scenes import Scene
+    from koten.visuals.screens import Part, ScreenPicture, ScreenSet
     from koten.visuals.shots import Beat
 
 TEMPLATES = REPO_ROOT / "templates"
@@ -226,6 +228,23 @@ def spoken_lines(s: Settings, ep: Episode) -> list[Line]:
     )
 
 
+def _who(ep: Episode) -> str:
+    """例え話の人物（AI に渡す「名前・仕事・…」）。"""
+    persona = (ep.data.plan or {}).get("persona") or {}
+    return "・".join(str(persona[k]) for k in ("name", "job", "stage") if persona.get(k))
+
+
+def _s_script(s: Settings, conn: sqlite3.Connection, episode_id: str) -> Episode:
+    """台本のできた、形式 S の回（声を作る前でもよい）。"""
+    ep = load_episode(conn, s.ssd_root, episode_id, s.config_dir)
+    if ep.state not in VOICE_STATES:
+        raise ProduceError(f"{episode_id} は {ep.state}。台本（script_done）のあとで作ります")
+    if ep.script.get("format") != "S":
+        raise ProduceError(f"{episode_id} は形式 S の回ではありません（絵は形式 S の回だけ）")
+    _require_ledgers(ep)
+    return ep
+
+
 def plan_pictures(
     s: Settings, conn: sqlite3.Connection, episode_id: str, *, day: str
 ) -> tuple[PictureSet, int, int]:
@@ -236,21 +255,15 @@ def plan_pictures(
     """
     from koten.visuals import pictures as pc
 
-    ep = load_episode(conn, s.ssd_root, episode_id, s.config_dir)
-    if ep.state not in VOICE_STATES:
-        raise ProduceError(f"{episode_id} は {ep.state}。台本（script_done）のあとで作ります")
-    if ep.script.get("format") != "S":
-        raise ProduceError(f"{episode_id} は形式 S の回ではありません（絵は形式 S の回だけ）")
-    _require_ledgers(ep)
+    ep = _s_script(s, conn, episode_id)
     cards = {x.seg_id: "" for x in s_card_specs(ep.script, ep.resolver)}
     timing = pc.estimate_timing(spoken_lines(s, ep), episode_id)
-    persona = (ep.data.plan or {}).get("persona") or {}
     new = pc.PictureSet(
         episode_id,
         day,
         pc.pictures_dir(s.config_dir, episode_id),
         pc.split_narration(timing, cards),
-        "・".join(str(persona[k]) for k in ("name", "job", "stage") if persona.get(k)),
+        _who(ep),
     )
     try:
         kept, left = pc.renew(pc.load_pictures(s.config_dir, episode_id), new)
@@ -259,32 +272,101 @@ def plan_pictures(
     return new, kept, left
 
 
-def screen_brief(
-    s: Settings, conn: sqlite3.Connection, episode_id: str, *, day: str, llm: Any = None
-) -> tuple[str, list[str]]:
-    """画面ごとに入れる要素の一覧（ChatGPT に渡す文）と、注意。時刻は字数からの見積もり。"""
-    from koten.media import screen_brief as sb
+def plan_screens(s: Settings, ep: Episode, *, day: str) -> tuple[list[Screen], ScreenSet]:
+    """台本の順の画面と、その絵の一覧（まだ描いていない）。AI は使わない。同じ台本なら、いつ作っても
+    同じ区切りになる（時刻は、本物の声ではなく、画面の文の字数からの見積もり。あとから変わる読みと、
+    一覧を作ったあとで録る人の一言は、数えない）。"""
+    from koten.media.screen_brief import build_screens
+    from koten.media.thumbs import read_thumbs, thumb_words
+    from koten.visuals.listener import cat_corners
     from koten.visuals.pictures import estimate_timing
+    from koten.visuals.screens import ScreenSet, screen_pictures, screens_dir
 
-    ep = load_episode(conn, s.ssd_root, episode_id, s.config_dir)
-    if ep.state not in VOICE_STATES:
-        raise ProduceError(f"{episode_id} は {ep.state}。台本（script_done）のあとで作ります")
-    if ep.script.get("format") != "S":
-        raise ProduceError(f"{episode_id} は形式 S の回ではありません")
-    _require_ledgers(ep)
-    conf = s.section("llm.scenes")
-    if llm is None and not conf:
-        raise ProduceError("AI の設定（settings の [llm.scenes]）がありません")
-    persona = (ep.data.plan or {}).get("persona") or {}
-    who = "・".join(str(persona[k]) for k in ("name", "job", "stage") if persona.get(k))
-    timing = estimate_timing(spoken_lines(s, ep), episode_id)
-    screens = sb.build_screens(timing, s_card_specs(ep.script, ep.resolver))
-    prompts = TEMPLATES.parent / "prompts"
-    llm = llm or make_llm(conf)
-    people, problems = sb.describe(screens, llm=llm, prompts_dir=prompts, persona=who)
-    head = (TEMPLATES / sb.HEAD_FILE).read_text("utf-8")
-    title = ep.resolver.resolve(ep.script.get("title") or episode_id)
-    return sb.to_markdown(title, screens, head=head, day=day, people=people), problems
+    specs = s_card_specs(ep.script, ep.resolver)
+    lines = [x for x in spoken_lines(s, ep) if x.kind != "human_take"]
+    script = [replace(x, reading=x.display) for x in lines]
+    timing = estimate_timing(script, ep.episode_id)
+    screens = build_screens(timing, specs)
+    listed = ScreenSet(
+        ep.episode_id,
+        day,
+        screens_dir(s.config_dir, ep.episode_id),
+        screen_pictures(screens, cat_corners(timing)),
+        _who(ep),
+        {x.seg_id: x for x in specs},
+        thumb_words(ep.script, ep.data.plan, ep.resolver, read_thumbs(s.config_dir), []),
+    )
+    return screens, listed
+
+
+@dataclass(frozen=True)
+class Brief:
+    """画面ごとに入れる要素の一覧（koten scenes brief）。"""
+
+    text: str  # ChatGPT に渡す文
+    problems: list[str]
+    kept: int  # 前の一覧から持ち越した絵の数
+    left: int  # 語りが変わって old に移した絵の数
+    todo: list[int]  # まだ絵の無い画面の番号
+
+
+def screen_brief(
+    s: Settings,
+    conn: sqlite3.Connection,
+    episode_id: str,
+    *,
+    day: str,
+    before: str = "",
+    llm: Any = None,
+) -> Brief:
+    """画面ごとに入れる要素の一覧を書き、プログラムが読む形を config/screens/<回> に置く。
+
+    before は、前に書いた一覧。台本が変わっていなければ、AI を呼ばずにそのまま返す（オーナーが
+    ChatGPT に渡した一覧の番号と絵を、ずらさないため）。場面の空いた画面が残る一覧は、書き直す。
+    AI が 1 枚も書けなければ、何も書かずに止める。
+    """
+    from koten.media import screen_brief as sb
+    from koten.visuals.pictures import PicturesError, renew
+    from koten.visuals.screens import load_screens, spans
+
+    ep = _s_script(s, conn, episode_id)
+    screens, listed = plan_screens(s, ep, day=day)
+    if before and not sb.same_screens(before, screens):
+        raise ProduceError(
+            "前に書いた画面の一覧が、いまの台本と合いません（先に git pull で受け取った絵をそろえ、"
+            "書き直すときは --force。語りが変わらない画面は、絵と「はい」を持ち越します）"
+        )
+    fresh = not before or sb.UNWRITTEN in before
+    people: dict[str, str] = {}
+    problems: list[str] = []
+    if fresh:
+        conf = s.section("llm.scenes")
+        if llm is None and not conf:
+            raise ProduceError("AI の設定（settings の [llm.scenes]）がありません")
+        people, problems = sb.describe(
+            screens,
+            llm=llm or make_llm(conf),
+            prompts_dir=TEMPLATES.parent / "prompts",
+            persona=_who(ep),
+        )
+        if not any(x.scene for x in screens):
+            raise ProduceError(f"AI が画面の場面を書けず、一覧は書いていません（{problems[0]}）")
+    try:
+        kept, left = renew(load_screens(s.config_dir, episode_id), listed)
+    except PicturesError as e:
+        raise ProduceError(str(e)) from e
+    todo = [p.n for p in listed.pictures if listed.issues(p)]
+    if fresh:
+        note = f"新しく頼むのは画面{spans(todo)} だけ。" if todo else "新しく頼む画面は無い。"
+        text = sb.to_markdown(
+            ep.resolver.resolve(ep.script.get("title") or episode_id),
+            screens,
+            head=(TEMPLATES / sb.HEAD_FILE).read_text("utf-8"),
+            day=day,
+            people=people,
+            note=f"{note}ほかの画面は、前に受け取った絵を使う。" if kept else "",
+        )
+    return Brief(text if fresh else before, problems, kept, left, todo)
 
 
 def thumb_brief(s: Settings, conn: sqlite3.Connection, episode_id: str, *, day: str) -> str:
@@ -427,7 +509,8 @@ def _has_cat(manifest: VoiceManifest) -> bool:
 def _add_listener(
     s: Settings,
     script: dict[str, Any],
-    specs: list[CardSpec],
+    titles: set[str],
+    on_art: set[str],
     manifest: VoiceManifest,
     shots: ShotList,
     media: Path,
@@ -437,7 +520,9 @@ def _add_listener(
     """聞き手の猫がいる回：どの画面にも猫を座らせ、話すあいだは吹き出しを出す（shots の overlays
     を埋め、overlays/ に重ね絵を作る）。猫の絵が無ければ、話すあいだの名札つきの吹き出しだけに
     して、画面の注意に書く（承認は止めない）。
-    猫の絵のフォルダに動きの絵（motion.json）があれば、たまにしっぽを振り、たまに歩く。"""
+    猫の絵のフォルダに動きの絵（motion.json）があれば、たまにしっぽを振り、たまに歩く。
+    titles は章の題の段落。猫は題の上の線に座るが、ChatGPT の絵に題を重ねた画面（on_art の段落）は、
+    線が無いので、ほかの画面と同じ隅に座る。"""
     from koten.visuals.cards import render_overlays
     from koten.visuals.cat_motion import MOTION_FILE, add_motion, render_motion
     from koten.visuals.listener import place_cat
@@ -447,11 +532,10 @@ def _add_listener(
         warnings.append(
             "猫の絵がまだありません（settings の [listener] cat_dir）。吹き出しだけを重ねました"
         )
-    titles = {spec.seg_id for spec in specs if spec.type == "title_card"}
     frames = place_cat(
         shots,
         manifest,
-        title_cards=titles,
+        title_cards=titles - on_art,
         slots={
             seg["seg_id"]: seg["slot"]
             for ch in script["chapters"]
@@ -515,15 +599,13 @@ def _scene_shots(
     """
     from koten.visuals import pictures as pc
     from koten.visuals import scenes as sc
-    from koten.visuals.shots import narration_beats
+    from koten.visuals.shots import build_scene_shots, narration_beats
 
-    persona = (ep.data.plan or {}).get("persona") or {}
     try:
-        listed = sc.load_scenes(s.config_dir, TEMPLATES)
         drawn = pc.load_pictures(s.config_dir, ep.episode_id)
-    except (sc.ScenesError, pc.PicturesError) as e:
+    except pc.PicturesError as e:
         raise ProduceError(str(e)) from e
-    usable = sc.usable_scenes(listed, str(persona.get("id") or ""))
+    usable = _usable_scenes(s, ep)
     if drawn is not None:
         good, why = pc.usable_pictures(drawn, manifest)
         if why:
@@ -541,23 +623,54 @@ def _scene_shots(
                     "当てました。uv run koten scenes todo --episode latest で一覧を作り直せます"
                 )
             ids = sc.fill_gaps(beats, got, usable)
-            paths = {p.name: drawn.svg(p) for p in good}
+            _warn_bare(ids, warnings)
+            paths = {p.name: drawn.path(p) for p in good}
             log(f"この台本のために描いた絵 {len(good)} 枚・語りの区切り {len(beats)} か所")
-            return _picture_shots(
-                manifest, cards, beats, ids, usable, paths, media, size, warnings, log
-            )
+            images, loops = _scene_files(ids, usable, paths, media, size, log)
+            shown = [images[i] for i in ids]
+            return build_scene_shots(manifest, cards, shown, **size, beats=beats, loops=loops)
     beats = narration_beats(manifest, cards)
-    if not beats or not usable:
-        if beats:
-            warnings.append(
-                f"語りの画面に出す場面の絵で、オーナーが確かめたもの（config/{sc.SCENES_FILE}）が"
-                "ありません。色だけの画面で作りました"
-            )
-        ids = [sc.PLAIN] * len(beats)
-        return _picture_shots(manifest, cards, beats, ids, usable, {}, media, size, [], log)
+    ids = _pick_scenes(s, ep, beats, usable, media, llm, warnings, log)
+    images, loops = _scene_files(ids, usable, {}, media, size, log)
+    shown = [images[i] for i in ids]
+    return build_scene_shots(manifest, cards, shown, **size, beats=beats, loops=loops)
+
+
+def _usable_scenes(s: Settings, ep: Episode) -> list[Scene]:
+    """いつも使う場面の絵のうち、オーナーが確かめた、この回の人物に使えるもの。"""
+    from koten.visuals.scenes import ScenesError, load_scenes, usable_scenes
+
+    persona = (ep.data.plan or {}).get("persona") or {}
+    try:
+        return usable_scenes(load_scenes(s.config_dir, TEMPLATES), str(persona.get("id") or ""))
+    except ScenesError as e:
+        raise ProduceError(str(e)) from e
+
+
+def _pick_scenes(
+    s: Settings,
+    ep: Episode,
+    beats: list[Beat],
+    usable: list[Scene],
+    media: Path,
+    llm: ChatLLM | None,
+    warnings: list[str],
+    log: Callable[[str], None],
+) -> list[str]:
+    """語りの区切りごとに、いつも使う場面の絵を AI に選ばせる。選んだ結果は、次も使い回す。"""
+    from koten.visuals import scenes as sc
+
+    if not beats:
+        return []
+    if not usable:
+        warnings.append(
+            f"語りの画面に出す場面の絵で、オーナーが確かめたもの（config/{sc.SCENES_FILE}）が"
+            "ありません。色だけの画面で作りました"
+        )
+        return [sc.PLAIN] * len(beats)
     if llm is None and (conf := s.section("llm.scenes")):
         llm = make_llm(conf)
-    who = "・".join(str(persona[k]) for k in ("name", "job", "stage") if persona.get(k))
+    who = _who(ep)
     key = sc.choice_key(beats, usable, who, getattr(llm, "name", ""))
     ids = sc.load_choice(media, key)
     if ids is None:
@@ -576,27 +689,35 @@ def _scene_shots(
             warnings.extend(f"語りの画面：{x}" for x in got.issues)
         if got.answered:
             sc.save_choice(media, key, ids)
+    _warn_bare(ids, warnings)
     log(f"場面の絵 {len(set(ids))} 種類・語りの区切り {len(beats)} か所")
-    return _picture_shots(manifest, cards, beats, ids, usable, {}, media, size, warnings, log)
+    return ids
 
 
-def _picture_shots(
-    manifest: VoiceManifest,
-    cards: dict[str, str],
-    beats: list[Beat],
+def _warn_bare(ids: list[str], warnings: list[str]) -> None:
+    from koten.visuals.scenes import PLAIN
+
+    if bare := ids.count(PLAIN):
+        warnings.append(
+            f"語りの画面：まだ出ていない場面の絵が足りず、{len(ids)} か所のうち {bare} か所は"
+            "色だけの画面です（同じ絵は 1 本の動画で 1 か所だけ）。場面の絵を足してください"
+        )
+
+
+def _scene_files(
     ids: list[str],
     usable: list[Scene],
     drawn: dict[str, Path],
     media: Path,
     size: dict[str, int],
-    warnings: list[str],
     log: Callable[[str], None],
-) -> ShotList:
-    """決めた絵（いつも使う絵の名前か、drawn の名前）を画像か短い動画にして、ShotList を作る。"""
+) -> tuple[dict[str, str], dict[str, tuple[int, int]]]:
+    """決めた絵（いつも使う絵の名前か、drawn の名前）を画像か短い動画にする。
+
+    （絵の名前 → 画像の相対パス, 動く絵の相対パス → くり返しの始めのコマとコマの数）を返す。"""
     from koten.visuals import scenes as sc
     from koten.visuals.cards import render_scenes
     from koten.visuals.moving import read_motion, render_moving
-    from koten.visuals.shots import build_scene_shots
 
     paths = {x.scene_id: x.path for x in usable} | drawn
     paths = {k: v for k, v in paths.items() if k in set(ids)}
@@ -605,20 +726,98 @@ def _picture_shots(
     images = render_scenes(still, media, width=size["width"], height=size["height"])
     clips = render_moving(moving, media, **size, log=log)
     images |= {k: c.path for k, c in clips.items()}
-    if bare := ids.count(sc.PLAIN):
+    if sc.PLAIN in ids:
         images[sc.PLAIN] = _plain_screen(media, size, log)
+    return images, {c.path: (c.loop_from, c.loop_len) for c in clips.values()}
+
+
+def _ready_screens(
+    s: Settings, ep: Episode, warnings: list[str]
+) -> tuple[list[ScreenPicture], dict[int, Path]]:
+    """いまの台本の画面と、オーナーが確かめた ChatGPT の絵（画面の番号 → 絵）。
+
+    画面の一覧（koten scenes brief）をまだ書いていない回は、どちらも空。"""
+    from koten.visuals.pictures import PicturesError, load_pictures
+    from koten.visuals.screens import load_screens, ready_screens
+
+    try:
+        listed = load_screens(s.config_dir, ep.episode_id)
+        drawn = load_pictures(s.config_dir, ep.episode_id)
+    except PicturesError as e:
+        raise ProduceError(str(e)) from e
+    if listed is None:
+        return [], {}
+    now = plan_screens(s, ep, day=listed.made)[1]
+    ready, why = ready_screens(listed, now)
+    if why:
+        rest = len(now.pictures) - len(ready)
         warnings.append(
-            f"語りの画面：まだ出ていない場面の絵が足りず、{len(beats)} か所のうち {bare} か所は"
-            "色だけの画面です（同じ絵は 1 本の動画で 1 か所だけ）。場面の絵を足してください"
+            f"画面 {len(now.pictures)} 枚のうち {rest} 枚は、ChatGPT の絵なしで作りました"
+            f"（{'／'.join(why)}）"
         )
-    return build_scene_shots(
-        manifest,
-        cards,
-        [images[i] for i in ids],
-        **size,
-        beats=beats,
-        loops={c.path: (c.loop_from, c.loop_len) for c in clips.values()},
+    unused = sum(drawn.checked(p) for p in drawn.pictures) if ready and drawn else 0
+    if unused:
+        warnings.append(
+            f"ChatGPT の絵がある回なので、Claude が描いた「はい」の絵 {unused} 枚は使っていません"
+        )
+    return now.pictures, ready
+
+
+def _screen_shots(
+    s: Settings,
+    ep: Episode,
+    manifest: VoiceManifest,
+    specs: list[CardSpec],
+    screens: list[ScreenPicture],
+    ready: dict[int, Path],
+    cards: dict[str, str],
+    media: Path,
+    size: dict[str, int],
+    llm: ChatLLM | None,
+    warnings: list[str],
+    log: Callable[[str], None],
+) -> ShotList:
+    """形式 S：ChatGPT の絵に、確かめた文字を重ねた画面（koten.visuals.screens）。
+
+    絵の無い画面は、文字のある所は cards（文字だけの画面）、語りだけの所はいつも使う場面の絵。"""
+    from koten.visuals.pictures import PicturesError
+    from koten.visuals.screens import (
+        part_shots,
+        render_screens,
+        screen_parts,
+        take_screens,
+        talk_beats,
     )
+
+    try:
+        parts = screen_parts([*screens, *take_screens(manifest)], manifest)
+    except PicturesError as e:
+        raise ProduceError(str(e)) from e
+    art = render_screens(
+        [x for x in screens if x.n in ready],
+        ready,
+        {x.seg_id: x for x in specs},
+        media,
+        width=size["width"],
+        height=size["height"],
+        templates_dir=TEMPLATES,
+        warnings=warnings,
+        log=log,
+    )
+    log(f"ChatGPT の絵 {len(ready)} 枚に文字を重ねた画面 {len(art)} 枚")
+    usable = _usable_scenes(s, ep)
+    ids = _pick_scenes(s, ep, talk_beats(parts, ready), usable, media, llm, warnings, log)
+    files, loops = _scene_files(ids, usable, {}, media, size, log)
+    talk = iter(ids)
+
+    def image(part: Part) -> str:
+        if part.screen.n in ready:
+            return art[part.screen.n, part.shown]
+        return cards[part.card] if part.card else files[next(talk)]
+
+    images = [image(x) for x in parts]
+    shots = part_shots(parts, images, ready, manifest, loops=loops)
+    return ShotList(ep.episode_id, **size, shots=shots)
 
 
 def _photo_shots(
@@ -722,8 +921,10 @@ def step_visuals(
         if is_s
         else card_specs(ep.script, ep.resolver)
     )
+    screens, ready = _ready_screens(s, ep, warnings) if is_s else ([], {})
+    on_art = {x for p in screens if p.n in ready for x in (p.title_card, p.text_card) if x}
     cards = render_cards(
-        specs,
+        [x for x in specs if x.seg_id not in on_art],
         media,
         width=width,
         height=height,
@@ -734,12 +935,17 @@ def step_visuals(
     )
     log(f"カード {len(cards)} 枚")
     size = {"width": width, "height": height, "fps": fps}
-    if is_s:
+    if ready:
+        shots = _screen_shots(
+            s, ep, manifest, specs, screens, ready, cards, media, size, llm, warnings, log
+        )
+    elif is_s:
         shots = _scene_shots(s, ep, manifest, cards, media, size, llm, warnings, log)
     else:
         shots = _photo_shots(s, conn, manifest, cards, media, size, warnings, log)
     if _has_cat(manifest):
-        _add_listener(s, ep.script, specs, manifest, shots, media, warnings, log)
+        titles = {x.seg_id for x in specs if x.type == "title_card"}
+        _add_listener(s, ep.script, titles, on_art, manifest, shots, media, warnings, log)
     shots.save(media / SHOTS)
     with conn:
         conn.execute(

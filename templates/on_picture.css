@@ -1,0 +1,92 @@
+/*
+  ChatGPT の絵に、確かめた文字を重ねるときの見た目（koten.visuals.screens が、カードのテンプレートの
+  <head> の終わりに差し込む。1920×1080 を基準）。2026-12-29 オーナー「質問3:はい」の見本と同じ形：
+  文字は左、絵は右。白に近い太い字で、いちばん見てほしい所（数・答え）だけを水色にする。
+
+  - --art：絵、--side：文字の左の余白、--room：文字を置ける幅（絵のいちばん左の手前まで）
+  - 文字の枠は y 100〜800。下の隅は黒い猫、いちばん下は猫の言葉の場所
+  - html の class：カードの種類（title_card など）と、top（章の題だけの画面。上の 2 割に題を置く）
+*/
+:root { --sub: #86cff5; --muted: #c9c3b6; }
+body {
+  background: var(--bg) var(--art) 0 0 / 100% 100% no-repeat;
+  font-family: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic", "YuGothic",
+    "Noto Sans CJK JP", "Noto Sans JP", "IPAexGothic", "IPAGothic", sans-serif;
+  font-weight: 700;
+  text-shadow: 0 0 14px var(--bg), 0 0 4px var(--bg); /* 絵が文字の下まで来ていても読める */
+}
+.card { display: block; }
+.card > .rule, .text > .rule { display: none; }
+#fit {
+  position: absolute;
+  left: var(--side);
+  top: 100px;
+  width: var(--room);
+  height: 700px;
+  justify-content: flex-start;
+}
+.text, .lines { width: 100%; align-items: flex-start; text-align: left; letter-spacing: 0.02em; }
+.label { letter-spacing: 0.02em; }
+.keep { max-width: 100%; white-space: normal; } /* 幅が狭いので、文節の切れ目での折り返しを許す */
+
+/* 数字 */
+.figure { margin-top: calc(var(--fs) * 0.3); }
+.figure .value { font-size: calc(var(--fs) * 5); font-weight: 900; letter-spacing: -0.01em; }
+.figure .unit { font-size: calc(var(--fs) * 2.6); }
+.text > .source { margin-top: calc(var(--fs) * 0.4); font-size: max(calc(var(--fs) * 0.66), 24px); }
+.notes { font-size: max(calc(var(--fs) * 0.52), 22px); }
+
+/* 昔と今の数字（折れ線は枠ごと縮むので、中の文字と線を大きくしておく） */
+svg.chart { overflow: visible; min-height: 320px; margin: calc(var(--fs) * 1.2) 0 0; }
+svg.chart .value { font-size: 124px; font-weight: 900; }
+svg.chart .period { font-size: 68px; transform: translateY(-50px); }
+svg.chart .end { font-size: 60px; transform: translateY(22px); }
+svg.chart .line { stroke-width: 9px; }
+svg.chart .dots { stroke-width: 24px; }
+
+/* 文が並ぶ画面 */
+.line { line-height: 1.45; }
+.line.finding, .line.senjin, .line.thesis, .line.story { color: var(--ink); font-weight: 700; }
+.head { color: var(--sub); }
+.stat { font-size: 0.72em; }
+.stat .num { display: block; color: var(--sub); font-size: 2em; font-weight: 900; line-height: 1.25; }
+.stat .when { color: var(--ink); font-size: 0.42em; font-weight: 700; }
+.line.question, .line.answer:has(+ .proposal) { font-size: 0.66em; }
+.line.answer { font-size: 1em; color: var(--sub); }
+.line.answer:has(+ .question), .question + .answer:not(:nth-child(2)) { font-size: 0.8em; }
+.line.finding:first-child { font-size: 0.92em; }
+/* 長い文は、まとまりで区切らずに続ける（行の数が減って、字が大きくなる） */
+.finding .ph, .senjin .ph, .proposal .ph { display: inline; }
+.line.senjin:has(+ .senjin) .head { display: block; font-size: 1.3em; }
+.lines .source { margin-top: 0.9em; font-size: max(0.5em, 24px); }
+
+/* 昔の文章：縦書きと明朝のまま。一節が右、出典が左 */
+.tate .card, .yoko .card {
+  left: var(--side);
+  right: auto;
+  top: 100px;
+  bottom: auto;
+  width: var(--room);
+  height: 700px;
+  display: flex;
+  gap: 56px;
+}
+.tate #fit, .yoko #fit { position: static; width: auto; }
+.tate #fit { height: 100%; justify-content: center; }
+.tate .text, .tate .meta, .yoko .text, .yoko .meta {
+  font-family: "Hiragino Mincho ProN", "Hiragino Mincho Pro", "Yu Mincho", "YuMincho",
+    "Noto Serif CJK JP", "Noto Serif JP", "IPAexMincho", "IPAMincho",
+    "Noto Sans CJK JP", "IPAexGothic", "IPAGothic", serif;
+  font-weight: 600;
+}
+.tate .text { width: auto; letter-spacing: 0.1em; text-wrap: balance; } /* 「つな／げる」と切れにくくする */
+/* 出典と補足は、一節より大きくしない */
+.meta .source { color: var(--ink); font-size: clamp(28px, calc(var(--fs) * 0.6), 36px); margin: 0; }
+.meta .label { font-size: 30px; }
+.meta .license { font-size: 25px; }
+.meta .note { font-size: clamp(24px, calc(var(--fs) * 0.5), 34px); color: var(--ink); }
+
+/* 章の題。題だけの画面では、上の 2 割に置く */
+.title_card .text { font-size: min(var(--fs), 88px); }
+.top #fit { top: 36px; width: 1680px; height: 160px; justify-content: center; }
+.top .text { text-align: center; }

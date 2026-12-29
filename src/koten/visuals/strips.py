@@ -1,14 +1,14 @@
-"""描いた絵の動きを、何コマかずつ並べた画像にする（koten scenes look）。
+"""絵を並べた画像（koten scenes look）。オーナーに見せる前に、自分の目で確かめる。
 
-絵を描いた人が、オーナーに見せる前に、形のくずれ・はみ出し・動きのつながりを自分の目で確かめる。
-film_strips は 1 段に 1 枚の絵を左から時刻の順に並べ、下にその絵のあいだの語りを添える。
-big_frame は、決めた時刻の 1 枚を、本物の猫を重ねて大きく出す。
+film_strips は、Claude が描いた動く絵を 1 段に 1 枚、左から時刻の順に並べ、下にその絵のあいだの
+語りを添える（形のくずれ・はみ出し・動きのつながりを見る）。big_frame は、決めた時刻の 1 枚を、
+本物の猫を重ねて大きく出す。contact_sheets は、文字を重ねた ChatGPT の絵を並べる。
 """
 
 from __future__ import annotations
 
 import html
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from koten.visuals.cards import _browser, photo_data_uri
@@ -31,6 +31,12 @@ color:#fff;padding:0 6px;box-sizing:border-box}"""
 _SET = """document.querySelectorAll("[data-t]").forEach((d) => {
   const s = d.querySelector("svg"); s.pauseAnimations(); s.setCurrentTime(Number(d.dataset.t));
 })"""
+
+
+SHEET = (3, 4)  # 並べた一覧 1 枚の、横と縦の数
+_SHEET_STYLE = """body{margin:0;background:#444;display:grid;gap:4px;
+grid-template-columns:repeat(%d,480px)}figure{margin:0;height:294px}img{width:480px;height:270px}
+figcaption{font:15px/22px "Noto Sans JP",sans-serif;color:#fff;padding:0 6px}"""
 
 
 def words_of(p: Picture) -> str:
@@ -97,3 +103,24 @@ def big_frame(picture: Path, at: float, out: Path, *, cat: Path | None = None) -
         page.evaluate(_SET)
         page.screenshot(path=str(path))
     return path
+
+
+def contact_sheets(images: Sequence[tuple[str, Path]], out: Path) -> list[Path]:
+    """横長の画像を、名前を下に付けて並べる。SHEET の数ごとに 1 つの PNG を out に書く。"""
+    columns, rows = SHEET
+    size = {"width": (480 + GAP) * columns - GAP, "height": (294 + GAP) * rows - GAP}
+    written = []
+    with _browser() as browser:
+        for at in range(0, len(images), columns * rows):
+            page = browser.new_page(viewport=size)
+            cells = "".join(
+                f'<figure><img alt="" src="{photo_data_uri(path)}">'
+                f"<figcaption>{html.escape(name)}</figcaption></figure>"
+                for name, path in images[at : at + columns * rows]
+            )
+            page.set_content(f"<style>{_SHEET_STYLE % columns}</style>{cells}", wait_until="load")
+            path = out / f"sheet-{len(written) + 1}.png"
+            page.screenshot(path=str(path))
+            page.close()
+            written.append(path)
+    return written
