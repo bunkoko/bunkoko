@@ -21,11 +21,13 @@ from koten.media.thumbs import (
     thumb_pictures,
     thumb_prompt,
     thumb_specs,
+    thumb_worry,
 )
 from koten.plan.targets import read_targets
 from koten.script.placeholders import Resolver
 from koten.shortlines import ShortLine
 from koten.visuals.cards import CardError, render_thumbnails, thumb_page
+from koten.why.source import read_why
 from tests.test_drawn import drawing
 from tests.test_visuals import TEMPLATES, _png_size, chromium  # noqa: F401  fixture
 
@@ -109,6 +111,27 @@ def test_three_leads_on_light_and_dark(conf):
     alone = {k: v for k, v in THESIS.items() if k != "work"}  # 仕事の面の的が無い回
     specs = thumb_specs(_script("first"), {"thesis": alone}, r, conf, warnings)
     assert specs[2].text == THESIS["target"] and specs[4].text == THESIS["question_first"]
+
+
+def test_a_why_episode_uses_the_words_of_its_file(conf):
+    """言葉は、オーナーが選んだ題名と同じ約束をするものを、台本のファイルに書いておく。"""
+    plan = {
+        "flow": "why",
+        "question": "なぜ楽にならないのか",
+        "feel": "走りどおしの気分",
+        "thumbs": ["早く帰れるのに/*足が[重い]", "*[どこへ消えた]？"],
+    }
+    warnings: list[str] = []
+    specs = thumb_specs(_script("first"), plan, _resolver(first=_stat("1")), conf, warnings)
+    assert [(x.kind, x.text, x.dark) for x in specs] == [
+        ("question", t, d)
+        for t in ("早く帰れるのに足が重い", "どこへ消えた？")
+        for d in (False, True)
+    ]
+    assert warnings == [] and specs[0].lines == plan["thumbs"][0]
+    assert thumb_worry(plan, {}) == ("なぜ楽にならないのか", "走りどおしの気分")
+    assert thumb_worry({**plan, "feel": ""}, {})[1]  # 書いていなければ、決まった気持ち
+    assert thumb_worry({}, {}) == ("", "")
 
 
 def test_numbers_that_do_not_stand_alone_are_skipped(conf):
@@ -257,8 +280,14 @@ def test_thumb_page_puts_the_words_left_of_the_picture(tmp_path):
 # --- ChatGPT に貼る指示文 -------------------------------------------------------
 
 
+def prompt(conf, again=False):
+    return thumb_prompt(
+        HEAD, *thumb_worry({"thesis": THESIS}, read_thumbs(conf)), SCRIPT, again=again
+    )
+
+
 def test_prompt_hands_over_the_content_and_leaves_the_scene_open(conf):
-    text = thumb_prompt(HEAD, THESIS, read_thumbs(conf), SCRIPT)
+    text = prompt(conf)
     # 絵にする悩みは、左に重ねる文字と同じ 1 つ。ほかの悩みと答えは、台本の中にだけある
     assert "・見る人の悩み：仕事の量が多すぎて、やり切れない\n" in text
     assert "・絵で伝えたい気持ち：減らない量\n" in text
@@ -295,7 +324,7 @@ def test_chatgpt_reads_the_whole_script(conf):
         "（黒い猫）そんなに？",
     ]
     for again in (False, True):
-        text = thumb_prompt(HEAD, THESIS, read_thumbs(conf), SCRIPT, again=again)
+        text = prompt(conf, again)
         assert f"\n{SCRIPT}\n（台本は、ここまでです）\n" in text
         assert "台本を、初めから終わりまで読む" in text
         assert "絵にする悩みは、「見る人の悩み」の1つだけ" in text  # 左に重ねる文字と、同じ悩み
@@ -303,9 +332,7 @@ def test_chatgpt_reads_the_whole_script(conf):
 
 def test_a_picture_made_before_is_polished_instead_of_starting_over(conf):
     """2026-12-29 オーナー「もう一往復くらい」：前に作った絵がある回は、絵を練り直す文になる。"""
-    first, again = (
-        thumb_prompt(HEAD, THESIS, read_thumbs(conf), SCRIPT, again=x) for x in (False, True)
-    )
+    first, again = prompt(conf), prompt(conf, again=True)
     assert "うまくいったサムネイルの絵です" in first and "前に作った絵" not in first
     assert "この動画のサムネイルとして前に作った絵です" in again and "うまくいった" not in again
     for text in (first, again):  # 進め方の番号は、とばない
@@ -321,23 +348,16 @@ def test_the_guide_shows_the_same_prompt_and_feelings():
     """docs/chatgpt_thumbnails.md の枠は、ひな型に 1 本目の動画の中身を入れた文。表は設定と同じ。"""
     conf = read_thumbs(DEFAULT_CONFIG_DIR)
     targets = {t.target_id: t for t in read_targets(DEFAULT_CONFIG_DIR).targets}
-
-    def side(tid):
-        return {"target_id": tid, "target": targets[tid].target, "answer": targets[tid].answer}
-
-    first = {
-        **side("overload_mind"),
-        "work": side("work_overload"),
-        "extra": side("after_work_mind"),
-    }
+    first = read_why(DEFAULT_CONFIG_DIR, "overtime")
     script = "（ここに、台本の全文が入る）"
     only_first = [x.removeprefix("〔初〕") for x in HEAD.splitlines() if x.startswith("〔初〕")]
     frames = re.findall(r"```text\n(.*?)\n```", DOC, re.S)
-    assert frames == [thumb_prompt(HEAD, first, conf, script, again=True), "\n".join(only_first)]
+    assert frames == [
+        thumb_prompt(HEAD, first.question, first.feel, script, again=True),
+        "\n".join(only_first),
+    ]
     table = dict(re.findall(r"^\| (.+?) \| (.+?) \|$", DOC, re.M))
     for tid, t in targets.items():
-        if tid == "work_overload":  # 1 本目の動画の悩み。枠の中にある
-            continue
         # 表に載せるのは、オーナーが「はい」と言った悩みだけ
         assert table.get(t.target) == (conf["targets"][tid]["feel"] if t.checked_by else None), tid
     for name in re.findall(r"`(docs/[^`]+\.(?:png|jpg|json))`|\((brand/[^)]+)\)", DOC):

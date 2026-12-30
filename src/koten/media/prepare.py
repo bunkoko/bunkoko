@@ -11,10 +11,12 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from dataclasses import replace
 from typing import Any
 
 from koten.authors import author_label, translator_label
 from koten.findings import FINDING_SEC
+from koten.media.details import detail_lines
 from koten.media.model import CardSpec, ClassicSource, KitInput, Line, split_sentences
 from koten.sayings import TRANSLATED, Saying
 from koten.script.placeholders import (
@@ -77,9 +79,10 @@ def data_notice(*, stats: bool, findings: bool) -> str:
     return NOTICE_DATA_FINDINGS if findings else ""
 
 
-def promise_line(worry: str, *, stats: bool, classics: bool) -> str:
+def promise_line(worry: str, *, stats: bool, classics: bool, kind: str = "悩み") -> str:
     """説明欄の 2 行目（約束）。調査の数字が主で、古典の一節は手がかり（2026-12-20 オーナー「古典や
-    小説は援用する程度」）。どの調査・古典かは見出しの名前で指す。"""
+    小説は援用する程度」）。どの調査・古典かは見出しの名前で指す。「なぜ」の回は、悩みの代わりに
+    回の問い（kind は「疑問」）。"""
     if not worry or not (stats or classics):
         return ""
     parts = [x for x, used in (("調査の数字", stats), ("古典の一節", classics)) if used]
@@ -92,7 +95,7 @@ def promise_line(worry: str, *, stats: bool, classics: bool) -> str:
         if used
     ]
     return (
-        f"この動画では、「{worry}」という悩みを、{'と'.join(parts)}をもとに考えます。"
+        f"この動画では、「{worry}」という{kind}を、{'と'.join(parts)}をもとに考えます。"
         f"{'、'.join(where)}書いています。"
     )
 
@@ -331,7 +334,8 @@ def used_ids(script: dict[str, Any]) -> dict[str, list[str]]:
 
 
 NUMBER_PLACEHOLDERS = ("{{stat:", "{{finding")
-S_NUMBER_PLACEHOLDERS = ("{{stat", "{{finding")  # 形式 S の記号は {{stat_name:… など（R7）
+# 形式 S の記号は {{stat_name:… など（R7）。{{num:…}}・{{val:…}} は「なぜ」の回の言いかえた数
+S_NUMBER_PLACEHOLDERS = ("{{stat", "{{finding", "{{num:", "{{val:")
 
 
 def _hook(script: dict[str, Any], resolver: Resolver) -> str:
@@ -369,8 +373,9 @@ def kit_input(
     books: list[dict[str, str]] | None = None,
     source_renderings: dict[str, dict[str, Any]] | None = None,
     publishers: Publishers | None = None,
+    question: str = "",
 ) -> KitInput:
-    """説明欄の材料。
+    """説明欄の材料。question は「なぜ」の回の問い（あれば、悩みの代わりに約束の行に入れる）。
 
     publishers：民間の調査の発行元の一覧（出典の決まった形・足す文。_data_lines）。
 
@@ -383,7 +388,12 @@ def kit_input(
     worry = next(iter(resolver.worries.values()), "")
     said = [resolver.sayings[m] for m in ids["sayings"] if m in resolver.sayings]
     old = [m for m in said if not m.quoted]
-    promise = promise_line(worry, stats=bool(ids["stats"]), classics=bool(cands or old))
+    promise = promise_line(
+        question or worry,
+        stats=bool(ids["stats"]),
+        classics=bool(cands or old),
+        kind="疑問" if question else "悩み",
+    )
 
     classics: list[ClassicSource] = []
     seen_works: set[str] = set()
@@ -422,18 +432,20 @@ def kit_input(
             )
         )
 
-    classics += [
-        ClassicSource(
+    for m in old:
+        book = ClassicSource(
             title=m.source_title,
             authors=m.author_ja,
             translator=m.translator_ja,
-            place=m.source_where,
             base_book=m.base_book,
             url=m.source_url,
             license=m.license,
         )
-        for m in old
-    ]
+        same = next((c for c in classics if replace(c, place="") == book), None)
+        if same is None:
+            classics.append(replace(book, place=m.source_where))
+        elif m.source_where not in same.place.split("・"):  # 同じ作品は 1 行に、場所を並べる
+            same.place = "・".join(x for x in (same.place, m.source_where) if x)
 
     data_sources = _data_lines(script, resolver, ids["stats"], publishers)
     for fid in ids["findings"]:
@@ -516,11 +528,12 @@ def kit_input(
 def _details(script: dict[str, Any], resolver: Resolver) -> list[str]:
     """形式 S の「くわしい説明」：台本の説明欄の層の各行を差し込んだ文。出典の記号の行（{{source:）
     は入れない（R6）。同じ記号の行の繰り返しは台本の層（description_lines）が除いている。差し込んだ
-    文が同じでも、研究ごとの調べた人・限界は消さない。A〜D は台本に層が無いので空。"""
+    文が同じでも、研究ごとの調べた人・限界は消さない。頭の同じ統計は 1 行にまとめる（details）。
+    A〜D は台本に層が無いので空。"""
     if script.get("format") != "S":
         return []
-    lines = (resolver.resolve(x) for x in script.get("description") or [] if "{{source:" not in x)
-    return [line for line in lines if line.strip()]
+    raw = [x for x in script.get("description") or [] if "{{source:" not in x]
+    return detail_lines(raw, resolver)
 
 
 def _survey_head(s: dict[str, Any]) -> str:

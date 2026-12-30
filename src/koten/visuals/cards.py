@@ -264,11 +264,14 @@ def phrases(text: str, *, dot: bool = False) -> str:
     """画面の文を、読点などで分けたまとまりの並びにした HTML（文はここでエスケープする）。
 
     1 行に入らない文が、「日数の／割合」のような所でなく、まとまりのあいだで折り返すようにする。
-    dot は「・」でも分ける（調べた人・注意・出典のように、「・」で並べた行）。"""
+    dot は「・」でも分ける（調べた人・注意・出典のように、「・」で並べた行）。まとまりの終わりの
+    全角の空白は、まとまりの外に置く（中に置くと、文字が空白の半分だけ右へずれる）。"""
     out = []
     for part in (_PHRASE_DOT if dot else _PHRASE).findall(text):
-        cls = "ph keep" if len(part) <= KEEP_CHARS else "ph"
-        out.append(f'<span class="{cls}">{html.escape(part, quote=True)}</span>')
+        body = part.rstrip("　")
+        cls = "ph keep" if len(body) <= KEEP_CHARS else "ph"
+        shown = f'<span class="{cls}">{html.escape(body, quote=True)}</span>' if body else ""
+        out.append(shown + part[len(body) :])
     return "".join(out)
 
 

@@ -472,7 +472,7 @@ def _settings(credit: str) -> SimpleNamespace:
 
 def _episode(script: dict[str, Any], stats: dict[str, dict[str, Any]]) -> SimpleNamespace:
     resolver = _series_resolver(stats)
-    data = SimpleNamespace(fact_sources={}, stats=stats)
+    data = SimpleNamespace(fact_sources={}, stats=stats, plan={})
     return SimpleNamespace(episode_id="E1", script=script, resolver=resolver, data=data)
 
 
@@ -714,6 +714,9 @@ def test_promise_puts_the_numbers_first_and_names_the_sections():
     )
     only = promise_line("仕事が終わらない", stats=False, classics=True)
     assert "調査" not in only and "「▼この動画で読んだ古典」" in only
+    # 「なぜ」の回は、悩みの代わりに回の問い
+    why = promise_line("なぜ楽にならないのか", stats=True, classics=True, kind="疑問")
+    assert why.startswith("この動画では、「なぜ楽にならないのか」という疑問を、調査の数字と")
     assert promise_line("", stats=True, classics=True) == ""
     assert promise_line("仕事が終わらない", stats=False, classics=False) == ""
 

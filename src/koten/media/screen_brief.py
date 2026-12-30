@@ -282,19 +282,23 @@ def leave_open(screens: Sequence[Screen], script: Mapping[str, Any], name: str =
 
     name は例え話の人物の呼び名。その人が提案を試す所（提案のあとの段落と、おわりの章）は、提案に
     無い行いが絵で足されないように、場面を書く。おわりの章では、名前の出ない段落も、語り手か見る人の
-    話に移るまでは、その人の場面の続きである。"""
+    話に移るまでは、その人の場面の続きである。「なぜ」の回の、昔の人の言葉の章（words）は、物語の章と
+    同じく、どの段落も昔の人の話として場面を書く。"""
     told: set[str] = set()  # 事実・作品・提案の話の、段落の ID か、文の鍵
     for ch in script["chapters"]:
         proposed = trying = False
+        shown = {  # 画面に提案を出す段落（「なぜ」の回の提案は、記号ではなく画面の文字）
+            x["seg_id"] for x in ch.get("screen") or [] if x["text"].startswith(PROPOSAL_HEAD)
+        }
         for seg in ch["segments"]:
             kinds = {kind for kind, _ in marks(seg["text"])}
-            if ch.get("role") == "ending" and name:
+            if ch.get("role") in ("ending", "close") and name:
                 trying = name in seg["text"] or (trying and not _ASIDE.search(seg["text"]))
-            if ch.get("role") == "story" or kinds & TOLD_KINDS or proposed or trying:
+            if ch.get("role") in ("story", "words") or kinds & TOLD_KINDS or proposed or trying:
                 told.add(seg["seg_id"])
             elif "saying_about" in kinds:  # 引用した人の紹介は、段落の始めの 1 文だけ
                 told.add(f"{seg['seg_id']}#0")
-            proposed = proposed or not kinds.isdisjoint(PROPOSAL_KINDS)
+            proposed = proposed or seg["seg_id"] in shown or bool(kinds & set(PROPOSAL_KINDS))
     for x in screens:
         facts = any(key in told or key.split("#")[0] in told for key in x.lines)
         if x.kind in OPEN_KINDS and not (x.kind == TALK and facts):

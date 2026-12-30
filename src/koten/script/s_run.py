@@ -98,6 +98,7 @@ from koten.script.s_writer import (
 from koten.script.writer import ScriptConfig
 from koten.senjin import SenjinError
 from koten.shortlines import OPTIONAL_KINDS, ShortLinesError
+from koten.why import is_why, made_from_file
 
 MIN_PLAN_VERSION = "1.6"  # 対処法 3 つと答えをまとめる章のある企画（版 1.6）から台本を作る
 SHORT_TODO = "uv run koten short todo --episode latest"
@@ -373,8 +374,10 @@ def run_s_script(
         raise ScriptStateError(f"{episode_id} という回はありません")
     if row["format"] != "S":
         raise ScriptStateError(f"{episode_id} は形式 S の回ではありません（形式 {row['format']}）")
-    _check_runnable(episode_id, row["state"], force or rewrite is not None)
     plan = json.loads(row["plan_json"])
+    if is_why(plan):
+        raise ScriptStateError(made_from_file(plan))
+    _check_runnable(episode_id, row["state"], force or rewrite is not None)
     version = str(plan.get("schema_version") or "")
     if _version(version) < _version(MIN_PLAN_VERSION):
         worry = plan["worries"][0]["worry_id"]

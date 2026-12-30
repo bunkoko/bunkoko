@@ -42,6 +42,7 @@ from koten.script.s_layers import (
 from koten.script.s_marks import mark
 from koten.script.s_writer import S_SCHEMA_VERSION
 from koten.stats.keys import key_sha, parse_key, resolve_key
+from koten.why import FLOW
 from koten.why.numbers import Number, assumptions, ledger_keys, number_row
 from koten.why.source import Chapter, Para, Why, WhyError
 
@@ -49,7 +50,6 @@ if TYPE_CHECKING:
     from koten.script.data import EpisodeData
     from koten.script.placeholders import Resolver
 
-FLOW = "why"
 CALC_HEAD = "計算："  # 調査の数を、割り算などで言いかえた画面と説明欄の頭
 GUESS_HEAD = "推定："  # 推定の画面と説明欄の頭（その 1 枚だけで、調査の数字でないと分かるように）
 HEADS = {
@@ -74,10 +74,6 @@ SCREEN = {
     "proposal": "thesis",
 }
 OPEN_STATES = ("planned", "script_done", "voiced", "rendered", "error")  # まだ承認していない回
-
-
-def is_why(plan: Mapping[str, Any] | None) -> bool:
-    return (plan or {}).get("flow") == FLOW
 
 
 def why_sha(text: str) -> str:

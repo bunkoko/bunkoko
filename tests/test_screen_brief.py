@@ -265,6 +265,23 @@ def test_the_scenes_where_the_person_tries_a_proposal_are_told():
     day = ["翌朝、Aさんは聞く", "弁当を開けたら仕事をしない", "私たちに選べること", "束は残る"]
     assert told(day, "ending") == [1, 2] and told(day, "recap") == []
     assert told([*day[2:], day[0]], "ending") == [3]
+    assert told(day, "close") == [1, 2]  # 「なぜ」の回のおわりの章
+
+
+def test_why_episodes_tell_the_old_words_and_what_follows_a_proposal():
+    """「なぜ」の回の提案は、記号ではなく画面の文字にある。"""
+    texts = ["お茶を先に取っておく", "Aさんなら上司に聞く", "店の仕事なら"]
+    lines = [line(f"ch0-s{i}", long(t, 110)) for i, t in enumerate(texts, 1)]
+    segs = [{"seg_id": x.seg_id, "text": t} for x, t in zip(lines, texts, strict=True)]
+    shown = [{"seg_id": "ch0-s1", "kind": "thesis", "text": "提案：お茶を先に取っておく"}]
+
+    def told(role: str, screen: list) -> list[int]:
+        got = build_screens(estimate_timing(lines, "E1"), [])
+        leave_open(got, {"chapters": [{"role": role, "segments": segs, "screen": screen}]}, "Aさん")
+        return [x.n for x in got if not x.scene]
+
+    assert told("tomorrow", shown) == [2, 3] and told("tomorrow", []) == []
+    assert told("words", []) == [1, 2, 3]
 
 
 def test_the_ai_is_asked_only_for_the_scenes_that_are_not_left_open():

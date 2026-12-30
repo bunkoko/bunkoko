@@ -5,8 +5,9 @@ docs/chatgpt_thumbnails.md）。
   決まりを渡す（thumb_prompt。文は templates/thumb_head.txt）。受け取った絵は
   config/screens/<回>/thumb_<番号>.png に置く（koten scenes put --thumb）。その絵がもうある回は、
   絵を練り直す文になる（2026-12-29 オーナー「もう一往復」「台本全部を読ませたい」）
-- 主役は「数字」「悩みの言葉」「回の問い」の 3 通り。絵が 1 枚なら 3 枚、2 枚なら 6 枚を作り、
-  オーナーが目で 1 枚を選ぶ。絵がまだ無い回は、プログラムの場面の絵で、明るい地と黒地の 6 枚
+- 文字は、「なぜ」の回では、台本のファイルの thumbs（オーナーが選んだ題名と同じ約束をする短い
+  言葉）。前の流れの回では「数字」「悩みの言葉」「回の問い」の 3 通り。絵ごとに同じ文字を重ね、
+  オーナーが目で 1 枚を選ぶ。絵がまだ無い回は、プログラムの場面の絵で、明るい地と黒地
 - 文と数は、確かめ済みの台帳のものを記号と同じ読み方（Resolver）で入れる。ここで文を作らない・
   縮めない。数字の 1 枚には、誰の何の数か・年・出典も一緒に出す
 - 行の区切りと大きさ・色を付ける言葉・伝えたい気持ちは config/thumbs.yaml。無い回は、改行は
@@ -27,6 +28,7 @@ from koten.media.model import Line, ThumbSpec
 from koten.script.placeholders import Resolver, UnresolvedPlaceholder, index_base, marks
 from koten.visuals.drawn import SCREENS_DIR, take_in
 from koten.visuals.shots import LISTENER_KIND
+from koten.why import is_why
 
 THUMBS_FILE = "thumbs.yaml"
 PROMPT_FILE = "thumb_head.txt"  # templates の下。ChatGPT に貼る指示文
@@ -34,6 +36,7 @@ PLAIN = "plain"  # 場面の絵の無いテーマ：何も無い台と猫
 GROUNDS = ("#f2f2f0", "#161616")  # 明るい地と黒地
 CLEAR = {"右下の角（一覧で、動画の長さの表示に隠れる所）": (0.87, 0.87, 1.0, 1.0)}
 SPEAKERS = {LISTENER_KIND: "（黒い猫）", "quote": "（引用）"}  # 台本の全文で、段落の頭に付ける
+FEEL = "この悩みの重さと、少し笑って肩の力が抜ける感じ"  # 気持ちを書いていない悩み
 FIRST, AGAIN = "〔初〕", "〔再〕"  # 指示文の行の頭：初めて作るとき・前の絵を練り直すときだけの行
 _MARKS = re.compile(r"[/\[\]*]")
 
@@ -101,9 +104,11 @@ def thumb_words(
     conf: dict[str, Any],
     warnings: list[str],
 ) -> list[ThumbSpec]:
-    """サムネイルの文字（絵はまだ決めない）。数字・悩みの言葉・回の問いの順。
-
-    形式 A〜D の回は、的も短い言い方も無いので、悩みの言葉だけ。"""
+    """サムネイルの文字（絵はまだ決めない）。「なぜ」の回は、台本のファイルに書いた言葉。ほかの
+    回は、数字・悩みの言葉・回の問いの順（形式 A〜D の回は、的も短い言い方も無いので、悩みの言葉
+    だけ）。"""
+    if is_why(plan):
+        return [ThumbSpec("question", plain_text(x), x) for x in plan["thumbs"]]
     thesis = plan.get("thesis") or {}
     words: list[ThumbSpec] = []
     if number := _number(script, resolver, conf):
@@ -205,22 +210,24 @@ def script_text(lines: Sequence[Line]) -> str:
     return "\n".join(out)
 
 
-def thumb_prompt(
-    head: str, thesis: dict[str, Any], conf: dict[str, Any], script: str, *, again: bool = False
-) -> str:
-    """企画の的と台本の全文から、ChatGPT に貼る指示文を作る。again は、前に作った絵を練り直すとき。
-
-    悩みの文は的の一覧のまま、気持ちは config/thumbs.yaml。"""
+def thumb_worry(plan: dict[str, Any], conf: dict[str, Any]) -> tuple[str, str]:
+    """絵にする悩みと、絵で伝えたい気持ち。「なぜ」の回は、回の問いと、台本のファイルの feel。ほかの
+    回は、的の一覧の文と config/thumbs.yaml。どちらも無い回（形式 A〜D）は、空。"""
+    if is_why(plan):
+        return plan["question"], plan["feel"] or FEEL
+    if not (thesis := plan.get("thesis") or {}):
+        return "", ""
     main = _main(thesis)
     known = (conf.get("targets") or {}).get(main.get("target_id")) or {}
+    return main["target"], known.get("feel") or FEEL
+
+
+def thumb_prompt(head: str, worry: str, feel: str, script: str, *, again: bool = False) -> str:
+    """悩みと気持ちと台本の全文から、ChatGPT に貼る指示文を作る。again は、前に作った絵を練り直す
+    とき。"""
     use, drop = (AGAIN, FIRST) if again else (FIRST, AGAIN)
     rows = [x.removeprefix(use) for x in head.splitlines() if not x.startswith(drop)]
-    return fill(
-        "\n".join(rows),
-        worry=main["target"],
-        feel=known.get("feel") or "この悩みの重さと、少し笑って肩の力が抜ける感じ",
-        script=script,
-    ).strip()
+    return fill("\n".join(rows), worry=worry, feel=feel, script=script).strip()
 
 
 def thumb_markdown(title: str, prompt: str, *, day: str, old: Sequence[str] = ()) -> str:

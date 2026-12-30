@@ -2141,10 +2141,15 @@ def script(
         # （設計 §7.3。dry-run は 4 行のまま）
         from koten.findings import strength_label
         from koten.story.thesis import thesis_card
+        from koten.why import is_why
 
-        strengths = {fid: strength_label(f) for fid, f in data.findings.items()}
+        if is_why(data.plan):
+            card = [("問い", data.plan["question"]), ("答え", data.plan["answer"])]
+        else:
+            strengths = {fid: strength_label(f) for fid, f in data.findings.items()}
+            card = thesis_card(data.plan, strengths).lines
         typer.echo("この回の筋：")
-        for label, text in thesis_card(data.plan, strengths).lines:
+        for label, text in card:
             typer.echo(f"  {label}：{text}")
         for line in render_s(script, data):
             typer.echo(line)
@@ -2438,6 +2443,7 @@ def facts_attach(
 
     from koten.db import connect
     from koten.plan.planner import refresh_facts
+    from koten.why import is_why, made_from_file
 
     s = _settings(settings)
     conn = connect(s.ssd_root)
@@ -2448,6 +2454,9 @@ def facts_attach(
     if row is None:
         typer.secho(f"{episode} という回はありません", fg="red", err=True)
         raise typer.Exit(2)
+    if is_why(plan := json.loads(row["plan_json"])):
+        typer.secho(made_from_file(plan), fg="red", err=True)
+        raise typer.Exit(2)
     if row["state"] not in ("planned", "error") and not force:
         typer.secho(
             f"{episode} は {row['state']} です（付け直すと台本と合わなくなるので、"
@@ -2457,7 +2466,7 @@ def facts_attach(
         )
         raise typer.Exit(2)
     formats = yaml.safe_load((s.config_dir / "formats.yaml").read_text("utf-8"))["formats"]
-    plan = refresh_facts(conn, json.loads(row["plan_json"]), formats)
+    plan = refresh_facts(conn, plan, formats)
     with conn:
         conn.execute(
             "UPDATE episodes SET plan_json = ? WHERE episode_id = ?",

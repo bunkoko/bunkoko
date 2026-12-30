@@ -60,6 +60,9 @@
     font-size: 0.92em;
     color: var(--sub);
   }
+  /* 答えの画面：問いは小さく、答えを大きく */
+  .question:has(+ .answer) { font-size: 0.66em; font-weight: 400; color: var(--ink); }
+  .question + .answer { font-size: 0.92em; font-weight: 600; color: var(--sub); }
   .finding + .finding { font-size: 0.62em; margin-top: 0.7em; }  /* 調べた人・注意は、分かったことより小さく */
   .finding + .finding + .finding { margin-top: 0.3em; }
   /* 昔の人：したことを大きく、名前とどんな人かはその上に小さく（したことの無い画面では大きいまま） */

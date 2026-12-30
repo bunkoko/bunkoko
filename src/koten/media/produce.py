@@ -43,6 +43,7 @@ from koten.media.prepare import (
 from koten.media.s_screens import s_card_specs
 from koten.review.actions import voice_decided
 from koten.stats.estat import ESTAT_API_CREDIT
+from koten.why import is_why
 
 if TYPE_CHECKING:
     from koten.media.model import Line
@@ -386,29 +387,24 @@ def screen_brief(
 
 
 def thumb_brief(s: Settings, conn: sqlite3.Connection, episode_id: str, *, day: str) -> str:
-    """サムネイルの絵を ChatGPT に頼む指示文のページ。回の的が無ければ空。AI は使わない。
+    """サムネイルの絵を ChatGPT に頼む指示文のページ。悩みの無い回は空。AI は使わない。
 
     この回の絵をもう受け取っていれば（config/screens/<回>/thumb_*.png）、その絵を練り直す文にする。"""
     from koten.media import thumbs as th
     from koten.visuals.drawn import SCREENS_DIR
 
     ep = load_episode(conn, s.ssd_root, episode_id, s.config_dir)
-    thesis = (ep.data.plan or {}).get("thesis") or {}
-    if not thesis:
+    worry, feel = th.thumb_worry(ep.data.plan or {}, th.read_thumbs(s.config_dir))
+    if not worry:
         return ""
     if ep.state in NO_SCRIPT:
         raise ProduceError(f"{episode_id} は {ep.state}。台本（script_done）のあとで作ります")
     head = (TEMPLATES / th.PROMPT_FILE).read_text("utf-8")
     old = th.thumb_pictures(s.config_dir, episode_id)
-    prompt = th.thumb_prompt(
-        head,
-        thesis,
-        th.read_thumbs(s.config_dir),
-        th.script_text(spoken_lines(s, ep)),
-        again=bool(old),
-    )
+    script = th.script_text(spoken_lines(s, ep))
+    prompt = th.thumb_prompt(head, worry, feel, script, again=bool(old))
     return th.thumb_markdown(
-        (thesis.get("work") or thesis)["target"],
+        worry,
         prompt,
         day=day,
         old=[f"config/{SCREENS_DIR}/{episode_id}/{p.name}" for p in old],
@@ -1147,6 +1143,7 @@ def _kit(s: Settings, ep: Episode, conn: sqlite3.Connection):
         channel_name=str(conf_kit.get("channel_name") or ""),
         source_renderings=load_renderings(conn, source_ids) if source_ids else {},
         publishers=load_publishers(s.config_dir),
+        question=ep.data.plan["question"] if is_why(ep.data.plan) else "",
     )
     return kit
 

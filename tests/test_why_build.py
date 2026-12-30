@@ -6,14 +6,16 @@ import json
 from datetime import UTC, datetime
 
 import pytest
+from typer.testing import CliRunner
 
+from koten.cli import app
 from koten.config import load_settings
 from koten.db import load_stats
 from koten.media import produce
 from koten.media.s_screens import s_card_specs
 from koten.script.run import schema_errors
 from koten.script.writer import ScriptConfig
-from koten.why.build import is_why
+from koten.why import is_why
 from koten.why.run import _ledger_db, build, check
 from koten.why.source import WhyError, read_why
 from tests.s_fixture import settings_in
@@ -189,6 +191,22 @@ def test_an_old_database_is_refused(env):
     path.write_text(new, "utf-8")
     with pytest.raises(WhyError, match="台帳より古い.*koten db init"):
         make(env)
+
+
+def test_commands_of_the_old_flow_point_to_the_file(env):
+    """前の流れの「台本を書く」「事実を付け直す」は、台本のファイルを直すように案内して断る。"""
+    s, conn = env
+    eid = make(env).episode_id
+    text = s.path.read_text("utf-8")
+    s.path.write_text(text.replace('provider = "anthropic"', 'provider = "claude_cli"'), "utf-8")
+    for argv in (["script", "--force"], ["facts", "attach", "--force"]):
+        out = CliRunner().invoke(
+            app, [*argv, "--episode", eid, "--settings", str(s.path)], env={"COLUMNS": "200"}
+        )
+        assert out.exit_code == 2 and "config/whys/test.md" in out.output, out.output
+    out = CliRunner().invoke(app, ["script", "--show", "--episode", eid, "--settings", str(s.path)])
+    assert out.exit_code == 0 and f"問い：{QUESTION}" in out.output, out.output
+    assert row(env, eid)["state"] == "script_done"
 
 
 def test_voice_and_cards_come_from_the_same_script(env):

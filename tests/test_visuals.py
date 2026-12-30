@@ -366,9 +366,11 @@ def test_phrases_split_at_commas_and_keep_every_character():
     text = "与えられた年次有給休暇の日数のうち、実際に取った日数の割合　66.9%（2025年）"
     assert parts(text) == [
         ("ph keep", "与えられた年次有給休暇の日数のうち、"),
-        ("ph keep", "実際に取った日数の割合　"),
+        ("ph keep", "実際に取った日数の割合"),
         ("ph keep", "66.9%（2025年）"),
     ]
+    # 全角の空白は、まとまりの外に残す（まとまりの中に置くと、文字が空白の半分だけずれる）
+    assert "割合</span>　<span" in phrases(text)
     # 閉じかっこは前のまとまりに付ける。「・」で分けるのは、頼んだときだけ
     assert [t for _, t in parts("「どうする？」と書いた。")] == ["「どうする？」", "と書いた。"]
     notes = "注意：一度だけ・比べていない・翌日は不明"
@@ -382,7 +384,7 @@ def test_phrases_split_at_commas_and_keep_every_character():
     long = "あ" * (cards_mod.KEEP_CHARS + 1)
     assert parts(long) == [("ph", long)] and parts(long[1:]) == [("ph keep", long[1:])]
     for t in (text, notes, "、。先頭の読点", '<b>＆</b>、"x"', ""):
-        joined = "".join(p for _, p in parts(t, dot=True))
+        joined = re.sub(r"</?span[^>]*>", "", phrases(t, dot=True))
         assert joined == html.escape(t, quote=True), t
 
 
@@ -400,7 +402,7 @@ def test_card_lines_break_between_phrases(tmp_path, chromium):
         "a": ["与えられた年次有給休暇の日数のうち、", "実際に取った日数の割合"],
         "b": ["働く時間の数字に写らないもの"],
         "c": ["片付かない束の前で、", "ため息ひとつ"],
-        "d": ["与えられた年次有給休暇の日数のうち、", "実際に取った日数の割合　66.9%（2025年）"],
+        "d": ["与えられた年次有給休暇の日数のうち、", "実際に取った日数の割合66.9%（2025年）"],
     }
     lines = """s => {
       const rows = new Map();
