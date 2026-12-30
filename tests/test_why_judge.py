@@ -267,6 +267,16 @@ def test_todo_and_compare_before_the_episode(cli, config, tmp_path):
     assert "動画「残業は減ったのに、なぜ息つくひまもないのか」で使う" in html
 
 
+def test_todo_when_every_row_is_checked(cli, monkeypatch, tmp_path):
+    """確かめる行が無いのに、ページを作るコマンドを案内しない。"""
+    call, _, _ = cli
+    nothing = {k: [] for k in ("stats", "series", "keys", "findings", "facts")}
+    monkeypatch.setattr("koten.media.produce.unchecked_parts", lambda ep, config_dir: nothing)
+    code, said = call("todo", "--id", "test", "--out", str(tmp_path / "todo.json"))
+    assert code == 0 and "民間の調査の数字 0・ほかの数字 0" in said and "出来事 0" in said, said
+    assert "koten sources" not in said
+
+
 def test_todo_needs_a_script(cli, config, tmp_path):
     call, _, _ = cli
     write_why(config, TITLES_ONLY)

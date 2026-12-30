@@ -14,10 +14,11 @@
 | ウ | オーナー | 題名を 1 つ選ぶ。Claude が `title` に番号・名前・日を書く |
 | エ | Claude | 使う数字と出来事を台帳に入れる（[sources_check](sources_check.md)。元の資料は、別の AI がもう一度開いて照らす） |
 | オ | Claude | 本文を書く。`koten why check` で直す所を無くし、yomiyasu で推敲する |
-| カ | Claude | `koten why judge` で、別の AI に台本の全文を読ませる。問題が挙がったら文を直し、オからやり直す |
-| キ | オーナー | 台本を読む。新しい提案と、昔の人の言葉に「はい」と答える。民間の調査の数字を、元の資料と見比べる |
-| ク | Mac | `git pull` → `koten db init && koten findings build && koten facts build` → `koten why build --id 名前`。回ができる（AI は使わない） |
-| ケ | いつもの流れ | `sources todo`（国の数字と出来事は、任せた確かめでよい）→ `scenes brief`（画面とサムネイルを ChatGPT に頼む文）→ `produce` → 承認 |
+| カ | Claude | `koten why todo` で、台本で使った数字と出来事のうち、まだ確かめていない行を書き出す。国の数字と出来事は、台本に関わっていない AI が元の資料を開いて確かめる（[任せた確かめ](sources_check.md)）。民間の調査の数字は、`koten sources compare` でページにする |
+| キ | Claude | `koten why judge` で、別の AI に台本の全文を読ませる。問題が挙がったら文を直し、オからやり直す。カの確かめで台帳の注が書き足されると判定はやり直しになるので、カを先に済ませる |
+| ク | オーナー | 台本を読む。新しい提案と、昔の人の言葉に「はい」と答える。民間の調査の数字を、ページで元の資料と見比べる（動画を承認する前まで） |
+| ケ | Mac | `git pull` → `koten db init && koten findings build && koten facts build` → `koten why build --id 名前`。回ができる（AI は使わない） |
+| コ | いつもの流れ | `scenes brief`（画面とサムネイルを ChatGPT に頼む文）→ `produce` → 承認 |
 
 生成した台本は手で直さない。直すときは `config/whys/（名前）.md` を直し、検査と判定をもう一度通してから、`why build` で回を作り直す。
 
@@ -28,9 +29,11 @@
 | `uv run koten why list` | ファイルの一覧と、直す所・返事を待つこと・判定で止まる所の数 |
 | `uv run koten why check --id 名前` | プログラムの検査。`--show` で、数や言葉を差し込んだ台本も出す |
 | `uv run koten why judge --id 名前` | 別の AI の判定。答えは `docs/checks/why-（名前）.json`（commit する）。同じ文なら AI を呼び直さない（`--force` で呼び直す） |
+| `uv run koten why todo --id 名前` | 使った数字と出来事のうち、まだ確かめていない行を `docs/checks/why-（名前）-todo.json` に書く（commit する）。回を作る前に確かめられる |
+| `uv run koten sources compare --todo docs/checks/why-（名前）-todo.json --out フォルダ/index.html` | 民間の調査の数字を、資料とページごとに並べたページを作る。押した結果は `sources merge` で台帳に入れる（[sources_check](sources_check.md)） |
 | `uv run koten why build --id 名前` | 回にする（Mac）。直す所・返事待ち・判定の問題が 1 つでもあれば、わけを出して止まる |
 
-`list`・`check`・`judge` は config の台帳だけを読むので、クラウドでも Mac でも同じ答えになる。
+`list`・`check`・`judge`・`todo` は config の台帳だけを読むので、クラウドでも Mac でも同じ答えになる。
 
 ## 七つの段
 

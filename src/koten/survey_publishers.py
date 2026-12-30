@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -20,6 +21,19 @@ import yaml
 PUBLISHERS_FILE = "survey_publishers.yaml"
 OK, NO, HOLD = "ok", "no", "hold"
 CLAUDE, OWNER = "claude", "owner"
+# 国の調査を作った役所。統計の台帳（stats.csv）には作成機関の列が無いので、資料のページの場所から
+# 引く。いちばん長く合うものを使う。e-Stat は、どの役所の調査も載るので入れない
+OFFICES = {
+    "www.mhlw.go.jp/": "厚生労働省",
+    "www.stat.go.jp/": "総務省",
+    "www8.cao.go.jp/": "内閣府",
+    "www.gender.go.jp/": "内閣府",
+    "www.cfa.go.jp/": "こども家庭庁",
+    "www.mext.go.jp/": "文部科学省",
+    "www.mext.go.jp/sports/": "スポーツ庁",
+    "www.bunka.go.jp/": "文化庁",
+    "www.ipss.go.jp/": "国立社会保障・人口問題研究所",
+}
 
 
 class PublisherError(ValueError):
@@ -84,6 +98,23 @@ class Publishers:
 
 def _host(url: str) -> str:
     return (urlsplit(str(url or "").strip()).hostname or "").lower()
+
+
+def office(url: str) -> str:
+    """国の調査を作った役所の名前（分からなければ ""）。"""
+    place = str(url or "").strip().partition("://")[2]
+    return OFFICES.get(max((k for k in OFFICES if place.startswith(k)), key=len, default=""), "")
+
+
+def cite(survey: str, url: str, year: str = "") -> str:
+    """出典に出す調査の名前。国の調査には、作った役所の名前を添える（画面だけで分かるように）。"""
+    maker = office(url)
+    if maker in survey:
+        maker = ""
+    if maker and (m := re.fullmatch(r"(.*)（([^（）]*)）", survey)):
+        survey, maker = f"{m[1]}（{maker}、{m[2]}）", ""
+    more = "、".join(x for x in (maker, f"{year}年" if year else "") if x)
+    return f"{survey}（{more}）" if more else survey
 
 
 def page_url(url: str) -> str:

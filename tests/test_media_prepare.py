@@ -390,7 +390,7 @@ def test_kit_puts_the_made_lines_after_every_series_line():
     kit = kit_input(script, _series_resolver(stats), fact_sources={}, credits=[], hashtags=[])
     paid_url = "https://www.e-stat.go.jp/stat-search/files?toukei=00000000"  # series_row の既定
     assert kit.data_sources == [
-        "労働安全衛生調査（2025年）　https://www.mhlw.go.jp/toukei/list/49-23.html",  # 今の行
+        "労働安全衛生調査（厚生労働省、2025年）　https://www.mhlw.go.jp/toukei/list/49-23.html",
         f"「就労条件総合調査」（厚生労働省）2015年・2025年　{paid_url}",
         HOURS_LINE,  # 語りの 2 つの記号の期を年の順に
         "「就労条件総合調査」（厚生労働省）を加工して作成",  # グラフは paid_leave だけ

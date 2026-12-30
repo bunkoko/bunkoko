@@ -15,7 +15,9 @@ from koten.sources.locate import link_private
 from koten.survey_publishers import (
     PUBLISHERS_FILE,
     PublisherError,
+    cite,
     load_publishers,
+    office,
     publisher_problems,
 )
 from tests.test_publish_kit import CHAPTERS, _kit, _manifest
@@ -163,9 +165,36 @@ def test_description_says_private_and_follows_the_citation_form():
     )
     assert "Washington, D.C. (November 18, 2021)" in lines[1]
     assert "has not reviewed or approved this translation" in lines[2]
-    assert lines[3] == "労働安全衛生調査（2025年）　https://www.mhlw.go.jp/a"
+    assert lines[3] == "労働安全衛生調査（厚生労働省、2025年）　https://www.mhlw.go.jp/a"
     text = build_description(_kit(data_sources=lines), _manifest(CHAPTERS))
     assert all(x in text for x in lines)
+
+
+def test_official_surveys_name_the_office():
+    """国の調査は、作った役所の名前を添える（画面だけで、どこの調査か分かるように）。"""
+    mhlw = "https://www.mhlw.go.jp/toukei/x.pdf"
+    assert cite("毎月勤労統計調査", mhlw) == "毎月勤労統計調査（厚生労働省）"
+    assert cite("毎月勤労統計調査", mhlw, "2018") == "毎月勤労統計調査（厚生労働省、2018年）"
+    assert cite("就労条件総合調査（令和7年）", mhlw) == "就労条件総合調査（厚生労働省、令和7年）"
+    named = "職場のハラスメントに関する実態調査（令和5年度・厚生労働省委託事業）"
+    assert cite(named, mhlw) == named  # もう名前が入っている
+    sports = "https://www.mext.go.jp/sports/content/x.pdf"
+    assert cite("世論調査", sports) == "世論調査（スポーツ庁）"
+    assert cite("世論調査", "https://www.mext.go.jp/content/x.pdf") == "世論調査（文部科学省）"
+    assert cite("甲研究所「調査」", WORKS, "2026") == "甲研究所「調査」（2026年）"  # 民間はそのまま
+    row = {"value": "160.5", "unit": "時間", "year": "2025", "survey": "雇用動向調査", "url": mhlw}
+    shown = Resolver({}, {"a": row}, {}).resolve("{{stat_src:a}}")
+    assert shown == "雇用動向調査（厚生労働省）"
+
+
+def test_every_official_row_of_the_ledger_names_an_office():
+    """国の調査の行を足したら、役所の名前の表（OFFICES）も足す。"""
+    pubs = load_publishers(DEFAULT_CONFIG_DIR)
+    with (DEFAULT_CONFIG_DIR / "stats.csv").open(encoding="utf-8", newline="") as f:
+        rows = [r for r in csv.DictReader(f) if pubs.is_official(r["url"])]
+    # e-Stat は、どの役所の調査も載るページなので、場所からは決まらない
+    missing = {r["url"] for r in rows if not office(r["url"])}
+    assert all(u.startswith("https://www.e-stat.go.jp/") for u in missing), missing
 
 
 def test_line_research_is_credited_in_its_own_words():

@@ -212,10 +212,12 @@ def why_todo(
         f"ほかの数字 {len(parts['stats']) - private}・系列 {len(parts['series'])}・"
         f"研究 {len(parts['findings'])}・出来事 {len(parts['facts'])}"
     )
-    typer.echo(f"オーナーが見比べるページ：uv run koten sources compare --todo {dest}")
-    typer.echo(
-        f"任せた確かめのカード：uv run koten sources page --todo {dest} --items （書き出す先）"
-    )
+    if private:
+        typer.echo(f"オーナーが見比べるページ：uv run koten sources compare --todo {dest}")
+    if len(parts["stats"]) > private or any(parts[k] for k in ("series", "findings", "facts")):
+        typer.echo(
+            f"任せた確かめのカード：uv run koten sources page --todo {dest} --items （書き出す先）"
+        )
 
 
 @why_app.command("build")

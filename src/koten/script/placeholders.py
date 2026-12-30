@@ -56,6 +56,7 @@ from koten.authors import author_label, translator_label
 from koten.findings import published_by
 from koten.ref.store import ref_source_label, ref_text
 from koten.stats.series import norm_unit, to_decimal
+from koten.survey_publishers import cite
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -576,7 +577,7 @@ class Resolver:
             survey, publisher = s.get("survey") or "", s.get("publisher") or ""
             if not survey:
                 raise UnresolvedPlaceholder(f"{here}：調査名が無い")
-            return f"{survey}（{publisher}）" if publisher else survey
+            return f"{survey}（{publisher}）" if publisher else cite(survey, s.get("url") or "")
         if compare:
             what = "数" if kind == "stat_value" else "年"
             raise UnresolvedPlaceholder(

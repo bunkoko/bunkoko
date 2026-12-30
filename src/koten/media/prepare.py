@@ -32,7 +32,7 @@ from koten.script.placeholders import (
 )
 from koten.stats.keys import parse_key
 from koten.stats.series import DERIVED
-from koten.survey_publishers import Publishers, credit
+from koten.survey_publishers import Publishers, cite, credit
 
 # 画面に出すライセンスの短い表示（R7。詳しくは説明欄）
 LICENSE_NOTE = {
@@ -575,8 +575,9 @@ def _data_lines(
 ) -> list[str]:
     """説明欄の「この動画で使った調査・データ」の統計の行（設計 §5.10・D-039）。
 
-    - stats.csv の行：今の行「調査名（年）　URL」。民間の調査は頭に「民間の調査：」を付け、
-      発行元の決まった出典の形・足す文があれば従う（survey_publishers.credit）
+    - stats.csv の行：今の行「調査名（年）　URL」。国の調査は「調査名（役所の名前、年）　URL」
+      （survey_publishers.cite）。民間の調査は頭に「民間の調査：」を付け、発行元の決まった
+      出典の形・足す文があれば従う（survey_publishers.credit）
     - 系列：系列ごとに1行「「調査名」（作成機関）使った期　URL」。使った期は、その系列の記号の期
       （比べる2点は2つ）を年の順に「・」で、重ねない
     - グラフ（visual が chart）の段落で使った系列は、全部の行のあとに、はじめて使った順で
@@ -597,9 +598,8 @@ def _data_lines(
             read = "・".join(label for _, label in sorted(periods[parse_key(sid).ident].items()))
             line = f"{_survey_head(s)}{read}　{s.get('url') or ''}".strip()
         else:
-            y = str(s.get("year") or "").strip().removesuffix("年")
-            year = f"（{y}年）" if y else ""
-            line = f"{s.get('survey') or s.get('label')}{year}　{s.get('url') or ''}".strip()
+            url, y = s.get("url") or "", str(s.get("year") or "").strip().removesuffix("年")
+            line = f"{cite(s.get('survey') or s.get('label') or '', url, y)}　{url}".strip()
         lines += [x for x in credit(s, line, publishers) if x not in lines]
     for s in _charted_series(script, resolver):
         if s.get("kind") in SERIES_KINDS:
