@@ -653,6 +653,7 @@ def resolver_for(data: EpisodeData, script: dict[str, Any] | None = None) -> Res
     """script を渡すと、書いた台本の訳（translation）と今の訳が違う一節は差し込まない。
     形式 S の企画の回は、事実の文をである調で入れる（Resolver の plain_facts）。"""
     from koten.shiyaku.store import pinned
+    from koten.why.numbers import read_numbers
 
     worries = {wid: w["text_general"] for wid, w in data.worries.items()}
     return Resolver(
@@ -670,6 +671,7 @@ def resolver_for(data: EpisodeData, script: dict[str, Any] | None = None) -> Res
         plain_facts=data.plan.get("format") == "S",
         story=data.story,
         sayings=data.sayings,
+        numbers=read_numbers(data.plan.get("numbers")),
     )
 
 

@@ -41,6 +41,10 @@
 - {{synopsis:<SY-…>}}・{{scene:<SC-…>}}
   物語の作品のあらすじ・一節の人物の状況（台帳 synopses.csv・scenes.csv の確かめた行の文。
   物語の章でだけ、記号だけで 1 文として読む。段3-4）
+- {{num:<鍵>}}・{{val:<鍵>}}
+  「なぜ」の回の、声で読む数の言い方（「四割」「およそ二十分」）と、同じ数の正確な値と単位
+  （「40.5%」「21分」）。言い方は台本のファイルの numbers に書き、値は台帳の数と置いた仮定から
+  プログラムが計算する。言い方が値と合わなければ差し込まない（koten.why.numbers）
 """
 
 from __future__ import annotations
@@ -60,6 +64,7 @@ if TYPE_CHECKING:
     from koten.senjin import Senjin
     from koten.shortlines import ShortLine
     from koten.story.ledger import StoryRow
+    from koten.why.numbers import Number
 
 PLACEHOLDER = re.compile(
     r"\{\{(quote|quote_ja|source|author|title|stat|stat_name|stat_value|stat_year|stat_move"
@@ -67,7 +72,7 @@ PLACEHOLDER = re.compile(
     r"|finding|finding_src|finding_pop|finding_limits|finding_say|finding_pop_point"
     r"|finding_limits_point|finding_how|finding_by|senjin|senjin_name|senjin_who|senjin_src"
     r"|saying|saying_about|saying_src"
-    r"|question|question2|answer|proposal|proposal_say|synopsis|scene)"
+    r"|question|question2|answer|proposal|proposal_say|synopsis|scene|num|val)"
     r":([^{}]+?)\}\}"
 )
 STAT_KINDS = ("stat", "stat_name", "stat_value", "stat_year", "stat_move", "stat_src")
@@ -84,6 +89,7 @@ SAYING_KINDS = ("saying", "saying_about", "saying_src")  # 名言の台帳
 PROPOSAL_KINDS = ("proposal", "proposal_say")  # 提案の文と、短い文に分けた言い方
 THESIS_KINDS = ("question", "question2", "answer", *PROPOSAL_KINDS)
 STORY_KINDS = ("synopsis", "scene")  # あらすじ・人物の状況（種類の名前は台帳の行の part と同じ）
+NUMBER_KINDS = ("num", "val")  # 「なぜ」の回の、声で読む数と、その正確な値
 NO_STORY = "あらすじ・人物の状況の行が使えない（uv run koten story draft --episode latest）"
 # 形式 S の台本だけで使う記号（A〜D の台本では使えない。{{stat:…}} は A〜D の記号）
 S_ONLY_KINDS = (
@@ -93,6 +99,7 @@ S_ONLY_KINDS = (
     *SAYING_KINDS,
     *THESIS_KINDS,
     *STORY_KINDS,
+    *NUMBER_KINDS,
 )
 # 短い言い方の欄（kind → 台帳 short_lines.csv の列）
 SHORT_FIELDS = {
@@ -367,6 +374,7 @@ class Resolver:
         plain_facts: bool = False,
         story: Mapping[str, StoryRow] | None = None,
         sayings: Mapping[str, Saying] | None = None,
+        numbers: Mapping[str, Number] | None = None,
     ):
         self.candidates = candidates
         self.stats = stats
@@ -388,6 +396,8 @@ class Resolver:
         self.story = story or {}
         # 形式 S：企画の章の始めに置く名言の行（ID → 行。オーナーが確かめた行だけ）
         self.sayings = sayings or {}
+        # 「なぜ」の回：企画の numbers（鍵 → 式と声の言い方。値は self.stats の今の数から出す）
+        self.numbers = numbers or {}
 
     def value(self, kind: str, key: str) -> str:
         return self._value(kind, key, speech=False)
@@ -448,6 +458,8 @@ class Resolver:
             if kind == "saying":
                 return m.spoken if speech else m.inline
             return m.about_ja if kind == "saying_about" else m.source_ja
+        if kind in NUMBER_KINDS:
+            return self._number(kind, key)
         if kind in STORY_KINDS:
             row = self.story.get(key)
             if row is None or row.part != kind or row.empty or not row.usable:
@@ -508,6 +520,22 @@ class Resolver:
                 raise UnresolvedPlaceholder(f"{{{{{kind}:{key}}}}}：台帳の著者か年が空")
             return value
         raise UnresolvedPlaceholder(f"{{{{{kind}:{key}}}}}")
+
+    def _number(self, kind: str, key: str) -> str:
+        """「なぜ」の回の数：声の言い方（num）か、正確な値と単位（val）。"""
+        from koten.why.numbers import NumberError, compute, exact_text, say_problem
+
+        here = f"{{{{{kind}:{key}}}}}"
+        try:
+            value = compute(key, self.numbers, self.stats)
+        except NumberError as e:
+            raise UnresolvedPlaceholder(f"{here}：{e}") from e
+        n = self.numbers[key]
+        if kind == "val":
+            return exact_text(n, value)
+        if problem := "声の言い方（say）が無い" if not n.say else say_problem(n.say, value, n.unit):
+            raise UnresolvedPlaceholder(f"{here}：{problem}")
+        return n.say
 
     def _short_text(self, kind: str, key: str) -> str:
         """確かめた短い言い方の欄（SHORT_FIELDS）。研究は finding:ID、研究の調べ方は
