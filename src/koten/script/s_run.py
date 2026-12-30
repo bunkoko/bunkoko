@@ -297,6 +297,12 @@ def _stale_issue(quote: str) -> str:
     )
 
 
+def _still_quoted(chapter: dict[str, Any], gone: Sequence[str]) -> list[str]:
+    """消えた言葉（gone）のうち、章がまだ「」で引いているもの。"""
+    told = _told([chapter])
+    return [q for q in gone if f"「{q}" in told]
+
+
 def _saved_drafts(
     episode_id: str,
     script: dict[str, Any] | None,
@@ -552,7 +558,7 @@ def run_s_script(
             if not draft.issues:
                 length = chapter_length_issue(draft.chapter, resolver, cfg, over=cfg.s_length_over)
                 words = word_problems(draft) + clashes(draft.chapter, again.later)
-                words += [_stale_issue(q) for q in gone if f"「{q}" in _told([draft.chapter])]
+                words += [_stale_issue(q) for q in _still_quoted(draft.chapter, gone)]
                 again = replace(again, now=draft)
             judged = [] if checks else judge.judge(draft.chapter, data, previous_text=previous_text)
             if not checks and not judged:
@@ -703,6 +709,11 @@ def run_s_script(
             log(f"  {cid}：長さは書き直しても目安に収まらなかった（注にして進む）")
         if polisher is not None:
             polish(draft, length)
+        if stay := _still_quoted(draft.chapter, gone):
+            viewing.append(
+                f"{cid} は、前の章の書き直しでもう無くなった言葉「{'」「'.join(stay)}」を"
+                "引いたまま（今の前の章の言葉で言い直すように、注文を付けて書き直す）"
+            )
         drafts.append(draft)
         done.append(draft.chapter)
         log(f"  {cid} {draft.chapter['title']}（{len(draft.chapter['segments'])}段落）")

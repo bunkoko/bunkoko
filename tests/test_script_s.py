@@ -1336,6 +1336,23 @@ def test_kept_chapter_that_quotes_a_rewritten_one_is_rewritten(s_env, eid, monke
     assert ask not in "".join(texts_of(r.script)["ch6"])
 
 
+def test_a_lost_quotation_that_stays_is_reported(s_env, eid, monkeypatch):
+    """前の章から消えた問いを、何度書き直しても引いたままなら、視聴の注意で知らせる。その章を
+    あとで残しても、注意は消えない。"""
+    monkeypatch.setattr("koten.script.s_run.chapter_length_issue", lambda *a, **kw: None)
+    ask = "量が多すぎて終わらない日に、私たちには何ができるのか"
+    old = GOOD["opening"].replace("私の答えを二つ", f"{ask}。私の答えを二つ")
+    assert run(s_env, eid, writer=Writer(over={"opening": old}))[0].state == "script_done"
+    w = Writer()  # まとめの章は、いつも消えた問いを引く
+    r, _ = run(s_env, eid, writer=w, rewrite={"ch0": [ORDER]})
+    assert r.state == "script_done", r.state_msg
+    assert w.calls == {"ch0": 1, "ch6": ScriptConfig().retries + 1}
+    told = [x for x in r.verification["viewing"]["issues"] if ask in x]
+    assert [x.startswith("ch6 は") for x in told] == [True]
+    r, _ = run(s_env, eid, writer=Writer(), rewrite={"ch4": [ORDER]})
+    assert [x for x in r.verification["viewing"]["issues"] if ask in x] == told
+
+
 def test_rewritten_chapter_does_not_take_a_later_chapters_wording(s_env, eid):
     """あとの、書き直さない章と同じ言い方は、書き直す章のほうで直す（あとの章は残す）。"""
     same = "きれいに片づいた机は、だれのものなのだろうと私は考えている。"
