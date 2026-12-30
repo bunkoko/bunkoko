@@ -7,23 +7,27 @@ import json
 import wave
 
 import httpx
+import numpy as np
 import pytest
 
 from koten.media.model import Line, VoiceManifest
-from koten.voice.synth import synthesize
+from koten.voice.synth import PEAK, synthesize
 from koten.voice.voicevox import VoiceError, VoicevoxClient, to_katakana
 
 ENDPOINT = "http://127.0.0.1:50021"
 SEC_PER_CHAR = 0.1  # 偽のエンジンは、読み1字あたり 0.1 秒（speedScale で割る）の無音を返す
 
 
-def _wav(sec: float, rate: int = 24000, channels: int = 1) -> bytes:
+def _wav(sec: float, rate: int = 24000, channels: int = 1, level: float = 0.0) -> bytes:
+    """level が 0 なら無音、ほかはその大きさ（0〜1）の、低い音。"""
+    n = round(sec * rate)
+    x = level * np.sin(2 * np.pi * 200 * np.arange(n) / rate) * 32767
     buf = io.BytesIO()
     with wave.open(buf, "wb") as w:
         w.setnchannels(channels)
         w.setsampwidth(2)
         w.setframerate(rate)
-        w.writeframes(bytes(2 * channels * round(sec * rate)))
+        w.writeframes(np.repeat(np.round(x), channels).astype("<i2").tobytes())
     return buf.getvalue()
 
 
@@ -42,8 +46,10 @@ class FakeEngine:
         status: dict[str, int] | None = None,
         reject: set[str] | None = None,
         speakers: tuple[int, ...] = (3, 58),
+        levels: dict[int, float] | None = None,
     ):
         self.speakers = speakers
+        self.levels = levels or {}  # 声（speaker ID）ごとの大きさ。無ければ無音
         self.requests: list[httpx.Request] = []
         self.dict = dict(user_dict or {})
         self.status = status or {}
@@ -68,7 +74,8 @@ class FakeEngine:
             sec = len(body["kana"]) * SEC_PER_CHAR / body["speedScale"]
             rate = body["outputSamplingRate"]
             channels = 1 if body["outputStereo"] is False else 2
-            return httpx.Response(200, content=_wav(sec, rate, channels))
+            level = self.levels.get(int(q["speaker"]), 0.0)
+            return httpx.Response(200, content=_wav(sec, rate, channels, level))
         if path == "/user_dict_word":
             if q["pronunciation"] in self.reject:
                 return httpx.Response(422, json={"detail": "無効な発音です"})
@@ -205,6 +212,56 @@ def test_human_take_wav_is_used_as_is(tmp_path):
     lines[1].audio_path = "voice/none.wav"
     with pytest.raises(VoiceError, match="ありません"):
         synthesize(lines, tmp_path, _client(FakeEngine()), episode_id="E1", log=lambda _m: None)
+
+
+def _loudest(path, start: float = 0.0, end: float | None = None) -> float:
+    """章の wav の、start 秒から end 秒までのいちばん大きい振れ（0〜1）。"""
+    with wave.open(str(path), "rb") as w:
+        x = np.abs(np.frombuffer(w.readframes(w.getnframes()), "<i2") / 32767)
+    return float(x[round(start * 24000) : None if end is None else round(end * 24000)].max())
+
+
+def test_the_loudest_place_of_the_voice_is_raised_to_the_peak(tmp_path):
+    """声のいちばん大きい所を PEAK にそろえる（2026-12-30 オーナー「2.はい」）。語りと猫、章と章の
+    大きさの違いと、時刻は変えない。作り置きの文は、合成したときの大きさのまま。"""
+    engine = FakeEngine(levels={3: 0.4, 58: 0.2})
+    lines = [*_lines()[:2], _cat("ch1-l1", "猫の声。"), _lines()[2]]
+    m, again = (
+        synthesize(
+            lines, tmp_path, _client(engine), listener_client=_client(engine, 58),
+            episode_id="E1", log=lambda _m: None,
+        )
+        for _ in range(2)
+    )  # fmt: skip
+    ch1, ch2 = (tmp_path / c.wav for c in m.chapters)
+    voice, _, cat = m.chapters[0].segments
+    assert _loudest(ch1, voice.start, voice.end) == pytest.approx(PEAK, abs=0.001)
+    assert _loudest(ch1, cat.start, cat.end) == pytest.approx(PEAK / 2, abs=0.001)
+    assert _loudest(ch2) == pytest.approx(PEAK, abs=0.001)
+    kept = sorted(_loudest(x) for x in (tmp_path / "voice" / "cache").glob("*.wav"))
+    assert kept == pytest.approx([0.2, 0.4, 0.4, 0.4, 0.4], abs=0.001)
+    assert again == m and _wav_sec(ch1) == pytest.approx(m.chapters[0].duration)
+
+
+def test_a_voice_over_the_peak_is_lowered(tmp_path):
+    m = _run(FakeEngine(levels={3: 0.99}), tmp_path)
+    assert _loudest(tmp_path / m.chapters[0].wav) == pytest.approx(PEAK, abs=0.001)
+
+
+@pytest.mark.parametrize("level", [0.05, 0.99])
+def test_recorded_words_are_evened_out_on_their_own(tmp_path, level):
+    """人の一言は、録った音だけでそろえる（小さく録れても聞こえ、大きく録れても、語りの声を
+    上げるじゃまをしない）。"""
+    (tmp_path / "voice").mkdir()
+    (tmp_path / "voice/take.wav").write_bytes(_wav(2.0, level=level))
+    lines = _lines()
+    lines[1].audio_path = "voice/take.wav"
+    client = _client(FakeEngine(levels={3: 0.4}))
+    m = synthesize(lines, tmp_path, client, episode_id="E1", log=lambda _m: None)
+    wav = tmp_path / m.chapters[0].wav
+    for seg in m.chapters[0].segments:
+        assert _loudest(wav, seg.start, seg.end) == pytest.approx(PEAK, abs=0.001)
+    assert _loudest(tmp_path / "voice/take.wav") == pytest.approx(level, abs=0.001)
 
 
 def test_timings_are_contiguous_and_match_the_wav(tmp_path):

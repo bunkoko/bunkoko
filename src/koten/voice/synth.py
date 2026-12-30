@@ -2,10 +2,12 @@
 
 段落（Line）を文に分け、文ごとに audio_query → synthesis で wav を作り、無音を挟んで章ごとの wav に
 つなぐ。文と段落の時刻は、つないだ音声の実際のフレーム数から記録する（目安の長さは使わない）。
+最後に、いちばん大きい所を PEAK にそろえる（音が割れない範囲でいちばん大きい声。2026-12-30 オーナー
+「2.はい」）。VOICEVOX の声はそのままだと小さく、YouTube で見る人が音量を上げないと聞き取りにくい。
 
     voice/<chapter_id>.wav   章ごとの音声（16bit PCM・モノラル）
     voice/manifest.json      VoiceManifest
-    voice/cache/<sha1>.wav   文ごとの音声（同じ読みを合成し直さないため）
+    voice/cache/<sha1>.wav   文ごとの音声（同じ読みを合成し直さないため。大きさは生のまま）
 
 読みの直し（旧仮名・くの字点など）はここではしない。Line.reading は準備済みのものを受け取る。
 """
@@ -15,10 +17,13 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import math
 import re
 import wave
 from collections.abc import Callable
 from pathlib import Path
+
+import numpy as np
 
 from koten.media.model import (
     MANIFEST,
@@ -33,6 +38,10 @@ from koten.script.s_listener import LISTENER_KIND
 from koten.voice.voicevox import VoiceError, VoicevoxClient
 
 SAMPLE_WIDTH = 2  # 16bit
+# 声のいちばん大きい所（1.0 を超えると音が割れる）。2 dB の余裕は、下に流す音楽
+# （koten.render.music の MAX_AMPLITUDE）と、動画の音の形（AAC）に直すときのはみ出しの分
+PEAK = 10 ** (-2 / 20)
+SILENT = 0.01  # いちばん大きい所がこれより小さい音は、声が入っていないとみなして上げない
 _CHAPTER_ID = re.compile(r"[\w-]+")
 
 
@@ -57,6 +66,8 @@ def synthesize(
     聞き手の猫の段（kind が listener）は listener_client の声で読む（audio_query と synthesis には
     それぞれ同じクライアントの同じ speaker ID を渡す）。数字の段落（hold_sec）のすぐあとに猫の段が
     続くときは、猫の段のあとで、数字の段落の頭から hold_sec に足りない分だけ無音を足す。
+    声の大きさは、全部の章を合成したあとで、いちばん大きい所を PEAK にそろえる（倍率は 1 つなので、
+    語りと猫、章と章の大きさの違いは変わらない）。
     """
     if not lines:
         raise ValueError("読み上げる段落がありません")
@@ -83,6 +94,7 @@ def synthesize(
     )
 
     chapters: list[ChapterTiming] = []
+    tracks: list[_Track] = []
     offset_frames = 0
     for chapter_id, group in by_chapter.items():
         track = _Track(sample_rate)
@@ -119,7 +131,6 @@ def synthesize(
             continue
         track.pause(pause_chapter)
         wav_rel = f"voice/{chapter_id}.wav"
-        _write_wav(out_dir / wav_rel, bytes(track.pcm), sample_rate)
         chapter = ChapterTiming(
             chapter_id=chapter_id,
             role=group[0].role,
@@ -130,8 +141,15 @@ def synthesize(
             segments=segments,
         )
         chapters.append(chapter)
+        tracks.append(track)
         offset_frames += track.frames
         log(f"{chapter_id}「{chapter.title}」：{len(segments)}段落・{chapter.duration:.1f}秒")
+
+    gain = _even_out([x for track in tracks for x in track.voices()])
+    for chapter, track in zip(chapters, tracks, strict=True):
+        _write_wav(out_dir / chapter.wav, bytes(track.pcm), sample_rate)
+    if gain != 1.0:
+        log(f"声の大きさ：{20 * math.log10(gain):+.1f} dB（音が割れない範囲でいちばん大きく）")
 
     manifest = VoiceManifest(
         episode_id=episode_id,
@@ -185,7 +203,8 @@ def _speak(
 
 
 def _human_take(line: Line, out_dir: Path, track: _Track) -> SegmentTiming:
-    """人が自分の声で録った wav を、合成せずにそのまま入れる。"""
+    """人が自分の声で録った wav を、合成せずに入れる。大きさは、この録音だけで PEAK にそろえる
+    （小さく録れた声が語りに負けず、大きく録れた声が語りを上げるじゃまをしないように）。"""
     path = out_dir / str(line.audio_path)
     if not path.is_file():
         raise VoiceError(
@@ -199,8 +218,10 @@ def _human_take(line: Line, out_dir: Path, track: _Track) -> SegmentTiming:
     if (rate, channels, width) != (track.rate, 1, SAMPLE_WIDTH):
         found = f"{rate}Hz・{channels}ch・{width * 8}bit です"
         raise VoiceError(_convert_hint(path, track.rate, found))
+    take = np.frombuffer(bytearray(frames), "<i2")
+    _even_out([take])
     start = track.now
-    track.add(frames)
+    track.add(take.tobytes(), take=True)
     display = re.sub(r"\s*\n\s*", "", line.display).strip()
     # 録音の中の文の切れ目は分からないので、長さを字数の割合で割る（絵の一覧の見積もりと同じ分け方）
     said = line.reading if line.reading.strip() else line.display
@@ -230,6 +251,21 @@ def _convert_hint(path: Path, rate: int, found: str) -> str:
         f"ffmpeg -i {path.name} -ac 1 -ar {rate} -sample_fmt s16 変換後.wav で"
         f"モノラル・{rate}Hz・16bit にしてから使ってください"
     )
+
+
+# --- 大きさ --------------------------------------------------------------------
+
+
+def _even_out(parts: list[np.ndarray]) -> float:
+    """音（16bit）の全部に同じ倍率をかけて、いちばん大きい所を PEAK にそろえ、倍率を返す。
+    声が入っていなければ、何もしない（1.0）。"""
+    top = max((max(int(x.max()), -int(x.min())) for x in parts if len(x)), default=0) / 32767
+    if top < SILENT:
+        return 1.0
+    gain = PEAK / top
+    for x in parts:
+        x[:] = np.round(x * gain)
+    return gain
 
 
 # --- 文ごとの音声と作り置き ---------------------------------------------------------
@@ -317,6 +353,7 @@ class _Track:
     def __init__(self, rate: int):
         self.rate = rate
         self.pcm = bytearray()
+        self.takes: list[int] = []  # 人の一言の始めと終わり（フレーム）。大きさはもうそろえてある
 
     @property
     def frames(self) -> int:
@@ -326,8 +363,16 @@ class _Track:
     def now(self) -> float:
         return self.frames / self.rate
 
-    def add(self, frames: bytes) -> None:
+    def add(self, frames: bytes, *, take: bool = False) -> None:
+        if take:
+            self.takes += [self.frames, self.frames + len(frames) // SAMPLE_WIDTH]
         self.pcm += frames
+
+    def voices(self) -> list[np.ndarray]:
+        """合成した声の所（人の一言のほか）。書き換えると、章の音声も変わる。"""
+        x = np.frombuffer(self.pcm, "<i2")
+        edges = [0, *self.takes, len(x)]
+        return [x[a:b] for a, b in zip(edges[::2], edges[1::2], strict=True)]
 
     def pause(self, sec: float) -> None:
         self.pcm += bytes(SAMPLE_WIDTH * max(0, round(sec * self.rate)))

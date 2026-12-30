@@ -38,11 +38,14 @@ QUIET_KINDS = ("quote", "human_take")
 QUIET_FADE = 2.0  # 引用の言葉の前に消え、あとに戻るまで（秒）
 
 STEREO = f"aresample={RATE},aformat=sample_fmts=fltp:channel_layouts=stereo"
+# 語り（モノラル）を、章の wav と同じ大きさで両方の耳に入れる。ffmpeg の「モノラルをステレオに」
+# （-ac 2）に任せると、両方とも 0.707 倍（−3 dB）になり、動画の声がその分だけ小さくなる
+VOICE = f"aresample={RATE},aformat=sample_fmts=fltp,pan=stereo|c0=c0|c1=c0"
 PEAK_ROOM = 4.0  # 曲のいちばん大きい 3 秒でも、決めた大きさからこれだけしか超えない（LU）
 SILENT = -69.0  # ebur128 は、音の無いものを −70 と答える
-# 語りはモノラルなので、両方の耳に 0.707 倍で入る（ffmpeg の決まり。24kHz から 48kHz に直すときの
-# はみ出しを入れても、雑音で測って 0.79 まで）。曲を足しても 1.0 を超えない大きさ
-MAX_AMPLITUDE = 0.2
+# 曲のいちばん大きい振れ。語りは koten.voice.synth の PEAK（0.79）までで、24kHz から 48kHz に直す
+# ときのはみ出しを入れても 0.82 まで。曲を足しても 1.0 を超えない大きさ
+MAX_AMPLITUDE = 0.17
 
 
 class MusicError(RuntimeError):
@@ -81,7 +84,7 @@ def mix_filter(voice: int, music: int) -> str:
     """語り（入力の番号 voice）に、曲だけの音（music）を足して [a] に出す、ffmpeg の指定。
     normalize=0 なので、語りの音は 1 サンプルも変わらない。"""
     return (
-        f"[{voice}:a]{STEREO}[voice];[{music}:a]{STEREO}[music];"
+        f"[{voice}:a]{VOICE}[voice];[{music}:a]{STEREO}[music];"
         "[voice][music]amix=inputs=2:duration=first:normalize=0[a]"
     )
 
@@ -224,11 +227,13 @@ _WHOLE = re.compile(r"\bI:\s*(-?[\d.]+) LUFS")
 _EACH = re.compile(r"\bt:\s*([\d.]+)\s.*?\bS:\s*(-?[\d.]+)")  # 0.1 秒ごとの、それまでの 3 秒
 
 
-def loudness(source: Sequence[str], ffmpeg: str) -> Loudness:
-    """音の大きさを測る。source は ffmpeg の -i のあと（concat なら、その前の指定も）。"""
+def loudness(source: Sequence[str], ffmpeg: str, *, before: str = "") -> Loudness:
+    """音の大きさを測る。source は ffmpeg の -i のあと（concat なら、その前の指定も）。before は、
+    測る前にかける直し（語りは VOICE：動画に入るときの大きさで測る）。"""
     args = ["-i", source[0]] if len(source) == 1 else list(source)
+    af = f"{before},ebur128" if before else "ebur128"
     r = subprocess.run(
-        [ffmpeg, "-hide_banner", "-nostdin", "-nostats", *args, "-vn", "-af", "ebur128"]
+        [ffmpeg, "-hide_banner", "-nostdin", "-nostats", *args, "-vn", "-af", af]
         + ["-f", "null", "-"],
         capture_output=True,
         text=True,
@@ -277,7 +282,7 @@ class Opened:
 class BedMaker:
     """「曲だけの音」を作る。語りと曲を測ってほどくのは、一度だけ。
 
-    voice は語り全体の大きさ（LUFS）。work は途中のファイルの置き場所。"""
+    voice は、動画に入るときの語り全体の大きさ（LUFS）。work は途中のファイルの置き場所。"""
 
     def __init__(self, manifest: VoiceManifest, media: Path, work: Path, ffmpeg: str) -> None:
         work.mkdir(parents=True, exist_ok=True)
@@ -285,7 +290,7 @@ class BedMaker:
         self.quiet = quiet_spans(manifest)
         self.plays: Sequence[Play] = ()  # 最後に書いた音の、曲の並び
         self.voice_input = voice_input(manifest, media, work)
-        self.voice = _measure("語りの声", self.voice_input, ffmpeg).whole
+        self.voice = _measure("語りの声", self.voice_input, ffmpeg, before=VOICE).whole
         self._opened: dict[Path, Opened] = {}
 
     def opened(self, tune: Tune) -> Opened:
@@ -328,7 +333,7 @@ class BedMaker:
     def voice_piece(self, start: float, end: float) -> np.ndarray:
         """語りの、動画の start から end まで（動画に入るときと同じ音。16bit・ステレオ）。"""
         first, last = round(start * RATE), round(end * RATE)
-        trim = f"{STEREO},atrim=start_sample={first}:end_sample={last}"
+        trim = f"{VOICE},atrim=start_sample={first}:end_sample={last}"
         r = subprocess.run(
             [self.ffmpeg, "-hide_banner", "-nostdin", "-v", "error", *self.voice_input]
             + ["-af", trim, "-f", "s16le", "-c:a", "pcm_s16le", "-"],
@@ -365,9 +370,9 @@ def voice_input(manifest: VoiceManifest, media: Path, work: Path) -> list[str]:
     return ["-f", "concat", "-safe", "0", "-i", str(path)]
 
 
-def _measure(what: str, source: Sequence[str], ffmpeg: str) -> Loudness:
+def _measure(what: str, source: Sequence[str], ffmpeg: str, *, before: str = "") -> Loudness:
     try:
-        return loudness(source, ffmpeg)
+        return loudness(source, ffmpeg, before=before)
     except MusicError as e:
         raise MusicError(f"{what}：{e}") from e
 

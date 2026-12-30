@@ -1,0 +1,56 @@
+"""台本を見ながら、声だけを通しで聞くページを作る（Mac）。
+
+    uv run python （このファイル） media/<回> のフォルダ 書き出すファイル 題
+
+声だけの段階の確認画面は「承認できません」から始まるので、台本を声で読む人には、このページを開く。
+"""
+
+import re
+import sys
+from html import escape
+from pathlib import Path
+
+from koten.media.model import MANIFEST, VoiceManifest
+from koten.media.produce import join_voice, transcript
+from koten.review.page import CSP, STYLE, SYNC_JS, _sync
+
+media, out, title = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
+m = VoiceManifest.load(media / MANIFEST)
+lines = [
+    {**x, "chapter": re.sub(r"^ch\d+ ", "", x["chapter"])} if "chapter" in x else x
+    for x in transcript(m)
+]
+whole = str(join_voice(media, m))
+sound = {"title": "通しで聞く", "path": whole, "sec": m.total_sec, "lines": lines}
+minutes, seconds = divmod(round(m.total_sec), 60)
+about = (
+    f"声だけの試しです（{minutes}分{seconds:02d}秒）。絵・数字の画面・音楽は、まだ入っていません。"
+    "語りの声は「青山龍星」、黒い猫の声は「猫使ビィ」です。"
+    "声の大きさは、音が割れない範囲でいちばん大きくしてあります。文を押すと、押した文から聞けます。"
+)
+out.write_text(
+    f"""<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="{escape(CSP, quote=True)}">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>1 本目の台本を声で聞く</title>
+<style>{STYLE}</style>
+</head>
+<body>
+<header>
+<h1>1 本目の台本を声で聞く</h1>
+<div class="meta">動画の題：{escape(title)}</div>
+<div class="small">{about}</div>
+</header>
+<section>
+{_sync([sound], out.parent)}
+</section>
+<script>{SYNC_JS}</script>
+</body>
+</html>
+""",
+    "utf-8",
+)
+print(out)

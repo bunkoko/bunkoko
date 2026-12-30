@@ -82,11 +82,15 @@ SPEC §8.8 G7・§8.9 音声・§8.10 映像・§8.11 公開用キット・§8.1
   - 段落ごとに `pair_sentences(display, reading)` で文に分け、文ごとに audio_query → speedScale・
     outputSamplingRate・outputStereo=false を入れる → synthesis。wav（16bit PCM・モノラル）を読み、無音を挟んで
     章の wav につなぐ。文の時刻・段落の時刻を、実際の長さ（フレーム数 / サンプリング周波数）から記録する。
+  - 声の大きさ（2026-12-30 オーナー「2.はい」）：全部の章を合成したあとで、いちばん大きい所を `PEAK`（−2 dB）に
+    そろえてから章の wav を書く。倍率は 1 本で 1 つなので、語りと猫、章と章の大きさの違いは変わらない。
+    2 dB の余裕は、下に流す音楽と、YouTube が音を作り直すときのはみ出しの分。上げた分は log に出る。
   - Line.audio_path がある段落（人の一言を自分の声で）は合成せず、その wav を（サンプリング周波数をそろえて）入れる。
+    大きさは、その録音だけで `PEAK` にそろえる。
     周波数が違えば VoiceError（ffmpeg で変換してから、と案内）。
   - 章の終わりに pause_chapter の無音。offset は前の章の duration の合計。
   - 同じ段落の合成をやり直さずに済むよう、文ごとの wav を voice/cache/<sha1(speaker・speed・reading)>.wav に残し、
-    あれば使う。
+    あれば使う。作り置きの大きさは、合成したときのまま。
 - テスト：tests/test_voice_synth.py（偽のエンジンが、文字数に比例した長さの無音の wav を返す）。時刻の足し算、
   同じ speaker が両方に渡ること、キャッシュ、人の声の wav、エラーの文。
 
@@ -209,7 +213,8 @@ Claude が絵を描くのは、オーナーに頼まれたときだけ（予備�
     （1.00→1.06 程度）。カード（still）は動かさない。
   - 色は、YouTube の勧める BT.709 にそろえ、動画にもそう書く（`TO_BT709`・`SAY_BT709`。動く絵の動画も同じ）。
     書かないと色が少しずれて見え、ショットごとにちがうと、つなぎ目で明るさが変わる（decisions.md 2026-12-29）。
-  - 章ごとにショットをつなぎ（concat demuxer）、章の wav をのせて render/<chapter_id>.mp4（音は AAC 384 kbps。YouTube の勧めるステレオの値）。
+  - 章ごとにショットをつなぎ（concat demuxer）、章の wav をのせて render/<chapter_id>.mp4（音は AAC 384 kbps。YouTube の勧めるステレオの値。
+    モノラルの声は、両方の耳に同じ大きさで入れる（`koten.render.music.VOICE`）。ffmpeg に任せると 3 dB 小さくなる）。
   - 章をつないで render/<episode_id>.mp4（-c copy）。できた長さを ffprobe で確かめる。
   - 途中のファイルは render/tmp/ に置き、終わったら消す。
 - `probe_duration(path: Path, ffprobe="ffprobe") -> float`

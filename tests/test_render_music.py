@@ -27,6 +27,7 @@ from koten.render.music import (
     quiet_spans,
     volume_at,
 )
+from koten.voice.synth import PEAK
 
 FFMPEG = shutil.which("ffmpeg")
 needs_ffmpeg = pytest.mark.skipif(not FFMPEG, reason="ffmpeg がありません")
@@ -315,7 +316,7 @@ def test_bed_is_quiet_under_speech_and_silent_under_old_texts(tmp_path):
     out = _bed(tmp_path, m, [Tune(1, "曲", "作者", song, 20.0)])
     x = _read(out)
     assert len(x) == 60 * RATE  # 動画と同じ長さ
-    voice = music.loudness([str(tmp_path / "voice/ch0.wav")], FFMPEG).whole
+    voice = music.loudness([str(tmp_path / "voice/ch0.wav")], FFMPEG, before=music.VOICE).whole
     speaking = tmp_path / "speaking.wav"
     subprocess.run(
         [FFMPEG, "-v", "error", "-y", "-ss", "5", "-t", "14", "-i", str(out), str(speaking)],
@@ -363,7 +364,7 @@ def test_loud_part_of_a_song_is_held_down(tmp_path):
     loud = _tone(tmp_path / "l.wav", 20, level=0.5)
     song = _join(tmp_path / "song.wav", [quiet, loud])
     out = _bed(tmp_path, m, [Tune(1, "曲", "作者", song, 20.0)])
-    voice = music.loudness([str(tmp_path / "voice/ch0.wav")], FFMPEG).whole
+    voice = music.loudness([str(tmp_path / "voice/ch0.wav")], FFMPEG, before=music.VOICE).whole
     assert music.loudness([str(out)], FFMPEG).loudest <= voice - 20 + music.PEAK_ROOM + 0.5
 
 
@@ -392,10 +393,10 @@ def _decode(path: Path, *args: str) -> np.ndarray:
 
 @needs_ffmpeg
 def test_the_voice_is_not_changed_by_the_mix(tmp_path):
-    """無音の曲を重ねた音は、今の作り方（-ac 2）の語りと 1 サンプルも違わない。語りは、動画と
+    """無音の曲を重ねた音は、曲の無い動画の語りと 1 サンプルも違わない。語りは、動画と
     同じように、半端な長さの章をつないだもの。"""
     spans, lengths = [(0.0, 1.0), (1.4, 2.5)], [70001 / 24000, 64999 / 24000, 72345 / 24000]
-    voices = [_voice(tmp_path / f"{i}.wav", spans, x, level=0.99) for i, x in enumerate(lengths)]
+    voices = [_voice(tmp_path / f"{i}.wav", spans, x, level=PEAK) for i, x in enumerate(lengths)]
     chapters = tmp_path / "voice.txt"
     chapters.write_text("".join(f"file '{v}'\n" for v in voices), "utf-8")
     joined = ["-f", "concat", "-safe", "0", "-i", str(chapters)]
@@ -407,7 +408,9 @@ def test_the_voice_is_not_changed_by_the_mix(tmp_path):
         w.writeframes(bytes(4 * round(sum(lengths) * RATE)))
     whole, mixed = tmp_path / "whole.wav", tmp_path / "mixed.wav"
     pcm = ["-c:a", "pcm_f32le", "-ar", str(RATE), "-ac", "2"]
-    subprocess.run([FFMPEG, "-v", "error", "-y", *joined, *pcm, str(whole)], check=True)
+    subprocess.run(
+        [FFMPEG, "-v", "error", "-y", *joined, "-af", music.VOICE, *pcm, str(whole)], check=True
+    )
     subprocess.run(
         [FFMPEG, "-v", "error", "-y", "-i", str(silence), *joined, "-i", str(silence),
          "-filter_complex", music.mix_filter(1, 2), "-map", "[a]", *pcm, str(mixed)],
@@ -416,8 +419,11 @@ def test_the_voice_is_not_changed_by_the_mix(tmp_path):
     plain = _decode(whole)
     assert len(plain) == 2 * (70001 + 64999 + 72345)
     assert np.array_equal(_decode(mixed), plain)
-    # 語りは、いちばん大きくても 0.708 まで。曲（MAX_AMPLITUDE まで）を足しても 1 を超えない
-    assert np.abs(plain).max() + music.MAX_AMPLITUDE < 1.0
+    # 語りは、章の wav と同じ大きさ（PEAK まで）で両方の耳に入る。ffmpeg の「モノラルをステレオに」
+    # に任せると 0.707 倍になる。曲（MAX_AMPLITUDE まで）を足しても、1 を超えない
+    assert np.array_equal(plain[:, 0], plain[:, 1])
+    assert 0.999 * PEAK < np.abs(plain).max() < 1.03 * PEAK
+    assert 1.03 * PEAK + music.MAX_AMPLITUDE < 1.0
 
 
 @needs_ffmpeg
@@ -449,6 +455,10 @@ def test_render_episode_with_music(tmp_path, monkeypatch):
     plain = render_episode(media, m, shots, bitrate="200k", log=lambda _: None)
     assert not any("-filter_complex" in cmd for cmd in commands)  # 曲が無ければ、前と同じ作り方
     alone, video = _decode(plain), probe_duration(plain)
+    # 声は、章の wav（_voice の 0.3）と同じ大きさで、両方の耳に入る（章ごとの mp4 も同じ）
+    for path in (plain, media / "render" / "ch0.mp4"):
+        ears = _rms_db(_decode(path)[2 * RATE : 5 * RATE])
+        assert ears == pytest.approx(20 * math.log10(0.3 / math.sqrt(2)), abs=0.1)
     chapter = (media / "render" / "ch0.mp4").read_bytes()
 
     song = _tone(tmp_path / "曲's.wav", 30, freq=900)

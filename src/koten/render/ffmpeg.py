@@ -31,7 +31,7 @@ from pathlib import Path
 from typing import Any
 
 from koten.media.model import ChapterTiming, Shot, ShotList, VoiceManifest
-from koten.render.music import RECORD, BedMaker, MusicError, Tune, mix_filter, record
+from koten.render.music import RECORD, VOICE, BedMaker, MusicError, Tune, mix_filter, record
 
 ZOOM_END = 1.06  # 写真はショットのあいだに 1.00 → 1.06 倍へゆっくり寄る
 # zoompan は切り抜きの位置を整数に丸めるので、2倍に広げてから寄る（揺れを減らす）
@@ -95,7 +95,7 @@ def render_episode(
         shutil.rmtree(tmp)  # 前に途中で止まったときの残り
     tmp.mkdir(parents=True)
     try:
-        sound, inside = ["-map", "0:v:0", "-map", "1:a:0"], None
+        sound, inside = ["-map", "0:v:0", "-map", "1:a:0", "-af", VOICE], None
         if music:  # 画面より先に作る（曲を開けないとき、画面を全部作ったあとで止まらない）
             log(f"音楽を重ねる：{'・'.join(f'「{t.title}」' for t in music)}")
             try:
@@ -124,7 +124,8 @@ def render_episode(
             chapter_mp4 = tmp / f"{ch.chapter_id}.mp4"
             _run(
                 [ffmpeg_path, "-i", str(video), "-i", str(media / ch.wav)]
-                + ["-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", *AUDIO, str(chapter_mp4)],
+                + ["-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-af", VOICE, *AUDIO]
+                + [str(chapter_mp4)],
                 f"章 {ch.chapter_id} の音声のせ",
             )
             chapter_mp4.replace(out_dir / f"{ch.chapter_id}.mp4")
@@ -251,6 +252,10 @@ def _plan(
             raise RenderError(
                 "章の wav の形式（サンプリング周波数・チャンネル数・ビット数）がそろっていません"
                 "（koten voice をやり直してください）"
+            )
+        if any(channels != 1 for _, channels, _ in formats):  # VOICE は 1 本の音を両耳に入れる
+            raise RenderError(
+                f"章の音声 {ch.wav} がモノラルではありません（koten voice をやり直す）"
             )
         chapter_shots = sorted(
             (s for s in shots.shots if s.chapter_id == ch.chapter_id),

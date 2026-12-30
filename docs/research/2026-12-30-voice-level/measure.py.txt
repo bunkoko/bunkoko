@@ -1,0 +1,80 @@
+"""動画に入る声の大きさと、音が割れないかを測る。Mac で、VOICEVOX を開いて動かす。
+
+    uv run python （このファイル） media/<回> のフォルダ [章の ID …]
+
+koten voice が作った声を、完成した動画と同じ形（AAC 384 kbps・両方の耳に同じ大きさ）にして測る。
+YouTube は、受け取った動画の音を小さい形に作り直すので、まねた形（AAC と Opus の 128 kbps）でも、
+いちばん大きい所が 0 dB を超えないかを見る。章ごとに分けて、同時に測る（1 分くらい）。
+章の ID を付けると、その章の文を VOICEVOX がどう読むか（カナ）も出す。
+"""
+
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from itertools import product
+from pathlib import Path
+
+import httpx
+
+from koten.media.model import MANIFEST, VoiceManifest
+from koten.media.produce import join_voice
+from koten.render.ffmpeg import AUDIO
+from koten.render.music import VOICE
+
+ENGINE = "http://127.0.0.1:50021"
+SMALL = {"AAC 128": ("aac", "m4a"), "Opus 128": ("libopus", "webm")}
+media, chapters = Path(sys.argv[1]), sys.argv[2:]
+m = VoiceManifest.load(media / MANIFEST)
+
+
+def ffmpeg(*args):
+    cmd = ["ffmpeg", "-hide_banner", "-nostdin", "-nostats", "-y", *map(str, args)]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode:
+        sys.exit(r.stderr[-800:])
+    return r.stderr
+
+
+def level(path, before=""):
+    """（LUFS, いちばん大きい所の dB）"""
+    err = ffmpeg("-i", path, "-af", f"{before}ebur128=peak=true", "-f", "null", "-")
+    tail = err[err.rfind("Integrated loudness") :]
+    return tuple(float(re.search(rf"{x}:\s*(-?[\d.]+) ", tail)[1]) for x in ("I", "Peak"))
+
+
+def peaks(work, chapter, louder):
+    """章の声を louder dB だけ大きくしたときの、動画の音と、YouTube をまねた形の、大きい所。"""
+    base = work / f"{chapter.chapter_id}{louder}.m4a"
+    ffmpeg("-i", media / chapter.wav, "-af", f"{VOICE},volume={louder}dB", *AUDIO, base)
+    found = {"動画の音（AAC 384）": level(base)[1]}
+    for name, (codec, end) in SMALL.items():
+        small = base.with_suffix(f".{codec}.{end}")
+        ffmpeg("-i", base, "-c:a", codec, "-b:a", "128k", small)
+        found[f"作り直した音（{name}）"] = level(small)[1]
+    return louder, chapter.chapter_id, found
+
+
+print(f"長さ {m.total_sec:.1f} 秒・エンジン {m.engine_version}・話す速さ {m.speed_scale}")
+lufs, peak = level(join_voice(media, m), f"{VOICE},")
+print(f"動画に入る声：{lufs:.1f} LUFS・いちばん大きい所 {peak:+.1f} dB")
+workers = max(2, (os.cpu_count() or 4) - 2)
+with tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor(workers) as pool:
+    tasks = list(product(m.chapters, (0, 1)))
+    done = list(pool.map(lambda t: peaks(Path(tmp), *t), tasks))
+for louder in (0, 1):
+    rows = [(cid, found) for x, cid, found in done if x == louder]
+    for name in rows[0][1]:
+        top, cid = max((found[name], cid) for cid, found in rows)
+        print(f"声を {louder:+d} dB｜{name}：いちばん大きい所 {top:+.1f} dB（{cid}）")
+
+client = httpx.Client(trust_env=False, timeout=60)
+for ch in (c for c in m.chapters if c.chapter_id in chapters):
+    print(f"## {ch.chapter_id} {ch.title} {ch.duration:.1f} 秒")
+    for s in ch.segments:
+        who = m.listener_speaker_id if s.kind == "listener" else m.speaker_id
+        for x in s.sentences:
+            r = client.post(f"{ENGINE}/audio_query", params={"text": x.reading, "speaker": who})
+            print(s.seg_id, re.sub(r"['/_]", "", r.json()["kana"]))
