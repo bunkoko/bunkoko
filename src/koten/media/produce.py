@@ -309,6 +309,7 @@ class Brief:
     kept: int  # 前の一覧から持ち越した絵の数
     left: int  # 語りが変わって old に移した絵の数
     todo: list[int]  # まだ絵の無い画面の番号
+    written: list[int]  # AI が場面を書いた画面の番号（ほかの場面は、前の一覧のまま）
 
 
 def screen_brief(
@@ -318,13 +319,16 @@ def screen_brief(
     *,
     day: str,
     before: str = "",
+    force: bool = False,
     llm: Any = None,
 ) -> Brief:
     """画面ごとに入れる要素の一覧を書き、プログラムが読む形を config/screens/<回> に置く。
 
     before は、前に書いた一覧。台本が変わっていなければ、AI を呼ばずにそのまま返す（オーナーが
-    ChatGPT に渡した一覧の番号と絵を、ずらさないため）。場面の空いた画面が残る一覧と、「おまかせ」の
-    画面がいまの決まりと違う一覧は、書き直す。AI が 1 枚も書けなければ、何も書かずに止める。
+    ChatGPT に渡した一覧の番号と絵を、ずらさないため）。台本が変わっていれば止まり、force なら
+    書き直す。場面の空いた画面が残る一覧と、「おまかせ」の画面がいまの決まりと違う一覧も書き直す。
+    書き直しても、語りが同じ画面の場面と、くり返し出る人の姿は変えない。AI が 1 枚も書けなければ、
+    何も書かずに止める。
     """
     from koten.media import screen_brief as sb
     from koten.visuals.pictures import PicturesError, renew
@@ -336,21 +340,24 @@ def screen_brief(
         old = load_screens(s.config_dir, episode_id)
     except PicturesError as e:
         raise ProduceError(str(e)) from e
-    if before and not sb.same_screens(before, screens):
+    if before and not force and not sb.same_screens(before, screens):
         raise ProduceError(
             "前に書いた画面の一覧が、いまの台本と合いません（先に git pull で受け取った絵をそろえ、"
-            "書き直すときは --force。語りが変わらない画面は、絵と「はい」を持ち越します）"
+            "書き直すときは --force。語りが変わらない画面は、場面と絵と「はい」を持ち越します）"
         )
     persona = _who(ep)
     sb.leave_open(screens, ep.script, persona.split("・")[0])
-    fresh = not before or sb.UNWRITTEN in before or not sb.same_open(before, screens)
+    fresh = force or not before or sb.UNWRITTEN in before or not sb.same_open(before, screens)
     people = old.looks if old else {}
     problems: list[str] = []
+    told: list[Screen] = []
     if fresh:
+        sb.keep_scenes(before, screens)
+        told = [x for x in screens if not x.scene]
+    if told or (fresh and not people):
         conf = s.section("llm.scenes")
         if llm is None and not conf:
             raise ProduceError("AI の設定（settings の [llm.scenes]）がありません")
-        told = [x for x in screens if not x.scene]
         drawn = old and any(not old.issues(p) for p in old.pictures)
         people, problems = sb.describe(
             screens,
@@ -358,7 +365,7 @@ def screen_brief(
             prompts_dir=TEMPLATES.parent / "prompts",
             persona=persona,
             source=sb.story_source(ep.data),
-            looks=people if drawn else {},  # 受け取った絵の人と、同じ姿で頼む
+            looks=people if before or drawn else {},  # 残した場面と受け取った絵の人と、同じ姿で頼む
         )
         if told and not any(x.scene for x in told):
             raise ProduceError(f"AI が画面の場面を書けず、一覧は書いていません（{problems[0]}）")
@@ -375,7 +382,7 @@ def screen_brief(
             people=people,
             note=f"{note}ほかの画面は、前に受け取った絵を使う。" if kept else "",
         )
-    return Brief(text if fresh else before, problems, kept, left, todo)
+    return Brief(text if fresh else before, problems, kept, left, todo, [x.n for x in told])
 
 
 def thumb_brief(s: Settings, conn: sqlite3.Connection, episode_id: str, *, day: str) -> str:

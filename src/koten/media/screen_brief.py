@@ -455,21 +455,31 @@ def screen_block(x: Screen) -> str:
 
 _LISTED = re.compile(
     r"^【画面(\d+)】(.+?)（\d+:\d\d〜\d+:\d\d）\n場面：(.*?)$"
-    r".*?^語り：(.*?)(?=\n\n【画面|\n```)",
+    r"(?:\n入れる物：(.*?)$)?.*?^語り：(.*?)(?=\n\n【画面|\n```)",
     re.M | re.S,
 )
 
 
 def same_screens(page: str, screens: Sequence[Screen]) -> bool:
     """前に書いた一覧（to_markdown）の画面が、いまの台本の画面と、番号・種類・語りまで同じか。"""
-    listed = [(n, kind, talk) for n, kind, _, talk in _LISTED.findall(page)]
+    listed = [(n, kind, talk) for n, kind, _, _, talk in _LISTED.findall(page)]
     return listed == [(str(x.n), x.kind, x.talk) for x in screens]
 
 
 def same_open(page: str, screens: Sequence[Screen]) -> bool:
     """前に書いた一覧の「おまかせ」の画面が、いまの決まりと同じか（leave_open のあとで呼ぶ）。"""
-    listed = [scene == OPEN for _, _, scene, _ in _LISTED.findall(page)]
+    listed = [scene == OPEN for _, _, scene, _, _ in _LISTED.findall(page)]
     return listed == [x.scene == OPEN for x in screens]
+
+
+def keep_scenes(page: str, screens: Sequence[Screen]) -> None:
+    """前に書いた一覧の場面と描く物を、種類と語りが同じ画面に写す（leave_open のあとで呼ぶ）。
+    元の資料と照らして直した場面を、ほかの語りが変わっただけで、AI に書き直させないため。"""
+    old = {(kind, talk): (scene, items) for _, kind, scene, items, talk in _LISTED.findall(page)}
+    for x in screens:
+        scene, items = old.get((x.kind, x.talk), ("", ""))
+        if not x.scene and scene not in ("", OPEN, UNWRITTEN):
+            x.scene, x.items = scene, items.split("・") if items else []
 
 
 def to_markdown(

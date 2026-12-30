@@ -334,7 +334,12 @@ def test_scenes_brief_writes_the_list_for_chatgpt(s_produce, tmp_path, monkeypat
     assert res.exit_code == 0 and before != page, res.output
     assert (out / f"{p.eid}.md").read_text("utf-8") == page
     # 台本と合わない一覧は、消さずに止まる（絵の番号がずれるため）
-    changed = page.replace(f"\n語り：{listed.pictures[1].text}", "\n語り：前の台本の文。")
+    told = [int(n) for n in re.findall(r"【画面(\d+)】.*\n場面：机の前に座る人", page)]
+    fixed, redo = told[:2]
+    changed = page.replace(f"\n語り：{listed.pictures[redo - 1].text}", "\n語り：前の台本の文。")
+    changed = re.sub(  # 読み直して、手で直した場面
+        rf"(【画面{fixed}】.*\n場面：).*\n入れる物：.*", r"\1庭に立つ人\n入れる物：庭・人", changed
+    )
     (out / f"{p.eid}.md").write_text(changed, "utf-8")
     res = p.cli("scenes", "brief", "--out", str(out))
     assert res.exit_code == 2 and "--force" in res.output
@@ -350,11 +355,16 @@ def test_scenes_brief_writes_the_list_for_chatgpt(s_produce, tmp_path, monkeypat
     assert res.exit_code == 0 and f"ChatGPT に頼むのは、{todo}" in res.output, res.output
     text = (out / f"{p.eid}.md").read_text("utf-8")
     assert f"新しく頼むのは{todo}" in text and "前の台本の文" not in text
+    # AI が場面を書くのは、語りが変わった画面だけ。ほかの場面は、手で直したまま
+    assert f"場面を新しく書いた画面は、画面{redo} だけです" in res.output
+    assert llm.prompts[-1].count("・場面を書く）") == 1
+    assert text.count("\n場面：庭に立つ人\n入れる物：庭・人\n") == 1
+    assert text.count("\n場面：机の前に座る人") == len(told) - 1
     # 受け取った絵がある回は、AI が別の姿を書いても、Aさんの姿を変えない
     assert "\n・Aさん：無地の長い上着\n" in text and "えりの大きな" not in text
     assert load_screens(p.s.config_dir, p.eid).looks == {"Aさん": "無地の長い上着"}
     # 場面の空いた画面が残る一覧は、「そのまま使える」と言わずに、AI にもう一度頼む
-    blank = re.sub(r"\n場面：.*", "\n場面：（まだ書いていない）", text, count=1)
+    blank = re.sub(r"\n場面：机の前.*", "\n場面：（まだ書いていない）", text, count=1)
     (out / f"{p.eid}.md").write_text(blank, "utf-8")
     asked = len(llm.prompts)
     res = p.cli("scenes", "brief", "--out", str(out))

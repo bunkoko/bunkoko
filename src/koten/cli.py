@@ -3125,7 +3125,9 @@ def scenes_todo(
 def scenes_brief(
     episode: Annotated[str, typer.Option(help="回の ID（latest も可）")] = "latest",
     out: Annotated[Path, typer.Option(help="書き出すフォルダ")] = Path("docs/screens"),
-    force: Annotated[bool, typer.Option("--force", help="前に書いた一覧を書き直す")] = False,
+    force: Annotated[
+        bool, typer.Option("--force", help="前に書いた一覧を書き直す（語りが同じ画面の場面は残す）")
+    ] = False,
     thumb_only: Annotated[
         bool, typer.Option("--thumb", help="サムネイルの指示文だけを書く（AI を使わない）")
     ] = False,
@@ -3156,17 +3158,24 @@ def scenes_brief(
             raise ProduceError(f"{episode_id} は形式 S の回ではありません（指示文は形式 S だけ）")
         if thumb_only:
             return
-        before = path.read_text("utf-8") if path.exists() and not force else ""
-        brief = screen_brief(_settings(settings), conn, episode_id, day=day, before=before)
+        before = path.read_text("utf-8") if path.exists() else ""
+        brief = screen_brief(
+            _settings(settings), conn, episode_id, day=day, before=before, force=force
+        )
     except (ProduceError, KeyError, ValueError) as e:
         typer.secho(str(e), fg="red", err=True)
         raise typer.Exit(2) from e
     if brief.text == before:
-        typer.echo(f"{path} は、いまの台本と合うので、そのまま使えます（書き直すときは --force）")
+        typer.echo(
+            f"{path} は、いまの台本と合うので、そのまま使えます（全部を書き直すときは、消してから）"
+        )
     else:
         out.mkdir(parents=True, exist_ok=True)
         path.write_text(brief.text, "utf-8")
         typer.echo(f"{path} に書きました")
+        if before:
+            which = f"画面{spans(brief.written)} だけです" if brief.written else "ありません"
+            typer.echo(f"場面を新しく書いた画面は、{which}（ほかの場面は、前の一覧のまま）")
     for p in brief.problems:
         typer.secho(f"注意：{p}", fg="yellow")
     if brief.left:

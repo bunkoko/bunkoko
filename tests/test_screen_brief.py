@@ -16,10 +16,12 @@ from koten.media.model import CardSpec, Line
 from koten.media.screen_brief import (
     HEAD_FILE,
     OPEN,
+    UNWRITTEN,
     Screen,
     build_screens,
     card_texts,
     describe,
+    keep_scenes,
     leave_open,
     same_open,
     same_screens,
@@ -299,6 +301,24 @@ def test_the_page_says_which_scenes_are_left_open():
     # 前の決まりで書いた一覧（どの画面にも場面を書いた）は、語りは同じでも、書き直す
     before = page.replace("場面：おまかせ", "場面：机の前に座る人")
     assert same_screens(before, got) and not same_open(before, got)
+
+
+def test_the_scenes_of_the_same_talk_are_kept():
+    """2 つの文を替えただけで、読み直した場面まで書き直され、小説と違う場面が入った（2026-12-30）"""
+    old = screens()
+    leave_open(old, script())
+    old[0].scene, old[0].items = "机の前に座る人", ["机", "人"]
+    old[1].scene, old[1].items = UNWRITTEN, []
+    page = to_markdown("題", old, head="{people}", day="2026-12-30")
+    new = screens()
+    new[2].scene = OPEN
+    keep_scenes(page, new)
+    assert (new[0].scene, new[0].items) == ("机の前に座る人", ["机", "人"])
+    assert [x.scene for x in new[1:]] == ["", OPEN, "", ""]  # 空の場面と「おまかせ」は写さない
+    new = screens()
+    new[0].talk += "足した文。"
+    keep_scenes(page, new)
+    assert not new[0].scene and not new[0].items
 
 
 def test_a_person_who_comes_back_has_one_look_for_all_screens():
