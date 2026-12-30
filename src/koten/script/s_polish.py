@@ -1,4 +1,4 @@
-"""形式 S の台本の推敲役（prompts/s_polish_v1.md）。2026-12-23 オーナー「台本はyomiyasuで推敲して
+"""形式 S の台本の推敲役（prompts/s_polish_v2.md）。2026-12-23 オーナー「台本はyomiyasuで推敲して
 ほしい」。
 
 推敲のスキル yomiyasu（MIT。prompts/yomiyasu に写した版）の決まりで、検査と判定役を通った章の語りの
@@ -25,6 +25,7 @@ from koten.plan.persona import persona_line
 from koten.script.data import EpisodeData
 from koten.script.gates import resolver_for
 from koten.script.placeholders import PLACEHOLDER, marks
+from koten.script.s_listener import is_listener
 from koten.script.s_marks import mark
 from koten.script.s_writer import NO_PREVIOUS, _resolved, persona_of
 
@@ -108,8 +109,24 @@ def change_problem(before: str, after: str) -> str | None:
     return None
 
 
+def _shown(segments: list[dict[str, Any]]) -> list[str]:
+    """推敲役に見せる段落の行。語りの段落に番号を付け、猫の言葉は、番号の無い行で置かれた所に出す
+    （見せないと、猫への返事が唐突な文に見えて、消されたり別の話に変えられたりする）。"""
+    lines, n = [], 0
+    for seg in segments:
+        if is_listener(seg):
+            lines.append(
+                f"（ここで黒い猫が「{seg['text']}」と言う。すぐあとの段落は、猫の言葉への返事から"
+                "始まる。猫の言葉は直さない）"
+            )
+        elif seg["kind"] == "narration":
+            n += 1
+            lines.append(f"{n}. {seg['text']}")
+    return lines
+
+
 class SPolisher:
-    def __init__(self, llm: ChatLLM, prompts_dir: Path, prompt: str = "s_polish_v1"):
+    def __init__(self, llm: ChatLLM, prompts_dir: Path, prompt: str = "s_polish_v2"):
         self.llm = llm
         self.prompt = prompt
         system, self.user_tpl = load_prompt(prompts_dir, prompt)
@@ -204,6 +221,6 @@ class SPolisher:
             persona=persona_line(persona_of(data)),
             previous=previous_text or NO_PREVIOUS,
             marks="\n".join(inserted) or "（なし）",
-            paragraphs="\n".join(f"{n}. {s['text']}" for n, s in enumerate(segs, start=1)),
+            paragraphs="\n".join(_shown(chapter["segments"])),
             feedback=fb,
         )

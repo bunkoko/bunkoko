@@ -99,7 +99,8 @@ def test_year_notes_follow_the_line(s_script, s_data):
     }
     data = replace(s_data, stats=stats)
     items = screen_items(by_role(s_script, "stats_past"), data)
-    assert [i["text"] for i in items[:2]] == [COMPARE, "2020年から、設問が変わった"]
+    survey = stats["s_long@2018~2025"]["survey"]
+    assert [i["text"] for i in items[:2]] == [COMPARE, f"{survey}：2020年から、設問が変わった"]
 
 
 def test_break_sentence_in_description(s_script, s_data):

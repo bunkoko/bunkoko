@@ -61,8 +61,9 @@ SCENE_COLUMNS = (
 )
 STATUSES = ("draft", "ai_checked", "verified")
 KINDS = ("synopsis", "about")
-# 文の数の下・上、字数の上
-LIMITS = {"synopsis": (2, 4, 200), "about": (2, 4, 150), "scene": (1, 2, 120)}
+# 文の数の下・上、字数の上（下書きを作るときの決まり。読み込みでは見ないので、前の決まり
+# （あらすじは 2〜4 文・200 字まで）で書いた行も使える）
+LIMITS = {"synopsis": (2, 3, 120), "about": (2, 4, 150), "scene": (1, 2, 120)}
 SAFETY = "安全："
 OWNER_NOTE = "オーナー："
 # オーナーが任せた Claude（確かめのページの任せた確かめ）の「違う」のひとことの頭

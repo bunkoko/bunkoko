@@ -333,6 +333,20 @@ def test_senjin_who_is_one_sentence(short_conf):  # M4
         read_short_lines(short_conf)
 
 
+def test_senjin_who_may_name_a_scholar_by_job(short_conf):
+    """片仮名の名前のすぐ前の肩書（哲学者のセネカ）は、研究の話ではない。ほかの「学者」は止める。"""
+    ok = "古代ローマの人で、一日の終え方を、哲学者のセネカが書き残している。"
+    write_short(short_conf, [owner_row({**SENJIN_ROW, "who_ja": ok})])
+    assert read_short_lines(short_conf)[0].who_ja == ok
+    for bad in (
+        "古代ローマの人で、哲学者が好んで語る皇帝である。",
+        "古代ローマの、学者の皇帝である。",
+    ):
+        write_short(short_conf, [owner_row({**SENJIN_ROW, "who_ja": bad})])
+        with pytest.raises(ShortLinesError, match="研究と調査の言葉"):
+            read_short_lines(short_conf)
+
+
 def test_senjin_evidence_has_no_corner_quotes(short_conf):  # M5
     row = {**owner_row(SENJIN_ROW), "evidence": "第1巻の序に「皇帝」とある"}
     write_short(short_conf, [row])

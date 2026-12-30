@@ -40,7 +40,7 @@ from koten.db import CHECKERS
 from koten.embed.encoder import Encoder
 from koten.facts.select import recently_used, select_facts
 from koten.facts.store import fact_shas, text_sha
-from koten.findings import FINDING_ROLES, TARGET_KEY, finding_shas, findings_for
+from koten.findings import FINDING_ROLES, TARGET_KEY, finding_shas, findings_for, same_paper
 from koten.ids import chunk_of
 from koten.index.build import ndc_kind
 from koten.index.search import Filter, HotIndex
@@ -817,10 +817,12 @@ class Planner:
         basis = coping_basis(self.conn, target, blocked=blocked)
         work_basis = coping_basis(self.conn, work, blocked=blocked) if work else None
         extra_basis = coping_basis(self.conn, extra, blocked=blocked) if extra else None
+        bases = [b for b in (work_basis, basis, extra_basis) if b]
+        read = {f for b in bases for f in basis_chapter(b, one=len(bases) > 1)["finding_ids"]}
         study, heading = self._study_s(
             target,
             work,
-            used={x for b in (basis, work_basis, extra_basis) if b for x in (b.why, b.tested) if x},
+            used={x for b in bases for x in (b.why, b.tested) if x} | same_paper(self.conn, read),
             blocked=blocked,
             recent={
                 f
@@ -1147,7 +1149,7 @@ class Planner:
     ) -> tuple[list[str], str]:
         """「今の働く人では」の章の研究と見出し（R2-32。2本立ての設計 §6.3）：対処法で使った研究
         （used）を除いた関係の研究を、気持ちの面の型 → 仕事面の型の順に、合わせて STUDY_MAX 件
-        まで（同じ研究は 1 度だけ）。見出しは 1 件目の研究の型の study_heading（研究が無ければ
+        まで（同じ論文は 1 度だけ）。見出しは 1 件目の研究の型の study_heading（研究が無ければ
         気持ちの面の型の見出し。章は作らない）。"""
         found: list[tuple[str, Target]] = []
         for t in (mind, work):
@@ -1157,7 +1159,7 @@ class Planner:
                 self.conn,
                 t.target_id,
                 blocked=blocked,
-                exclude=used | {f for f, _ in found},
+                exclude=used | same_paper(self.conn, {f for f, _ in found}),
                 recent=recent,
             )
             found += [(f, t) for f in ids]
@@ -1512,7 +1514,7 @@ class Planner:
                     kind=story_kind(self._row(pick)),
                 )
             if role in COPING_ROLES:
-                read |= set(ch["finding_ids"])
+                read |= same_paper(self.conn, ch["finding_ids"])
             if role in SENJIN_ROLES:
                 ch["senjin_id"] = (senjin_ids or {}).get(role)  # 先人の行（無ければ None。§6.5）
             if saying_id := (saying_ids or {}).get(role):
@@ -1909,6 +1911,22 @@ def basis_chapter(b: Basis, *, skip: Collection[str] = (), one: bool = False) ->
     }
 
 
+def keep_one_study(plan: dict[str, Any]) -> None:
+    """答えが 2 つ以上ある形式 S の企画を、「研究は 1 つの答えに 1 つまで」（basis_chapter の one）
+    に合わせる。決まりの前に作った企画を付け直すとき（refresh_facts）のため。回の筋の根拠の
+    記録（thesis）は変えない。"""
+    coping = [c for c in plan["chapters"] if c["role"] in COPING_ROLES]
+    if len(coping) < 2:
+        return
+    for c in coping:
+        basis = c.get("basis") or {}
+        if basis.get("why") and basis.get("tested"):
+            c["finding_ids"] = [f for f in c["finding_ids"] if f != basis["why"]]
+            c["basis"] = {**basis, "why": None}
+    read = {f for c in plan["chapters"] for f in c.get("finding_ids") or []}
+    plan["findings"] = {f: sha for f, sha in (plan.get("findings") or {}).items() if f in read}
+
+
 def s_range(spec: dict[str, Any], ch: dict[str, Any], *, study: bool) -> tuple[int, int]:
     """形式 S の章の秒の範囲（R2-38・裁き R7-2）。formats.yaml の target_sec（研究 1 つ分を含む）
     に、対処法の章は、なぜの研究と試した研究の両方を読むなら tested_sec を足す。どちらも読まず、
@@ -1995,10 +2013,13 @@ def refresh_facts(
     形式 S の企画は、章の範囲を s_range で、合計を s_total_sec で決め、届かない分を統計の 2 章と
     対処法の章に回す（R2-38。統計の 2 章は下の端より短くしない。2本立ての設計 §6.1）。統計の
     流れ・記号の sha・回の筋（2本立ての work も）・対処法の組・この場面が見せることは、そのまま。
-    版 1.4 の企画（thesis.work も coping_work の章も無い）も同じに読む。
+    版 1.4 の企画（thesis.work も coping_work の章も無い）も同じに読む。答えが 2 つ以上あるのに、
+    1 つの答えで研究を 2 つ読む前の企画は、今の決まりに合わせる（keep_one_study）。
     """
     specs = {c["role"]: c for c in formats[plan["format"]]["chapters"]}
     s_plan = plan["format"] == "S"
+    if s_plan:
+        keep_one_study(plan)
     study = any(c["role"] == "study" for c in plan["chapters"])  # 裁き R7-2
     picks = {s["candidate_id"]: s for s in plan["selection"]}
     episode_id = plan.get("episode_id")

@@ -35,6 +35,7 @@ from koten.findings import (
     TARGET_KEY,
     FindingsError,
     clinical_hit,
+    paper_of,
     read_blocked,
     read_findings,
     read_themes,
@@ -796,7 +797,8 @@ def study_findings(
     recent: set[str],
 ) -> list[str]:
     """「今の働く人では」の章で読む研究（R2-32・裁き P3）：同じ的の関係の研究のうち対処法で使って
-    いないものを、最近の回で使っていない → オーナーが確かめた → ID の順で 2 件まで。
+    いないものを、最近の回で使っていない → オーナーが確かめた → ID の順で 2 件まで。同じ論文から
+    書いた行は、先の 1 つだけ。
 
     なぜ・試した研究があるかどうかには頼らない（1 件でもあれば章ができる）。"""
     rows = _target_rows(conn, target_id, blocked)
@@ -806,7 +808,10 @@ def study_findings(
         (r for r in rows if r["use"] == "association" and r["finding_id"] not in exclude),
         key=lambda r: (r["finding_id"] in recent, r["status"] != "verified", r["finding_id"]),
     )
-    return [r["finding_id"] for r in picked[:STUDY_MAX]]
+    papers: dict[str, str] = {}
+    for r in picked:
+        papers.setdefault(paper_of(r), r["finding_id"])
+    return list(papers.values())[:STUDY_MAX]
 
 
 @dataclass(frozen=True)

@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from koten.media.model import CardSpec, ThumbSpec
-from koten.stats.series import to_decimal
+from koten.stats.series import note_lines, to_decimal
 from koten.visuals.drawn import DrawnError, look, read_rgb
 
 if TYPE_CHECKING:
@@ -153,11 +153,10 @@ def stat_source(stat: dict[str, Any]) -> str:
 
 
 def screen_notes(stat: dict[str, Any]) -> str:
-    """出典の下に出す画面の注（答えの screen_year_notes。series.year_note_text の文のまま）を
-    改行でつないだ文字。テンプレートは white-space: pre-line で 1 行に 1 つ出す（差し込みは fill
-    のエスケープのまま）。注の無いカード（stats.csv の行も）は ""（欄ごと出さない）。"""
-    notes = stat.get("screen_year_notes") or []
-    return "\n".join(s for s in (str(n).strip() for n in notes) if s)
+    """出典の下に出す画面の注（調査の名前と、答えの screen_year_notes の文。note_lines）を改行で
+    つないだ文字。テンプレートは white-space: pre-line で 1 行に 1 つ出す（差し込みは fill の
+    エスケープのまま）。注の無いカード（stats.csv の行も）は ""（欄ごと出さない）。"""
+    return "\n".join(note_lines(stat))
 
 
 # 折れ線の枠（line_chart_card.html の SVG の座標。1920×1080 の基準）

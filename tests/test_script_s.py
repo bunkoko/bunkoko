@@ -1156,3 +1156,306 @@ def test_script_uses_the_name_of_the_ledger(s_env, eid):
     assert "  例え話の人物の呼び名：森さん → Aさん" in logs
     assert plan_of(s_env, eid)["persona"]["name"] == "Aさん"
     assert "森さん" not in json.dumps(r.script, ensure_ascii=False)
+
+
+# --- 注文を付けて、章だけを書き直す（koten script --rewrite。2026-12-30） ------------------------
+
+ORDER = "昔の人の話のあとに、答えとのつながりを一言足す"
+
+
+def texts_of(script):
+    """章の ID → 語りと猫の文（記号のまま）。"""
+    return {c["chapter_id"]: [s["text"] for s in c["segments"]] for c in script["chapters"]}
+
+
+def test_rewrite_writes_only_the_ordered_chapters(s_env, eid):
+    first, _ = run(s_env, eid, writer=CatWriter(), listener=True)
+    assert first.state == "script_done", first.state_msg
+    new = "私は、紙に一行だけ書く夜があってもいいと思う。"
+    w, j = CatWriter(over={"coping": GOOD["coping"] + "\n" + new}), Judge()
+    r, logs = run(s_env, eid, writer=w, judge=j, rewrite={"ch4": [ORDER]})
+    assert r.state == "script_done", r.state_msg
+    assert set(w.calls) == {"ch4"}  # 注文の無い章は、AI を呼ばずに今の語りのまま
+    assert all("（coping）" in p for p in j.prompts)  # 残した章は、判定役にも通さない
+    before, after = texts_of(first.script), texts_of(r.script)
+    assert [c for c in before if before[c] != after[c]] == ["ch4"] and new in after["ch4"]
+    for key in ("title", "comment_prompt", "worries", "theme"):
+        assert r.script[key] == first.script[key]
+    assert all(c["screen"] for c in r.script["chapters"] if c["role"] in ("stats_now", "study"))
+    assert schema_errors(r.script) == []
+    assert any("ch2：今の語りのまま" in x for x in logs)
+    # 書き手に見せるもの：この章の今の語り（記号のまま。猫の言葉も）→ 注文 → あとの章の語り
+    p = w.prompts_for("ch4")[0]
+    parts = [
+        "この章の、いまの語り",
+        "猫の言葉（open）：ほかにもいるのかな。",  # 猫は、置かれた所（提案の段落の前）に見せる
+        "{{proposal:t_after}}",
+        "直してほしい所",
+        ORDER,
+        "この章のあとの章の語り",
+        "■ ch7（story）",
+    ]
+    at = [p.index(x, p.index(parts[0])) for x in parts]
+    assert at == sorted(at)
+    assert "■ ch3（study）" in p[: p.index("この章の、いまの語り")]  # 前の章は、いつもの所
+    assert "■ ch4（" not in p  # 自分の章を、前の章・あとの章として見せない
+
+
+def test_rewrite_needs_a_script_and_known_chapters(s_env, eid):
+    w = Writer()
+    with pytest.raises(ScriptStateError, match="台本がまだありません"):
+        run(s_env, eid, writer=w, rewrite={"ch4": [ORDER]})
+    assert run(s_env, eid)[0].state == "script_done"
+    row = tuple(row_of(s_env, eid))
+    for bad, word in (({}, "書き直す章がありません"), ({"ch4": [ORDER], "ch99": ["x"]}, "ch99")):
+        with pytest.raises(ScriptStateError, match=word):
+            run(s_env, eid, writer=w, rewrite=bad)
+    # 企画の章と合わない台本（企画を作り直した など）は、全部を作り直す
+    chapters = plan_of(s_env, eid)["chapters"]
+    set_plan(s_env, eid, chapters=[c for c in chapters if c["role"] != "coping_extra"])
+    with pytest.raises(ScriptStateError, match="章が合いません.*--force"):
+        run(s_env, eid, writer=w, rewrite={"ch4": [ORDER]})
+    assert tuple(row_of(s_env, eid)) == row and not w.calls  # 状態も台本も変えない
+
+
+def test_rewrite_also_fixes_a_kept_chapter_that_breaks_the_rules(s_env, eid):
+    """今の決まりに合わない章（決まりが増えた・企画が変わった）は、注文が無くても書き直す。"""
+    script = run(s_env, eid)[0].script
+    seg = next(c for c in script["chapters"] if c["chapter_id"] == "ch2")["segments"][-1]
+    seg["text"] = BAD_NUMBER
+    text = json.dumps(script, ensure_ascii=False)
+    sql(s_env, "UPDATE episodes SET script_json = ? WHERE episode_id = ?", text, eid)
+    w = Writer()
+    r, logs = run(s_env, eid, writer=w, rewrite={"ch4": [ORDER]})
+    assert r.state == "script_done", r.state_msg
+    assert set(w.calls) == {"ch2", "ch4"}
+    assert "入社3年目" not in json.dumps(r.script, ensure_ascii=False)
+    first = w.prompts_for("ch2")[0]
+    assert "検査：数字" in first.split("前回の語りの問題（必ず直す）")[1]
+    assert BAD_NUMBER in first  # 直す所が分かるように、今の語りも見せる
+    assert any("ch2" in x and "今の決まりに合わない" in x for x in logs)
+
+
+def test_rewrite_that_fails_changes_nothing(s_env, eid):
+    """書き直しが止まったら、回の状態・台本・記録・事実の使用履歴は、どれも前のまま（前の台本で
+    声と動画を作れる。残した章の視聴の注意も、次の書き直しに残る）。"""
+    run(s_env, eid)
+    sql(s_env, "UPDATE episodes SET state = 'rendered' WHERE episode_id = ?", eid)
+    sql(s_env, "INSERT INTO fact_usage VALUES (?, 'ch7', 'FA-x')", eid)
+    row = tuple(row_of(s_env, eid))
+    w = Writer(over={"coping": BAD_NUMBER})
+    r, logs = run(s_env, eid, writer=w, rewrite={"ch4": [ORDER]}, cfg=ScriptConfig(retries=1))
+    assert r.state == "error" and r.state_msg.startswith("ch4（coping）：")
+    assert any("前の台本のまま" in x for x in logs)
+    # AI を呼ぶ前の止まり方でも同じ
+    stale_finding(s_env)
+    w = Writer()
+    r, _ = run(s_env, eid, writer=w, rewrite={"ch4": [ORDER]})
+    assert r.state == "error" and not w.calls
+    assert tuple(row_of(s_env, eid)) == row
+    n = connect(s_env.ssd_root).execute("SELECT COUNT(*) FROM fact_usage").fetchone()[0]
+    assert n == 1
+
+
+def test_rewrite_still_stops_the_episode_for_safety_and_license(s_env, eid, monkeypatch):
+    """安全・ライセンスの止めは、章だけの書き直しでも回を止める（前の台本のまま先へ進めない）。"""
+    run(s_env, eid)
+    script = row_of(s_env, eid)["script_json"]
+    bad = {"ok": False, "issues": ["使えない一節がある"]}
+    monkeypatch.setattr("koten.script.gates.g2_license", lambda data: bad)
+    w = Writer()
+    r, _ = run(s_env, eid, writer=w, rewrite={"ch4": [ORDER]})
+    assert r.state == "error" and not w.calls
+    row = row_of(s_env, eid)
+    assert row["state"] == "error" and "使えない一節" in row["state_msg"]
+    assert row["script_json"] == script  # 台本は消さない
+
+
+def test_a_chapter_that_cannot_be_rewritten_stays_and_the_others_go_on(s_env, eid):
+    """注文どおりに書けない章が 1 つあっても、ほかの章の書き直しは捨てない（その章は前の語りの
+    まま残し、視聴の注意に出す）。前の語りが今の決まりに合わないときは、止まる。"""
+    first = run(s_env, eid)[0].script
+    new = "私は、紙に一行だけ書く夜があってもいいと思う。"
+    over = {"coping": BAD_NUMBER, "coping_extra": GOOD["coping_extra"] + "\n" + new}
+    w = Writer(over=over)
+    orders = {"ch4": [ORDER], "ch5": [ORDER]}
+    r, logs = run(s_env, eid, writer=w, rewrite=orders, cfg=ScriptConfig(retries=1))
+    assert r.state == "script_done", r.state_msg
+    before, after = texts_of(first), texts_of(r.script)
+    assert [c for c in before if before[c] != after[c]] == ["ch5"] and new in after["ch5"]
+    assert any(x.startswith("ch4 は注文どおりに") for x in r.verification["viewing"]["issues"])
+    assert list(r.verification["rewrite"]["failed"]) == ["ch4"]
+    assert "ch4" in r.verification["rewrite"]["kept"]
+    assert any("ch4：注文どおりに書き直せなかった" in x for x in logs)
+
+    script = json.loads(row_of(s_env, eid)["script_json"])
+    ch4 = next(c for c in script["chapters"] if c["chapter_id"] == "ch4")
+    ch4["segments"][-1]["text"] = BAD_NUMBER
+    text = json.dumps(script, ensure_ascii=False)
+    sql(s_env, "UPDATE episodes SET script_json = ? WHERE episode_id = ?", text, eid)
+    w = Writer(over=over)
+    r, _ = run(s_env, eid, writer=w, rewrite=orders, cfg=ScriptConfig(retries=1))
+    assert r.state == "error" and r.state_msg.startswith("ch4（coping）：")
+    # 今の語りの、決まりに合わない所も、注文といっしょに書き手に伝える
+    assert "検査：数字" in w.prompts_for("ch4")[0].split("前回の語りの問題（必ず直す）")[1]
+
+
+def test_rewrite_keeps_the_owners_own_words(s_env, eid):
+    """入れてある人の一言（オーナーの声）は、章だけを書き直しても残る。"""
+    from koten.media.produce import load_episode
+    from koten.review.actions import set_human_take
+
+    run(s_env, eid)
+    conn = connect(s_env.ssd_root)
+    take = set_human_take(conn, eid, audio_path="voice/human_take.wav", text="私もそうだった。")
+    r, _ = run(s_env, eid, rewrite={"ch4": [ORDER]})
+    assert r.state == "script_done", r.state_msg
+    ep = load_episode(conn, s_env.ssd_root, eid, config_dir=s_env.config_dir)
+    assert ep.script["human_take"] == take
+
+
+def test_kept_chapter_that_quotes_a_rewritten_one_is_rewritten(s_env, eid, monkeypatch):
+    """はじめの章の問いが変わったら、その問いを「」で引いていた章も書き直す。"""
+    monkeypatch.setattr("koten.script.s_run.chapter_length_issue", lambda *a, **kw: None)
+    ask = "量が多すぎて終わらない日に、私たちには何ができるのか"
+    assert f"「{ask}」" in GOOD["recap"]
+    old = GOOD["opening"].replace("私の答えを二つ", f"{ask}。私の答えを二つ")
+    first, _ = run(s_env, eid, writer=Writer(over={"opening": old}))
+    assert first.state == "script_done", first.state_msg
+    # 同じ問いのままなら、まとめの章には触らない
+    w = Writer(over={"opening": old})
+    assert run(s_env, eid, writer=w, rewrite={"ch0": [ORDER]})[0].state == "script_done"
+    assert set(w.calls) == {"ch0"}
+    # 書き直したまとめの章が、消えた問いをまた引いていたら、もう一度直させる
+    new = GOOD["recap"].replace(f"「{ask}」", "終わらない仕事をどうするか")
+    w = Writer(over={"recap": lambda n: GOOD["recap"] if n == 1 else new})
+    r, _ = run(s_env, eid, writer=w, rewrite={"ch0": [ORDER]})
+    assert r.state == "script_done", r.state_msg
+    assert w.calls == {"ch0": 1, "ch6": 2}
+    assert all(f"「{ask}」と引いているが" in p for p in w.prompts_for("ch6"))
+    assert ask not in "".join(texts_of(r.script)["ch6"])
+
+
+def test_rewritten_chapter_does_not_take_a_later_chapters_wording(s_env, eid):
+    """あとの、書き直さない章と同じ言い方は、書き直す章のほうで直す（あとの章は残す）。"""
+    same = "きれいに片づいた机は、だれのものなのだろうと私は考えている。"
+    other = "紙に一行だけ残す夜があってもいいと、私は思う。"
+    first, _ = run(
+        s_env, eid, writer=Writer(over={"coping_extra": GOOD["coping_extra"] + "\n" + same})
+    )
+    assert first.state == "script_done", first.state_msg
+    w = Writer(over={"coping": lambda n: GOOD["coping"] + "\n" + (same if n == 1 else other)})
+    r, _ = run(s_env, eid, writer=w, rewrite={"ch4": [ORDER]})
+    assert r.state == "script_done", r.state_msg
+    assert set(w.calls) == {"ch4"}
+    assert other in texts_of(r.script)["ch4"] and same in texts_of(r.script)["ch5"]
+
+
+def test_dropped_cat_line_is_reported(s_env, eid):
+    """猫を外して章を残すと、猫への返事だけが語りに残りうる。視聴の注意で知らせる。"""
+    assert run(s_env, eid, writer=CatWriter(), listener=True)[0].state == "script_done"
+    w = CatWriter()
+    r, _ = run(s_env, eid, writer=w, rewrite={"ch4": [ORDER]}, listener=False)
+    assert r.state == "script_done", r.state_msg
+    assert not _cat_segments(r.script)
+    told = [x for x in r.verification["viewing"]["issues"] if "猫の言葉" in x]
+    assert any(x.startswith("ch3 は") for x in told)  # 残した章
+    assert not any(x.startswith("ch4 は") for x in told)  # 書き直した章は、猫の無い形で書いた
+
+
+def test_the_version_with_fewer_problems_wins(s_env, eid, monkeypatch):
+    """題のための書き直しで、長さまで悪くなった版を選ばない。"""
+    fits = "紙に書いた仕事を、上から順に眺める。"
+
+    def length(ch, *a, **kw):
+        told = [s["text"] for s in ch["segments"]]
+        return "短すぎる" if ch["role"] == "opening" and fits not in told else None
+
+    monkeypatch.setattr("koten.script.s_run.chapter_length_issue", length)
+    w = Writer(
+        title="仕事が3倍に増えた理由",  # いつも決まりに合わない題
+        over={"opening": lambda n: GOOD["opening"] + ("\n" + fits if n == 1 else "")},
+    )
+    r, _ = run(s_env, eid, writer=w)
+    assert r.state == "script_done", r.state_msg
+    assert w.calls["ch0"] == ScriptConfig().retries + 1
+    assert fits in texts_of(r.script)["ch0"]
+
+
+def test_rewrite_of_the_first_and_last_chapters(s_env, eid):
+    """はじめの章・おわりの章を書き直すと、題と問いかけも新しくなる。"""
+    run(s_env, eid)
+    w = Writer(
+        title="仕事が終わらない夜に、考えたいこと", comment="あなたは、どの仕事を残すだろうか"
+    )
+    r, _ = run(s_env, eid, writer=w, rewrite={"ch0": [ORDER], "ch8": [ORDER]})
+    assert r.state == "script_done", r.state_msg
+    assert r.script["title"] == "仕事が終わらない夜に、考えたいこと"
+    assert r.script["comment_prompt"] == "あなたは、どの仕事を残すだろうか"
+    first = w.prompts_for("ch0")[0]
+    assert "動画のタイトル案：仕事の量が多すぎて終わらないときに、考えたいこと" in first
+    assert "コメントへの問いかけ：" in w.prompts_for("ch8")[0]
+    assert "この章のあとの章の語り" not in w.prompts_for("ch8")[0]  # 最後の章
+
+
+def test_retry_shows_the_version_that_failed(s_env, eid):
+    """書き直しでは、止まった版の語りも見せる（良い所を残して、問題の所だけを直せる）。"""
+    w = Writer(over={"stats_now": lambda n: GOOD["stats_now"] if n > 1 else BAD_NUMBER})
+    r, _ = run(s_env, eid, writer=w, cfg=ScriptConfig(retries=1))
+    assert r.state == "script_done", r.state_msg
+    first, second = w.prompts_for("ch2")
+    assert "この章の、いまの語り" not in first and "前回の語りの問題" not in first
+    assert BAD_NUMBER in second.split("この章の、いまの語り")[1].split("前回の語りの問題")[0]
+
+
+def test_title_and_question_problems_go_back_to_the_writer(s_env, eid):
+    """題と問いかけの問題も書き手に伝えて直させる（直らなければ、今までどおり仮の題・決まった
+    問いにして進む）。"""
+
+    class Fixes(Writer):
+        def complete(self, system, user, schema=None):
+            cid = CHAPTER.search(user).group(1)
+            again = self.calls[cid] > 0
+            self.title = "仕事が終わらない日の帰り道" if again else "仕事が3倍に増えた理由"
+            self.comment = "あなたが残す仕事はどれだろうか" if again else "その年収はいくらだろうか"
+            return super().complete(system, user, schema)
+
+    w = Fixes()
+    r, _ = run(s_env, eid, writer=w)
+    assert r.state == "script_done", r.state_msg
+    assert r.script["title"] == "仕事が終わらない日の帰り道"
+    assert r.script["comment_prompt"] == "あなたが残す仕事はどれだろうか"
+    assert "タイトル" in w.prompts_for("ch0")[1].split("前回の語りの問題")[1]
+    assert "問いかけ" in w.prompts_for("ch8")[1].split("前回の語りの問題")[1]
+    assert not any("仮のタイトル" in x for x in r.verification["viewing"]["issues"])
+
+
+def test_cli_rewrite_reads_the_orders(s_env, eid, monkeypatch, tmp_path):
+    seen = {}
+
+    def fake(*a, **kw):
+        seen.update(kw)
+        raise ScriptStateError("止める")
+
+    monkeypatch.setattr("koten.script.s_run.run_s_script", fake)
+    monkeypatch.setattr("koten.llm.make_llm", lambda conf, model=None: BothLLM())
+    args = ["script", "--episode", "latest", "--settings", str(s_env.path), "--rewrite"]
+    path = tmp_path / "orders.json"
+
+    def write(**kw):
+        path.write_text(json.dumps({"episode_id": eid, "chapters": {"ch4": [ORDER]}} | kw), "utf-8")
+        return CliRunner().invoke(app, [*args, str(path)])
+
+    write()
+    assert seen["rewrite"] == {"ch4": [ORDER]}
+    seen.clear()
+    for bad in (
+        {"episode_id": "E20000101-01"},
+        {"chapters": {}},
+        {"chapters": {"ch4": "x"}},
+        {"chapters": {"ch4": [" "]}},
+    ):
+        r = write(**bad)
+        assert r.exit_code == 2 and not seen, bad
+    CliRunner().invoke(app, args[:-1])
+    assert seen["rewrite"] is None

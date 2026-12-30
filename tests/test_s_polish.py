@@ -11,6 +11,7 @@ import pytest
 
 from koten.config import DEFAULT_CONFIG_DIR, REPO_ROOT, load_settings
 from koten.llm import LLMError
+from koten.script.s_checks import BREATH_MAX
 from koten.script.s_polish import (
     YOMIYASU_VERSION,
     SPolisher,
@@ -84,6 +85,8 @@ def test_system_has_yomiyasu_rules_and_no_open_slots():
     assert "# エッセイ・小説（essay）" in system and "## 8. 成り立たない比喩" in system
     assert not re.search(r"\{(rules|essay|catalog)\}", system)
     assert "yomiyasu_check.py" not in system  # 手順（道具を使う所）は渡さない
+    # 読点を外す yomiyasu の決まりが、検査「読点」に当たる文を作らせない
+    assert "三十五字を超える所の読点は残す" in system and BREATH_MAX == 35
     assert len(system.encode()) < 120_000  # claude に渡せる引数の大きさ（koten.llm）
 
 
@@ -101,7 +104,7 @@ def test_vendored_copy_is_the_recorded_version():
 
 def test_settings_turn_polish_on():
     s = load_settings(DEFAULT_CONFIG_DIR / "settings.toml")
-    assert s.section("script")["s_polish_prompt"] == ScriptConfig().s_polish_prompt == "s_polish_v1"
+    assert s.section("script")["s_polish_prompt"] == ScriptConfig().s_polish_prompt == "s_polish_v2"
     assert s.section("llm.polish")["provider"] == "claude_cli"
 
 
@@ -135,6 +138,26 @@ def test_polish_changes_only_narration_and_keeps_the_given_chapter(s_data):
     assert kinds == [s["kind"] for s in ch["segments"]]
     body = llm.prompts[0].split("推敲する段落")[1]
     assert "見出し" not in body and "{{quote:" not in body  # 見出しと原文は渡さない
+
+
+def test_polisher_sees_the_cats_line_where_it_is(s_data):
+    """猫への返事を、唐突な文として消させない：猫の言葉を、番号の無い行で置かれた所に見せる。"""
+    ch = chapter_with(s_data, "coping_extra", GOOD["coping_extra"])
+    cat = {
+        "seg_id": "c",
+        "kind": "listener",
+        "slot": "open",
+        "text": "手を抜いてるみたいじゃない？",
+    }
+    ch["segments"].insert(len(ch["segments"]) - 1, cat)
+    llm = Polish()
+    polisher(llm).polish(ch, s_data, previous_text="", feedback=[])
+    told = llm.prompts[0].split("推敲する段落（番号と、記号のままの段落）：\n")[1].splitlines()
+    n = next(i for i, x in enumerate(told) if "手を抜いてるみたいじゃない？" in x)
+    assert told[n].startswith("（ここで黒い猫が") and "返事" in told[n]
+    numbered = [s["text"] for s in ch["segments"] if s["kind"] == "narration"]
+    assert told[n + 1] == f"{len(numbered)}. {numbered[-1]}"  # 番号は語りの段落だけに付く
+    assert [x.split(". ", 1)[0] for x in told[:n]] == [str(i + 1) for i in range(n)]
 
 
 def test_bad_numbers_and_repeats_are_dropped(s_data):

@@ -332,7 +332,7 @@ def test_format_s_puts_the_story_last():  # R2-43。config/formats.yaml の S
     assert not ch["coping"].get("optional") and not ch["recap"].get("optional")
     assert "summary" not in ch
     story = [a + b for a, b in zip(ch["story"]["target_sec"], ch["story"]["fact_sec"], strict=True)]
-    assert story == [115, 140]  # 事実が付けば 115〜140 秒（物語は二分ほど。2026-12-28）
+    assert story == [105, 130]  # 事実が付けば 105〜130 秒（物語は二分ほど。2026-12-30）
     assert ch["recap"]["target_sec"] == [25, 35]
 
 

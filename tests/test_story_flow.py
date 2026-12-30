@@ -10,12 +10,14 @@ from dataclasses import replace
 import pytest
 
 from koten.check.compare import CLOSE_RUN, CLOSE_SHARE, wording
-from koten.config import DEFAULT_CONFIG_DIR
+from koten.config import DEFAULT_CONFIG_DIR, load_settings
 from koten.llm import load_prompt
 from koten.script.gates import split_sentences
-from koten.story.checks import story_issues, support_issues
+from koten.story.checks import SHORT_WORK, listening_issues, story_issues, support_issues
 from koten.story.flow import (
+    CANON_RULES,
     EVIDENCE_MAX,
+    KIND_RULES,
     StoryFlowConfig,
     StoryLLMError,
     draft_row,
@@ -25,7 +27,7 @@ from koten.story.ledger import StoryError
 from koten.story.material import Block, StoryMaterial, Window
 
 PROMPTS = DEFAULT_CONFIG_DIR.parent / "prompts"
-PROMPT_NAMES = ("story_draft_v2", "story_notes_v1", "story_judge_v1")
+PROMPT_NAMES = ("story_draft_v3", "story_notes_v1", "story_judge_v1")
 CFG = StoryFlowConfig()
 
 B1 = "港町の坂の上に古い下宿があり、若い男がひとりで住んでいた。男は毎朝、坂を下りて役所へ通った。"
@@ -40,6 +42,7 @@ GOOD = (
     "港町の下宿に暮らす若い男は、毎日役所に勤めている。"
     "ある日、男は旧友の健吉と再会し、港の店で昔話をする。"
 )
+SCENE = "雨の日、男は勤め先で学生のころの友人と出会う。"
 COPIED = B1  # 本文をそのまま写した
 BLOCKED = {"医療": ["病院"]}
 S4 = ["架空心理学入門"]
@@ -131,8 +134,11 @@ def judge(*answers):
     return FakeLLM("claude-cli:sonnet@high", *answers)
 
 
-def draft(text, support, safety=""):
-    return {"text": text, "support": support, "safety": safety}
+def draft(text, support, safety="", names=None):
+    """下書き役の答え。names は、文で使った名前（この本文の名前は「健吉」だけ）。"""
+    if names is None:
+        names = [n for n in ("健吉",) if n in text]
+    return {"text": text, "names": list(names), "support": support, "safety": safety}
 
 
 def answer(n=1, verdict="supported", evidence=("港町の坂の上に古い下宿",), problem="", problems=()):
@@ -143,6 +149,16 @@ def answer(n=1, verdict="supported", evidence=("港町の坂の上に古い下�
         ],
         "problems": list(problems),
     }
+
+
+def many(n, *, kind="synopsis"):
+    """チャンクが n 個の作品の材料（1 つの区切り）。"""
+    blocks = [Block(i, "", f"{i}番目の場面で、男は町の中を歩いた。") for i in range(1, n + 1)]
+    return replace(synopsis(blocks), kind=kind)
+
+
+def heard(text, material, kind="synopsis", support=(), names=()):
+    return listening_issues(text, kind, material, support=support, names=names)
 
 
 def run(material, d, j, **kw):
@@ -167,8 +183,9 @@ def test_good_text_has_no_issues(material):
         ("男は3人と住む。男は働く。", "数「3」が本文に無い"),
         ("男は自殺を考える。男は働く。", "安全：死因・亡くなり方の言葉（自殺）"),
         ("男は病院へ行く。男は働く。", "安全：除外カテゴリ「医療」の言葉（病院）"),
-        ("男は町に住む。", "文の数が1（2〜4文にする）"),
-        ("男は町に住む。" * 40, "長すぎる（280字。200字まで）"),
+        ("男は町に住む。", "文の数が1（2〜3文にする）"),
+        ("男は町に住む。" * 4, "文の数が4（2〜3文にする）"),
+        ("男は町に住む。" * 40, "長すぎる（280字。120字まで）"),
         (COPIED, "近すぎる"),
         ("男は町に住む※。男は働く。", "記号や注を書かない（※）"),
         ("男は{{fact:F1.year}}に住む。男は働く。", "記号や注を書かない（{{"),
@@ -225,12 +242,35 @@ def test_story_draft_v2_rules():
     assert "すぐ前後" in system and "心中" in system
 
 
-def test_synopsis_rules_start_with_who_the_hero_is():
-    """あらすじは耳で聞くので、一文目で主人公が何をしている人かを言い、人の名前を増やさない。"""
-    from koten.story.flow import KIND_RULES
+def test_story_draft_v3_keeps_the_v2_rules_and_adds_the_listening_rules():
+    v2, v3 = (load_prompt(PROMPTS, n)[0] for n in ("story_draft_v2", "story_draft_v3"))
+    # v2 の「必ず守ること」「support」「safety」の行は、1 行も落とさない
+    missing = [x for x in v2.splitlines() if x.startswith("- ") and x not in v3]
+    assert missing == []
+    for word in (
+        "する人を文の初めに置く",
+        "別の人のする文をはさまない",
+        "名前（人と、名前のある動物）は、あらすじで 2 つまで、人物の状況でも 2 つまで",
+        "話の後ろ半分の出来事は書かない",
+        "どんな人かを添える",
+        '"names"',
+    ):
+        assert word in v3 and word not in v2, word
+    # 人物の状況の下書き役には、すぐ前に読むあらすじを見せる
+    assert "{synopsis}" in load_prompt(PROMPTS, "story_draft_v3")[1]
 
+
+def test_settings_and_the_default_use_the_same_draft_prompt():
+    conf = load_settings(DEFAULT_CONFIG_DIR / "settings.toml").section("story_ledger")
+    assert conf["draft_prompt"] == StoryFlowConfig().draft_prompt == "story_draft_v3"
+    assert conf["judge_prompt"] == StoryFlowConfig().judge_prompt == "story_judge_v1"
+
+
+def test_synopsis_rules_start_with_who_the_hero_is():
+    """あらすじは耳で聞くので、一文目で主人公が何をしている人かを言い、話の始まりで止める。"""
     assert "一文目で、主人公が何をしている人かを言う" in KIND_RULES["synopsis"]
-    assert "人の名前は、主人公のほか一人まで" in KIND_RULES["synopsis"]
+    assert "話の始まりの状況" in KIND_RULES["synopsis"]
+    assert "話の後ろ半分の出来事" in KIND_RULES["synopsis"]
 
 
 def test_limits_follow_the_kind(material):
@@ -239,7 +279,7 @@ def test_limits_follow_the_kind(material):
     assert any("150字まで" in x for x in check("男は町に住む。" * 22, material, "about"))
     three = check("男は住む。男は通う。男は会う。", material, "scene")
     assert any("文の数が3（1〜2文にする）" in x for x in three)
-    assert check("雨の日、男は勤め先で学生のころの友人と出会う。", material, "scene") == []
+    assert check(SCENE, material, "scene") == []
 
 
 def test_numbers_in_the_text_are_allowed_but_chunk_marks_do_not_count(material):
@@ -361,6 +401,85 @@ def test_support_count_and_empty(two_windows):
     assert support_issues([[], [1]], 2, two_windows) == ["文 1 に根拠のチャンクが無い"]
 
 
+# --- 声で聞くだけで分かるための決まり（2026-12-30） -------------------------------
+
+
+def test_good_text_has_no_listening_issues(material):
+    assert heard(GOOD, material, support=[[1], [2]], names=["健吉"]) == []
+
+
+@pytest.mark.parametrize("kind", ["synopsis", "scene"])
+def test_a_sentence_is_at_most_fifty_characters(material, kind):
+    fifty = "男は" + "と" * 47 + "。"
+    assert len(fifty) == 50 and heard(fifty, material, kind) == []
+    long = "男は" + "と" * 48 + "。"
+    assert heard("男は歩く。" + long, material, kind) == [
+        "文 2 が長い（51字。1 文は 50 字まで。文を分ける）"
+    ]
+
+
+@pytest.mark.parametrize("kind", ["synopsis", "scene"])
+def test_at_most_two_names(material, kind):
+    text = "一郎は次郎と歩く。猫のタマは三郎を待つ。"
+    assert heard("一郎は次郎と歩く。", material, kind, names=["一郎", "次郎"]) == []
+    # 同じ名前は 1 つに数える
+    assert heard("一郎は次郎と歩く。", material, kind, names=["一郎", "次郎", "一郎"]) == []
+    # 名前のある動物も数える
+    assert heard(text, material, kind, names=["一郎", "次郎", "タマ", "三郎"]) == [
+        "名前が 4 つ（一郎・次郎・タマ・三郎）。名前は 2 つまで"
+        "（ほかは「今の妻」「母」のように、関係や仕事で呼ぶ）"
+    ]
+
+
+def test_the_list_of_names_must_match_the_text(material):
+    assert heard(GOOD, material, names=["健吉", "次郎"]) == [
+        "names の「次郎」が文に無い（文で使った名前を、文に書いたとおりに並べる）"
+    ]
+    # 一覧の無い答えでは、名前の数を確かめられない
+    assert heard(GOOD, material, names=None) == ["names（文で使った名前の一覧）が無い"]
+
+
+def test_the_synopsis_stays_in_the_first_half():
+    twelve = many(12)
+    text = "男は町を歩く。男は店に入る。"
+    assert heard(text, twelve, support=[[1, 2], [6]]) == []
+    assert heard(text, twelve, support=[[1, 2], [6, 7, 9]]) == [
+        "文 2 の根拠［c7］［c9］は話の後ろ半分（［c7］から）。あらすじは話の始まりの状況だけにする"
+    ]
+    # チャンクの数が奇数なら、まん中のチャンクまでを前の半分にする
+    assert heard(text, many(13), support=[[1], [7]]) == []
+    assert "［c8］から" in heard(text, many(13), support=[[1], [8]])[0]
+
+
+def test_short_works_and_scenes_are_not_checked_by_half():
+    text = "男は町を歩く。男は店に入る。"
+    short = many(SHORT_WORK - 1)
+    assert heard(text, short, support=[[1], [SHORT_WORK - 1]]) == []
+    assert heard(text, many(SHORT_WORK), support=[[1], [SHORT_WORK]]) != []
+    # 人物の状況は、引いた一節の場面のこと（話のどこにあってもよい）
+    assert heard(text, many(12, kind="scene"), "scene", support=[[11], [12]]) == []
+
+
+def test_listening_rules_do_not_touch_about_and_canon(canon_scene):
+    text = "男は" + "と" * 60 + "。"
+    names = ["一郎", "次郎", "三郎"]
+    assert heard(text, many(12, kind="about"), "about", support=[[12]], names=names) == []
+    assert heard(text, canon_scene, "scene", support=[[1]], names=names) == []
+    assert heard(text, canon_scene, "about", support=[[1]], names=None) == []
+    for rule in (KIND_RULES["about"], *CANON_RULES.values()):
+        assert "名前（人と" not in rule and "する人を文の初めに" not in rule
+
+
+@pytest.mark.parametrize("kind", ["synopsis", "scene"])
+def test_the_judge_also_sees_the_listening_rules(kind):
+    """下書き役が一覧に書かなかった名前と、文の組み立ては、判定役が「書き方の決まり」で見る。"""
+    rule = KIND_RULES[kind]
+    assert "名前（人と、名前のある動物）は 2 つまで" in rule
+    assert "する人を文の初めに置き" in rule and "別の人のする文をはさまない" in rule
+    # 字数は数えまちがえるので、判定役には言わない（コードが数える）
+    assert "50 字" not in rule and "120 字" not in rule
+
+
 # --- 結果の決め方 ---------------------------------------------------------------
 
 
@@ -419,12 +538,66 @@ def test_flow_passes_and_records_models(material):
     assert out.evidence == [[B2[:EVIDENCE_MAX]], [B2[:EVIDENCE_MAX]]]
     assert all(len(x) <= EVIDENCE_MAX for ev in out.evidence for x in ev)
     assert out.drafter == "claude-cli:opus@xhigh" and out.judge == "claude-cli:sonnet@high"
-    assert d.prompts_used == ["story_draft_v2"] and j.prompts_used == ["story_judge_v1"]
+    assert d.prompts_used == ["story_draft_v3"] and j.prompts_used == ["story_judge_v1"]
     # 区切りが 1 つなら本文をまるごと渡す。判定役には区切りの本文と、番号つきの文と根拠
     assert material.windows[0].text in d.seen[0][1]
     user = j.seen[0][1]
     assert material.windows[0].text in user
     assert "港町の下宿に暮らす若い男は、毎日役所に勤めている。" in user and "c1" in user
+
+
+def test_flow_rewrites_when_the_listening_rules_are_broken(material):
+    text = "港町に住む一郎は次郎と暮らす。ある日、一郎は旧友の健吉と再会し、昔話をする。"
+    d = drafter(draft(text, [[1], [2]], names=["一郎", "次郎", "健吉"]), draft(GOOD, [[1], [2]]))
+    j = judge(answer(n=[1, 2]))
+    out = run(material, d, j)
+    assert out.status == "ai_checked" and out.text == GOOD
+    assert d.calls == 2 and j.calls == 1  # 決まりに合わない下書きは、判定役に見せない
+    assert "名前が 3 つ（一郎・次郎・健吉）" in d.seen[1][1]
+    # 名前の一覧の無い答えも、書き直させる
+    without = {k: v for k, v in draft(GOOD, [[1], [2]]).items() if k != "names"}
+    d = drafter(without, draft(GOOD, [[1], [2]]))
+    assert run(material, d, j).status == "ai_checked" and d.calls == 2
+    assert "names（文で使った名前の一覧）が無い" in d.seen[1][1]
+
+
+def test_drafter_is_told_the_limits_of_the_kind(material, canon_scene):
+    j = judge(answer(n=[1, 2]))
+    d = drafter(draft(GOOD, [[1], [2]]))
+    run(material, d, j)
+    assert "文の数と字数：2〜3 文、合わせて 120 字まで。1 文は 50 字まで\n" in d.seen[0][1]
+    scene = replace(material, part="scene", kind="scene", passage="酒を飲み")
+    d = drafter(draft(SCENE, [[2]]))
+    run(scene, d, judge(answer()))
+    assert "文の数と字数：1〜2 文、合わせて 120 字まで。1 文は 50 字まで\n" in d.seen[0][1]
+    # 紹介（about）と古典の決まりは変えない
+    d = drafter(draft(GOOD, [[1], [2]]))
+    run(replace(material, kind="about"), d, j)
+    assert "文の数と字数：2〜4 文、150 字まで\n" in d.seen[0][1]
+    d = drafter(draft("", []))
+    run(canon_scene, d, j)
+    assert "文の数と字数：1〜2 文、120 字まで\n" in d.seen[0][1]
+
+
+def test_scene_drafter_sees_the_synopsis_read_just_before(material, canon_scene):
+    scene = replace(material, part="scene", kind="scene", passage="酒を飲み")
+    good = draft(SCENE, [[2]])
+    head = "すぐ前に読むあらすじ（人物の状況を書くとき。根拠にしない）：\n"
+    d, j = drafter(good), judge(answer())
+    assert run(scene, d, j, synopsis="若い男は港町の下宿に暮らす。").status == "ai_checked"
+    assert head + "若い男は港町の下宿に暮らす。\n" in d.seen[0][1]
+    # 判定役は本文だけで照らす（あらすじを根拠にさせない）。あらすじのあとに読むことは知らせる
+    # （「その後」「前の妻」を、何のあとか・誰の妻か分からないと言って止めないように）
+    assert "若い男は港町の下宿に暮らす。" not in j.seen[0][1]
+    assert "あらすじ（随筆などでは、どんな本かの文）のすぐあとに続けて読む" in j.seen[0][1]
+    assert "聞く人は、あらすじに出た人と出来事を、もう知っている" in j.seen[0][1]
+    d = drafter(good)
+    run(scene, d, judge(answer()))
+    assert head + "（なし）\n" in d.seen[0][1]
+    # 古典は今までどおり（あらすじを見せない）
+    d = drafter(draft("", []))
+    run(canon_scene, d, judge(answer()), synopsis="孔子の言葉をまとめた本。")
+    assert head + "（なし）\n" in d.seen[0][1]
 
 
 def test_flow_refuses_the_same_model(material):
@@ -441,7 +614,7 @@ def test_flow_rewrites_with_feedback_then_drafts(material):
     j = judge(answer())
     d = run(material, bad_drafter, j)
     assert d.status == "draft" and bad_drafter.calls == 3 and "文の数" in bad_drafter.seen[1][1]
-    assert d.issues == ["文の数が1（2〜4文にする）"] and j.calls == 0
+    assert d.issues == ["文の数が1（2〜3文にする）"] and j.calls == 0
     assert "男は港町に住む。" in bad_drafter.seen[1][1]  # 前の下書きも見せる
     # 台帳に書ける形（文の数と根拠・抜き出しの数が同じ）
     assert d.text == "男は港町に住む。" and d.support == [[1]] and d.evidence == [[]]
@@ -491,7 +664,7 @@ def test_long_work_notes_then_combine_and_judge_per_window(two_windows):
     d = drafter(notes1, notes2, draft(text, [[1], [3]]))
     j = judge(answer(n=1), answer(n=2, evidence=["郷里の村へ戻った"]))
     out = run(two_windows, d, j)
-    assert d.prompts_used == ["story_notes_v1", "story_notes_v1", "story_draft_v2"]
+    assert d.prompts_used == ["story_notes_v1", "story_notes_v1", "story_draft_v3"]
     assert j.prompts_used == ["story_judge_v1", "story_judge_v1"]
     assert all(w.text in j.seen[i][1] for i, w in enumerate(two_windows.windows))
     w1, w2 = (w.text for w in two_windows.windows)

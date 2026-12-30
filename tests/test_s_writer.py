@@ -1,4 +1,4 @@
-"""形式 S の台本の書き手（koten.script.s_writer と prompts/script_v16.md）。
+"""形式 S の台本の書き手（koten.script.s_writer と prompts/script_v17.md）。
 
 企画と鍵は tests/test_placeholders_s.py の s_data（ch0 opening・ch1 stats_past・ch2 stats_now・
 ch3 study・ch4 coping：t_after・ch5 coping_extra：t_other・ch6 recap・ch7 story・ch8 ending）。
@@ -11,11 +11,13 @@ ch3 study・ch4 coping：t_after・ch5 coping_extra：t_other・ch6 recap・ch7 
 # ruff: noqa: F811
 from __future__ import annotations
 
+import csv
 import json
 import re
 from dataclasses import replace
 
 import pytest
+import yaml
 
 from koten.config import DEFAULT_CONFIG_DIR, REPO_ROOT
 from koten.llm import fill, load_prompt
@@ -33,7 +35,10 @@ from koten.script.placeholders import (
 )
 from koten.script.run import schema_errors
 from koten.script.s_checks import (
+    BREATH_MAX,
     CALL_TO_TRY,
+    COPY_PUNCT,
+    COPY_RUN,
     NARRATOR,
     OLD_TIME_WORDS,
     PARABLE_INTRO,
@@ -55,6 +60,7 @@ from koten.script.s_writer import (
     S_ROLE_GUIDE,
     S_ROLE_TITLES,
     S_SCHEMA_VERSION,
+    STORY_GUIDE_WITHOUT_ROWS,
     SWriter,
     recap_guide,
 )
@@ -83,7 +89,9 @@ from tests.test_s_checks import (
 PROMPTS = REPO_ROOT / "prompts"
 PERSONA = load_personas(DEFAULT_CONFIG_DIR)[0]  # s_data の企画の例え話の人物（P01）
 NAME = PERSONA["name"]
-ANSWERS_LINE = "私の答えを二つ、順番に話していく。"  # s_data の企画の答えは 2 つ
+NUMERALS = {35: "三十五"}  # プロンプトは数を漢数字で書く
+# s_data の企画の答えは 2 つ
+ANSWERS_LINE = "まず数字を見て、それから私の答えを二つ、順番に話していく。"
 # 対処法の章が何番目の答えか（coping_work は ch4 の役を替えて見る。coping_work_data）
 ANSWER_NO = {
     "coping_work": "一つ目の答え",
@@ -102,7 +110,7 @@ def slots(role=""):
     }
 
 
-RAW_SYSTEM = load_prompt(PROMPTS, "script_v16")[0]
+RAW_SYSTEM = load_prompt(PROMPTS, "script_v17")[0]
 SYSTEM = fill(RAW_SYSTEM, **slots())  # プロンプトの決まり（system。人物を差し込んだ文）
 # 章の書き方（差し込んだ文）
 GUIDE = {role: fill(g, **slots(role)) for role, g in S_ROLE_GUIDE.items()}
@@ -574,6 +582,39 @@ def examples(text):
     ]
 
 
+def real_ledger_texts():
+    """台帳の本物の文（記号に入る文。問い・答え・提案・短い言い方・昔の人のしたこと）。"""
+    targets = yaml.safe_load((DEFAULT_CONFIG_DIR / "coping_targets.yaml").read_text("utf-8"))
+    found = []
+
+    def walk(x):
+        if isinstance(x, str):
+            found.append(x)
+        for y in x.values() if isinstance(x, dict) else x if isinstance(x, list) else ():
+            walk(y)
+
+    walk(targets)
+    for name, col in (("short_lines.csv", "say_ja"), ("senjin.csv", "text_ja")):
+        with (DEFAULT_CONFIG_DIR / name).open(encoding="utf-8", newline="") as f:
+            found += [r[col] for r in csv.DictReader(f)]
+    return [t for t in found if len(t) >= COPY_RUN]
+
+
+def test_examples_do_not_copy_the_real_ledger(s_data):
+    """手本の文が、本物の回の記号に入る文と COPY_RUN 字以上同じだと、手本どおりに書いた語りが
+    「書き写し」で止まる（試験用の的の文とだけ比べていて、気づかなかった。2026-12-30）。"""
+
+    def runs(text):
+        plain = COPY_PUNCT.sub("", PLACEHOLDER.sub("／", text))
+        return {plain[i : i + COPY_RUN] for i in range(len(plain) - COPY_RUN + 1)}
+
+    ledger = set().union(*(runs(t) for t in real_ledger_texts()))
+    assert len(ledger) > 1000
+    told = [ex for g in [SYSTEM, *all_guides()] for ex in examples(g)]
+    assert len(told) > 60
+    assert {ex: hit for ex in told if (hit := runs(ex) & ledger)} == {}
+
+
 # 手本の記号の鍵の名前 → fixture の鍵（統計は s_data の企画の系列）
 STAT_KEYS = {
     "比べる鍵": "s_long@2018~2025",
@@ -983,6 +1024,32 @@ def test_writer_refuses_a_plan_without_persona(s_data):
     assert fake.prompts == []  # AI を呼ぶ前
 
 
+# --- 1 本目の台本の読み直し（2026-12-30。script_v17） --------------------------------------
+
+
+def test_writer_is_told_what_the_review_found():
+    """見る人・耳・決まり・事実の四つの見方の読み直しで、直す所になった決まり。"""
+    assert f"「、」の無いまま{NUMERALS[BREATH_MAX]}字を超えて続けない" in RAW_SYSTEM
+    assert "だれの言葉かを先に言う" in RAW_SYSTEM
+    # 提案の条件：「外してよい分だけ外す」が「要らない分を外す」に変わっていた
+    assert "条件の言葉を、似た別の言葉に替えない" in RAW_SYSTEM
+    for role in ("coping_work", "coping", "coping_extra", "ending"):
+        assert "提案の条件を落とさない" in GUIDE[role], role
+    # 昔の人の話から答えへ：「重なる」と言うだけで終えず、つながりを説明もしない
+    # （はじめの決まり「どこでつながるのかを言う」では「一つ目の答えとつながるのは〜」と書いた）
+    for told in ("どこがこの章の答えに当たるのかが", "「答えとつながる所は」のように"):
+        assert told in COPING, told
+    assert "つながりそのものを説明しない" in RAW_SYSTEM
+    vague = "これは、今の私たちの一日にも重なるところがある。"
+    assert vague not in RAW_SYSTEM and vague not in COPING
+    # 物語：原文の前に一言・ことわりは一文だけの段落にしない
+    for guide in (GUIDE["story"], fill(STORY_GUIDE_WITHOUT_ROWS, **slots("story"))):
+        told = "そのときの場面を、原文のまま読む。"
+        assert told in examples(guide)
+        assert guide.index(told) < guide.index("{{quote:候補}}") < guide.index("もちろん、")
+        assert "一文だけの段落にしない" in guide
+
+
 # --- 助言をしない・専門家のふりをしない（2026-12-27 オーナー 質問3。script_v14） ------------------
 
 
@@ -1120,19 +1187,19 @@ def test_layout_guide_examples_pass_the_checks(s_data):
             checked.add(ex)
     assert {
         f"たとえば、{NAME}という{PERSONA['job']}がいるとしよう。",
-        "数字で見てみる。",
         "{{question:鍵}}。{{question2:鍵}}。",
         "今回は、この問いから始めたい。",
-        "数字と、昔の人の言葉と、一つの物語で考えていく。",
+        "昔の人の言葉と、一つの物語も手がかりにする。",
         "では、昔はどうだったか。",
         "昔の数字と並べてみる。",
         f"{NAME}の一日に戻ってみる。",
     } <= checked
     assert any(ex.startswith("この人だけだろうか。") for ex in checked)
-    # どの入り方のはじめの章も、答えの数を言って終える
+    # どの入り方のはじめの章も、答えの数を言って終える。数字を見る予告は、その文の一度だけ
     for opening in ("numbers", "scene", "question"):
         g = fill(S_OPENING_GUIDES[opening], **slots())
         assert any(ex.endswith(ANSWERS_LINE) for ex in examples(g)), opening
+        assert not [ex for ex in examples(g) if "数字で見" in ex], opening
 
 
 class ListenerLLM(FakeSLLM):
@@ -1172,13 +1239,17 @@ def test_listener_guide_and_schema_only_when_on(s_data):
     assert head not in off.prompts[0] and off.schemas[0] == S_CHAPTER_SCHEMA
     on_data = _with_listener(s_data)
     on = ListenerLLM({"open": "a", "after_stat": "b"})
-    writer(on).write_chapter(chapter(on_data, "stats_now"), on_data, previous=[], feedback=[])
+    writer(on).write_chapter(chapter(on_data, "stats_past"), on_data, previous=[], feedback=[])
     assert listener_guide(("open", "after_stat")) in on.prompts[0]
     sch = on.schemas[0]
     assert "listener" in sch["required"]
     assert sch["properties"]["listener"]["required"] == ["open", "after_stat"]
     assert sch["properties"]["listener"]["additionalProperties"] is False
     assert "listener" not in S_CHAPTER_SCHEMA["properties"]  # 元の形は変えない
+    # 対処法の章には、提案の前に置く言葉の説明が付く
+    writer(on).write_chapter(chapter(on_data, "coping"), on_data, previous=[], feedback=[])
+    assert listener_guide(("open",), "coping") in on.prompts[1]
+    assert listener_guide(("open",), "coping") != listener_guide(("open",))
 
 
 def test_build_places_listener_with_own_ids(s_data):

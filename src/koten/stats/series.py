@@ -19,6 +19,7 @@ import math
 import os
 import re
 import unicodedata
+from collections.abc import Mapping
 from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation, localcontext
 from pathlib import Path
@@ -1020,7 +1021,7 @@ def period_label(period: str, period_kind: str) -> str:
 def year_note_text(n: YearNote, period_kind: str) -> str:
     """年ごとの注の文（設計 §6.11）：「{期}は{注}」。from の注（since）は「{期}から、{注}」
     （R2-40）。比べる文・今の値の文の終わりの括弧（1 つの年の注だけ）、統計のカードの画面の注、
-    確かめのカードの年ごとの表で同じ文。"""
+    確かめのカードの年ごとの表で同じ文（画面の注は、頭に調査の名前も付ける。note_lines）。"""
     label = period_label(n.year, period_kind)
     return f"{label}から、{n.note}" if n.since else f"{label}は{n.note}"
 
@@ -1065,6 +1066,21 @@ def screen_year_notes(s: Series, points: list[Point], year1: str, year2: str = "
         if hit:
             out.append(year_note_text(n, s.period_kind))
     return out
+
+
+# ほかの統計の数を集めて並べたもの（人が答える調査ではない。注は元の調査のことなので、画面の注の
+# 頭に名前を付けない）
+COLLECTIONS = ("社会・人口統計体系",)
+
+
+def note_lines(answer: Mapping[str, Any]) -> list[str]:
+    """画面に出す注（答えの screen_year_notes）の行。頭に調査の名前を付けて、どの調査の断りかが
+    注だけで分かるようにする（1 枚の画面に、2 つの調査の数が並ぶことがある）。ほかの統計を集めた
+    もの（COLLECTIONS）は、注が元の調査のことなので付けない。注が無ければ []。"""
+    survey = str(answer.get("survey") or "").strip()
+    head = f"{survey}：" if survey and survey not in COLLECTIONS else ""
+    notes = (str(n).strip() for n in answer.get("screen_year_notes") or [])
+    return [f"{head}{n}" for n in notes if n]
 
 
 def parse_year(text: str) -> tuple[str, str]:

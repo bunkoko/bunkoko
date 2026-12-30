@@ -34,6 +34,7 @@ from koten.script.placeholders import PROPOSAL_KINDS, SENJIN_KINDS, STAT_KINDS, 
 from koten.script.s_listener import is_listener
 from koten.script.s_marks import endpoints, has_second, mark
 from koten.stats.keys import KeyFormatError, parse_key
+from koten.stats.series import note_lines
 
 if TYPE_CHECKING:
     from koten.script.data import EpisodeData
@@ -169,8 +170,7 @@ def _stat_lines(kind: str, key: str, ck: str, data: EpisodeData) -> list[str]:
         line = (
             f"{mark('stat_name', key)}{SPACE}{mark('stat_value', key)}（{mark('stat_year', key)}）"
         )
-    notes = (data.stats.get(ck) or {}).get("screen_year_notes") or []
-    return [line, *notes]
+    return [line, *note_lines(data.stats.get(ck) or {})]
 
 
 def _work(cid: str) -> str:

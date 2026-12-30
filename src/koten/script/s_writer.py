@@ -1,4 +1,4 @@
-"""形式 S（統計から考える回）の台本の書き手（段3-2。prompts/script_v16.md）。
+"""形式 S（統計から考える回）の台本の書き手（段3-2。prompts/script_v17.md）。
 
 AI が書くのは、章の見出し・語り手の考え（身近な例と、反対の声への答えを含む）・語りのつなぎの文・
 例え話の人物の場面。話し方は、オーナーが「いい感じ」と言った見本（docs/research/
@@ -26,6 +26,7 @@ AI が書くのは、章の見出し・語り手の考え（身近な例と、�
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -137,14 +138,16 @@ _COPING = (
     "- 昔の人（材料にあるときだけ）：前置きしてから名前と「どんな人か」を出し、したことを記号で言う"
     "（手本：「では、どうするのか。ここで、{{senjin_name:ID}}の話をしよう。{{senjin_who:ID}}"
     "{{senjin:ID}}」）。したことの記号は「名前は、〜」で始まる一文なので、文の頭に置く。そのあと、"
-    "今の私たちに引き寄せる文を、一つ足す（手本：「皇帝の仕事と私たちの仕事は、まるで違う。"
-    "それでも、手を付ける前に聞くことは同じでいい。」「これは、今の私たちの一日にも重なるところがあ"
-    "る。」「{persona_name}の一日に置きかえてみる。」）。この文で、昔の人が考えたこと・"
+    "今の私たちに引き寄せる文を、一つか二つ足す。したことの、どこがこの章の答えに当たるのかが、聞いた"
+    "人に自然に分かるように書き、「答えとつながる所は」のように説明しない（手本：「皇"
+    "帝の仕事と私たちの仕事は、まるで違う。それでも、手を付ける前に聞くことは同じでいい。」"
+    "「{persona_name}の一日に置きかえてみる。」）。この文で、昔の人が考えたこと・"
     "大事にしたこと・どう決めていたかを言い直さない（「〜た、と言える」と書かない）。"
-    "前置きとこの文では、昔の人の時代（遠い昔・ずいぶん昔・大昔・昔に生きた・当時・何百年・世紀）・"
-    "国や場所・持ち物・したことを、記号の文の外で言わない（どんな人かは {{senjin_who:ID}}、"
-    "したことは {{senjin:ID}} が言う。「ずいぶん昔に生きた一人」「似た紙が、昔の机の上にもあった」"
-    "とは書かない）。記号の文に無い経歴・気持ち・言葉を足さない。\n"
+    "前置きとこの文では、昔の人の時代（遠い昔・ずいぶん昔・大昔・昔に生きた・当時・何百年・世紀）を"
+    "言わず、国や場所・持ち物・したことも、記号の文に無いことを足さない（どんな人かは "
+    "{{senjin_who:ID}}、したことは {{senjin:ID}} が言う。「ずいぶん昔に生きた一人」「似た紙が、昔の"
+    "机の上にもあった」とは書かない。記号の文が言ったしたことを、短く指すのはよい）。"
+    "記号の文に無い経歴・気持ち・言葉を足さない。\n"
     "- 研究（材料にあるときだけ）：身近な場面（「私たち」の場面）の短い一文でつなぎ（手本：「家に帰"
     "っても、仕事の続きが頭に浮かぶ夜がある。」。前の章の終わりと同じ場面で始めない）、研究の段落に"
     "は研究の文だけを置き、あとの段落で身近な例を二つか三つの文で見せる。提案に近いことを試した研究"
@@ -152,7 +155,8 @@ _COPING = (
     "{proposal_guide}"
     "- 終わり：段落を変え、例え話の人物が提案どおりにする場面を、二つまでの短い文で描く（手本：「"
     "{persona_name}なら、夕食のあとは、会社のメールも資料も開かないと決める。」）。"
-    "提案に無い行いを足さない。提案の文と同じ言葉を十二字以上続けず、その人の具体的な行いで描く。"
+    "提案に無い行いを足さない。提案の条件を落とさない・似た別の言葉に替えない。提案の文と同じ言葉を"
+    "十二字以上続けず、その人の具体的な行いで描く。"
     "その人が書く文や言う言葉を「」で見せるなら、提案の形のとおりにする（自分の名前を主語にする提案"
     "なら、「」の中も「{persona_name}は、」から書く）。"
     "この場面は「{persona_name}なら」と書く仮の話である。あとの章では、その日にしたことのように言い"
@@ -218,12 +222,14 @@ _STORY_SCENE = (
 )
 _STORY_CONTEXT = "原文の前の場面を、前後の文脈に書いてあることだけで短く言う → "
 _STORY_TAIL = (
+    "短い一文で、原文を読むと知らせる（手本：「そのときの場面を、原文のまま読む。」）→ "
     "原文（{{quote:候補}} だけの段落）→ 原文のあとで、何が起きたかを、一つか二つの文で言い直す（原"
     "文と前後の文脈にあることだけ）→ 例え話の人物の場面（それまでの章のどこか）を思い出せる文で、"
     "似ている所を一文で言う（手本：「帰りの電車でも、残った仕事のことを考えていた{persona_name}と、"
     "同じところがあると私は思う。」）→ 「もちろん、{{title:候補}}は小説で、何かを確かめたものでは"
     "ない。」のように、物語が証拠ではないことを、作品の名前で一度だけことわる（すぐ前で例え話の人物の"
-    "話をしているので、「これは」と指さない）→ 私の考えを、二つまでの文で言う。"
+    "話をしているので、「これは」と指さない。似ている所を言う段落の中に置き、一文だけの段落にしない"
+    "）→ 私の考えを、二つまでの文で言う。"
     "この考えは、材料の「この回の答え」のどれか一つに、物語の場面をつなげる（手本：「あの人の疲れを忘れさせたのは窓の外の出来事だった"
     "が、{persona_name}の一日の終わりは、{persona_name}自身が決めていい。」「それでも私は、"
     "仕事の終わりを決めて、その先の時間を、仕事でないことのために空けておきたい。」）。"
@@ -305,8 +311,9 @@ _NOW_TO_PAST = (
 
 # はじめの章の部品（入り方のどれでも使う）
 _OPENING_SIGNPOST = (
-    "終わりの段落で、この回で考えることを、一つの問いかけにして自分の言葉で短く言い、答えの数を言っ"
-    "て終える（手本：「量が多すぎて終わらない日に、私たちには何ができるのか。{answers_line}」）。"
+    "終わりの段落で、この回で考えることを、一つの問いかけにして自分の言葉で短く言い、先に数字を見る"
+    "ことと、答えの数を言って終える（手本：「量が多すぎて終わらない日に、私たちには何ができるのか。"
+    "{answers_line}」）。"
     "答えの中身は、まだ言わない。"
 )
 _OPENING_RULES = (
@@ -404,14 +411,15 @@ S_ROLE_GUIDE = {
     "story": _STORY_HEAD + _STORY_SYNOPSIS + _STORY_SCENE + _STORY_TAIL,
     "ending": (
         "おわりの章。例え話の人物の次の日を描き、対処法の章のそれぞれの提案を、その人がする場面で、"
-        "一つの短い文ずつ見せる。それぞれの提案は、前の章までの語りで、その人ならこうする、"
+        "一つか二つの短い文ずつ見せる。それぞれの提案は、前の章までの語りで、その人ならこうする、"
         "と描いた場面を探し、同じ場所・同じ時で描く。描いた場面が無い提案は、その人が困っていた場面"
         "に戻って描く（前の章の文と同じ言い方で終えない）（手本：「次の日、あの同じ場面で、"
-        "また自分を責める言葉が浮かぶ。今度の{persona_name}は、浮かんだ言葉をその場で記録に書き換え"
-        "る。」。手本の「あの同じ場面で」には、この回の前の章までの語りの場所と時を入れる）。"
+        "また自分を責める言葉が浮かぶ。今度の{persona_name}は、自分の名前から書き出し、抱えた束と"
+        "終えた束だけを書く。」。手本の「あの同じ場面で」には、この回の前の章までの語りの場所と時を"
+        "入れる）。"
         + OWN_SCENES
-        + "提案の文と同じ言葉を十二字以上続けず、"
-        "提案に無い行いを足さない。段落を変え、この回で考えたことを、一つか二つの文で「私たち」"
+        + "提案の文と同じ言葉を十二字以上続けず、提案に無い行いを足さない。提案の条件を落とさない・"
+        "似た別の言葉に替えない。段落を変え、この回で考えたことを、一つか二つの文で「私たち」"
         "の明日につなげる（手本：「全部が片づく日は、来ないのかもしれない。それでも、"
         "今日の終わりは決められる。」）。そのあと「あなたも、明日、この中のどれか一つを試してみてほ"
         "しい。」と一度だけ呼びかけ、コメントを募る（手本：「試したこと、試せなかったことを、"
@@ -433,8 +441,7 @@ S_OPENING_GUIDES = {
         "例え話の断り（「たとえば〜がいるとしよう」）は、この章で一度だけ言う（ほかの章では言わない"
         "）。\n"
         "- 考え：段落を変え、その場面を「私たち」の話に広げる（手本：「この人だけだろうか。"
-        "やり残した日の私たちはつい、自分の仕事が遅いせいだと思う。」）。数字はこのあと見ると一言で"
-        "言う（手本：「数字で見てみる。」）。\n"
+        "やり残した日の私たちはつい、自分の仕事が遅いせいだと思う。」）。\n"
         "- 道しるべ："
         + _OPENING_SIGNPOST
         + "\n"
@@ -454,8 +461,8 @@ S_OPENING_GUIDES = {
         "{{question2:鍵}}。」。後半の問いが無い回は、はじめの記号だけ。記号をかぎかっこで囲まない）"
         "。問いの記号の文の言い回しは変えず、前後に自分の言葉で一文ずつ足してよい（手本：「今回は、"
         "この問いから始めたい。」）。\n"
-        "- 道しるべ：段落を変え、この回で何を手がかりに考えるかを一言で言い（手本：「数字と、"
-        "昔の人の言葉と、一つの物語で考えていく。」）、答えの数を言って終える（手本：「"
+        "- 道しるべ：段落を変え、この回で何を手がかりに考えるかを一言で言い（手本：「昔の人の言葉"
+        "と、一つの物語も手がかりにする。」）、先に数字を見ることと、答えの数を言って終える（手本：「"
         "{answers_line}」）。答えはまだ言わない（答えの記号は使えない。自分の言葉でも答えを先に言わ"
         "ない）。\n" + _OPENING_RULES + _OPENING_NO_PERSONA
     ),
@@ -505,8 +512,8 @@ def answers_line(data: EpisodeData) -> str:
     """はじめの章の終わりで言う、答えの数の文（手本の {answers_line}）。"""
     n = len(answer_chapter_ids(data))
     if 2 <= n < len(COUNT_WORDS):
-        return f"私の答えを{COUNT_WORDS[n]}つ、順番に話していく。"
-    return "私の答えを、これから話していく。"
+        return f"まず数字を見て、それから私の答えを{COUNT_WORDS[n]}つ、順番に話していく。"
+    return "まず数字を見て、それから私の答えを話していく。"
 
 
 def answer_no(chapter: dict[str, Any], data: EpisodeData) -> str:
@@ -587,6 +594,18 @@ class SChapterDraft:
     comment_prompt: str = ""
     # 形の問題（出力が読めなかった：UNREADABLE）。流れは検査の問題と同じに扱う
     issues: list[str] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class Again:
+    """同じ章をもう一度書かせるときに、書き手に見せるもの。"""
+
+    now: SChapterDraft | None = None  # いまの語り（検査に止められた版か、保存した台本の章）
+    orders: Sequence[str] = ()  # 直してほしい所（koten script --rewrite の注文）
+    later: Sequence[dict[str, Any]] = ()  # この章のあとの、書き直さない章
+
+
+FIRST_TIME = Again()  # はじめて書く章（見せるものは無い）
 
 
 def _seconds(chapter: dict[str, Any], tolerance: float, over: float) -> tuple[int, int, int]:
@@ -676,11 +695,13 @@ class SWriter:
         *,
         previous: list[dict[str, Any]],
         feedback: list[str],
+        again: Again = FIRST_TIME,
     ) -> SChapterDraft:
-        """1 章を書かせる。previous は書き終えた章（build の形）、feedback は前の問題。出力が 3 回
-        読めなければ、見出しの段落だけの章に問題 UNREADABLE を付けて返す（流れが書き直させる）。"""
+        """1 章を書かせる。previous は書き終えた章（build の形）、feedback は前の問題、again は
+        書き直しで見せるもの。出力が 3 回読めなければ、見出しの段落だけの章に問題 UNREADABLE を
+        付けて返す（流れが書き直させる）。"""
         system = with_persona(self.system, data)  # 人物が無ければ ValueError（AI を呼ぶ前）
-        user = self.user_prompt(chapter, data, previous=previous, feedback=feedback)
+        user = self.user_prompt(chapter, data, previous=previous, feedback=feedback, again=again)
         slots = plan_slots(data.plan).get(chapter["chapter_id"], ())
         take = human_chapter(data.plan)["chapter_id"] == chapter["chapter_id"]
         schema = chapter_schema(S_CHAPTER_SCHEMA, slots)
@@ -707,6 +728,7 @@ class SWriter:
         *,
         previous: list[dict[str, Any]],
         feedback: list[str],
+        again: Again = FIRST_TIME,
     ) -> str:
         role = chapter["role"]
         aim, lo, hi = _seconds(chapter, self.cfg.length_tolerance, self.cfg.s_length_over)
@@ -714,10 +736,8 @@ class SWriter:
         guide = _guide(chapter, data)
         slots = plan_slots(data.plan).get(chapter["chapter_id"], ())
         if slots:  # 猫を入れる回の、置ける所のある章だけ（ほかは今と同じ文）
-            guide = f"{guide}\n\n{listener_guide(slots)}"
-        fb = ""
-        if feedback:
-            fb = "\n前回の語りの問題（必ず直す）：\n" + "\n".join(f"- {x}" for x in feedback)
+            guide = f"{guide}\n\n{listener_guide(slots, role)}"
+        resolver = resolver_for(data)
         return fill(
             self.user_tpl,
             worries="\n".join(f"- {w['worry_id']}：{w['text']}" for w in data.plan["worries"]),
@@ -738,8 +758,8 @@ class SWriter:
             own_chars=max(int(aim * per_min / 60) - fixed, 100),
             allowed=_allowed(chapter, data),
             needs="\n".join(f"- {n.why}" for n in needs(chapter, data)) or "（なし）",
-            previous=_previous(previous, resolver_for(data)),
-            feedback=fb,
+            previous=_previous(previous, resolver),
+            feedback=_again_text(again, feedback, resolver),
         )
 
     def build(
@@ -1166,6 +1186,46 @@ def _ending_notes(data: EpisodeData) -> list[str]:
         "十二字以上続けず、提案に無い行いを足さない）：",
         *(f"  ・{p}" for p in proposals),
     ]
+
+
+def _as_written(draft: SChapterDraft) -> str:
+    """章を、書き手が書いた形（見出し・段落・題・問いかけ。記号のまま）の行に戻す。猫の言葉は、置か
+    れた所に出す（返事が猫のあとに来ているかが分かるように）。語りの無い章（答えを読めなかった）は
+    空。"""
+    segs = [s for s in draft.chapter["segments"] if s["kind"] != "transition"]
+    if all(is_listener(s) for s in segs):
+        return ""
+    lines = [f"見出し：{draft.chapter['title']}"]
+    lines += [
+        f"猫の言葉（{s['slot']}）：{s['text']}" if is_listener(s) else s["text"] for s in segs
+    ]
+    if draft.episode_title:
+        lines.append(f"動画のタイトル案：{draft.episode_title}")
+    if draft.comment_prompt:
+        lines.append(f"コメントへの問いかけ：{draft.comment_prompt}")
+    return "\n".join(lines)
+
+
+def _again_text(again: Again, feedback: Sequence[str], resolver: Resolver) -> str:
+    """書き直しで渡す文：いまの語り・直してほしい所・あとの章の語り・前回の語りの問題（あるもの
+    だけを、この順で）。はじめて書く章は空。"""
+    parts = []
+    if again.now is not None and (now := _as_written(again.now)):
+        parts.append(
+            "この章の、いまの語り（記号のまま。1 行が 1 段落。直す所のほかは、いまの文をそのまま"
+            f"残してよい）：\n{now}"
+        )
+    if again.orders:
+        parts.append("直してほしい所（必ず直す）：\n" + "\n".join(f"- {x}" for x in again.orders))
+    if again.later:
+        parts.append(
+            "この章のあとの章の語り（もう決まっていて、変えない。この章で先に言ってしまわない。"
+            "食い違うことを書かない。あとの章が「」で引いている、この章の言葉は、同じ言葉のまま残す。"
+            f"同じ言い方で文を終えない）：\n{_previous(list(again.later), resolver)}"
+        )
+    if feedback:
+        parts.append("前回の語りの問題（必ず直す）：\n" + "\n".join(f"- {x}" for x in feedback))
+    return "\n" + "\n\n".join(parts) if parts else ""
 
 
 def tail_cut(text: str, limit: int = PREVIOUS_MAX) -> str:

@@ -9,6 +9,11 @@
   比べると、長い作品では自分の言葉の要約でも並びの多くがどこかにあるため）
 - 根拠のチャンク：文ごとにあるか・渡した本文の番号か・1 つの区切りの中か（判定役が区切りの
   本文をまるごと見て 1 文を照らせるように）
+- 声で聞くだけで分かるための決まり（listening_issues。2026-12-30。小説のあらすじと、古典でない
+  作品の人物の状況だけ）：1 文の字数・名前の数・あらすじが話の前の半分のことだけか
+
+どれも、下書きを作るときの確かめ。台帳の読み込み（ledger.py）では見ないので、前の決まりで書いた
+行も、そのまま使える。
 
 本文と比べるときは、区切りの［c番号］の印を除いたチャンクの本文と比べる（印の数字を本文の数に
 数えない）。
@@ -31,6 +36,10 @@ from koten.worries.master import keyword_block
 QUOTES = re.compile(r"[「」『』]")
 NOT_IN_TEXT = re.compile(r"\{\{|\}\}|※|（注|\(注|AI|ＡＩ")
 DIGITS = re.compile(r"[0-9]+")
+# 声で聞くだけで分かるための決まり（2026-12-30）
+SENTENCE_CHARS = 50  # 1 文の字数の上（「。」も数える）
+NAMES_MAX = 2  # 文に出す名前（人と、名前のある動物）の数の上
+SHORT_WORK = 10  # 渡したチャンクがこれより少ない短い作品では、話の後ろ半分かどうかを見ない
 # 作中の一人称の「私」。あとに助詞・「自身」「たち」などが続く形だけ（「私立」「私的」「私語」は
 # 当たらない）。「公私」は前の字で除く。長い続きを先に並べる
 FIRST_PERSON = re.compile(
@@ -117,6 +126,67 @@ def _share_issues(
         if share >= CLOSE_SHARE:
             out.append(
                 f"文 {i} が根拠の本文の言い回しに近すぎる（{GRAM}字の並びの{share:.0%}が同じ）"
+            )
+    return out
+
+
+def listens(kind: str, material: StoryMaterial) -> bool:
+    """声で聞くための決まりを当てる行か。どんな本か（about）と古典の決まりは、前のまま。"""
+    return kind != "about" and not material.canon
+
+
+def listening_issues(
+    text: str,
+    kind: str,
+    material: StoryMaterial,
+    *,
+    support: Sequence[Sequence[int]],
+    names: Sequence[str] | None,
+) -> list[str]:
+    """声で聞くだけで分かるための決まり。names は下書き役が答えた、文で使った名前の一覧（無ければ
+    None）。一覧に書き落とした名前は、コードでは分からない（判定役が「書き方の決まり」で見る）。"""
+    if not listens(kind, material):
+        return []
+    out = [
+        f"文 {i} が長い（{len(s)}字。1 文は {SENTENCE_CHARS} 字まで。文を分ける）"
+        for i, s in enumerate(split_sentences(text), start=1)
+        if len(s) > SENTENCE_CHARS
+    ]
+    if names is None:
+        out.append("names（文で使った名前の一覧）が無い")
+    else:
+        used = list(dict.fromkeys(names))
+        out += [
+            f"names の「{n}」が文に無い（文で使った名前を、文に書いたとおりに並べる）"
+            for n in used
+            if n not in text
+        ]
+        if len(used) > NAMES_MAX:
+            out.append(
+                f"名前が {len(used)} つ（{'・'.join(used)}）。名前は {NAMES_MAX} つまで"
+                "（ほかは「今の妻」「母」のように、関係や仕事で呼ぶ）"
+            )
+    if kind == "synopsis":
+        out += _back_half_issues(support, material)
+    return out
+
+
+def _back_half_issues(support: Sequence[Sequence[int]], material: StoryMaterial) -> list[str]:
+    """あらすじの根拠が、話の後ろ半分のチャンクにあるか。
+
+    あらすじのすぐあとに、話の途中の一つの場面を読む。あらすじが先の出来事まで言うと、
+    出来事の順番が逆になる。
+    """
+    given = sorted(n for w in material.windows for n in w.numbers)
+    if len(given) < SHORT_WORK:
+        return []
+    back = given[(len(given) + 1) // 2 :]
+    out = []
+    for i, nums in enumerate(support, start=1):
+        if late := [n for n in dict.fromkeys(nums) if n in back]:
+            out.append(
+                f"文 {i} の根拠{''.join(f'［c{n}］' for n in late)}は話の後ろ半分"
+                f"（［c{back[0]}］から）。あらすじは話の始まりの状況だけにする"
             )
     return out
 

@@ -147,7 +147,7 @@ def test_the_texts_are_the_checked_words_as_they_are():
         "2020年　4.2%",
         "あいだの年（折れ線の点）：2019年 6.4%",
         "出典：「労働力調査」（総務省）を加工して作成",
-        COMPARE["screen_year_notes"][0],
+        "労働力調査：2019年から、一部の地域ではネットでも答えられる",
     ]
     assert screens()[0].texts == [
         "はたらけど／はたらけど",

@@ -27,7 +27,7 @@ from koten.canon.build import author_id
 from koten.cli import _echo_thesis, app
 from koten.config import DEFAULT_CONFIG_DIR, load_settings
 from koten.db import HUMAN_CHECKER, connect
-from koten.findings import build_findings, read_findings
+from koten.findings import build_findings, finding_shas, read_findings
 from koten.index.build import cache_path
 from koten.plan.persona import load_personas, persona_line
 from koten.plan.planner import (
@@ -216,7 +216,7 @@ def test_plan_s_shape(s_env):  # R2-43：物語は最後のまとめの章（202
     assert set(plan["stats"]) == {k for c in plan["chapters"] for k in c["stat_ids"]}
     assert plan["storyline"]["brief"]
     story = next(c for c in plan["chapters"] if c["role"] == "story")
-    lo, hi = (115, 140) if story["fact_ids"] else (110, 130)  # 事実が付けば 5〜10 秒足す
+    lo, hi = (105, 130) if story["fact_ids"] else (100, 120)  # 事実が付けば 5〜10 秒足す
     assert lo <= sec["story"] <= hi
     assert len(story["candidate_ids"]) == 1 and story["shows"] and story["kind"]
     assert len(story["synopsis_ids"]) == len(story["scene_ids"]) == 1  # 段3-4：中身は下の試し
@@ -349,8 +349,8 @@ def test_s_range_and_spill_seconds():  # R2-38・裁き R7-2
     assert s_range(spec["coping_extra"], {**extra, "basis": {}}, study=False) == (90, 130)
     assert s_range(spec["recap"], {"role": "recap"}, study=False) == (25, 35)
     story = {"role": "story", "fact_ids": ["F-1"]}
-    assert s_range(spec["story"], story, study=False) == (115, 140)
-    assert s_range(spec["story"], {**story, "fact_ids": []}, study=False) == (110, 130)
+    assert s_range(spec["story"], story, study=False) == (105, 130)
+    assert s_range(spec["story"], {**story, "fact_ids": []}, study=False) == (100, 120)
     assert s_range(spec["stats_now"], {"role": "stats_now"}, study=True) == (45, 65)
     chapters = [
         {"role": r, "target_sec": n}
@@ -465,6 +465,76 @@ def test_refusals_and_versions(s_env):
     assert refresh_facts(p.conn, a_plan, p.formats)["schema_version"] == "1.3"
 
 
+def with_two_studies(plan, conn):
+    """決まりの前（2026-12-28 より前）に作った企画と同じ形：答えが 2 つ以上あるのに、対処法の章が
+    なぜの研究と試した研究の両方を読む。"""
+    ch = next(c for c in plan["chapters"] if c["role"] == "coping")
+    ch["finding_ids"] = ["FN-s-why", *ch["finding_ids"]]
+    ch["basis"] = {**ch["basis"], "why": "FN-s-why"}
+    plan["findings"] = {**plan["findings"], **finding_shas(conn, ["FN-s-why"])}
+    return plan
+
+
+def test_refresh_facts_keeps_one_study_per_answer(s_env):
+    """前の決まりで作った企画も、付け直すと、研究が 1 つの答えに 1 つまでになる（1 本目の動画の
+    企画は、三つ目の答えで研究を 2 つ紹介し、1 つは前の章と同じ論文だった）。"""
+    p = make_planner(s_env, cfg=S_CFG)
+    plan = p.plan("S", worry_id="W0007", now=NOW)
+    old = with_two_studies(copy.deepcopy(plan), p.conn)
+    after = refresh_facts(p.conn, old, p.formats)
+    ch = {c["role"]: c for c in after["chapters"]}
+    assert ch["coping"]["basis"] == {"why": None, "tested": "FN-s-try", "differs": None}
+    assert ch["coping"]["finding_ids"] == ["FN-s-try"]
+    assert set(after["findings"]) == {"FN-s-try", "FN-s-study1", "FN-s-study2"}
+    assert after["thesis"] == plan["thesis"]  # 根拠の記録（回の筋）は、両方のまま
+    assert secs(after) == secs(plan) and after["target_total_sec"] == plan["target_total_sec"]
+
+
+def test_refresh_facts_keeps_both_studies_of_a_single_answer(s_env):
+    """答えが 1 つの回は、なぜの研究と試した研究の両方を読む（決まりは答えが 2 つ以上の回だけ）。"""
+    write_targets(s_env.config_dir, [T_AFTER], owner=["t_after"])
+    p = make_planner(s_env, cfg=S_CFG)
+    plan = p.plan("S", worry_id="W0007", now=NOW)
+    ch = next(c for c in plan["chapters"] if c["role"] == "coping")
+    assert ch["finding_ids"] == ["FN-s-why", "FN-s-try"]
+    after = refresh_facts(p.conn, copy.deepcopy(plan), p.formats)
+    got = next(c for c in after["chapters"] if c["role"] == "coping")
+    assert (got["finding_ids"], got["basis"]) == (ch["finding_ids"], ch["basis"])
+    assert after["findings"] == plan["findings"]
+
+
+def test_one_paper_is_introduced_once(s_env):
+    """同じ論文から書いた 2 つの行は、1 回に 1 度だけ（「〜らが、〜年に発表したものだ」が 2 度出て、
+    別の研究のように聞こえるため）。答えの章で読む行と同じ論文の行を、「今の働く人では」の章で
+    読まない。その章の 2 つの行どうしも同じ。"""
+    p = make_planner(s_env, cfg=S_CFG)
+
+    def studies(**doi):
+        with p.conn:
+            for fid, d in doi.items():
+                p.conn.execute(
+                    "UPDATE findings SET doi = ? WHERE finding_id = ?", (d, f"FN-s-{fid}")
+                )
+        plan = p.plan("S", worry_id="W0007", now=NOW)
+        ch = {c["role"]: c["finding_ids"] for c in plan["chapters"]}
+        return ch["coping"], ch["study"]
+
+    assert studies(**{"try": "10.1/Same", "study1": "10.1/same"}) == (
+        ["FN-s-try"],
+        ["FN-s-study2", "FN-s-study3"],
+    )
+    # 「今の働く人では」の章の中の 2 つ
+    assert studies(**{"try": "10.1/other", "study2": "10.1/same"}) == (
+        ["FN-s-try"],
+        ["FN-s-study1", "FN-s-study3"],
+    )
+    # 章で読まない「なぜ」の研究と同じ論文でも、紹介は 1 度なので読んでよい
+    assert studies(why="10.1/why", study1="10.1/why", study2="10.1/two") == (
+        ["FN-s-try"],
+        ["FN-s-study1", "FN-s-study2"],
+    )
+
+
 def test_refresh_facts_keeps_the_s_plan(s_env):  # R2-38・R2-43
     p = make_planner(s_env, cfg=S_CFG)
     plan = p.plan("S", worry_id="W0007", now=NOW)
@@ -489,12 +559,12 @@ def test_refresh_facts_keeps_the_s_plan(s_env):  # R2-38・R2-43
     )
     assert ch["story"]["fact_ids"] == ["A-s-story"] and after["facts"] == {"A-s-story": "x"}
     sec = secs(after)
-    assert 115 <= sec["story"] <= 140 and sec["story"] > secs(plan)["story"]
+    assert 105 <= sec["story"] <= 130 and sec["story"] > secs(plan)["story"]
     assert after["target_total_sec"] == sum(sec.values()) == S_TOTAL_SEC[0]
-    # 事実があれば、企画のときにも物語の章に付き、115〜140 秒になる
+    # 事実があれば、企画のときにも物語の章に付き、105〜130 秒になる
     again = p.plan("S", worry_id="W0007", now=NOW)
     story = next(c for c in again["chapters"] if c["role"] == "story")
-    assert story["fact_ids"] == ["A-s-story"] and 115 <= story["target_sec"] <= 140
+    assert story["fact_ids"] == ["A-s-story"] and 105 <= story["target_sec"] <= 130
     assert again["target_total_sec"] == S_TOTAL_SEC[0] and again["facts"] == {"A-s-story": "x"}
 
 

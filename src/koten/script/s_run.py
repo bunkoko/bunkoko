@@ -19,6 +19,10 @@
 5. 台本にまとめ、回をまたぐ検査・画面の文字（章の screen）・説明欄（description）・題と問いかけ・
    G6・長さの見積もり・研究と事実の記録・スキーマを通して script_done で保存する
 
+章だけの書き直し（rewrite。koten script --rewrite）：保存した台本のうち、注文のある章だけを、
+いまの語りと注文を見せて書き直させる。ほかの章は検査だけを通して今の語りのまま残し（今の決まりに
+合わなければ、その問題を渡して書き直させる）、画面の文字・説明欄・記録は全部を作り直す。
+
 状態の確かめ（_check_runnable）・G5/G2/G4（_early_gates）・台本ができたあとの確かめ（_finish：
 G6・尺・記録・スキーマ）・保存（_save）は run.py の A〜D と同じ関数（episode list・M6・承認が同じに
 読む。A〜D とずれないように）。
@@ -27,8 +31,10 @@ G6・尺・記録・スキーマ）・保存（_save）は run.py の A〜D と�
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Mapping, Sequence
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -67,6 +73,7 @@ from koten.script.run import (
     findings_record,
 )
 from koten.script.s_checks import (
+    END_TRIM,
     headline_issues,
     quoted_names,
     repeats_quote,
@@ -75,14 +82,16 @@ from koten.script.s_checks import (
 )
 from koten.script.s_judge import SJudge
 from koten.script.s_layers import description_lines, screen_items
-from koten.script.s_listener import CAT_PREFIX, is_listener
+from koten.script.s_listener import CAT_PREFIX, is_listener, plan_slots
 from koten.script.s_polish import YOMIYASU_VERSION, SPolisher
 from koten.script.s_writer import (
     S_FALLBACK_QUESTION,
+    Again,
     SChapterDraft,
     SWriter,
     _previous,
     _resolved,
+    _seconds,
     drafted_comment,
     drafted_title,
 )
@@ -95,6 +104,9 @@ SHORT_TODO = "uv run koten short todo --episode latest"
 SENJIN_HINT = "uv run koten senjin list で確かめるか、企画を作り直す"
 POLISH_TRIES = 2  # 推敲した章が検査か判定役で止まったら、問題を渡して 1 回だけ直し直させる
 MSG_ISSUES = 3  # 止めたときの状態の文に入れる問題の数
+# 章を今の語りのまま残すとき、一緒に残す視聴の注意の頭（題ははじめの章、問いかけはおわりの章が書く）
+KEPT_NOTES = {"opening": ("仮のタイトル",), "ending": ("問いかけ",)}
+QUOTED = re.compile(r"「([^「」]{8,})」")  # 前の章の言葉を引いたと見る「」（短い言葉は見ない）
 # 短い言い方の確かめの状態（shortlines.line_state）を、止める文と --show で言う言葉
 SHORT_STATE_JA = {
     "stale": "元の文が変わった",
@@ -239,6 +251,92 @@ def rename_persona(
     return old, new, count
 
 
+def read_orders(path: Path, episode_id: str) -> dict[str, list[str]]:
+    """章ごとの注文のファイル（koten script --rewrite）を読む。形は
+    {"episode_id": 回の ID, "chapters": {章の ID: ["直してほしい所", …]}}。違えば断る。"""
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        raise ScriptStateError(f"注文のファイル {path} を読めません（{e}）") from e
+    if not isinstance(raw, dict) or raw.get("episode_id") != episode_id:
+        raise ScriptStateError(f"注文のファイル {path} は {episode_id} のものではありません")
+    chapters = raw.get("chapters")
+    if not isinstance(chapters, dict) or not all(
+        isinstance(v, list) and v and all(isinstance(x, str) and x.strip() for x in v)
+        for v in chapters.values()
+    ):
+        raise ScriptStateError(
+            f"注文のファイル {path} の chapters には、章の ID ごとに、直してほしい所を並べて書く"
+        )
+    if not chapters:
+        raise ScriptStateError(f"注文のファイル {path} に、書き直す章がありません")
+    return chapters
+
+
+def _told(chapters: Sequence[dict[str, Any]]) -> str:
+    """章の語りの文（記号のまま。見出し・引用・猫の言葉は除く）。"""
+    return "\n".join(
+        s.get("text") or "" for c in chapters for s in c["segments"] if s["kind"] == "narration"
+    )
+
+
+def _stale_quotes(
+    chapter: dict[str, Any], before: Sequence[dict[str, Any]], after: Sequence[dict[str, Any]]
+) -> list[str]:
+    """章（chapter）が「」で引いた言葉のうち、書き直した章から消えたもの（はじめの章の問いを、
+    答えをまとめる章が引いているとき など）。before は書き直した章の前の語り、after は今の語り。"""
+    old, new = _told(before), _told(after)
+    quoted = [q.rstrip(END_TRIM) for q in QUOTED.findall(_told([chapter]))]
+    return [q for q in dict.fromkeys(quoted) if q in old and q not in new]
+
+
+def _stale_issue(quote: str) -> str:
+    return (
+        f"「{quote}」と引いているが、前の章を書き直したので、その言葉はもう無い。前の章までの"
+        "語りに今ある言葉で言い直す"
+    )
+
+
+def _saved_drafts(
+    episode_id: str,
+    script: dict[str, Any] | None,
+    plan: dict[str, Any],
+    ordered: Collection[str],
+) -> dict[str, SChapterDraft]:
+    """保存した台本の章を、書き手が書いた形に戻したもの（章の ID → 章）。画面の文字は持たない
+    （あとで作り直す）。長さの目安は企画の今の数、猫の言葉は企画の今の置き場所のものだけ。
+    章だけを書き直せないとき（台本が無い・企画の章と合わない・注文の章が無い）は断る。"""
+    if not script:
+        raise ScriptStateError(
+            f"{episode_id} の台本がまだありません（先に uv run koten script --episode latest）"
+        )
+    want = [(c["chapter_id"], c["role"]) for c in plan["chapters"]]
+    if [(c["chapter_id"], c["role"]) for c in script["chapters"]] != want:
+        raise ScriptStateError(
+            f"{episode_id} の台本と企画の章が合いません"
+            "（uv run koten script --episode latest --force で、全部を作り直す）"
+        )
+    if not ordered:
+        raise ScriptStateError("書き直す章がありません")
+    if unknown := [c for c in ordered if c not in dict(want)]:
+        raise ScriptStateError(f"{episode_id} に無い章です：{'、'.join(unknown)}")
+    slots = plan_slots(plan)
+    out = {}
+    for ch, spec in zip(script["chapters"], plan["chapters"], strict=True):
+        cid, role = ch["chapter_id"], ch["role"]
+        chapter = {k: v for k, v in ch.items() if k != "screen"}
+        chapter["target_sec"] = _seconds(spec, 0, 0)[0]
+        chapter["segments"] = [
+            s for s in ch["segments"] if not is_listener(s) or s["slot"] in slots.get(cid, ())
+        ]
+        out[cid] = SChapterDraft(
+            chapter,
+            episode_title=script["title"] if role == "opening" else "",
+            comment_prompt=(script.get("comment_prompt") or "") if role == "ending" else "",
+        )
+    return out
+
+
 def run_s_script(
     conn: sqlite3.Connection,
     ssd_root: Path,
@@ -254,18 +352,22 @@ def run_s_script(
     force: bool = False,
     listener: bool | None = None,
     polisher: SPolisher | None = None,
+    rewrite: Mapping[str, Sequence[str]] | None = None,
     log: Callable[[str], None] = lambda _: None,
     now: datetime | None = None,
 ) -> ScriptResult:
+    """rewrite（章の ID → 直してほしい所）を渡すと、保存した台本の、その章だけを書き直す。"""
     # 1. 回・形式・状態・企画の版（だめなら状態を変えずに断る）
     row = conn.execute(
-        "SELECT state, format, plan_json FROM episodes WHERE episode_id = ?", (episode_id,)
+        "SELECT state, format, plan_json, script_json, verification_json FROM episodes "
+        "WHERE episode_id = ?",
+        (episode_id,),
     ).fetchone()
     if row is None:
         raise ScriptStateError(f"{episode_id} という回はありません")
     if row["format"] != "S":
         raise ScriptStateError(f"{episode_id} は形式 S の回ではありません（形式 {row['format']}）")
-    _check_runnable(episode_id, row["state"], force)
+    _check_runnable(episode_id, row["state"], force or rewrite is not None)
     plan = json.loads(row["plan_json"])
     version = str(plan.get("schema_version") or "")
     if _version(version) < _version(MIN_PLAN_VERSION):
@@ -273,11 +375,21 @@ def run_s_script(
         raise ScriptStateError(
             f"企画が古い版（{version}）。uv run koten plan --worry {worry} で作り直す"
         )
+    old_script = json.loads(row["script_json"] or "null") if rewrite is not None else None
+    old_checks = json.loads(row["verification_json"] or "{}") if rewrite is not None else {}
+    saved: dict[str, SChapterDraft] = {}  # 保存した台本の章（章だけを書き直すとき）
+    if rewrite is not None:
+        cat = plan.get("listener") if listener is None else listener
+        saved = _saved_drafts(episode_id, old_script, {**plan, "listener": cat}, rewrite)
 
     verification = _start(writer.llm.name, judge.llm.name, now)
 
-    def error(msg: str) -> ScriptResult:
-        return _save(conn, episode_id, "error", msg, False, None, verification, log)
+    def error(msg: str, review: bool = False) -> ScriptResult:
+        if rewrite is None:
+            return _save(conn, episode_id, "error", msg, review, None, verification, log)
+        # 章だけの書き直しが止まったら、回の状態も前の台本も記録も変えない（前の台本で先へ進める）
+        log(f"{episode_id}：書き直しが止まった（前の台本のまま。{msg}）")
+        return ScriptResult(episode_id, "error", msg, review, None, verification)
 
     # 例え話の人物の無い前の企画は、AI を呼ぶ前に企画と同じ選び方で選んで書き足す（--force で
     # 作り直しても同じ人になる。2026-12-20 オーナー 質問3）
@@ -335,7 +447,9 @@ def run_s_script(
     except (ShortLinesError, SenjinError, SayingsError, TargetsError, PersonaError) as e:
         return error(f"台帳を読めない：{e}")
     if msg := _early_gates(conn, data, categories, verification, work_episodes, author_episodes):
-        return error(msg)
+        # 安全・ライセンス・再使用の間隔の止めは、章だけの書き直しでも回を止める（前の台本でも
+        # 声と動画へ進ませない）
+        return _save(conn, episode_id, "error", msg, False, None, verification, log)
 
     # 3. AI を呼ぶ前の止め：記号が解けなくなるもの。直し方の違う止めも、まとめて 1 度に出す
     #    （企画の作り直しで直るものを先に）
@@ -377,25 +491,77 @@ def run_s_script(
     length_notes: list[str] = []
     viewing: list[str] = []
 
-    def attempt(chapter: dict[str, Any]) -> tuple[SChapterDraft, list[str], list[str], str | None]:
-        """（版, 検査の問題, 判定役の問題, 長さの問題）。検査と判定役が通った版があれば、いちばん
-        新しいその版。"""
+    # 題と問いかけは A〜D の決まりに加えて、章の見出しと同じ決まり（数字・数の言い方・研究と調査の
+    # 言葉・効き目を入れない。s_checks.headline_issues）で見る
+    def title_problems(title: str) -> list[str]:
+        bad = gates.title_issues(title, data)
+        if title:
+            # 引用した最近の人の名前と言葉を、動画を見せるための看板にしない（docs/sayings.md）
+            bad += headline_issues(title, "タイトル", sorted(quoted_names(data)))
+            if repeats_quote(title, data):
+                bad.append("タイトルに、引用した言葉を入れない")
+        return bad
+
+    def question_problems(question: str) -> list[str]:
+        return gates.question_issues(question, data, categories) + headline_issues(
+            question, "問いかけ"
+        )
+
+    def word_problems(draft: SChapterDraft) -> list[str]:
+        """動画のタイトル案（はじめの章）と、コメントへの問いかけ（おわりの章）の問題。書き手に
+        伝えて直させるが、直らなくても回は止めない（仮の題・決まった問いにする）。"""
+        role = draft.chapter["role"]
+        if role == "opening":
+            return title_problems(draft.episode_title)
+        if role == "ending":
+            question = draft.comment_prompt
+            return question_problems(question) if question else ["問いかけ（comment_prompt）が無い"]
+        return []
+
+    def clashes(chapter: dict[str, Any], later: Sequence[dict[str, Any]]) -> list[str]:
+        """この章のせいで、あとの書き直さない章が検査に当たるようになる所（同じ言い方の繰り返し）。
+        書き手に伝えて、この章のほうを直させる（直らなければ、あとの章を書き直して進む）。"""
+        out = []
+        for i, c in enumerate(later):
+            if s_chapter_issues(c, data, previous=[*done, *later[:i]]):
+                continue  # この章が無くても当たる章は、どのみち書き直す
+            bad = s_chapter_issues(c, data, previous=[*done, chapter, *later[:i]])
+            out += [
+                f"変えない、あとの章（{c['chapter_id']}）とぶつかるので、この章のほうを変える：{x}"
+                for x in bad
+            ]
+        return out
+
+    def attempt(
+        chapter: dict[str, Any], again: Again, feedback: list[str], gone: Sequence[str] = ()
+    ) -> tuple[SChapterDraft, list[str], list[str], str | None]:
+        """（版, 検査の問題, 判定役の問題, 長さの問題）。検査と判定役が通った版があれば、残った問題
+        （長さ・題や問いかけやあとの章とのぶつかり）のいちばん少ない版（同じなら新しいほう）。
+        書き直しでは、止まった版の語りも書き手に見せる（良い所を残せるように）。gone は、前の章の
+        書き直しで消えた言葉（書き直した版でも引いていれば、直させる）。"""
         previous_text = _previous(done, resolver)
-        feedback: list[str] = []
         passed: tuple[SChapterDraft, list[str], list[str], str | None] | None = None
+        fewest = 0
         for n in range(cfg.retries + 1):
-            draft = writer.write_chapter(chapter, data, previous=list(done), feedback=feedback)
+            draft = writer.write_chapter(
+                chapter, data, previous=list(done), feedback=feedback, again=again
+            )
             # 読めなかった答えは、その問題だけを伝える（要る記号が無いなどの話にしない）
             checks = draft.issues or s_chapter_issues(draft.chapter, data, previous=list(done))
-            length = None
+            length, words = None, []
             if not draft.issues:
                 length = chapter_length_issue(draft.chapter, resolver, cfg, over=cfg.s_length_over)
+                words = word_problems(draft) + clashes(draft.chapter, again.later)
+                words += [_stale_issue(q) for q in gone if f"「{q}" in _told([draft.chapter])]
+                again = replace(again, now=draft)
             judged = [] if checks else judge.judge(draft.chapter, data, previous_text=previous_text)
             if not checks and not judged:
-                passed = (draft, [], [], length)
-                if length is None:
+                left = (length is not None) + bool(words)
+                if passed is None or left <= fewest:
+                    passed, fewest = (draft, [], [], length), left
+                if not left:
                     break
-            feedback = checks + ([length] if length else []) + judged
+            feedback = checks + ([length] if length else []) + words + judged
             if n < cfg.retries:
                 log(
                     f"  {chapter['chapter_id']}：書き直し（{n + 1}回目）{'、'.join(feedback)[:120]}"
@@ -471,21 +637,67 @@ def run_s_script(
         log("  コメントへの問いかけ：yomiyasu で推敲した")
         return after, {"state": "polished", "before": question, "after": after}
 
-    def question_problems(question: str) -> list[str]:
-        return gates.question_issues(question, data, categories) + headline_issues(
-            question, "問いかけ"
-        )
+    def keep(draft: SChapterDraft) -> None:
+        """保存した台本の章を、今の語りのまま使う。推敲の記録と視聴の注意も、前のものを残す。"""
+        cid, role = draft.chapter["chapter_id"], draft.chapter["role"]
+        records = (old_checks.get("polish") or {}).get("chapters") or []
+        polished_log.extend(x for x in records if x["chapter_id"] == cid)
+        heads = (f"{cid} は", *KEPT_NOTES.get(role, ()))
+        notes = (old_checks.get("viewing") or {}).get("issues") or []
+        viewing.extend(x for x in notes if x.startswith(heads))
+        was = next(c for c in (old_script or {})["chapters"] if c["chapter_id"] == cid)
+        for seg in was["segments"]:
+            if is_listener(seg) and seg not in draft.chapter["segments"]:
+                viewing.append(
+                    f"{cid} は猫の言葉「{seg['text']}」を外した"
+                    "（すぐあとの語りが、その言葉への返事のまま残っていないか読む）"
+                )
+        if x := chapter_length_issue(draft.chapter, resolver, cfg, over=cfg.s_length_over):
+            length_notes.append(f"{cid}：{x}")
+        kept.append(cid)
+        log(f"  {cid}：今の語りのまま")
 
-    for chapter in data.plan["chapters"]:
+    kept: list[str] = []  # 今の語りのまま残した章
+    failed: dict[str, str] = {}  # 注文どおりに書き直せなかった章 → わけ
+    ids = [c["chapter_id"] for c in data.plan["chapters"]]
+    for i, chapter in enumerate(data.plan["chapters"]):
         cid, role = chapter["chapter_id"], chapter["role"]
-        draft, checks, judged, length = attempt(chapter)
+        orders = list((rewrite or {}).get(cid, ()))
+        broken: list[str] = []  # 今の語りの、今の決まりに合わない所
+        gone: list[str] = []
+        if cid in saved:
+            redone = [saved[c].chapter for c in ids[:i] if c not in kept]
+            gone = _stale_quotes(saved[cid].chapter, redone, done)
+            broken = s_chapter_issues(saved[cid].chapter, data, previous=list(done))
+            broken += [_stale_issue(q) for q in gone]
+            if not broken and not orders:
+                keep(saved[cid])
+                drafts.append(saved[cid])
+                done.append(saved[cid].chapter)
+                continue
+            if not orders:
+                why = "、".join(broken)[:120]
+                log(f"  {cid}：今の語りが今の決まりに合わないので書き直す（{why}）")
+        later = [saved[c].chapter for c in ids[i + 1 :] if c in saved and c not in (rewrite or {})]
+        again = Again(now=saved.get(cid), orders=orders, later=later)
+        draft, checks, judged, length = attempt(chapter, again, broken, gone)
         if checks or judged:
-            # 直らない章があれば回を止める（章を外して進めない。残りの章は書かせない）
             where = f"{cid}（{role}）"
+            why = f"{where}：{'、'.join((checks or judged)[:MSG_ISSUES])}"
+            if orders and not broken:
+                # 今の語りは今の決まりに合うので、この章だけ残して、ほかの章の書き直しを生かす
+                failed[cid] = why
+                viewing.append(f"{cid} は注文どおりに書き直せず、前の語りのまま（{why[:120]}）")
+                log(f"  {cid}：注文どおりに書き直せなかった（{why[:120]}）")
+                keep(saved[cid])
+                drafts.append(saved[cid])
+                done.append(saved[cid].chapter)
+                continue
+            # 直らない章があれば回を止める（章を外して進めない。残りの章は書かせない）
             verification["G1"] = gates._gate([f"{where}：{x}" for x in checks])
             verification["G3"] = gates._gate([f"{where}：{x}" for x in judged])
             log(f"  {cid}：検査・判定役の問題が直らないので止めます")
-            return error(f"{where}：{'、'.join((checks or judged)[:MSG_ISSUES])}")
+            return error(why)
         if length:
             length_notes.append(f"{cid}：{length}")
             log(f"  {cid}：長さは書き直しても目安に収まらなかった（注にして進む）")
@@ -502,6 +714,11 @@ def run_s_script(
             "model": polisher.llm.name,
             "chapters": polished_log,
         }
+    if rewrite is not None:
+        if len(kept) == len(ids):  # どの章も書き直せなかった
+            return error("、".join(failed.values()))
+        asked = {c: list(x) for c, x in rewrite.items()}
+        verification["rewrite"] = {"orders": asked, "kept": kept, "failed": failed}
 
     # 5. 台本にまとめる
     script = writer.assemble(data, drafts)
@@ -511,15 +728,7 @@ def run_s_script(
     for ch in script["chapters"]:
         ch["screen"] = screen_items(ch, data)
     script["description"] = description_lines(script, data)
-    # 題と問いかけは A〜D の決まりに加えて、章の見出しと同じ決まり（数字・数の言い方・研究と調査の
-    # 言葉・効き目を入れない。s_checks.headline_issues）で見る
-    title = drafted_title(drafts)
-    # 引用した最近の人の名前と言葉を、動画を見せるための看板にしない（docs/sayings.md）
-    bad = gates.title_issues(title, data)
-    bad += headline_issues(title, "タイトル", sorted(quoted_names(data))) if title else []
-    if title and repeats_quote(title, data):
-        bad.append("タイトルに、引用した言葉を入れない")
-    if bad:
+    if bad := title_problems(drafted_title(drafts)):
         # 直らないタイトル案は使わず、悩みの文を仮のタイトルにする（確認のときに人が直す）
         script["title"] = data.plan["worries"][0]["text"]
         viewing.append(f"仮のタイトルにした（{'、'.join(bad)}）")
@@ -530,8 +739,12 @@ def run_s_script(
         script["comment_prompt"] = S_FALLBACK_QUESTION
         viewing.append(f"問いかけを決まった問いにした（{'、'.join(bad)}）")
     elif polisher is not None:
-        script["comment_prompt"], rec = polish_question(question)
-        verification["polish"]["question"] = rec
+        if ids[-1] in kept:  # おわりの章が今のままなら、問いかけも前に推敲したもの
+            rec = (old_checks.get("polish") or {}).get("question")
+        else:
+            script["comment_prompt"], rec = polish_question(question)
+        if rec:
+            verification["polish"]["question"] = rec
     verification["G1"] = gates._gate([])
     verification["G3"] = gates._gate([])
     review, errors = _finish(
@@ -540,13 +753,12 @@ def run_s_script(
         resolver,
         cfg,
         verification,
-        viewing=viewing,
+        viewing=list(dict.fromkeys(viewing)),
         length_notes=length_notes,
         records={"facts": facts_record, "findings": findings_record},
     )
     if errors:
-        msg = f"スキーマ：{'、'.join(errors)[:300]}"
-        return _save(conn, episode_id, "error", msg, review, None, verification, log)
+        return error(f"スキーマ：{'、'.join(errors)[:300]}", review)
     msg = gates.summarize(verification)
     return _save(conn, episode_id, "script_done", msg, review, script, verification, log)
 

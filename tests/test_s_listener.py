@@ -11,6 +11,7 @@ from koten.script.s_listener import (
     LISTENER_MAX,
     LISTENER_SLOTS,
     is_listener,
+    listener_guide,
     listener_on,
     place,
     plan_slots,
@@ -42,43 +43,72 @@ def test_constants():
 
 
 def test_plan_slots_by_role():
+    """数字の章は、先の章だけ頭の問いも置く。対処法の章は、どの答えの章にも、提案の前に 1 つ。物語の
+    章は、一節のあとの気持ちだけ（2026-12-30 の読み直し：答えの章が続く所で猫が黙ったままになり、
+    二つ目の数字の章と物語の章の頭の問いは、語り手が受けずに浮いていた）。"""
     plan = _plan()
     assert plan_slots(plan) == {
         "ch1": ("open", "after_stat"),
-        "ch2": ("open", "after_stat"),
+        "ch2": ("after_stat",),
         "ch3": ("open",),
         "ch4": ("open",),
-        "ch7": ("open", "after_story"),
+        "ch5": ("open",),
+        "ch7": ("after_story",),
     }
     assert sum(map(len, plan_slots(plan).values())) <= LISTENER_MAX
     assert plan_slots({**plan, "listener": False}) == {} and plan_slots({"chapters": []}) == {}
+    # 今を見てから昔と比べる回は、いまの数字の章が先
+    past, now = plan["chapters"][1:3]
+    first_now = [plan["chapters"][0], now, past, *plan["chapters"][3:]]
+    out = plan_slots({**plan, "chapters": first_now})
+    assert out["ch2"] == ("open", "after_stat") and out["ch1"] == ("after_stat",)
+
+
+def _chapters(*roles):
+    return {
+        "listener": True,
+        "chapters": [{"chapter_id": f"ch{i}", "role": r} for i, r in enumerate(roles)],
+    }
+
+
+def test_plan_slots_fill_an_episode_of_three_answers():
+    """答えが 3 つの回は、ちょうど上限の 8 か所（どの答えの章にも置ける）。"""
+    out = plan_slots(
+        _chapters(
+            *("opening", "stats_past", "stats_now", "study", "coping_work", "coping"),
+            *("coping_extra", "recap", "story", "ending"),
+        )
+    )
+    assert sum(map(len, out.values())) == LISTENER_MAX
+    assert [out[c] for c in ("ch4", "ch5", "ch6")] == [("open",)] * 3
+    assert "ch7" not in out and out["ch8"] == ("after_story",)
 
 
 def test_plan_slots_first_and_last_chapter_get_none_and_cap_drops_latest():
-    plan = {
-        "listener": True,
-        "chapters": [{"chapter_id": "ch0", "role": "study"}]
-        + [{"chapter_id": f"ch{i}", "role": "stats_now"} for i in range(1, 6)]
-        + [{"chapter_id": "ch6", "role": "story"}],
-    }
-    out = plan_slots(plan)
-    assert "ch0" not in out and "ch6" not in out
+    out = plan_slots(_chapters("study", *["coping"] * 9, "story"))
+    assert "ch0" not in out and "ch10" not in out  # はじめと終わりの章には置かない
     assert sum(map(len, out.values())) == LISTENER_MAX
-    assert out["ch1"] == ("open", "after_stat") and out["ch4"] == ("open", "after_stat")
-    assert "ch5" not in out
+    assert out["ch8"] == ("open",) and "ch9" not in out  # 後ろの章から外す
 
 
 def test_plan_slots_cap_drops_last_key_of_last_chapter_first():
-    chapters = [{"chapter_id": "ch0", "role": "opening"}]
-    chapters += [{"chapter_id": f"ch{i}", "role": "stats_now"} for i in range(1, 5)]
-    chapters += [{"chapter_id": "ch5", "role": "study"}, {"chapter_id": "ch6", "role": "story"}]
-    chapters += [{"chapter_id": "ch7", "role": "ending"}]
-    # 2*4 + 1 + 2 = 11 > 8：後ろの章から外す
-    out = plan_slots({"listener": True, "chapters": chapters})
-    assert sum(map(len, out.values())) == 8
-    assert "ch6" not in out and "ch5" not in out
-    assert out["ch3"] == ("open", "after_stat") and out["ch4"] == ("open", "after_stat")
-    assert out["ch1"] == ("open", "after_stat")
+    # 7 + 2 = 9 > 8：後ろの章の、最後の鍵から外す
+    out = plan_slots(_chapters("opening", *["coping"] * 7, "stats_past", "ending"))
+    assert sum(map(len, out.values())) == LISTENER_MAX
+    assert out["ch8"] == ("open",) and out["ch7"] == ("open",)
+
+
+def test_guide_tells_the_narrator_to_take_up_the_cats_words():
+    """すぐあとの語りは、猫の言葉を受けてから進む。対処法の章では、言い返したくなる気持ちでもよく、
+    直前の答えと食い違う問いにしない（1 本目の台本：答えが「どれからやるかより先に」なのに、猫が
+    「なにから手を付けたもんだろう？」とたずねていた）。"""
+    for role in ("stats_past", "study", "coping", "story"):
+        assert "まずその言葉を受け" in listener_guide(("open",), role)
+    coping = listener_guide(("open",), "coping_extra")
+    assert "言い返したくなる気持ち" in coping and "答えと食い違" in coping
+    assert "言い返したくなる" not in listener_guide(("open",), "study")
+    assert "提案の記号がある段落のすぐ前" in coping and "同じ段落の、はじめの文" in coping
+    assert "提案を語る段落の前" not in listener_guide(("open", "after_stat"), "stats_past")
 
 
 def test_place_open_after_title_and_after_stat():

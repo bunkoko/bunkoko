@@ -60,7 +60,12 @@ class RouterLLM:
         text = SCENE_TEXT if scene else SYN_TEXT
         n = text.count("。")
         return json.dumps(
-            {"text": text, "support": [[1]] * n, "safety": "" if scene else self.safety},
+            {
+                "text": text,
+                "names": [],
+                "support": [[1]] * n,
+                "safety": "" if scene else self.safety,
+            },
             ensure_ascii=False,
         )
 
@@ -150,6 +155,48 @@ def test_prompt_has_the_real_title(s_env, eid):
     run(s_env, eid, d)
     assert d.seen and all(title in user for _, user in d.seen)
     assert not any("題名は渡していない" in user for _, user in d.seen)
+
+
+BEFORE = "すぐ前に読むあらすじ（人物の状況を書くとき。根拠にしない）：\n"
+
+
+def test_scene_is_drafted_after_reading_the_synopsis(s_env, eid):
+    """あらすじと人物の状況は続けて読むので、人物の状況の下書き役に、使えるあらすじの文を見せる。"""
+    d = RouterLLM()
+    run(s_env, eid, d)
+    (syn_user, scene_user) = (user for _, user in d.seen)
+    assert BEFORE + "（なし）\n" in syn_user
+    assert BEFORE + SYN_TEXT + "\n" in scene_user  # いま作ったあらすじ
+    # あらすじを作り直さない回でも、台帳のあらすじを見せる
+    rows = read_synopses(s_env.config_dir)
+    sid, row = next(iter(rows.items()))
+    cid = next(iter(read_scenes(s_env.config_dir)))
+    rows[sid] = replace(row, text_ja="前の決まりで書いた文。" * 2)
+    write_story(s_env.config_dir, "synopsis", rows)
+    d = RouterLLM()
+    run(s_env, eid, d, redo=True, ids=[cid])
+    assert BEFORE + rows[sid].text_ja + "\n" in d.seen[0][1]
+    # 使えないあらすじ（下書きのまま）は見せない（読まれない文に合わせない）
+    rows[sid] = replace(rows[sid], status="draft")
+    write_story(s_env.config_dir, "synopsis", rows)
+    d = RouterLLM()
+    run(s_env, eid, d, redo=True, ids=[cid])
+    assert BEFORE + "（なし）\n" in d.seen[0][1]
+
+
+def test_new_synopsis_says_to_read_the_kept_scene_again(s_env, eid):
+    """あらすじだけを作り直すと、前のあらすじに合わせた人物の状況が残る。続けて読むよう知らせる。"""
+    run(s_env, eid)
+    sid, cid = (
+        next(iter(read_synopses(s_env.config_dir))),
+        next(iter(read_scenes(s_env.config_dir))),
+    )
+    told = f"あらすじ {sid} が新しくなった。人物の状況 {cid} と続けて読み"
+    r = run(s_env, eid, RouterLLM(), redo=True, ids=[sid])
+    assert r.made == [sid] and any(n.startswith(told) for n in r.notes)
+    # 人物の状況も一緒に作れば言わない。人物の状況だけのときも言わない
+    for kw in ({}, {"ids": [cid]}):
+        assert not any("が新しくなった" in n for n in run(s_env, eid, redo=True, **kw).notes)
 
 
 def test_draft_skips_good_rows_and_redoes_changed_source(s_env, eid):

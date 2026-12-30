@@ -1,8 +1,10 @@
 """あらすじ・人物の状況の下書き → コードの確かめ → 判定役 → 書き直し（決まった回数まで）。
 
 今の shiyaku と同じ流れ（設計 §7.2-3）。合否はコードが決める。
-- 下書き（Opus）は、文と、文ごとの根拠のチャンクの番号（support）と、安全の答え（safety）を返す。
-  safety が空でなければ、書き直さず・判定役を呼ばずに draft で終える（「安全：」の問題。§7.4）。
+- 下書き（Opus）は、文と、文で使った名前（names）と、文ごとの根拠のチャンクの番号（support）と、
+  安全の答え（safety）を返す。safety が空でなければ、書き直さず・判定役を呼ばずに draft で終える
+  （「安全：」の問題。§7.4）。
+- 人物の状況の下書きには、すぐ前に読むあらすじも見せる（続けて聞いて分かるように。2026-12-30）。
 - 長い作品のあらすじ・about（区切りが 2 つ以上）は、区切りごとに根拠つきの覚え書きを作り、
   下書きには本文の代わりに覚え書きを渡す。
 - 判定役（Sonnet）は、文が根拠にした区切りの本文をまるごと見て、1 文ずつ判定し、本文から
@@ -22,7 +24,13 @@ from typing import Any
 from koten.llm import ChatLLM, fill, load_prompt
 from koten.script.gates import split_sentences
 from koten.shiyaku.flow import ShiyakuLLMError, _ask, model_of
-from koten.story.checks import story_issues, support_issues
+from koten.story.checks import (
+    SENTENCE_CHARS,
+    listening_issues,
+    listens,
+    story_issues,
+    support_issues,
+)
 from koten.story.ledger import LIMITS, SAFETY, StoryError
 from koten.story.material import StoryMaterial
 from koten.textnorm import normalize_for_match
@@ -31,10 +39,11 @@ DRAFT_SCHEMA = {
     "type": "object",
     "properties": {
         "text": {"type": "string"},
+        "names": {"type": "array", "items": {"type": "string"}},
         "support": {"type": "array", "items": {"type": "array", "items": {"type": "integer"}}},
         "safety": {"type": "string"},
     },
-    "required": ["text", "support", "safety"],
+    "required": ["text", "names", "support", "safety"],
     "additionalProperties": False,
 }
 NOTES_SCHEMA = {
@@ -84,17 +93,27 @@ EVIDENCE_COUNT = 2  # 1 文の抜き出しの数
 MARK = re.compile(r"［c\d+］")
 
 KIND_NAMES = {"synopsis": "あらすじ", "about": "どんな本か", "scene": "人物の状況"}
+# 声で聞くだけで分かるための決まり（小説のあらすじと、古典でない作品の人物の状況。2026-12-30）。
+# 判定役にも見せる（下書き役が names に書き落とした名前と、文の組み立ては、コードで分からない）。
+# 字数は LLM が数えまちがえるので、ここには書かない（「文の数と字数」で言い、コードが数える）
+LISTENING_RULE = (
+    "名前（人と、名前のある動物）は 2 つまでにし、ほかの人は「今の妻」「母」「知り合いの畳屋」の"
+    "ように、関係や仕事で呼ぶ（耳で聞く人が覚えきれないため）。する人を文の初めに置き、主語とその"
+    "動きのあいだに、別の人のする文をはさまない。"
+)
 KIND_RULES = {
-    "synopsis": "小説のあらすじ。始まりの状況・主な人物・主な出来事までを、出来事の順に書く。"
-    "一文目で、主人公が何をしている人かを言う（本文から分かるとき）。人の名前は、主人公のほか一人まで"
-    "にする（耳で聞く人が覚えきれないため。ほかの人は「兄」「上司」のような間柄で言う）。"
-    "結末（物語が最後にどうなるか）は書かない。",
+    "synopsis": "小説のあらすじ。話の始まりの状況（だれが、どんなことで困っているか・もめているか）"
+    "だけを書く。話の後ろ半分の出来事と、結末（物語が最後にどうなるか）は書かない（動画では、"
+    "あらすじのすぐあとに、話の途中の一つの場面を読む。あらすじが先の出来事まで言うと、順番が逆に"
+    "なる）。一文目で、主人公が何をしている人かを言う（本文から分かるとき）。" + LISTENING_RULE,
     "about": "どんな本か。本の文から分かること（どんな形の文章か（随筆・日記・手紙・詩・対話"
     "など）・誰が語っているか・何を話題にしているか）だけを書く。成り立ち・作者・時代・評価は"
     "書かない（それは別に確かめた事実で話す）。",
     "scene": "人物の状況。引いた一節の場面で、誰が・どこで・直前に何があったかを書く。"
     "引いた一節そのものを言い直さない（一節は動画で別に読む）。一節よりあとの出来事は書かない"
-    "（後ろの本文は、場面を確かめるためだけに渡している）。",
+    "（後ろの本文は、場面を確かめるためだけに渡している）。動画では、あらすじ（随筆などでは、どんな"
+    "本かの文）のすぐあとに続けて読む。聞く人は、あらすじに出た人と出来事を、もう知っている。"
+    + LISTENING_RULE,
 }
 CANON_RULES = {
     "about": "どんな本か。渡した節の文から分かること（誰の言葉を誰がまとめた形か・何を話題にして"
@@ -108,7 +127,7 @@ NONE = "（なし）"
 
 @dataclass
 class StoryFlowConfig:
-    draft_prompt: str = "story_draft_v2"
+    draft_prompt: str = "story_draft_v3"
     notes_prompt: str = "story_notes_v1"
     judge_prompt: str = "story_judge_v1"
     retries: int = 2
@@ -204,6 +223,13 @@ def _support(raw: Any) -> list[list[int]]:
     ]
 
 
+def _names(raw: Any) -> list[str] | None:
+    """文で使った名前の一覧。並びでなければ None（コードの確かめが書き直させる）。"""
+    if not isinstance(raw, list):
+        return None
+    return [x.strip() for x in raw if isinstance(x, str) and x.strip()]
+
+
 def _fit(rows: Sequence[Sequence[Any]], n: int) -> list[list[Any]]:
     """文の数に合わせる（台帳は、文の数と根拠・抜き出しの数が同じでないと読めない）。"""
     return [list(x) for x in rows[:n]] + [[] for _ in range(n - len(rows))]
@@ -230,6 +256,13 @@ def _kind_rule(material: StoryMaterial) -> str:
     if material.canon and material.kind in CANON_RULES:
         return CANON_RULES[material.kind]
     return KIND_RULES[material.kind]
+
+
+def _limits(material: StoryMaterial) -> str:
+    low, high, chars = LIMITS[material.kind]
+    if listens(material.kind, material):
+        return f"{low}〜{high} 文、合わせて {chars} 字まで。1 文は {SENTENCE_CHARS} 字まで"
+    return f"{low}〜{high} 文、{chars} 字まで"
 
 
 def _notes(
@@ -270,16 +303,17 @@ def draft_row(
     s4_titles: Sequence[str],
     names: Sequence[str],
     categories: Mapping[str, list[str]],
+    synopsis: str = "",
     feedback: Sequence[str] = (),
     log: Callable[[str], None] = lambda _: None,
 ) -> Drafted:
+    """synopsis は、人物の状況のすぐ前に読むあらすじの文（古典には見せない。根拠にもしない）。"""
     if (m := model_of(drafter)) == model_of(judge):
         raise StoryError(
             f"下書きと判定役が同じモデル（{m}）。settings の llm.story_judge を別のモデルにする"
             "（D-023）"
         )
     kind = material.kind
-    low, high, chars = LIMITS[kind]
     common = {
         "title": material.title or "（題名は渡していない）",
         "kind_name": KIND_NAMES[kind],
@@ -299,6 +333,7 @@ def draft_row(
     else:
         head = "本文（［c番号］はチャンクの番号。根拠はこの番号で示す）"
         body = material.all_text
+    before = (synopsis if kind == "scene" and listens(kind, material) else "") or NONE
     count = len(material.windows)
     text, support, evidence, issues = "", [], [], []
     judged = False
@@ -306,9 +341,10 @@ def draft_row(
         user = fill(
             d_user,
             **common,
-            limits=f"{low}〜{high} 文、{chars} 字まで",
+            limits=_limits(material),
             material_head=head,
             material=body,
+            synopsis=before,
             previous=text or NONE,
             feedback=_lines([*feedback, *issues], "（なし。初めての下書き）"),
         )
@@ -323,15 +359,21 @@ def draft_row(
         if not text and kind == "scene" and material.canon:
             return Drafted("", [], [], "ai_checked", [], drafter.name, "")
         sentences = split_sentences(text)
-        issues = story_issues(
-            text,
-            kind,
-            material,
-            support=support,
-            s4_titles=s4_titles,
-            names=names,
-            categories=categories,
-        ) + support_issues(support, len(sentences), material)
+        issues = [
+            *story_issues(
+                text,
+                kind,
+                material,
+                support=support,
+                s4_titles=s4_titles,
+                names=names,
+                categories=categories,
+            ),
+            *listening_issues(
+                text, kind, material, support=support, names=_names(raw.get("names"))
+            ),
+            *support_issues(support, len(sentences), material),
+        ]
         if not issues:
             groups: dict[int, list[int]] = {}
             for i, nums in enumerate(support, start=1):

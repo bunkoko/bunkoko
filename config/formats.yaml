@@ -73,5 +73,5 @@ formats:
       - {role: coping,     target_sec: [90, 130], tested_sec: [15, 20], bare_sec: [70, 100], finding_sec: [20, 40], senjin_sec: [20, 30]}
       - {role: coping_extra, optional: true, target_sec: [90, 130], tested_sec: [15, 20], finding_sec: [20, 40], senjin_sec: [20, 30]}
       - {role: recap,      target_sec: [25, 35]}
-      - {role: story,      target_sec: [110, 130], facts: 2, fact_sec: [5, 10]}
+      - {role: story,      target_sec: [100, 120], facts: 2, fact_sec: [5, 10]}  # あらすじを 120 字までに短くした分、10 秒短い（2026-12-30）
       - {role: ending,     target_sec: [25, 35]}

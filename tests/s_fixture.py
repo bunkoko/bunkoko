@@ -58,7 +58,7 @@ _GOOD = {
     "volume": "12",
     "issue": "3",
     "pages": "45-67",
-    "doi": "10.0000/example.s",
+    "doi": "",  # write_findings が、行ごとに別の論文の DOI を入れる
     "url": "",
     "license": "COPYRIGHTED",
     "replication": "mixed",
@@ -233,7 +233,7 @@ def write_findings(config_dir: Path, rows: Iterable[Mapping[str, Any]] = S_FINDI
         w = csv.DictWriter(f, fieldnames=COLUMNS)
         w.writeheader()
         for r in rows:
-            w.writerow(r)
+            w.writerow({**r, "doi": r["doi"] or f"10.0000/{r['finding_id']}"})
     return path
 
 

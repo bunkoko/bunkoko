@@ -1519,3 +1519,23 @@ def test_listener_name_feedback_does_not_ask_for_marks(s_data):
     # 名前の一覧が空でも、背景の年などは見る
     leak = listener_issues(listener_seg("明治三十五年のことかな。"), s_data, [])
     assert leak == [] or all(i.startswith(f"{CHECK}猫：") and "記号" not in i for i in leak)
+
+
+def test_long_run_without_a_comma_is_stopped(s_data):
+    """記号の外で、区切りの無いまま 35 字を超えて続く文は止める（声で一回では取れない。2026-12-30 の
+    読み直し：1 本目の台本のはじめの章にあった 42 字の文）。記号で入る文の長さは数えない。"""
+    long = "迷っているのは弁当のことではなく机に残してきた伝票のどれを明日の朝に片づけるかである。"
+    split = "迷っているのは、弁当のことではない。机に残した伝票のどれを、明日の朝に片づけるかだ。"
+
+    def issues(text, role="stats_now"):
+        found = s_chapter_issues(chapter_with(s_data, role, GOOD[role] + "\n" + text), s_data)
+        return [i for i in found if "読点" in i]
+
+    (issue,) = issues(long)
+    assert issue.startswith(f"{CHECK}読点：") and "42字" in issue and "35字" in issue
+    assert issues(split) == []
+    # 「」の中も声に出る。区切りに「」も数える
+    assert issues("Aさんは「" + long.rstrip("。") + "」と考えた。")
+    assert issues("あ" * 35 + "。") == [] and len(issues("あ" * 36 + "。")) == 1
+    # 記号の前後は別に数える（差し込まれる文は、台帳の確かめた文）
+    assert issues("あ" * 30 + "{{stat_name:s_stress@2025}}" + "い" * 30 + "。") == []

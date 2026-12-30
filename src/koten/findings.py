@@ -23,7 +23,7 @@ import csv
 import hashlib
 import re
 import sqlite3
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -648,6 +648,21 @@ def findings_for(conn: sqlite3.Connection, themes: list[str]) -> list[str]:
         "SELECT finding_id, themes FROM findings WHERE usable = 1 ORDER BY finding_id"
     ).fetchall()
     return [r[0] for r in rows if want & set(r[1].split(";"))]
+
+
+def paper_of(row: Mapping[str, Any]) -> str:
+    """どの論文から書いた行かを見分ける鍵：DOI、無ければ URL、どちらも無ければ行の ID。"""
+    return str(row["doi"] or row["url"] or row["finding_id"]).strip().lower()
+
+
+def same_paper(conn: sqlite3.Connection, ids: Collection[str]) -> set[str]:
+    """ids の行と、同じ論文から書いたほかの行の ID。1 本の動画で同じ論文を二度紹介しないために
+    使う（「〜らが、〜年に発表したものだ」が二度出ると、別の研究のように聞こえる）。"""
+    if not ids or not _has_table(conn):
+        return set(ids)
+    rows = conn.execute("SELECT finding_id, doi, url FROM findings").fetchall()
+    papers = {paper_of(r) for r in rows if r["finding_id"] in ids}
+    return set(ids) | {r["finding_id"] for r in rows if paper_of(r) in papers}
 
 
 def finding_shas(conn: sqlite3.Connection, ids: list[str]) -> dict[str, str]:

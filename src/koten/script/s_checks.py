@@ -198,6 +198,7 @@ COPY_KINDS = {  # 書き写しを見る記号の文
     "synopsis": "あらすじ",
     "scene": "人物の状況",
 }
+COPY_KEEP = ("提案", "答え")  # 記号を置けない章でも、中身を自分の言葉で言うもの（外させない）
 STORY_BANNED = frozenset((*FINDING_KINDS, *STAT_KINDS, *THESIS_KINDS))  # 物語の章に置かない
 NO_PROPOSAL = {"recap": "答えをまとめる章", "ending": "おわりの章"}
 QUOTE_MAX = 40
@@ -236,6 +237,20 @@ def _outside_brackets(text: str) -> str:
 
 def _plain(text: str) -> str:
     return COPY_PUNCT.sub("", normalize_for_match(text))
+
+
+BREATH_MAX = 35  # 記号の外で、区切りの無いまま続けてよい字数（声で一回聞いて取れる長さ）
+BREATH_CUT = re.compile(r"[、。，．！？!?「」『』（）()…・\s]")  # 声の切れ目になる字
+
+
+def _breath_issues(s: Sentence) -> list[str]:
+    """区切りの無いまま長く続く所。差し込まれる文（台帳の確かめた文）の字は数えない。"""
+    return [
+        f"{CHECK}読点：区切りの無いまま{len(run)}字続く（「{run[:12]}…」）。声で一回聞いて分かる"
+        f"ように、{BREATH_MAX}字までの所で「、」を入れるか、文を分ける{_q(s.raw)}"
+        for run in BREATH_CUT.split(PLACEHOLDER.sub("。", s.raw))
+        if len(run) > BREATH_MAX
+    ]
 
 
 def _tail(s: Sentence) -> str:
@@ -406,7 +421,8 @@ def _signpost_issues(ch: dict[str, Any], data: EpisodeData, ai_texts: Sequence[s
                 ]
         if role == "opening" and not any(right in found for _, found in counted):
             return [
-                f"{CHECK}道しるべ：はじめの章の終わりで、答えの数を言う（「私の答えを"
+                f"{CHECK}道しるべ：はじめの章の終わりで、答えの数を言う（「まず数字を見て、それから"
+                "私の答えを"
                 f"{COUNT_WORDS[n]}つ、順番に話していく。」のように。この回の答えは"
                 f"{COUNT_WORDS[n]}つ）"
             ]
@@ -846,11 +862,15 @@ def _sentence_issues(
         out.append(f"{CHECK}である調：です・ますで終えず、である調で書く{q}")
     # 9 書き写し
     for name, what in _copied(s.raw, sources):
-        use = (
-            f"記号 {name} を使う"
-            if name in allowed
-            else f"この章では記号 {name} も置けないので外す"
-        )
+        if name in allowed:
+            use = f"記号 {name} を使う"
+        elif what in COPY_KEEP:
+            use = (
+                f"この章では記号 {name} を置けない。中身（提案なら、条件も）は落とさず、同じ言葉が"
+                f"{COPY_RUN}字続かないように、間の言葉を変えるか、文を分ける"
+            )
+        else:
+            use = f"この章では記号 {name} も置けないので外す"
         out.append(f"{CHECK}書き写し：{what}の文を書き写さない。{use}{q}")
     # 11 研究の所
     if research_para and (m := NARRATOR.search(ai)):
@@ -1217,6 +1237,7 @@ def s_chapter_issues(
             issues += _old_time_issues(s, role)
             issues += _parable_issues(s, role, intro)
             issues += _vague_issues(s)
+            issues += _breath_issues(s)
             issues += _story_sentence_issues(s)
             issues += _answer_sentence_issues(s)
             if persona:

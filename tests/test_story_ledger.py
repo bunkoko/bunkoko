@@ -17,6 +17,7 @@ from koten.plan.planner import unsafe_scene_chunks, unsafe_story_works
 from koten.shortlines import DELEGATED_CHECKER
 from koten.story.ledger import (
     ISSUE_SEP,
+    LIMITS,
     SAFETY,
     SCENE_COLUMNS,
     SYNOPSIS_COLUMNS,
@@ -168,6 +169,21 @@ def test_one_bad_row_stops_all(tmp_path, cell, word):
     with pytest.raises(StoryError, match=word) as e:
         read_synopses(cfg)
     assert "2行目" in str(e.value) or "3行目" in str(e.value)
+
+
+def test_rows_written_under_the_old_drafting_rules_still_load(tmp_path):
+    """文の数・字数・名前の数の決まりは、下書きを作るときの確かめだけ（story/checks.py）。
+    前の決まりで書いた長いあらすじ・人物の状況の行も、そのまま使える。"""
+    one = "一郎は、次郎と三郎と四郎に会うために、" + "と" * 29 + "。"  # 49 字・名前が 4 つ
+    old = one * 4  # 4 文・196 字
+    assert len(old) == 196 and len(old) > LIMITS["synopsis"][2]
+    support = json.dumps([[1], [50], [90], [130]])
+    put(tmp_path, "synopses.csv", SYNOPSIS_COLUMNS, syn("aozora:1", old, support=support))
+    put(tmp_path, "scenes.csv", SCENE_COLUMNS, scene("aozora:1#1/q1", "男は" + "と" * 70 + "。"))
+    (row,) = read_synopses(tmp_path).values()
+    assert row.usable and row.text_ja == old and row.support == [[1], [50], [90], [130]]
+    (row,) = read_scenes(tmp_path).values()
+    assert row.usable
 
 
 def test_missing_files_and_bad_header(tmp_path):

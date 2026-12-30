@@ -425,6 +425,10 @@ def _stat_problems(
     return out
 
 
+# 片仮名の名前のすぐ前の肩書（「哲学者のセネカ」）。研究の話ではないので、研究の言葉と見ない
+JOB_BEFORE_NAME = re.compile(r"[一-龯]{1,3}学者の(?=[ァ-ヴー・＝]{2})")
+
+
 def _senjin_problems(
     v: Mapping[str, str], allowed: list[str] | None, blocked: dict[str, list[str]]
 ) -> list[str]:
@@ -434,7 +438,8 @@ def _senjin_problems(
         out += _sentence_problems("who_ja", text, 1, WHO_MAX)
         if text.count("。") > 1:
             out.append("who_ja は1文で書く（「。」は終わりの1つだけ）")
-        if hit := next((w for w in RESEARCH_WORDS if w in text), None):
+        told = JOB_BEFORE_NAME.sub("", text)
+        if hit := next((w for w in RESEARCH_WORDS if w in told), None):
             out.append(f"who_ja に研究と調査の言葉（「{hit}」）を書かない")
     out += wikipedia_problems(v.get("source_url", ""), v.get("evidence", ""))
     evidence = v.get("evidence", "")

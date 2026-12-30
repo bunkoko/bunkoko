@@ -23,6 +23,7 @@ from koten.media.model import (
     ShotList,
     VoiceManifest,
 )
+from koten.stats.series import note_lines
 from koten.visuals import cards as cards_mod
 from koten.visuals.cards import (
     CardError,
@@ -599,18 +600,23 @@ def noted_specs() -> list[CardSpec]:
 
 
 def test_series_cards_show_the_screen_notes_under_the_source():
-    notes = "\n".join(NET_NOTES)
+    # どの調査の断りか、注だけを読んでも分かるように、頭に調査の名前を付ける
+    notes = "\n".join(f"労働力調査：{n}" for n in NET_NOTES)
     for spec in noted_specs():
         name = cards_mod.CARD_TEMPLATES[spec.type]
         page, _ = card_page(spec, (TEMPLATES / name).read_text("utf-8"))
-        # 出典の行の下に、1 行に 1 つ（year_note_text の文のまま）
+        # 出典の行の下に、1 行に 1 つ
         assert f'<div class="notes">{notes}</div>' in page, spec.type
         assert page.index('<div class="source">') < page.index('<div class="notes">')
     # 差し込みはほかの値と同じにエスケープする
     point = noted_specs()[0]
     bad = CardSpec("s", "chart", stat={**point.stat, "screen_year_notes": ["<b>は除く"]})
     page, _ = card_page(bad, (TEMPLATES / "chart_card.html").read_text("utf-8"))
-    assert '<div class="notes">&lt;b&gt;は除く</div>' in page
+    assert '<div class="notes">労働力調査：&lt;b&gt;は除く</div>' in page
+    # ほかの統計を集めて並べたものは、注が元の調査のことなので、集めたものの名前を頭に付けない
+    # （「社会・人口統計体系：…ネットでも答えられる」は事実とちがう。2026-12-30）
+    made = {**point.stat, "survey": "社会・人口統計体系", "screen_year_notes": NET_NOTES}
+    assert note_lines(made) == NET_NOTES
     # stats.csv の行（系列でない）のカードは、注の欄が空（画面では出さない）
     chart = (TEMPLATES / "chart_card.html").read_text("utf-8")
     page, _ = card_page(CardSpec("s", "chart", stat=STAT), chart)
@@ -706,7 +712,7 @@ def test_screen_notes_fit_one_per_line_in_a_smaller_font(tmp_path, chromium):
             if spec.stat is STAT:  # stats.csv の行のカードには出ない
                 assert not notes.is_visible()
                 continue
-            assert notes.inner_text().split("\n") == NET_NOTES, spec.type
+            assert notes.inner_text().split("\n") == note_lines(spec.stat), spec.type
             src, box, frame = (
                 page.locator(s).bounding_box() for s in (".source", ".notes", "#fit")
             )

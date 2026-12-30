@@ -19,11 +19,11 @@ LISTENER_SLOTS = ("open", "after_stat", "after_story")
 LISTENER_MAX = 8  # 1 回に置く猫の言葉の数の上限
 CAT_PREFIX = "猫："  # 字幕で猫の文の頭に付ける
 
+_STAT_ROLES = ("stats_past", "stats_now")  # 数字の 2 つの章（頭の問いは、先に来る章だけに置く）
 _ROLE_SLOTS: dict[str, tuple[str, ...]] = {
-    "stats_past": ("open", "after_stat"),
-    "stats_now": ("open", "after_stat"),
     "study": ("open",),
-    "story": ("open", "after_story"),
+    "story": ("after_story",),
+    **dict.fromkeys(COPING_ROLES, ("open",)),
 }
 
 
@@ -39,24 +39,20 @@ def is_listener(seg: dict[str, Any]) -> bool:
 def plan_slots(plan: dict[str, Any]) -> dict[str, tuple[str, ...]]:
     """企画の章の ID → その章で置ける鍵（企画の章の順）。猫を入れない企画は空。
 
-    はじめの章・おわりの章・opening・ending・recap には置かない。対処法の章は企画の順で最初の
-    1 章だけ。合計が LISTENER_MAX を超えたら、後ろの章の鍵（章の中は最後の鍵）から外す。"""
+    はじめの章・おわりの章・opening・ending・recap には置かない。数字の章は、先の章だけ章の頭にも
+    置く。対処法の章は、どの答えの章にも 1 つ。合計が LISTENER_MAX を超えたら、後ろの章の鍵（章の
+    中は最後の鍵）から外す。"""
     if not listener_on(plan):
         return {}
     chapters = plan.get("chapters") or []
     slots: dict[str, list[str]] = {}
-    coping_taken = False
-    for i, ch in enumerate(chapters):
-        if i == 0 or i == len(chapters) - 1:
-            continue
+    stat_seen = False
+    for ch in chapters[1:-1]:
         role = ch.get("role")
-        if role in COPING_ROLES:
-            if coping_taken:
-                continue
-            coping_taken = True
-            keys: tuple[str, ...] = ("open",)
-        else:
-            keys = _ROLE_SLOTS.get(role, ())
+        keys = _ROLE_SLOTS.get(role, ())
+        if role in _STAT_ROLES:
+            keys = ("after_stat",) if stat_seen else ("open", "after_stat")
+            stat_seen = True
         if keys:
             slots[ch["chapter_id"]] = list(keys)
     over = sum(map(len, slots.values())) - LISTENER_MAX
@@ -154,19 +150,33 @@ S_LISTENER_GUIDE = (
     "- 猫は、効き目を約束しない\n"
     "- くだけた言い方（です・ます体にしない）で、1 か所に 1〜2 文\n"
     "- 出力の listener に、下に書く鍵ごとに 1 か所ずつ書く。鍵の位置に合う内容にする\n"
+    "- 猫の言葉のすぐあとの語りは、まずその言葉を受けてから先へ進む（問いには答え、気持ちには一言返"
+    "す。猫の言葉を繰り返さない・猫を呼ばない）\n"
     "- 言い回しは毎回変える。同じ出だし・同じ終わりを繰り返さない"
 )
 
 _SLOT_NOTES = {
-    "open": "open：章の頭（対処法の章は、提案を語る段落の前）。見ている人の素朴な問い",
+    "open": "open：章の頭（語りの前）。見ている人の素朴な問い",
     "after_stat": "after_stat：章で初めて数（値・年）の記号が出た段落のすぐあと。数字を聞いた驚き",
     "after_story": "after_story：物語の一節のあとの、最初の語りの段落のあと。聞いた気持ち",
 }
 
 
-def listener_guide(slots: tuple[str, ...]) -> str:
+# 対処法の章の open（位置も、言う中身も、章の頭とは違う）
+_COPING_OPEN = (
+    "open：提案の記号がある段落のすぐ前。この章の答えを聞いた人の、素朴な問いか、言い返したくなる気持"
+    "ち。返事は、提案の記号と同じ段落の、はじめの文に書く（一つ前の段落に書くと、猫より先に返事が聞こ"
+    "える）。答えと"
+    "食い違うことを言わない（答えが「〜より先に、〜を決める」なら、後まわしと言ったほうをたずねない）。"
+    "言い返したくなる気持ちにしたときは、「反対の声」はその猫の言葉への答えで済ませ、語りの中で別の反対"
+    "の声を重ねない"
+)
+
+
+def listener_guide(slots: tuple[str, ...], role: str = "") -> str:
     """S_LISTENER_GUIDE に、この章で書く鍵とその位置の説明を足した文。"""
-    notes = "\n".join(f"- {_SLOT_NOTES[k]}" for k in slots if k in _SLOT_NOTES)
+    said = {**_SLOT_NOTES, "open": _COPING_OPEN} if role in COPING_ROLES else _SLOT_NOTES
+    notes = "\n".join(f"- {said[k]}" for k in slots if k in said)
     return f"{S_LISTENER_GUIDE}\n\nこの章で書く所：\n{notes}"
 
 

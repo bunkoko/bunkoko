@@ -37,6 +37,7 @@ from koten.story.ledger import (
     read_scenes,
     read_synopses,
     scene_id,
+    synopsis_id,
     write_story,
 )
 from koten.story.material import (
@@ -165,6 +166,28 @@ def _owner_feedback(row: StoryRow | None) -> list[str]:
     return []
 
 
+def _read_before(m: StoryMaterial, synopses: Mapping[str, StoryRow]) -> str:
+    """人物の状況のすぐ前に読むあらすじの文。台本で使えない行（読まれない文）は渡さない。"""
+    row = synopses.get(synopsis_id(m.work_id)) if m.part == "scene" else None
+    return row.text_ja if row is not None and row.usable else ""
+
+
+def _read_together(
+    made: Sequence[str], sc_id: str, ledger: Mapping[str, Mapping[str, StoryRow]]
+) -> list[str]:
+    """あらすじを作り、すぐあとに読む人物の状況を作らなかったときの知らせ。人物の状況は、前の
+    あらすじの続きとして書いてあるので、続けて読んで確かめてもらう。"""
+    scene = ledger["scene"].get(sc_id)
+    if scene is None or not scene.text_ja or sc_id in made:
+        return []
+    return [
+        f"あらすじ {i} が新しくなった。人物の状況 {sc_id} と続けて読み、つながらなければ "
+        f"--redo --id {sc_id} で作り直す"
+        for i in made
+        if i in ledger["synopsis"] and ledger["synopsis"][i].kind == "synopsis"
+    ]
+
+
 def _kept_safety(d: Drafted, prior: StoryRow | None) -> list[str]:
     """前の行の「安全：」の問題のうち、新しい下書きの問題に無いもの（作り直しても残す）。"""
     return [i for i in (_safety(prior) if prior is not None else []) if i not in d.issues]
@@ -285,6 +308,7 @@ def run_story_draft(
                 s4_titles=s4_titles,
                 names=names,
                 categories=categories,
+                synopsis=_read_before(m, ledger["synopsis"]),
                 feedback=_owner_feedback(prior),
                 log=log,
             )
@@ -304,6 +328,7 @@ def run_story_draft(
             report.left.append(f"{rid}（{'、'.join(row.issues)[:120]}）")
             if row.unsafe and row.work_id not in report.unsafe_works:
                 report.unsafe_works.append(row.work_id)
+    report.notes += _read_together(report.made, scene_id(cid), ledger)
     build_story(conn, config_dir)
     if ep["state"] in REFRESH_STATES or force:
         new = refresh_story(conn, plan)
