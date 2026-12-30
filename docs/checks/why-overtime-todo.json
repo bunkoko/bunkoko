@@ -1,0 +1,39 @@
+{
+ "episode_id": "overtime",
+ "title": "残業は減ったのに、なぜ息つくひまもないのか",
+ "made": "2026-12-30",
+ "stats": [
+  "maikin_2018_ft_hours",
+  "maikin_2025_ft_hours",
+  "maikin_2018_ft_overtime",
+  "maikin_2025_ft_overtime",
+  "maikin_2018_ft_days",
+  "maikin_2025_ft_days",
+  "persol_2026_sleep_2018",
+  "works_2019_overload_regular",
+  "works_2026_overload_regular",
+  "persol_2026_sleep_2026",
+  "keizai_2611_shortage",
+  "persol_2026_reason_control",
+  "persol_2026_reason_process",
+  "persol_2026_only_overtime_boss",
+  "persol_ai_2025_before",
+  "persol_ai_2025_after",
+  "persol_ai_2025_to_work",
+  "persol_ai_2025_to_rest",
+  "ideatech_2026_read_more",
+  "persol_2026_no_slack_boss",
+  "persol_2026_no_help_boss"
+ ],
+ "series": [],
+ "keys": {},
+ "findings": [],
+ "facts": [
+  "F-era-overtime-cap",
+  "F-p148-kaika"
+ ],
+ "synopses": [],
+ "scenes": [],
+ "targets": [],
+ "thesis": null
+}

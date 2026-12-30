@@ -170,6 +170,54 @@ def why_judge(
         raise typer.Exit(1)
 
 
+@why_app.command("todo")
+def why_todo(
+    name: NameOpt,
+    out: Annotated[
+        str | None, typer.Option(help="書き出す先（省くと docs/checks/why-（名前）-todo.json）")
+    ] = None,
+    settings: SettingsOpt = None,
+) -> None:
+    """台本で使った数字と出来事のうち、まだ確かめていない行を書き出す（回にする前に確かめられる）。
+
+    sources todo と同じ形なので、確かめのページ（sources page・sources compare）と取り込み（sources
+    merge）は、--todo にこのファイルを渡す。"""
+    import json
+    from datetime import date
+    from pathlib import Path
+
+    from koten.media.produce import Episode, unchecked_parts
+    from koten.script.gates import resolver_for
+    from koten.survey_publishers import load_publishers
+    from koten.why.judge import record_path
+    from koten.why.run import check
+    from koten.why.source import WhyError
+
+    s, cfg = _settings(settings)
+    with _stopping():
+        got = check(s.config_dir, name, cfg)
+        if got.script is None:
+            raise WhyError(f"{name}：まだ本文が無い")
+        ep = Episode(name, "", got.script, {}, got.data, resolver_for(got.data, got.script))
+        parts = unchecked_parts(ep, s.config_dir)
+        publishers = load_publishers(s.config_dir)
+    dest = Path(out) if out else record_path(s.config_dir, f"{name}-todo")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    head = {"episode_id": name, "title": got.script["title"], "made": date.today().isoformat()}
+    dest.write_text(json.dumps(head | parts, ensure_ascii=False, indent=1) + "\n", "utf-8")
+    urls = [got.data.stats[i]["url"] for i in parts["stats"]]
+    private = sum(map(publishers.private, urls)) if publishers else 0
+    typer.echo(
+        f"{dest} に、まだ確かめていない行を書きました：民間の調査の数字 {private}・"
+        f"ほかの数字 {len(parts['stats']) - private}・系列 {len(parts['series'])}・"
+        f"研究 {len(parts['findings'])}・出来事 {len(parts['facts'])}"
+    )
+    typer.echo(f"オーナーが見比べるページ：uv run koten sources compare --todo {dest}")
+    typer.echo(
+        f"任せた確かめのカード：uv run koten sources page --todo {dest} --items （書き出す先）"
+    )
+
+
 @why_app.command("build")
 def why_build(name: NameOpt, settings: SettingsOpt = None) -> None:
     """台本のファイルを回にする（Mac で。AI を使わない）。

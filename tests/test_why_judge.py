@@ -241,3 +241,34 @@ def test_commands_say_what_is_missing(cli, config):
     assert "next　" in out and "題名の案だけ" in out
     assert "題名を選んでもらう" in call("check", "--id", "next")[1]
     assert call("judge", "--id", "next")[0] == 2
+
+
+def test_todo_and_compare_before_the_episode(cli, config, tmp_path):
+    """回にする前に、確かめていない行を書き出し、民間の調査の数字だけを見比べのページにする。"""
+    call, _, s = cli
+    path = config / "stats.csv"
+    text = path.read_text("utf-8")
+    old = "160.5,時間,毎月勤労統計調査,2025,https://www.mhlw.go.jp/toukei/list/30-1.html"
+    assert text.count(old) == 1
+    url = "https://rc.persol-group.co.jp/x.pdf"
+    text = text.replace(old, f"160.5,時間,パーソル総合研究所「試し」,2025,{url}")
+    path.write_text(text.replace("AI（調べ役と見直し役）", "オーナー", 1), "utf-8")  # 2018 年の行
+    out = tmp_path / "todo.json"
+    code, said = call("todo", "--id", "test", "--out", str(out))
+    assert code == 0 and "民間の調査の数字 1" in said and "sources compare" in said, said
+    todo = json.loads(out.read_text("utf-8"))
+    assert todo["stats"] == ["hours_2025"] and todo["facts"] == ["F-x-cap"]
+    page = tmp_path / "page" / "index.html"
+    argv = ["sources", "compare", "--todo", str(out), "--out", str(page)]
+    got = CliRunner().invoke(app, [*argv, "--settings", str(config / "settings.toml")])
+    assert got.exit_code == 0 and "数字 1 個・資料 1 つ" in got.output, got.output
+    html = page.read_text("utf-8")
+    assert "160.5時間" in html and url in html and "167.5" not in html
+    assert "動画「残業は減ったのに、なぜ息つくひまもないのか」で使う" in html
+
+
+def test_todo_needs_a_script(cli, config, tmp_path):
+    call, _, _ = cli
+    write_why(config, TITLES_ONLY)
+    out = tmp_path / "todo.json"
+    assert call("todo", "--id", "test", "--out", str(out))[0] == 2 and not out.exists()

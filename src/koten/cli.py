@@ -3605,6 +3605,44 @@ def sources_page(
         typer.echo(f"{items_out} に、ページのカードの一覧（鍵 k・種類 kind）を書きました")
 
 
+@sources_app.command("compare")
+def sources_compare(
+    todo: Annotated[
+        str,
+        typer.Option(help="まだ確かめていない行の一覧（koten sources todo か koten why todo）"),
+    ],
+    out: Annotated[
+        str, typer.Option(help="書き出すページ（HTML）")
+    ] = "data/sources-compare/index.html",
+    settings: SettingsOpt = None,
+) -> None:
+    """民間の調査の数字だけを、資料とページごとに並べた、見比べのページにする。Claude が載せる。
+
+    押した結果は、今までの確かめのページと同じ形で保存されるので、sources merge --todo でそのまま
+    取り込める。"""
+    import json
+    from pathlib import Path
+
+    from koten.sources.check import SourcesError, page_items
+    from koten.sources.compare import build_compare, groups
+
+    s = _settings(settings)
+    try:
+        items = page_items(
+            _source_drafts(None, todo, s, undecided_only=True), config_dir=s.config_dir
+        )
+        html = build_compare(items, json.loads(Path(todo).read_text("utf-8")).get("title", ""))
+    except (OSError, ValueError, KeyError, SourcesError) as e:
+        typer.secho(f"ページを作れません：{e}", fg="red", err=True)
+        raise typer.Exit(2) from e
+    dest = Path(out)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_text(html, "utf-8")
+    docs = groups(items)
+    n = sum(len(p.rows) for d in docs for p in d.pages)
+    typer.echo(f"{dest} に、数字 {n} 個・資料 {len(docs)} つのページを書きました")
+
+
 @sources_app.command("merge")
 def sources_merge(
     source: Annotated[str, typer.Option("--from", help="ページの結果（{キー: 文書} の JSON）")],

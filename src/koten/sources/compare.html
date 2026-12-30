@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>数字の見比べ</title>
+<meta name="claude:search" content="動画で使う民間の調査の数字を、元の資料と見比べるページ。資料とページごとに、数字・誰の答えか・見る所を並べ、「合っている」か「違う」を押す。押した結果は保存される。暗い灰色の地にクリーム色の文字。">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{color-scheme:dark;--bg:#1c2024;--up:#262b31;--ink:#eee7d8;--soft:#b9b3a6;--line:#5a6068;--key:#86cff5;--no:#f3b19b}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.8 "Hiragino Sans","Hiragino Kaku Gothic ProN","Yu Gothic","Noto Sans JP",sans-serif;overflow-x:clip;line-break:strict}
+header,main,footer{max-width:760px;margin:0 auto;padding-left:20px;padding-right:20px}
+header{padding-top:36px}
+h1{font-size:clamp(28px,6vw,40px);line-height:1.35;margin:0 0 10px}
+h2{font-size:clamp(20px,4.4vw,25px);line-height:1.5;margin:0;text-wrap:balance;word-break:auto-phrase}
+p{margin:0}
+header ul{margin:14px 0 22px;padding-left:1.2em;font-size:16px}
+header li{margin-bottom:.4em}
+.state{position:sticky;top:0;z-index:1;background:var(--bg);border-bottom:1px solid var(--line)}
+.state div{max-width:760px;margin:0 auto;padding:10px 20px;display:flex;flex-wrap:wrap;gap:0 16px;justify-content:space-between;align-items:baseline;line-height:1.6}
+.state b{font-variant-numeric:tabular-nums}
+.state output{font-size:14px;color:var(--soft)}
+.state i{display:block;height:4px;width:0;background:var(--key)}
+section{padding-top:44px}
+.small{font-size:14px;line-height:1.7;color:var(--soft)}
+.small b{color:var(--key);margin-right:.7em}
+.open{display:block;margin-top:18px;padding:12px 18px;border-radius:8px;background:var(--key);color:#1c2024;font-weight:700;text-decoration:none;text-align:center}
+.open:hover{background:#a5dcf8}
+section ul{list-style:none;margin:0;padding:0}
+section li{display:grid;grid-template-columns:6.4em minmax(0,1fr);gap:6px 18px;padding:18px 0;border-bottom:1px solid var(--line)}
+.num{font-size:27px;font-weight:700;line-height:1.35;font-variant-numeric:tabular-nums}
+.press{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
+button{font:inherit;font-weight:700;min-height:48px;border:2px solid var(--line);border-radius:8px;background:var(--up);color:var(--ink);cursor:pointer}
+button[value=ok][aria-pressed=true]{background:var(--key);border-color:var(--key);color:#1c2024}
+button[value=ng][aria-pressed=true]{background:var(--no);border-color:var(--no);color:#1c2024}
+a:focus-visible,button:focus-visible,textarea:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
+.note{display:block;margin-top:12px;font-size:15px}
+.note[hidden]{display:none}
+textarea{display:block;width:100%;margin-top:4px;padding:10px;font:inherit;font-size:16px;color:var(--ink);background:var(--up);border:1px solid var(--line);border-radius:8px}
+footer{padding-top:36px;padding-bottom:70px}
+#done{background:var(--ink);color:#1c2024;border-radius:10px;padding:20px 22px}
+@media(max-width:560px){section li{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header>
+<h1>数字の見比べ</h1>
+<p>{{VIDEO}}で使う、民間の調査の数字 {{COUNT}} 個です。資料を開いて、同じ数字が書いてあれば「合っている」を押してください。</p>
+<ul>
+<li>見るのは三つです：数字、誰の答えか、いつの数か。</li>
+<li>パソコンなら、青いボタンを押すと、数字の載ったページが出ます。スマホで資料の表紙が出たら、ボタンに書いたページまで進んでください。</li>
+<li>押した結果は保存されます。途中でやめて、あとで続きから押せます。</li>
+</ul>
+</header>
+<div class="state"><div><b id="count">0／{{COUNT}} 個を押しました</b><output id="save" role="status">保存先につないでいます</output></div><i id="fill"></i></div>
+<main>
+{{DOCS}}
+</main>
+<footer><p id="done" hidden>{{COUNT}} 個ぜんぶ押せました。Claude の会話で「数字の見比べが終わった」と伝えてください。</p></footer>
+<script>
+{
+// 押した結果 {鍵: 文書}。まだ送れていない分は、このブラウザにも残す（資料を開いて戻っても消えないように）
+const KEY = 'koten-compare-v1', got = {};
+const rows = [...document.querySelectorAll('[data-k]')], $ = (id) => document.getElementById(id);
+let wait = {}, db = null, ready = false, busy = false;
+const say = (text) => { $('save').textContent = text; };
+const keep = () => { try { localStorage.setItem(KEY, JSON.stringify(wait)); } catch (e) { /* 開いているあいだだけ覚える */ } };
+try { wait = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { wait = {}; }
+
+// 新しく押したほうを残す
+function take(d) {
+  if (!d || !d.k || (d.v !== 'ok' && d.v !== 'ng')) return;
+  if (!got[d.k] || Number(d.at) > Number(got[d.k].at)) got[d.k] = d;
+}
+function show() {
+  let n = 0;
+  for (const li of rows) {
+    const d = got[li.dataset.k], area = li.querySelector('textarea');
+    if (d) n += 1;
+    for (const b of li.querySelectorAll('button')) b.setAttribute('aria-pressed', String(!!d && d.v === b.value));
+    li.querySelector('.note').hidden = !d || d.v !== 'ng';
+    if (d && document.activeElement !== area) area.value = d.note || '';
+  }
+  $('count').textContent = `${n}／${rows.length} 個を押しました`;
+  $('fill').style.width = `${(100 * n) / rows.length}%`;
+  $('done').hidden = n < rows.length;
+}
+// 前の結果を読み終えてから送る（別の端末で押し直した新しい結果を、残っていた古い結果で消さない）
+async function send() {
+  if (!db || !ready || busy || !Object.keys(wait).length) return;
+  busy = true;
+  try {
+    for (let k; (k = Object.keys(wait)[0]); ) {
+      const d = wait[k];
+      say('保存しています');
+      await Promise.race([db.doc('checks/' + k).set(d), new Promise((_, no) => setTimeout(no, 10000))]);
+      if (wait[k] === d) { delete wait[k]; keep(); }
+    }
+    say('保存しました');
+  } catch (e) {
+    say('まだ保存できていません。電波のある所で開いておくと、もう一度送ります');
+    setTimeout(send, 15000);
+  }
+  busy = false;
+}
+function put(li, v) {
+  const k = li.dataset.k, note = li.querySelector('textarea').value.trim();
+  got[k] = wait[k] = { k, kind: 'stat', v, at: Date.now(), note, fix: {}, trend: false };
+  keep(); show();
+  if (db) send(); else say('保存先につながっていません。押した結果は、このブラウザに残しています');
+}
+let typing = null;
+for (const li of rows) {
+  for (const b of li.querySelectorAll('button')) b.addEventListener('click', () => put(li, b.value));
+  li.querySelector('textarea').addEventListener('input', () => { clearTimeout(typing); typing = setTimeout(() => put(li, 'ng'), 800); });
+}
+Object.values(wait).forEach(take);
+show();
+(async () => {
+  try { db = window.claude && window.claude.use ? await window.claude.use('db') : null; } catch (e) { db = null; }
+  if (!db) { say('保存先につながっていません。押した結果は、このブラウザに残しています'); return; }
+  const start = (text) => { if (!ready) { ready = true; say(text); send(); } };
+  setTimeout(() => start('前に押した結果をまだ読めていません。押した結果は保存されます'), 10000);
+  db.collection('checks').onSnapshot((snap) => {
+    for (const x of snap.docs) {
+      const d = x.data();
+      if (d && wait[d.k] && Number(d.at) > Number(wait[d.k].at)) { delete wait[d.k]; keep(); }
+      take(d);
+    }
+    show();
+    if (!(snap.metadata && snap.metadata.fromCache)) start('保存できます');
+  }, () => start('前に押した結果を読めませんでした。押した結果は保存されます'));
+})();
+}
+</script>
+</body>
+</html>
