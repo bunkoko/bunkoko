@@ -155,6 +155,8 @@ def _line_kind(lines: Sequence[Mapping[str, str]]) -> str:
         ("senjin", "昔の人がしたこと"),
         ("stat", "数字"),
         ("story", "物語の紹介"),
+        ("words", "昔の人の言葉"),
+        ("fact", "出来事"),
     ):
         if key in kinds:
             return name

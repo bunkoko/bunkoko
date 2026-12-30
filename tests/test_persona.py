@@ -36,8 +36,8 @@ def edited(**over):
 
 
 def test_the_ledger_itself_loads():
-    assert len(LEDGER) == 12
-    assert [p["id"] for p in LEDGER] == [f"P{i:02d}" for i in range(1, 13)]
+    assert len(LEDGER) == 13
+    assert [p["id"] for p in LEDGER] == [f"P{i:02d}" for i in range(1, 14)]
     assert all(p["name"] == "Aさん" for p in LEDGER)  # 2026-12-28 オーナー
     # 年代と仕事は、隣と続かない
     for a, b in zip(LEDGER, LEDGER[1:], strict=False):
@@ -122,10 +122,10 @@ def test_never_used_come_before_old_ones_and_old_before_new():
     used_all = recent + [BY_ID[i] for i in ("P05", "P03", "P01", "P02")]
     # P07・P08・P04・P05・P03・P01・P02 が候補。直前 P06（四十代）と年代が同じ P02 は後ろ。
     # 残りで最後に使ったのが古いのは P01
-    assert choose_persona(LEDGER, used_all)["id"] == "P01"
+    assert choose_persona(LEDGER[:12], used_all)["id"] == "P01"
 
 
-def test_after_all_twelve_one_is_returned_and_not_the_last():
+def test_after_all_of_them_one_is_returned_and_not_the_last():
     recent = []
     for _ in range(30):
         p = choose_persona(LEDGER, recent)
@@ -133,7 +133,7 @@ def test_after_all_twelve_one_is_returned_and_not_the_last():
             assert p["id"] != recent[0]["id"]
             assert p["id"] not in {x["id"] for x in recent[:RECENT_BLOCK]}
         recent.insert(0, p)
-    assert {p["id"] for p in recent} == set(BY_ID)  # 12 人とも出る
+    assert {p["id"] for p in recent} == set(BY_ID)  # みんな出る
 
 
 def test_all_left_out_then_only_the_last_is_left_out():

@@ -1245,7 +1245,7 @@ def test_fixture_persona_is_the_first_of_the_ledger(s_data):
         "物流会社の事務員",
         "二十代",
     )
-    assert s_data.persona_names == ["Aさん"] * 12
+    assert set(s_data.persona_names) == {"Aさん"}
 
 
 def test_stats_now_needs_the_persona_name(s_data):

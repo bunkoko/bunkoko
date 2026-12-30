@@ -28,6 +28,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 from koten.script.placeholders import PROPOSAL_KINDS, SENJIN_KINDS, STAT_KINDS, marks
@@ -39,7 +40,18 @@ from koten.stats.series import note_lines
 if TYPE_CHECKING:
     from koten.script.data import EpisodeData
 
-SCREEN_KINDS = ("stat", "finding", "senjin", "thesis", "story", "fact", "source")
+# words（昔の人の言葉）と note（注）は「なぜ」の回だけ（koten.why.build）
+SCREEN_KINDS = (
+    "stat",
+    "finding",
+    "senjin",
+    "thesis",
+    "story",
+    "fact",
+    "source",
+    "words",
+    "note",
+)
 SOURCE_HEAD = "出典："
 POP_HEAD = "調べた人："
 LIMITS_HEAD = "限界："
@@ -159,17 +171,21 @@ def unread_units(chapter: dict[str, Any], data: EpisodeData) -> dict[str, list[U
     return out
 
 
+def chart_lines(ck: str, answer: Mapping[str, Any] | None = None) -> list[str]:
+    """比べる記号の画面の行（折れ線になる「名前　数（年）→ 数（年）」）。answer（その記号の答え）を
+    渡すと、区切りの年の断りの行も続ける。"""
+    e1, e2 = endpoints(ck)
+    line = (
+        f"{mark('stat_name', e2)}{SPACE}{mark('stat_value', e1)}（{mark('stat_year', e1)}）"
+        f"→ {mark('stat_value', e2)}（{mark('stat_year', e2)}）"
+    )
+    return [line, *note_lines(answer or {})]
+
+
 def _stat_lines(kind: str, key: str, ck: str, data: EpisodeData) -> list[str]:
     if kind == "compare":
-        e1 = endpoints(ck)[0]
-        line = (
-            f"{mark('stat_name', key)}{SPACE}{mark('stat_value', e1)}（{mark('stat_year', e1)}）"
-            f"→ {mark('stat_value', key)}（{mark('stat_year', key)}）"
-        )
-    else:
-        line = (
-            f"{mark('stat_name', key)}{SPACE}{mark('stat_value', key)}（{mark('stat_year', key)}）"
-        )
+        return chart_lines(ck, data.stats.get(ck))
+    line = f"{mark('stat_name', key)}{SPACE}{mark('stat_value', key)}（{mark('stat_year', key)}）"
     return [line, *note_lines(data.stats.get(ck) or {})]
 
 

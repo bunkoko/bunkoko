@@ -39,7 +39,9 @@ ITEM = re.compile(r"> ?(?P<label>[^：:\s]{1,4})：(?P<text>.+)$")
 ITEM_KINDS = {
     "数字": "figure",
     "グラフ": "chart",
+    "計算": "calc",
     "推定": "guess",
+    "出来事": "fact",
     "言葉": "words",
     "注": "note",
     "出典": "source",
@@ -47,6 +49,7 @@ ITEM_KINDS = {
     "答え": "answer",
     "提案": "proposal",
 }
+CHART = re.compile(r"[a-z][a-z0-9_]*@\d{4}~\d{4}$")
 SAYING = re.compile(r"\{\{saying:([^{}]+)\}\}$")
 KEYS = frozenset(
     "worry persona theme question answer titles title proposals numbers plain speech words thumbs"
@@ -244,6 +247,8 @@ def _parse_body(body: str) -> tuple[list[Chapter], list[str]]:
             kind = ITEM_KINDS.get(m["label"]) if m else None
             if kind is None:
                 bad.append(f"画面の文字は「> 数字：…」の形で書く（{line[:30]}）")
+            elif kind == "chart" and not CHART.match(m["text"].strip()):
+                bad.append(f"グラフは、比べる統計の記号（系列@年~年）だけを書く（{line[:40]}）")
             elif not paras or paras[-1].kind == "cat":
                 bad.append(f"画面の文字は、語りの段落のすぐ下に書く（{line[:30]}）")
             else:

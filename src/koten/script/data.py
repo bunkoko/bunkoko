@@ -130,11 +130,13 @@ def load_plan_senjin(plan: dict[str, Any], config_dir: Path) -> tuple[dict[str, 
 def load_plan_sayings(
     plan: dict[str, Any], config_dir: Path
 ) -> tuple[dict[str, Saying], list[str]]:
-    """企画の章の始めに置く名言（章の saying_id）の、今の台帳の行と問題（load_plan_senjin と同じ
-    決まり：オーナーの印が無い行は使わない。企画のあとで変わった行は、今の行を使って知らせる）。"""
+    """企画の章の始めに置く名言（章の saying_id。「なぜ」の回は saying_ids）の、今の台帳の行と問題
+    （load_plan_senjin と同じ決まり：オーナーの印が無い行は使わない。企画のあとで変わった行は、
+    今の行を使って知らせる）。"""
     from koten.plan.targets import read_targets
 
-    ids = list(dict.fromkeys(c["saying_id"] for c in plan["chapters"] if c.get("saying_id")))
+    ids = [c["saying_id"] for c in plan["chapters"] if c.get("saying_id")]
+    ids = list(dict.fromkeys(ids + [i for c in plan["chapters"] for i in c.get("saying_ids", [])]))
     if not ids:
         return {}, []
     keys = [t.target_id for t in read_targets(config_dir).targets]

@@ -514,17 +514,22 @@ def build_facts(
                 for w in works
             ],
         )
-        cols = list(Fact("x", "work", "", "work", "k", "t。").to_row()) + ["text_sha"]
-        conn.executemany(
-            f"INSERT INTO facts({', '.join(cols)}) VALUES ({', '.join('?' for _ in cols)})",
-            [[*f.to_row().values(), text_sha(f.text_ja)] for f in auto + curated],
-        )
-        conn.executemany(
-            f"INSERT INTO fact_sources({', '.join(SOURCE_COLUMNS)}) "
-            f"VALUES ({', '.join('?' for _ in SOURCE_COLUMNS)})",
-            [list(s.row().values()) for s in auto_src + cur_src],
-        )
+        insert_facts(conn, auto + curated, auto_src + cur_src)
     return BuildResult(len(persons), len(works), len(auto), len(curated))
+
+
+def insert_facts(conn: sqlite3.Connection, facts: list[Fact], sources: list[Source]) -> None:
+    """事実とその出典の行を足す（commit は呼び手がする）。"""
+    cols = list(Fact("x", "work", "", "work", "k", "t。").to_row()) + ["text_sha"]
+    conn.executemany(
+        f"INSERT INTO facts({', '.join(cols)}) VALUES ({', '.join('?' for _ in cols)})",
+        [[*f.to_row().values(), text_sha(f.text_ja)] for f in facts],
+    )
+    conn.executemany(
+        f"INSERT INTO fact_sources({', '.join(SOURCE_COLUMNS)}) "
+        f"VALUES ({', '.join('?' for _ in SOURCE_COLUMNS)})",
+        [list(s.row().values()) for s in sources],
+    )
 
 
 # --- 読む（企画・台本から。SSD だけ） ---------------------------------------

@@ -112,11 +112,19 @@ def s_card_specs(
     return out
 
 
+def _figures(items: list[dict[str, str]]) -> tuple[list[dict[str, str]], bool]:
+    """数字の行（記号のある stat の項目。記号の無い stat の項目は年の注）と、そのどれもが、確かめた
+    短い名前（{{stat_name:鍵}}）で始まる行か。「なぜ」の回は、名前を台本のファイルに書いた数字の行が
+    ある（koten.why.build）。"""
+    rows = [i for i in items if i["kind"] == "stat" and marks(i["text"])]
+    return rows, bool(rows) and all("{{stat_name:" in i["text"] for i in rows)
+
+
 def _single_stat(items: list[dict[str, str]]) -> str | None:
     """数字の項目が 1 つだけで、ほかが出典（と年の注）だけなら、その項目の文（グラフになる）。"""
-    named = [i for i in items if i["kind"] == "stat" and "{{stat_name:" in i["text"]]
+    figures, named = _figures(items)
     others = [i for i in items if i["kind"] not in ("stat", "source")]
-    return named[0]["text"] if len(named) == 1 and not others else None
+    return figures[0]["text"] if named and len(figures) == 1 and not others else None
 
 
 def s_chart_answers(script: dict[str, Any], resolver: Resolver) -> list[dict[str, Any]]:
@@ -135,9 +143,9 @@ def s_chart_answers(script: dict[str, Any], resolver: Resolver) -> list[dict[str
 
 
 def _items_card(sid: str, items: list[dict[str, str]], resolver: Resolver) -> CardSpec:
-    named = [i for i in items if i["kind"] == "stat" and "{{stat_name:" in i["text"]]
     if (text := _single_stat(items)) is not None:
         return _stat_card(sid, text, resolver)
+    figures, named = _figures(items)
     lines = []
     notes = []
     for i in items:
@@ -146,24 +154,24 @@ def _items_card(sid: str, items: list[dict[str, str]], resolver: Resolver) -> Ca
         line = {"kind": i["kind"], "text": resolver.resolve(i["text"])}
         if i["kind"] == "senjin" and i["text"].startswith(SOURCE_HEAD):
             line["kind"] = "source"  # 前の版の台本は、昔の人の出典を senjin の項目で持つ
-        # 年の注（{{stat_name:…}} の無い数字の項目）は、出典の下の小さい字
-        if i["kind"] == "stat" and "{{stat_name:" not in i["text"]:
+        # 注（年の注は、記号の無い数字の項目）は、出典の下の小さい字
+        if i["kind"] == "note" or (i["kind"] == "stat" and i not in figures):
             line["kind"] = "note"
             notes.append(line)
         else:
             lines.append(line)
     if named:
-        lines.append({"kind": "source", "text": resolver.resolve(_own_source(named, resolver))})
+        lines.append({"kind": "source", "text": resolver.resolve(_own_source(figures, resolver))})
     at = max((n for n, x in enumerate(lines) if x["kind"] == "source"), default=len(lines) - 1)
     lines[at + 1 : at + 1] = notes
     return CardSpec(seg_id=sid, type="screen_card", lines=lines)
 
 
-def _own_source(named: list[dict[str, str]], resolver: Resolver) -> str:
+def _own_source(figures: list[dict[str, str]], resolver: Resolver) -> str:
     """この画面の数字の統計の出典の行（記号のまま）。同じ調査（調査名・作成者）は 1 度だけ。"""
     keys: list[str] = []
     seen: set[tuple[str, str]] = set()
-    for i in named:
+    for i in figures:
         ck, _ = _stat_keys(i["text"], resolver)
         entry = resolver.stats[ck]
         pair = (entry.get("survey") or "", entry.get("publisher") or "")

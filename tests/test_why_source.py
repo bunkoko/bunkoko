@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from koten.why.source import Item, WhyError, parse_why, read_why, why_names
-from tests.why_fixture import BODY, HEAD, MORE, TITLES_ONLY, WHY
+from tests.why_fixture import ANSWER, BODY, HEAD, MORE, TITLES_ONLY, WHY
 
 
 def test_a_script_file_becomes_chapters_with_talk_cat_and_quotes():
@@ -15,10 +15,10 @@ def test_a_script_file_becomes_chapters_with_talk_cat_and_quotes():
     ]  # fmt: skip
     first = why.chapters[0]
     assert (first.stage, first.title) == ("なぜ", "早く帰れる日の重い足取り")
-    assert [p.kind for p in first.paras] == ["talk", "cat", "talk"]
-    assert first.paras[1].text == "残業は減ったのに？"
-    assert first.paras[2].items == (Item("question", "残業は減ったのに、なぜ息つくひまもないのか"),)
-    assert [i.kind for i in why.chapters[1].paras[0].items] == ["figure", "note", "source"]
+    assert [p.kind for p in first.paras] == ["talk", "talk", "cat", "talk"]
+    assert first.paras[2].text == "残業は減ったのに？"
+    assert first.paras[3].items == (Item("question", "残業は減ったのに、なぜ息つくひまもないのか"),)
+    assert [i.kind for i in why.chapters[1].paras[0].items] == ["figure", "note"]
     assert [p.kind for p in why.chapters[4].paras] == ["talk", "quote", "cat"]
     assert why.title.text == why.titles[0] and why.title.by == "オーナー"
     assert why.proposals[0].by == "オーナー"
@@ -46,13 +46,10 @@ def test_a_file_with_only_title_ideas_can_be_read():
             "## 推定｜短くなったのは時間だけ",
             "「理由」の段が無い",
         ),
-        ("> 推定：", "> 計算：", "画面の文字は「> 数字：…」"),
+        ("> 推定：", "> 見積：", "画面の文字は「> 数字：…」"),
+        ("@2018~2025\n", "@2025\n", "グラフは、比べる統計の記号"),
         ("猫：残業は減ったのに？", "猫：残業は減ったのに？\n> 注：x", "語りの段落のすぐ下に書く"),
-        (
-            "answer: 短くなった時間の分を、ひと息つく時間を削って埋めてきたから\n",
-            "",
-            "answer が無い",
-        ),
+        (f"answer: {ANSWER}\n", "", "answer が無い"),
     ],
 )
 def test_a_broken_file_says_what_to_fix(old, new, why):

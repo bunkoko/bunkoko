@@ -46,7 +46,7 @@ svg.chart .dots { stroke-width: 24px; }
 
 /* 文が並ぶ画面 */
 .line { line-height: 1.45; }
-.line.finding, .line.senjin, .line.thesis, .line.story { color: var(--ink); font-weight: 700; }
+.line.finding, .line.senjin, .line.thesis, .line.story, .line.fact, .line.words { color: var(--ink); font-weight: 700; }
 .head { color: var(--sub); }
 .stat { font-size: 0.72em; }
 .stat .num { display: block; color: var(--sub); font-size: 2em; font-weight: 900; line-height: 1.25; }

@@ -1611,28 +1611,8 @@ class Planner:
     def save(self, plan: dict[str, Any], now: datetime | None = None) -> str:
         """回（episodes）を planned で作り、使う一節を usage に、悩みの使用日を記録する。"""
         now = now or datetime.now(UTC)
-        day = now.strftime("%Y%m%d")
-        n = self.conn.execute(
-            "SELECT COUNT(*) FROM episodes WHERE episode_id LIKE ?", (f"E{day}-%",)
-        ).fetchone()[0]
-        episode_id = f"E{day}-{n + 1:02d}"
-        plan = {**plan, "episode_id": episode_id}
-        worry_ids = [w["worry_id"] for w in plan["worries"]]
-        stamp = now.strftime("%Y-%m-%d %H:%M:%S")
         with self.conn:
-            self.conn.execute(
-                "INSERT INTO episodes(episode_id, format, theme, worry_ids, state, plan_json, "
-                "review_required, created_at) VALUES (?, ?, ?, ?, 'planned', ?, ?, ?)",
-                (
-                    episode_id,
-                    plan["format"],
-                    json.dumps(plan["theme"], ensure_ascii=False),
-                    json.dumps(worry_ids),
-                    json.dumps(plan, ensure_ascii=False),
-                    int(plan["review_required"]),
-                    stamp,
-                ),
-            )
+            episode_id = insert_episode(self.conn, plan, now)
             for s in plan["selection"]:
                 # 再使用の間隔は人（著者と訳者）で数える。別名は代表の ID にまとめる
                 canon = self._canonical()
@@ -1643,11 +1623,36 @@ class Planner:
                         "VALUES (?, ?, ?, ?, 'main')",
                         (episode_id, s["candidate_id"], s["work_id"], author),
                     )
-            self.conn.executemany(
-                "UPDATE worries SET last_used_at = ? WHERE worry_id = ?",
-                [(now.isoformat(timespec="seconds"), w) for w in worry_ids],
-            )
         return episode_id
+
+
+def insert_episode(conn: sqlite3.Connection, plan: dict[str, Any], now: datetime) -> str:
+    """企画の回の行（planned）を作り、悩みの使用日を記録する。ID は「E日付-番号」。commit は
+    呼び手がする。"""
+    day = now.strftime("%Y%m%d")
+    n = conn.execute(
+        "SELECT COUNT(*) FROM episodes WHERE episode_id LIKE ?", (f"E{day}-%",)
+    ).fetchone()[0]
+    episode_id = f"E{day}-{n + 1:02d}"
+    worry_ids = [w["worry_id"] for w in plan["worries"]]
+    conn.execute(
+        "INSERT INTO episodes(episode_id, format, theme, worry_ids, state, plan_json, "
+        "review_required, created_at) VALUES (?, ?, ?, ?, 'planned', ?, ?, ?)",
+        (
+            episode_id,
+            plan["format"],
+            json.dumps(plan["theme"], ensure_ascii=False),
+            json.dumps(worry_ids),
+            json.dumps({**plan, "episode_id": episode_id}, ensure_ascii=False),
+            int(plan["review_required"]),
+            now.strftime("%Y-%m-%d %H:%M:%S"),
+        ),
+    )
+    conn.executemany(
+        "UPDATE worries SET last_used_at = ? WHERE worry_id = ?",
+        [(now.isoformat(timespec="seconds"), w) for w in worry_ids],
+    )
+    return episode_id
 
 
 def used_target_ids(plan: dict[str, Any]) -> list[str]:

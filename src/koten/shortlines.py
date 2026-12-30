@@ -527,10 +527,12 @@ def needed_refs(plan: Mapping[str, Any]) -> list[tuple[str, str]]:
 
     stat_ids の記号は parse_key で読む（系列の記号は系列の ID・ほかは stats.csv の行）。
     章に無い欄・None は飛ばす（版 1.4 の企画も読める）。記号が読めないときは、その記号を
-    名前に出して止める（企画の不具合）。
+    名前に出して止める（企画の不具合）。「なぜ」の回は、台本のファイルで使った行（企画の short）。
     """
     from koten.stats.keys import KeyFormatError, parse_key
 
+    if (used := plan.get("short")) is not None:
+        return [(kind, ref) for kind, ref in used]
     out: list[tuple[str, str]] = []
 
     def add(kind: str, ref: str) -> None:

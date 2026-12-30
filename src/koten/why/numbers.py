@@ -111,28 +111,32 @@ def read_numbers(raw: Any) -> dict[str, Number]:
     return out
 
 
-def ledger_keys(key: str, numbers: Mapping[str, Number], _seen: tuple[str, ...] = ()) -> list[str]:
-    """その数のもとになる台帳の記号（ほかの数をたどった先も。出てきた順・重ねない）。"""
+def number_row(n: Number) -> dict[str, Any]:
+    """企画に残す形（read_numbers で、もとの数に戻る）。"""
+    row = {f: getattr(n, f) for f in ("calc", "assume", "unit", "say", "why") if getattr(n, f)}
+    return row if n.digits is None else {**row, "digits": n.digits}
+
+
+def parts(key: str, numbers: Mapping[str, Number], _seen: tuple[str, ...] = ()) -> list[str]:
+    """その数と、式でたどった先の数の鍵（出てきた順・重ねない）。"""
     n = numbers.get(key)
     if n is None or key in _seen:
         return []
-    out = [m.strip() for m in _LEDGER.findall(n.calc)]
+    out = [key]
     for name in re.findall(r"[a-z][a-z0-9_]*", _LEDGER.sub(" ", n.calc)):
-        out += ledger_keys(name, numbers, (*_seen, key))
+        out += parts(name, numbers, (*_seen, key))
     return list(dict.fromkeys(out))
 
 
-def assumptions(key: str, numbers: Mapping[str, Number], _seen: tuple[str, ...] = ()) -> list[str]:
+def ledger_keys(key: str, numbers: Mapping[str, Number]) -> list[str]:
+    """その数のもとになる台帳の記号（ほかの数をたどった先も）。"""
+    refs = [m.strip() for k in parts(key, numbers) for m in _LEDGER.findall(numbers[k].calc)]
+    return list(dict.fromkeys(refs))
+
+
+def assumptions(key: str, numbers: Mapping[str, Number]) -> list[str]:
     """その数に使った、置いた仮定の鍵（ほかの数をたどった先も）。"""
-    n = numbers.get(key)
-    if n is None or key in _seen:
-        return []
-    if n.assume:
-        return [key]
-    out: list[str] = []
-    for name in re.findall(r"[a-z][a-z0-9_]*", _LEDGER.sub(" ", n.calc)):
-        out += assumptions(name, numbers, (*_seen, key))
-    return list(dict.fromkeys(out))
+    return [k for k in parts(key, numbers) if numbers[k].assume]
 
 
 def _ledger_value(ref: str, stats: Mapping[str, Mapping[str, Any]]) -> Fraction:

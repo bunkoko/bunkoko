@@ -86,7 +86,7 @@
               "type": "object", "required": ["seg_id", "kind", "text"], "additionalProperties": false,
               "properties": {
                 "seg_id": {"type": "string", "pattern": "^ch\\d+-s\\d+$"},
-                "kind": {"enum": ["stat", "finding", "senjin", "thesis", "story", "fact", "source"]},
+                "kind": {"enum": ["stat", "finding", "senjin", "thesis", "story", "fact", "source", "words", "note"]},
                 "text": {"type": "string", "minLength": 1}
               }
             }

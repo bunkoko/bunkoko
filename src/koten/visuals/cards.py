@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from koten.media.model import CardSpec, ThumbSpec
+from koten.script.s_layers import SCREEN_KINDS
 from koten.stats.series import note_lines, to_decimal
 from koten.visuals.drawn import DrawnError, look, read_rgb
 
@@ -251,9 +252,6 @@ def line_chart_values(stat: dict[str, Any]) -> dict[str, str]:
         "first": labels[first],
         "last": labels[last],
     }
-
-
-SCREEN_KINDS = ("stat", "finding", "senjin", "thesis", "story", "fact", "source", "note")
 
 
 # 画面の文の切れ目：読点・文の終わり・全角の空白のあと（すぐあとの閉じかっこまで）
