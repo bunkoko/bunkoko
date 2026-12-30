@@ -15,7 +15,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from koten.db import connect, load_series, load_stats
 from koten.facts.store import insert_facts, read_curated
@@ -38,6 +38,9 @@ from koten.why.build import make_plan, make_script, save_plan, why_sha
 from koten.why.checks import script_issues, waiting
 from koten.why.source import Why, WhyError, parse_why, why_path, whys_dir
 
+if TYPE_CHECKING:
+    from koten.why.judge import Verdict
+
 LEDGERS = "uv run koten db init && uv run koten findings build && uv run koten facts build"
 
 
@@ -51,6 +54,8 @@ class Checked:
     waiting: list[str] = field(default_factory=list)  # オーナーの返事を待つこと
     script: dict[str, Any] | None = None
     data: EpisodeData | None = None
+    excerpt: str = ""  # 昔の人の文の抜き書き
+    ledger: dict[str, str] = field(default_factory=dict)  # 統計・系列の ID → 台帳の場所と注
 
 
 def excerpt_of(why: Why, config_dir: Path) -> str:
@@ -120,14 +125,9 @@ def check(
     _all_sayings(data, config_dir)
     out.data = data
     out.script = make_script(why, data, cfg.chars_per_min)
-    out.problems = script_issues(
-        why,
-        data,
-        out.script,
-        cfg,
-        excerpt=excerpt_of(why, config_dir),
-        ledger=_ledger_notes(config_dir),
-    )
+    out.excerpt = excerpt_of(why, config_dir)
+    out.ledger = _ledger_notes(config_dir)
+    out.problems = script_issues(why, data, out.script, cfg, excerpt=out.excerpt, ledger=out.ledger)
     out.waiting = waiting(why, data)
     return out
 
@@ -139,22 +139,22 @@ def build(
     name: str,
     cfg: ScriptConfig,
     categories: dict[str, list[str]],
-    judged: Callable[[Checked], tuple[dict[str, Any], list[str]]],
+    judged: Callable[[Checked], Verdict],
     *,
     log: Callable[[str], None] = lambda _: None,
     now: datetime | None = None,
 ) -> ScriptResult:
     """台本のファイルを回にする（同じ「なぜ」の、まだ承認していない回があれば作り直す）。
 
-    judged は、いまの文への判定を読む関数（判定の記録, 問題）。どれか 1 つでも足りなければ、
+    judged は、いまの文への判定を読む関数（koten.why.judge.verdict）。どれか 1 つでも足りなければ、
     データベースを変えずに WhyError。"""
     now = now or datetime.now(UTC)
     got = check(config_dir, name, cfg, now=now)
     if got.script is None:
         raise WhyError(f"{name}：まだ本文が無い（{'／'.join(got.waiting) or '本文を書く'}）")
-    record, bad = judged(got)
+    told = judged(got)
     stops = [*(f"直す：{x}" for x in got.problems), *(f"返事を待つ：{x}" for x in got.waiting)]
-    stops += [f"判定：{x}" for x in bad]
+    stops += [f"判定：{x}" for x in told.must]
     if stops:
         raise WhyError(f"{name} はまだ回にできません：\n" + "\n".join(f"- {x}" for x in stops))
     plan = make_plan(got.why, conn, config_dir, sha=got.sha, now=now)
@@ -167,19 +167,19 @@ def build(
     verification: dict[str, Any] = {
         "created_at": now.isoformat(timespec="seconds"),
         "why": {"name": name, "sha": got.sha},
-        "judge": record.get("judge") or "",
+        "judge": told.record.get("judge") or "",
     }
     if msg := _early_gates(conn, data, categories, verification, 0, 0):
         return _save(conn, episode_id, "error", msg, False, None, verification, log)
     verification["G1"] = gates._gate([])  # 検査（koten.why.checks）と
-    verification["G3"] = gates._gate([], **record)  # 判定（koten.why.judge）を通った
+    verification["G3"] = gates._gate([], **told.record)  # 判定（koten.why.judge）を通った
     review, errors = _finish(
         script,
         data,
         gates.resolver_for(data, script),
         cfg,
         verification,
-        viewing=[],
+        viewing=[f"判定役：{x}" for x in told.notes],  # 直したほうがよい所（止めない）
         length_notes=[],
         records={"facts": facts_record, "findings": findings_record},
     )

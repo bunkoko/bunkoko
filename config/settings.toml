@@ -83,6 +83,9 @@ effort = "medium"
 extra_args = ["--safe-mode"]
 timeout_sec = 600
 
+[why]                         # 「なぜ」の回（docs/why_flow.md）。AI は [llm.judge] と同じ
+judge_prompt = "why_judge_v1"
+
 [script]                      # 台本と検証ゲート（SPEC §8.7・§8.8）
 prompt = "script_v5"          # prompts/<prompt>.md（v5：調査・研究・数字の作り話を止める。D-035）
 judge_prompt = "judge_v1"

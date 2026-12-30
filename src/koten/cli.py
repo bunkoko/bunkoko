@@ -15,6 +15,7 @@ from koten import doctor as doctor_mod
 from koten.authors import author_label
 from koten.config import HddNotConnectedError, Settings, load_settings
 from koten.net import Fetcher
+from koten.why.commands import why_app
 
 # 異常終了のとき変数の中身（e-Stat の appId など）を画面に出さない
 app = typer.Typer(
@@ -23,6 +24,7 @@ app = typer.Typer(
     help=__doc__,
     pretty_exceptions_show_locals=False,
 )
+app.add_typer(why_app, name="why")
 
 SUPPORTED_SOURCES = {"aozora"}
 SettingsOpt = Annotated[

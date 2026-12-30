@@ -16,6 +16,7 @@ from koten.media.s_screens import s_card_specs
 from koten.script.run import schema_errors
 from koten.script.writer import ScriptConfig
 from koten.why import is_why
+from koten.why.judge import Verdict
 from koten.why.run import _ledger_db, build, check
 from koten.why.source import WhyError, read_why
 from tests.s_fixture import settings_in
@@ -28,7 +29,7 @@ QUESTION = "残業は減ったのに、なぜ息つくひまもないのか"
 
 
 def passed(_):
-    return {"judge": "judge-x"}, []
+    return Verdict({"judge": "judge-x"}, notes=["1-1「早い」：言い方"])
 
 
 @pytest.fixture(scope="module")
@@ -156,7 +157,9 @@ def test_a_checked_script_becomes_an_episode_and_is_renewed(env):
     assert r.state == "script_done", r.state_msg
     saved = row(env, r.episode_id)
     assert (saved["format"], saved["state"]) == ("S", "script_done")
-    assert json.loads(saved["verification_json"])["G3"]["judge"] == "judge-x"
+    told = json.loads(saved["verification_json"])
+    assert told["G3"]["judge"] == "judge-x"
+    assert told["viewing"]["issues"] == ["判定役：1-1「早い」：言い方"]  # 止めない注意
     write_why(env[0].config_dir, WHY.replace("少しずつ減ってきたのだ", "少しずつ減ったのである"))
     again = make(env)
     assert again.episode_id == r.episode_id  # 同じ「なぜ」の回を直す
@@ -169,7 +172,7 @@ def test_a_checked_script_becomes_an_episode_and_is_renewed(env):
 def test_nothing_is_saved_until_everything_is_ready(env):
     s, conn = env
     with pytest.raises(WhyError, match="判定：まだ判定していない"):
-        make(env, lambda _: ({}, ["まだ判定していない"]))
+        make(env, lambda _: Verdict(must=["まだ判定していない"]))
     write_why(s.config_dir, WHY.replace("取っておく, by: オーナー, at: 2026-12-30}", "取っておく}"))
     with pytest.raises(WhyError, match="返事を待つ：提案を確かめてもらう"):
         make(env)

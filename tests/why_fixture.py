@@ -162,7 +162,7 @@ def why_config(tmp_path: Path, text: str = WHY, *, accepted: bool = True) -> Pat
     config_dir = config_copy(tmp_path)
     _write_rows(
         config_dir / "stats.csv",
-        STATS_COLUMNS,
+        (*STATS_COLUMNS, "where", "note"),
         [_stat("hours_2018", "167.5", "2018"), _stat("hours_2025", "160.5", "2025")],
     )
     row = series_row(
