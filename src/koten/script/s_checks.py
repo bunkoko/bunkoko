@@ -864,7 +864,7 @@ def _sentence_issues(
     for name, what in _copied(s.raw, sources):
         if name in allowed:
             use = f"記号 {name} を使う"
-        elif what in COPY_KEEP:
+        elif what in COPY_KEEP and role != "opening":  # はじめの章は、答えをまだ言わない
             use = (
                 f"この章では記号 {name} を置けない。中身（提案なら、条件も）は落とさず、同じ言葉が"
                 f"{COPY_RUN}字続かないように、間の言葉を変えるか、文を分ける"

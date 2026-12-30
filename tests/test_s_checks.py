@@ -298,6 +298,14 @@ def test_thesis_copied_into_any_chapter_is_an_issue(s_data, role, text, name):
     issues = s_chapter_issues(chapter_with(s_data, role, text), s_data)
     assert heads(issues) == {"書き写し"}
     assert name in issues[0] and "置けない" in issues[0]
+    assert "落とさず" in issues[0]  # 提案の条件まで消させない
+
+
+def test_answer_copied_into_the_opening_is_taken_out(s_data):
+    """はじめの章は、答えをまだ言わない。言い方を変えて残させず、外させる。"""
+    text = GOOD["opening"] + "\nだから、仕事の終わりは、決められるのだと思う。"
+    issues = s_chapter_issues(chapter_with(s_data, "opening", text), s_data)
+    assert heads(issues) == {"書き写し"} and "置けないので外す" in issues[0]
 
 
 SPLIT = "{{proposal_say:t_after}}"  # 提案を短い文に分けた言い方
