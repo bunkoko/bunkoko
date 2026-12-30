@@ -111,8 +111,8 @@ class ScriptConfig:
     prompt: str = "script_v5"
     judge_prompt: str = "judge_v1"
     judge_facts_prompt: str = "judge_v4"  # 背景の事実・語釈・解釈・研究を使った章の判定（1文ずつ）
-    s_prompt: str = "script_v17"  # 形式 S（統計から考える回）の書き手（koten.script.s_writer）
-    s_judge_prompt: str = "judge_v13"  # 形式 S の判定役
+    s_prompt: str = "script_v18"  # 形式 S（統計から考える回）の書き手（koten.script.s_writer）
+    s_judge_prompt: str = "judge_v14"  # 形式 S の判定役
     # 形式 S の推敲役（yomiyasu。koten.script.s_polish）。空なら推敲しない
     s_polish_prompt: str = "s_polish_v2"
     chars_per_min: int = 300

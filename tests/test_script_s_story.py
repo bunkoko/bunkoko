@@ -18,6 +18,7 @@ import pytest
 
 from koten.db import connect
 from koten.media.prepare import used_ids
+from koten.media.screen_brief import story_source
 from koten.plan.planner import refresh_story
 from koten.script.data import EpisodeData
 from koten.script.gates import resolver_for
@@ -92,7 +93,7 @@ def s_story(s_env):
 
 
 def story_text(st, *, synopsis=None, scene_p=None, order=("syn", "scene", "quote")):
-    """物語の章の段落（作品の紹介 → なぜ読むか → あらすじ → 状況 → 原文 → 似ている所 →
+    """物語の章の段落（作品の紹介 → 読むわけ → あらすじ → 状況 → 原文 → 似ている所 →
     ことわり）。order で 3 つの並びを変える。"""
     parts = {
         "syn": synopsis if synopsis is not None else mark("synopsis", st.sid),
@@ -131,6 +132,19 @@ def test_episode_data_loads_story_without_config_dir(s_story):
     assert set(st.data.story) == {st.sid, st.scid} and st.data.story_issues == []
     bare = EpisodeData.load(connect(st.env.ssd_root), st.env.ssd_root, st.eid)
     assert set(bare.story) == {st.sid, st.scid}  # SSD の表から読む（段3-3 の load_episode）
+
+
+def test_the_screen_writer_reads_the_text_of_the_work(s_story):
+    """画面の場面を書く AI に、原文の前後と、あらすじ・人物の状況の元の文を渡す（乗り物で着いた人を
+    「歩いてきた」と書かないように。2026-12-30）。"""
+    st = s_story
+    source = story_source(st.data)
+    assert st.data.candidates[st.cid]["context_text"] in source
+    for rid in (st.sid, st.scid):
+        assert st.data.story[rid].evidence[0]
+        assert all(q in source for quotes in st.data.story[rid].evidence for q in quotes)
+    no_story = replace(st.data, plan={"chapters": [{"role": "ending"}]})
+    assert story_source(no_story) == "なし"
 
 
 def test_story_issues_missing_and_unusable(s_env):

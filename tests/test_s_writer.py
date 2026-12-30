@@ -1,4 +1,4 @@
-"""形式 S の台本の書き手（koten.script.s_writer と prompts/script_v17.md）。
+"""形式 S の台本の書き手（koten.script.s_writer と prompts/script_v18.md）。
 
 企画と鍵は tests/test_placeholders_s.py の s_data（ch0 opening・ch1 stats_past・ch2 stats_now・
 ch3 study・ch4 coping：t_after・ch5 coping_extra：t_other・ch6 recap・ch7 story・ch8 ending）。
@@ -110,7 +110,7 @@ def slots(role=""):
     }
 
 
-RAW_SYSTEM = load_prompt(PROMPTS, "script_v17")[0]
+RAW_SYSTEM = load_prompt(PROMPTS, "script_v18")[0]
 SYSTEM = fill(RAW_SYSTEM, **slots())  # プロンプトの決まり（system。人物を差し込んだ文）
 # 章の書き方（差し込んだ文）
 GUIDE = {role: fill(g, **slots(role)) for role, g in S_ROLE_GUIDE.items()}
@@ -1044,9 +1044,10 @@ def test_writer_is_told_what_the_review_found():
     assert vague not in RAW_SYSTEM and vague not in COPING
     # 物語：原文の前に一言・ことわりは一文だけの段落にしない
     for guide in (GUIDE["story"], fill(STORY_GUIDE_WITHOUT_ROWS, **slots("story"))):
-        told = "そのときの場面を、原文のまま読む。"
-        assert told in examples(guide)
-        assert guide.index(told) < guide.index("{{quote:候補}}") < guide.index("もちろん、")
+        told, over = "そのときの場面を、原文のまま読む。", "ここまでが、小説の文である。"
+        assert {told, over} <= set(examples(guide)) and over in RAW_SYSTEM
+        order = [told, "{{quote:候補}}", over, "もちろん、"]
+        assert [guide.index(x) for x in order] == sorted(guide.index(x) for x in order)
         assert "一文だけの段落にしない" in guide
 
 

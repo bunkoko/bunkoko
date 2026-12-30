@@ -16,8 +16,9 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from itertools import chain
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from koten.llm import ChatLLM, LLMError, fill, load_prompt, parse_json_object
 from koten.media.model import CardSpec, VoiceManifest
@@ -31,10 +32,14 @@ from koten.script.placeholders import (
     marks,
 )
 from koten.script.s_layers import ANSWER_HEAD, PROPOSAL_HEAD
+from koten.script.s_marks import story_marks
 from koten.visuals.cards import line_chart_values, screen_notes, stat_source
 from koten.visuals.shots import HOLD_CARD, LISTENER_KIND
 
-PROMPT = "s_screens_v3"
+if TYPE_CHECKING:
+    from koten.script.data import EpisodeData
+
+PROMPT = "s_screens_v4"
 HEAD_FILE = "screens_head.txt"  # templates の下。ChatGPT にはじめに貼る文
 MIN_TALK = 14.0  # 文字の無い画面を出す短いほうの秒数。オーナーが 1 枚ずつ頼むので、枚数を抑える
 MIN_TEXT = 8.0  # 文字のある画面を出す短いほうの秒数。足りなければ、すぐあとの語りの文まで出し続ける
@@ -52,6 +57,7 @@ TOLD_KINDS = frozenset(
     ("fact", "quote", "quote_ja", "source", "author", "title", *REF_KINDS)
     + (*FINDING_KINDS, *SENJIN_KINDS, *PROPOSAL_KINDS, *STORY_KINDS)
 )
+_ASIDE = re.compile("私|あなた")  # おわりの章で、語り手か見る人の話に移った段落
 _WRITTEN = re.compile(r"[0-9０-９%％「」『』]")  # 絵の中に字や数を描かせる書き方
 
 SCHEMA: dict[str, Any] = {
@@ -273,14 +279,16 @@ def leave_open(screens: Sequence[Screen], script: Mapping[str, Any], name: str =
     """場面を ChatGPT に任せる画面に「おまかせ」と書く。残りの画面の場面は、describe が書く。
 
     name は例え話の人物の呼び名。その人が提案を試す所（提案のあとの段落と、おわりの章）は、提案に
-    無い行いが絵で足されないように、場面を書く。"""
+    無い行いが絵で足されないように、場面を書く。おわりの章では、名前の出ない段落も、語り手か見る人の
+    話に移るまでは、その人の場面の続きである。"""
     told: set[str] = set()  # 事実・作品・提案の話の、段落の ID か、文の鍵
     for ch in script["chapters"]:
-        proposed = False
+        proposed = trying = False
         for seg in ch["segments"]:
             kinds = {kind for kind, _ in marks(seg["text"])}
-            tries = proposed or (ch.get("role") == "ending" and name and name in seg["text"])
-            if ch.get("role") == "story" or kinds & TOLD_KINDS or tries:
+            if ch.get("role") == "ending" and name:
+                trying = name in seg["text"] or (trying and not _ASIDE.search(seg["text"]))
+            if ch.get("role") == "story" or kinds & TOLD_KINDS or proposed or trying:
                 told.add(seg["seg_id"])
             elif "saying_about" in kinds:  # 引用した人の紹介は、段落の始めの 1 文だけ
                 told.add(f"{seg['seg_id']}#0")
@@ -292,6 +300,23 @@ def leave_open(screens: Sequence[Screen], script: Mapping[str, Any], name: str =
 
 
 # --- 場面と、描く物（AI） --------------------------------------------------------
+
+
+def story_source(data: EpisodeData) -> str:
+    """物語の章の、原文の前後の文と、あらすじ・人物の状況の元の文（どちらも本文のまま）。物語の画面の、
+    人の動き・乗り物・場所を本文に合わせるために、場面を書く AI に渡す。物語の無い回は「なし」。"""
+    out = []
+    for ch in data.plan.get("chapters") or []:
+        if ch.get("role") != "story":
+            continue
+        for cid in ch.get("candidate_ids") or []:
+            if around := (data.candidates.get(cid) or {}).get("context_text"):
+                out.append(f"- 原文の前後：{around}")
+        for kind, rid in story_marks(ch, data):
+            name = {"synopsis": "あらすじ", "scene": "人物の状況"}[kind]
+            said = "／".join(chain.from_iterable(data.story[rid].evidence))
+            out.append(f"- {name}の元の文：{said}")
+    return "\n".join(out) or "なし"
 
 
 def _issues(scene: str, items: Sequence[str]) -> str:
@@ -358,12 +383,13 @@ def describe(
     llm: ChatLLM,
     prompts_dir: Path,
     persona: str = "",
+    source: str = "",
     looks: Mapping[str, str] | None = None,
     log: Callable[[str], None] = print,
 ) -> tuple[dict[str, str], list[str]]:
     """場面の空いた画面の場面と、描く物を AI に書かせて入れる（leave_open のあとで呼ぶ）。戻り値は、
-    くり返し出る人の姿と、注意。書けなかった画面は空のまま。persona は「名前・仕事・…」。looks は、
-    もう絵を受け取った人の姿（一覧を書き直しても、変えない）。"""
+    くり返し出る人の姿と、注意。書けなかった画面は空のまま。persona は「名前・仕事・…」。source は
+    物語の本文（story_source）。looks は、もう絵を受け取った人の姿（書き直しても変えない）。"""
     system, user = load_prompt(prompts_dir, PROMPT)
     numbers = [x.n for x in screens if not x.scene]
     listing = "\n".join(
@@ -376,7 +402,13 @@ def describe(
     problems: list[str] = []
     feedback = ""
     for _ in range(RETRIES + 1):
-        text = fill(user, persona=persona or "なし", screens=listing, feedback=feedback)
+        text = fill(
+            user,
+            persona=persona or "なし",
+            source=source or "なし",
+            screens=listing,
+            feedback=feedback,
+        )
         try:
             raw = llm.complete(system, text, SCHEMA)
         except LLMError as e:

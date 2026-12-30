@@ -1,4 +1,4 @@
-"""形式 S の判定役（koten.script.s_judge と prompts/judge_v13.md）。
+"""形式 S の判定役（koten.script.s_judge と prompts/judge_v14.md）。
 
 決まりの文は、s_data の企画の例え話の人物（台帳の先頭 P01）を差し込んだ system（SYSTEM）で見る。
 """
@@ -31,7 +31,7 @@ from tests.test_s_checks import GOOD, chapter_with
 PROMPTS = REPO_ROOT / "prompts"
 PERSONA = load_personas(DEFAULT_CONFIG_DIR)[0]  # s_data の企画の例え話の人物（P01）
 NAME = PERSONA["name"]
-RAW_SYSTEM = load_prompt(PROMPTS, "judge_v13")[0]
+RAW_SYSTEM = load_prompt(PROMPTS, "judge_v14")[0]
 SYSTEM = fill(RAW_SYSTEM, persona_name=NAME, persona_job=PERSONA["job"])
 EXTRA = "仕事が終わらない日は、夜まで続くのかもしれない。"
 
@@ -453,7 +453,7 @@ def test_the_approved_sample_uses_only_what_the_judge_allows():
         assert text in SYSTEM and text in sample, text
 
 
-def test_judge_v13_stops_changed_conditions_and_meanings():
+def test_judge_stops_changed_conditions_and_meanings():
     """2026-12-30 の読み直し：提案の条件が似た別の言葉に替わる文と、昔の人のしたことを別の意味で使う
     文を止める。昔の人の話と答えのつながりを言う文・原文を読むと知らせる文は止めない。"""
     action = next(x for x in SYSTEM.splitlines() if x.startswith("- adds_action："))
@@ -463,18 +463,19 @@ def test_judge_v13_stops_changed_conditions_and_meanings():
     allowed = SYSTEM.split("問題としないもの")[1].split("迷うときは")[0]
     assert "どこでつながるのかを" in allowed
     assert "そのときの場面を、原文のまま読む。" in allowed
+    assert "ここまでが、小説の文である。" in allowed
 
 
-def test_script_defaults_are_v17_and_judge_v13():
+def test_script_defaults_are_v18_and_judge_v14():
     from koten.config import load_settings
     from koten.script.writer import ScriptConfig
 
-    assert ScriptConfig().s_prompt == "script_v17"
-    assert ScriptConfig().s_judge_prompt == "judge_v13"
+    assert ScriptConfig().s_prompt == "script_v18"
+    assert ScriptConfig().s_judge_prompt == "judge_v14"
     script = load_settings(DEFAULT_CONFIG_DIR / "settings.toml").section("script")
-    assert script["s_prompt"] == "script_v17" and script["s_judge_prompt"] == "judge_v13"
+    assert script["s_prompt"] == "script_v18" and script["s_judge_prompt"] == "judge_v14"
     j = FakeJudge()
-    assert SJudge(j, PROMPTS).system == RAW_SYSTEM  # SJudge の既定も judge_v13
+    assert SJudge(j, PROMPTS).system == RAW_SYSTEM  # SJudge の既定も judge_v14
 
 
 # ---- 聞き手の猫の文（listener）。猫の文を番号つきで見せる ----

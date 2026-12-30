@@ -110,8 +110,9 @@ def change_problem(before: str, after: str) -> str | None:
 
 
 def _shown(segments: list[dict[str, Any]]) -> list[str]:
-    """推敲役に見せる段落の行。語りの段落に番号を付け、猫の言葉は、番号の無い行で置かれた所に出す
-    （見せないと、猫への返事が唐突な文に見えて、消されたり別の話に変えられたりする）。"""
+    """推敲役に見せる段落の行。語りの段落に番号を付け、猫の言葉と、物語の原文が入る所は、番号の無い行で
+    置かれた所に出す（見せないと、猫への返事や、原文の前後の知らせが唐突な文に見えて、消されたり別の
+    話に変えられたりする）。"""
     lines, n = [], 0
     for seg in segments:
         if is_listener(seg):
@@ -122,6 +123,11 @@ def _shown(segments: list[dict[str, Any]]) -> list[str]:
         elif seg["kind"] == "narration":
             n += 1
             lines.append(f"{n}. {seg['text']}")
+        elif any(kind == "quote" for kind, _ in marks(seg["text"])):  # 名言（saying）の段は除く
+            lines.append(
+                "（ここで、物語の原文を同じ声で読む。前の段落の、原文を読むと知らせる文と、すぐあとの"
+                "段落のはじめの、原文が終わったと知らせる文は、消さない）"
+            )
     return lines
 
 

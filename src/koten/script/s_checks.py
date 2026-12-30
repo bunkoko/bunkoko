@@ -28,7 +28,7 @@ from __future__ import annotations
 import re
 from collections import Counter
 from collections.abc import Sequence
-from itertools import chain
+from itertools import chain, pairwise
 from typing import TYPE_CHECKING, Any
 
 from koten.media.model import split_sentences
@@ -200,6 +200,8 @@ COPY_KINDS = {  # 書き写しを見る記号の文
 }
 COPY_KEEP = ("提案", "答え")  # 記号を置けない章でも、中身を自分の言葉で言うもの（外させない）
 STORY_BANNED = frozenset((*FINDING_KINDS, *STAT_KINDS, *THESIS_KINDS))  # 物語の章に置かない
+# 物語の原文のすぐあとで、原文の終わりを知らせる言い方（「ここまでが、小説の文である。」など）
+QUOTE_END = re.compile(r"ここまで|ここで(?:終わ|切れ|途切れ)|^と、")
 NO_PROPOSAL = {"recap": "答えをまとめる章", "ending": "おわりの章"}
 QUOTE_MAX = 40
 END_TRIM = "。．. ？?！!」』）) 　"
@@ -1038,6 +1040,20 @@ def _story_order_issues(body: list[dict[str, Any]]) -> list[str]:
     return []
 
 
+def _quote_end_issues(body: list[dict[str, Any]]) -> list[str]:
+    """物語の原文のすぐあとの段落は、原文がここで終わったと知らせる文で始める（原文と語りは同じ声で
+    続くので、知らせが無いと、語り手の言い直しまで作品の文に聞こえる）。"""
+    for seg, after in pairwise(body):
+        if any(kind == "quote" for kind, _ in marks(seg.get("text") or "")):
+            first = (after.get("text") or "").strip().split("。")[0]
+            if not QUOTE_END.search(first):
+                return [
+                    f"{CHECK}原文の終わり：原文のすぐあとの段落は、原文がここで終わったと知らせる短い"
+                    f"一文で始める（例：「ここまでが、小説の文である。」）{_q(first)}"
+                ]
+    return []
+
+
 def _inside_brackets(text: str, pos: int) -> bool:
     """text の pos が「」『』の中か（括弧が閉じていない段落は中と見ない）。"""
     if not balanced(text):
@@ -1263,7 +1279,7 @@ def s_chapter_issues(
     if role in COPING_ROLES:
         issues += _order_issues(ch, body, data)
     if role == "story":
-        issues += _story_order_issues(body)
+        issues += _story_order_issues(body) + _quote_end_issues(body)
     if role == "ending":
         n = _call_count(chapter)
         if n == 0:

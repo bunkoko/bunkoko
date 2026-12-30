@@ -138,6 +138,10 @@ def test_polish_changes_only_narration_and_keeps_the_given_chapter(s_data):
     assert kinds == [s["kind"] for s in ch["segments"]]
     body = llm.prompts[0].split("推敲する段落")[1]
     assert "見出し" not in body and "{{quote:" not in body  # 見出しと原文は渡さない
+    # 原文の入る所だけは見せる（「ここまでが、小説の文である。」を、唐突な文として消させない）
+    rows = body.splitlines()
+    at = next(i for i, x in enumerate(rows) if x.startswith("（ここで、物語の原文を"))
+    assert "消さない" in rows[at] and "ここまでが、小説の文である。" in rows[at + 1]
 
 
 def test_polisher_sees_the_cats_line_where_it_is(s_data):

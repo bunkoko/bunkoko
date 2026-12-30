@@ -357,6 +357,7 @@ def screen_brief(
             llm=llm or make_llm(conf),
             prompts_dir=TEMPLATES.parent / "prompts",
             persona=persona,
+            source=sb.story_source(ep.data),
             looks=people if drawn else {},  # 受け取った絵の人と、同じ姿で頼む
         )
         if told and not any(x.scene for x in told):

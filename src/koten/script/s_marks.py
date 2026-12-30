@@ -492,7 +492,7 @@ def needs(chapter: dict[str, Any], data: EpisodeData) -> list[Need]:
         for kind, rid in story_marks(chapter, data):
             if kind == "synopsis":
                 why = (
-                    f"あらすじ（{{{{synopsis:{rid}}}}}）を、なぜ読むかの文のあと、一節の前に、"
+                    f"あらすじ（{{{{synopsis:{rid}}}}}）を、作品の紹介のあと、一節の前に、"
                     "それだけで 1 文として置く"
                 )
             else:

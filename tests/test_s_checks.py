@@ -135,7 +135,8 @@ GOOD = {  # 役 → 段落（通すべき文は見本 5 版の語りから）
     "story": (
         "最後に、小説の一場面を読む。{{title:aozora:101#1/q1}}という短い小説だ。\n"
         + QUOTE
-        + "\n夜の机に残した仕事を考えてしまう、あの夜のAさんと同じ向きの話に、私には見える。\n"
+        + "\nここまでが、小説の文である。夜の机に残した仕事を考えてしまう、あの夜のAさんと同じ"
+        "向きの話に、私には見える。\n"
         "もちろん、{{title:aozora:101#1/q1}}は小説で、何かを確かめたものではない。"
     ),
     "ending": (
@@ -299,6 +300,19 @@ def test_thesis_copied_into_any_chapter_is_an_issue(s_data, role, text, name):
     assert heads(issues) == {"書き写し"}
     assert name in issues[0] and "置けない" in issues[0]
     assert "落とさず" in issues[0]  # 提案の条件まで消させない
+
+
+def test_story_says_where_the_quotation_ends(s_data):
+    """原文と語りは同じ声で続くので、原文がここで終わったと知らせる文が要る。"""
+    over = "ここまでが、小説の文である。"
+    assert over in GOOD["story"]
+
+    def issues(said):
+        text = GOOD["story"].replace(over, said)
+        return s_chapter_issues(chapter_with(s_data, "story", text), s_data)
+
+    assert heads(issues("")) == {"原文の終わり"} and over in issues("")[0]
+    assert issues("小説の文は、ここで途切れている。") == issues("と、小説は続いていく。") == []
 
 
 def test_answer_copied_into_the_opening_is_taken_out(s_data):

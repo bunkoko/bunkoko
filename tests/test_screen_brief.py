@@ -259,7 +259,10 @@ def test_the_scenes_where_the_person_tries_a_proposal_are_told():
     talk = ["Aさんは困る", "私なら。{{proposal_say:t}}", "Aさんなら上司に聞く", "先に残りを"]
     assert told(talk, "coping_work") == [2, 3, 4]  # 提案のあとは、その試し方と使い分けの話
     assert told(["私たちは困る", "Aさんは困っていた"], "stats_now") == []
-    assert told(["翌朝、Aさんは聞く", "束はまた残る", "Aさんは書きとめる"], "ending") == [1, 3]
+    # おわりの章：名前の出ない段落も、語り手か見る人の話に移るまでは、その人の場面の続き
+    day = ["翌朝、Aさんは聞く", "弁当を開けたら仕事をしない", "私たちに選べること", "束は残る"]
+    assert told(day, "ending") == [1, 2] and told(day, "recap") == []
+    assert told([*day[2:], day[0]], "ending") == [3]
 
 
 def test_the_ai_is_asked_only_for_the_scenes_that_are_not_left_open():
@@ -276,6 +279,14 @@ def test_the_ai_is_asked_only_for_the_scenes_that_are_not_left_open():
     assert describe(got, llm=llm, prompts_dir=REPO_ROOT / "prompts", persona="Aさん")[0] == {
         "Aさん": "無地の上着"
     }
+
+
+def test_the_text_of_the_work_is_given_to_the_ai():
+    source = "- 原文の前後：畳屋の前まで乗り着けて行つて、"
+    llm = DrawLLM()
+    describe(screens(), llm=llm, prompts_dir=REPO_ROOT / "prompts", source=source)
+    describe(screens(), llm=llm, prompts_dir=REPO_ROOT / "prompts")
+    assert source in llm.prompts[0] and "{source}" not in "".join(llm.prompts)
 
 
 def test_the_page_says_which_scenes_are_left_open():
