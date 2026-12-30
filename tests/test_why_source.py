@@ -14,7 +14,7 @@ def test_a_script_file_becomes_chapters_with_talk_cat_and_quotes():
         "why", "truth", "reason", "guess", "words", "tomorrow", "close",
     ]  # fmt: skip
     first = why.chapters[0]
-    assert (first.stage, first.title) == ("なぜ", "六時に消えるパソコン")
+    assert (first.stage, first.title) == ("なぜ", "早く帰れる日の重い足取り")
     assert [p.kind for p in first.paras] == ["talk", "cat", "talk"]
     assert first.paras[1].text == "残業は減ったのに？"
     assert first.paras[2].items == (Item("question", "残業は減ったのに、なぜ息つくひまもないのか"),)
@@ -48,7 +48,7 @@ def test_a_file_with_only_title_ideas_can_be_read():
         ),
         ("> 推定：", "> 計算：", "画面の文字は「> 数字：…」"),
         ("猫：残業は減ったのに？", "猫：残業は減ったのに？\n> 注：x", "語りの段落のすぐ下に書く"),
-        ("answer: 縮んだ時間の分を、息つぎを削って埋めてきたから\n", "", "answer が無い"),
+        ("answer: 短くなった時間の分を、ひと息つく時間を削って埋めてきたから\n", "", "answer が無い"),
     ],
 )
 def test_a_broken_file_says_what_to_fix(old, new, why):
