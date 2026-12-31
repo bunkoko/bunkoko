@@ -9,6 +9,7 @@ ChatGPT に貼る文は、ページのほかに、ask_chatgpt.md にも書く。
 import csv
 import re
 import sys
+from decimal import ROUND_HALF_UP, Decimal
 from html import escape
 from pathlib import Path
 
@@ -29,7 +30,7 @@ with (DEFAULT_CONFIG_DIR / "stats.csv").open(encoding="utf-8", newline="") as f:
     STATS = {x["stat_id"]: x for x in csv.DictReader(f)}
 STEPS = {
     "なぜ": "昼の十二時半、Aさんは片手でメールを返しながら、おにぎりを食べている。昼の十二時半に働く正社員は、夕方の六時とほとんど同じ人数だった",
-    "ほんとうか": "夕方の六時に働く人は、十年で減った。一方で、昼休みの時間に働く人だけが、はっきり増えていた",
+    "ほんとうか": "夕方の六時に働く人は、十年で減った。一方で、昼休みの時間に働く人だけが、はっきり増えていた。コロナの前の2016年にも、すでに増えていた",
     "理由": "仕事があふれている職場は減っていない。生成AIで浮くのは一日に五分くらいで、六割は仕事に戻っている",
     "推定": "残業で片づけていた仕事の一部が、昼休みと、仕事のすきまに引っ越してきた",
     "言葉": "夏目漱石に助けを求めると、「私には名案も何もない」と打ち明けられる",
@@ -38,11 +39,12 @@ STEPS = {
 }
 
 
-# 質問2で見せる、仕事を頼む側の人への提案と、足す文の見本（オーナーの「はい」の前は、台本に入れない）
-IDEA = "仕事を頼むときに、要らないものは先に「要らない」と伝える"
+# 質問1で見せる、仕事を頼む人への一言（オーナーの「はい」の前は、台本に入れない）。場所は「明日ひとつ」の章の終わり。
+# 提案の文は「仕事を頼むときに、要らないものは先に「要らない」と伝える」
 ADDED = (
     "もし、あなたが仕事を頼む側なら、「表紙は要らないよ」と先に言っておくのはどうだろう。"
-    "頼まれていないものほど、やめるのは心細い。要らないと言えるのは、頼んだ人だけである。"
+    "頼まれた人は、無くてもよさそうだと思っても、自分からはやめにくい。"
+    "要らないと言い切れるのは、頼んだ人だけである。"
 )
 
 
@@ -107,6 +109,35 @@ def day_bars() -> str:
     return f'<svg viewBox="0 0 400 258" role="img" aria-label="{label}">{"".join(out)}</svg>'
 
 
+def patterns() -> str:
+    """働き方ごとの、昼 12 時半と夕方 6 時に働いていた人の割合（2011 年 → 2021 年）。"""
+    with (HERE / "work_pattern.csv").open(encoding="utf-8", newline="") as f:
+        table = {(x["フルタイムの人の勤務形態"], x["年"]): x for x in csv.DictReader(f)}
+    pick = lambda name, col: [table[name, y][col] for y in ("2011", "2021")]  # noqa: E731
+    noon, eve = "昼12時半に仕事（%）", "夕方6時に仕事（%）"
+    whole = ("正社員の全体", *([STATS[f"shakai_{k}_{y}"]["value"] for y in (2011, 2021)] for k in ("work1230", "work1800")))
+    rows = [
+        (shown_as, pick(name, noon), pick(name, eve))
+        for shown_as, name in (
+            ("毎日同じ時刻に始める人", "始業時間が固定されている"),
+            ("交替勤務などの人", "始業時間などが会社の都合で決められている（交替制勤務など）"),
+            ("フレックスタイムなどの人", "始業時間などを選択できる（裁量労働・フレックスタイムなど）"),
+        )
+    ]
+    line = lambda n, a, b: f'<tr><th scope="row">{n}</th><td>{a[0]}→{a[1]}%</td><td>{b[0]}→{b[1]}%</td></tr>'  # noqa: E731
+    sub = '<tr><th colspan="3" class="sub">フルタイムの人を、働き方で分けた割合（正社員でない人も入る）</th></tr>'
+    body = line(*whole) + sub + "".join(line(*x) for x in rows)
+    head = '<tr><th scope="col">2011→2021年</th><th scope="col">昼12時半</th><th scope="col">夕方6時</th></tr>'
+    return f'<table class="kinds"><thead>{head}</thead><tbody>{body}</tbody></table>'
+
+
+def share(time: str, act: str, year: int) -> str:
+    """平日の、ある時刻に、あることをしていた正社員の割合（小数第 1 位まで）。"""
+    with (HERE / "weekday_regular.csv").open(encoding="utf-8", newline="") as f:
+        row = next(x for x in csv.DictReader(f) if x["時刻（始まり）"] == time)
+    return str(Decimal(row[f"{act} {year}年（%）"]).quantize(Decimal("0.1"), ROUND_HALF_UP))
+
+
 def shown(text: str) -> list[str]:
     """画面の文字の行。グラフは、題と、線か棒ごとの数に分ける。"""
     graph = read_graph(text)
@@ -141,8 +172,6 @@ for n, (why, ch) in enumerate(zip(got.why.chapters, got.script["chapters"], stri
     talk.append([(p.kind, r.resolve(p.text)) for p in why.paras])
     parts.append(f'<section class="ch" id="ch{n}"><h3>{title}</h3><p class="tag">{why.stage}</p>{body}{screen}</section>')
 
-stages = [c.stage for c in got.why.chapters]
-idea = talk[stages.index("明日ひとつ")]
 SHAKAI = "https://www.e-stat.go.jp/stat-search/files?stat_infid="
 sources = "".join(
     f'<li><a href="{u}">{escape(t)}</a>：{escape(w)}</li>'
@@ -150,6 +179,9 @@ sources = "".join(
         (SHAKAI + "000032224352", "総務省「社会生活基本調査」2021年", "平日の時刻ごとに、仕事や食事をしていた人の割合"),
         (SHAKAI + "000031617786", "総務省「社会生活基本調査」2016年", "同じ表"),
         (SHAKAI + "000014896498", "総務省「社会生活基本調査」2011年", "同じ表"),
+        (SHAKAI + "000032224355", "総務省「社会生活基本調査」2021年、勤務形態ごとの表", "働き方ごとの割合"),
+        (SHAKAI + "000031617789", "総務省「社会生活基本調査」2016年、勤務形態ごとの表", "同じ割合"),
+        (SHAKAI + "000014896546", "総務省「社会生活基本調査」2011年、勤務形態ごとの表", "同じ割合"),
         ("https://www.stat.go.jp/data/shakai/2026/gaiyou.html", "総務省統計局「令和8年社会生活基本調査」", "2026年の調査の時期"),
         ("https://www.e-stat.go.jp/release-calendar/statistics/00200533", "e-Stat の公表予定", "2026年の調査の結果が出る時期"),
         ("https://www.e-stat.go.jp/dbview?sid=0003037314", "総務省「労働力調査」", "週60時間以上働いた人の割合"),
@@ -176,13 +208,17 @@ fill = {
         f"{y}年：夕方6時 {value(f'shakai_work1800_{y}')}%、昼12時半 {value(f'shakai_work1230_{y}')}%"
         for y in (2011, 2016, 2021)
     ),
-    "IDEA": escape(IDEA),
-    "BEFORE": para(*idea[-1]),
+    "PATTERNS": patterns(),
+    **{f"NIGHT_{y}": share("3:00", "仕事", y) for y in (2011, 2021)},
+    "ASLEEP": share("12:30", "睡眠", 2021),
+    **{f"CH{n}": f'<a href="#ch{n}">「{escape(r.resolve(got.why.chapters[n].title))}」の章</a>' for n in (2, 3, 4, 5, 6, 8)},
+    "CHARS": f"{round(sum(len(re.sub(chr(92) + 's', '', t)) for ch in talk for _, t in ch), -2):,}",
     "ADDED": para("say", ADDED),
     "SCRIPT": "\n".join(parts),
     "SOURCES": sources,
     "ASK": escape(ask),
 }
+assert share("12:30", "睡眠", 2011) == fill["ASLEEP"], "「2011年も2021年も」と書けない"
 page = (HERE / "page.html").read_text("utf-8")
 for k, v in fill.items():
     assert "{{" + k + "}}" in page, k
@@ -198,4 +234,4 @@ out.mkdir(parents=True, exist_ok=True)
     "utf-8",
 )
 chars = sum(len(re.sub(r"\s", "", t)) for ch in talk for _, t in ch)
-print(len(parts), "章", chars, "字", len(page), set(stages) == set(STEPS))
+print(len(parts), "章", chars, "字", len(page), {c.stage for c in got.why.chapters} == set(STEPS))

@@ -38,6 +38,11 @@ line{stroke:var(--line);stroke-width:1.5}
 .diff th{white-space:nowrap;color:var(--key)}
 .diff thead th{border-top:0;color:var(--soft);font-size:14px;font-weight:400;padding-bottom:4px}
 .diff td:nth-child(2){color:var(--soft)}
+.kinds{border-collapse:collapse;width:100%;margin:10px 0 0;font-size:14px;line-height:1.5}
+.kinds th,.kinds td{text-align:left;vertical-align:top;border-top:1px solid var(--line);padding:8px 8px 8px 0;font-weight:400}
+.kinds td{white-space:nowrap;font-variant-numeric:tabular-nums}
+.kinds thead th{border-top:0;color:var(--soft)}
+.kinds .sub{color:var(--soft);padding-top:12px}
 .steps{list-style:none;margin:0;padding:0}
 .steps li{display:grid;grid-template-columns:6.4em minmax(0,1fr);gap:0 16px;border-top:1px solid var(--line);padding:11px 0;line-height:1.7}
 .steps b{color:var(--key)}
@@ -51,7 +56,9 @@ line{stroke:var(--line);stroke-width:1.5}
 .ask a{color:#0b5a86}
 .new{border-left:4px solid var(--sun);padding-left:14px}
 .new b{display:block;color:var(--sun);font-size:14px}
-.two{border:2px solid #1c2024;border-radius:8px;padding:10px 14px;line-height:1.65;font-weight:700}
+.ask .show a{color:var(--key)}
+.changed{margin:8px 0 10px;padding-left:1.15em}
+.changed li+li{margin-top:.4em}
 dl{display:grid;grid-template-columns:4em minmax(0,1fr);gap:8px 12px;margin:0;line-height:1.7}
 dt{font-weight:700}dd{margin:0}
 .ch{padding-top:44px}
@@ -86,9 +93,9 @@ footer{padding-top:36px;padding-bottom:70px;color:var(--soft);font-size:15px}
 <body>
 <header>
 <h1>「{{QUESTION}}」の台本を書き直しました</h1>
-<p class="lead">1 本目の動画の台本です。国の調査を時刻ごとに見直して、話の山場と終わりを作り直しました。長さは 12 分ほどです（プログラムの見積もり）。<b>質問が 2 つあります。</b>「1.はい」のように番号で、Claude の会話に返してください。</p>
+<p class="lead">1 本目の動画の台本です。国の調査を時刻ごとに見直して、話の山場と終わりを作り直しました。長さは 13 分ほどです（プログラムの見積もり）。<b>質問が 2 つあります。</b>「1.はい」のように番号で、Claude の会話に返してください。</p>
 <div class="facts">
-<figure><figcaption>昼の十二時半に働く人が、夕方の六時とほとんど同じになった<span>平日に、それぞれの時刻に仕事をしていた正社員の割合（休みだった人も入れた割合）</span></figcaption>{{LINES}}<details><summary>三回の調査の数を見る</summary><p class="key">{{YEARS}}</p></details></figure>
+<figure><figcaption>昼の十二時半に働く人が、夕方の六時とほとんど同じになった<span>平日に、それぞれの時刻に仕事をしていた正社員の割合（休みだった人も入れた割合）</span></figcaption>{{LINES}}<details><summary>三回の調査の数を見る</summary><p class="key">{{YEARS}}</p></details><details><summary>夜勤の人はどう数えているか</summary><p class="key">夜勤の人も、仕事が休みだった人も、同じ百人の中に入っています。昼の十二時半に眠っていれば「働いていない人」、夕方の六時にもう働いていれば「働いている人」です。</p><p class="key">夜中の三時に働いていた正社員は、2011年が {{NIGHT_2011}}%、2021年が {{NIGHT_2021}}% でした。昼の十二時半に眠っていた正社員は、2011年も2021年も {{ASLEEP}}% です。どちらも百人のうち二、三人なので、昼に働く人が十人ほど増えたことは、夜勤の人の増え減りでは説明できません。</p><p class="key">働き方で分けても、昼に働く人はどの働き方でも増えています。毎日同じ時刻に始める人だけで見ると、2021年は昼のほうが夕方より多くなります。</p>{{PATTERNS}}</details></figure>
 <figure><figcaption>働く時間がはっきり増えたのは、昼休みの時間だけ<span>正社員が平日に働いた時間の平均が、2011年から2021年までに増えた分と減った分</span></figcaption>{{BARS}}<p class="key">総務省「社会生活基本調査」の、15分ごとの割合を足して計算</p></figure>
 </div>
 </header>
@@ -107,17 +114,26 @@ footer{padding-top:36px;padding-bottom:70px;color:var(--soft);font-size:15px}
 
 <h2 id="ask">質問</h2>
 <section class="ask" id="q1">
-<h3>質問1　書き直した台本で、動画の声と画面づくりに進んでよいですか？</h3>
-<p class="where">見る所：<a href="#script">台本の全文</a></p>
-<dl><dt>はい</dt><dd>台本を動画用に組み立てて、ChatGPT に頼む絵の一覧を作ります</dd><dt>いいえ</dt><dd>退屈した所や、引っかかった所を、章の名前と一言で書いてもらえれば直します</dd></dl>
+<h3>質問1　部下に仕事を頼む人に向けた一言を台本に足してよいですか？</h3>
+<p>いまの台本がすすめているのは、仕事を頼まれる人にできることだけです。仕事を頼む人にも、できることを一つ伝えたいと考えています。</p>
+<div class="show"><div class="new"><b>足したい文</b>{{ADDED}}</div></div>
+<p>足す場所は、主人公のAさんが、誰にも頼まれていない資料の表紙を作るのをやめる場面のあとです。</p>
+<dl><dt>はい</dt><dd>台本に足します</dd><dt>いいえ</dt><dd>足しません</dd></dl>
 </section>
 <section class="ask" id="q2">
-<h3>質問2　仕事を頼む側の人（上司）への提案を、一つ足してよいですか？</h3>
-<p class="two">{{IDEA}}</p>
-<p>台本を試しに AI に読ませると、上司の役の読み手が「上司は何をすればいいのか」と毎回言いました。いまの台本の提案は、仕事を受ける側の人に向けたものだけです。</p>
-<p class="where">足す場所：Aさんが、頼まれていない資料の表紙を作るのをやめる章「ひと息ぶん残しておく」の終わり。仕事を減らせない人に話しかける段落の続き</p>
-<div class="show">{{BEFORE}}<div class="new"><b>足す文の見本</b>{{ADDED}}</div></div>
-<dl><dt>はい</dt><dd>見本の文を台本に足します</dd><dt>いいえ</dt><dd>いまの台本のまま進めます</dd></dl>
+<h3>質問2　1 本目の動画の台本を、「台本の全文」のとおりに確定してよいですか？</h3>
+<p class="where">読む所：<a href="#script">台本の全文</a>（約 {{CHARS}} 字）</p>
+<p>前の版を読んでくださっていれば、変えた 6 つの章だけで足ります。ChatGPT に読んでもらってから答えても、かまいません。</p>
+<div class="show"><b>夜勤の人の質問をもらったあとに変えた、6 つの章</b>
+<ul class="changed">
+<li>{{CH2}}<br>グラフの画面に、交替勤務の人などを除いた数字を一行足した。昼に働く人は、コロナの前の 2016 年にも三十七人まで増えていたと、声で言うようにした</li>
+<li>{{CH3}}<br>「仕事であふれていた」と答えない人のほうが多いことも、声で言うようにした</li>
+<li>{{CH4}}<br>生成AIで短くなったのは「平均で一週間に二十六分」だと、声で言うようにした。AI の文を読む手間は、語り手の実感だと断った</li>
+<li>{{CH5}}<br>黒い猫のせりふを一つ、「居候、かな。あ、わたしのことじゃないよ。」に替えた</li>
+<li>{{CH6}}<br>「漱石が心配していたのは国のゆくえで、私の昼休みではない。」を足した</li>
+<li>{{CH8}}<br>答えを「短くなった時間に入りきらない仕事が、昼休みや仕事のすきまへ引っ越してきたのである。」に替えた。標語のように聞こえた「ぜんぶは埋めない。ひと息ぶん、残しておく。」は外した</li>
+</ul></div>
+<dl><dt>はい</dt><dd>動画の声と画面を作り始めます。質問1 が「はい」なら、一言を足した台本で作ります。あとから直すこともできます。そのときは、文が変わった画面の絵だけ、もう一度 ChatGPT に頼んでもらいます</dd><dt>いいえ</dt><dd>直してほしい所を、一言で教えてください</dd></dl>
 </section>
 
 <h2 id="gpt">ChatGPT に頼むこと</h2>
