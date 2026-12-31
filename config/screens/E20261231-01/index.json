@@ -1,0 +1,1619 @@
+{
+ "episode_id": "E20261231-01",
+ "made": "2026-12-31",
+ "persona": "Aさん・会社員・仕事に慣れて、会議の記録や資料づくりを任されている",
+ "pictures": [
+  {
+   "n": 1,
+   "chapter_id": "ch1",
+   "chapter": "早く帰れる日の重い足取り",
+   "seconds": 15.5,
+   "lines": [
+    "ch1-s1#0",
+    "ch1-s1#1",
+    "ch1-s2#0",
+    "ch1-s2#1",
+    "ch1-s2#2"
+   ],
+   "text": "夕方の六時を過ぎると、上司が席を回って声をかける。「そろそろ帰ろう」。Aさんの職場には、前は夜遅くまで明かりのついた席があった。いまは残業が減り、早く帰れる日が増えた。会議の記録の下書きは、AIが手伝ってくれる。",
+   "before": "",
+   "starts": [],
+   "cat": "left",
+   "title": "",
+   "checked_by": "",
+   "checked_at": "",
+   "checked_sha": "",
+   "title_card": "",
+   "text_card": ""
+  },
+  {
+   "n": 2,
+   "chapter_id": "ch1",
+   "chapter": "早く帰れる日の重い足取り",
+   "seconds": 15.4,
+   "lines": [
+    "ch1-s2#3",
+    "ch1-s3#0",
+    "ch1-s3#1",
+    "ch1-s3#2"
+   ],
+   "text": "喜んでいいはずだ。ところが、駅まで歩くAさんの足は重い。朝から走りどおしで、お茶をいれに立つひまもなかった。それなのに、終わらなかった仕事が机の上に残っている。",
+   "before": "",
+   "starts": [],
+   "cat": "left",
+   "title": "",
+   "checked_by": "",
+   "checked_at": "",
+   "checked_sha": "",
+   "title_card": "",
+   "text_card": ""
+  },
+  {
+   "n": 3,
+   "chapter_id": "ch1",
+   "chapter": "早く帰れる日の重い足取り",
+   "seconds": 9.6,
+   "lines": [
+    "ch1-s4#0",
+    "ch1-s4#1",
+    "ch1-s5#0",
+    "ch1-s5#1"
+   ],
+   "text": "そこが今夜の「なぜ」である。残業は減ったのに、なぜ息つくひまもないのか。Aさんの気のせいかもしれない。だから先に数字を見てほしい。",
+   "before": "",
+   "starts": [],
+   "cat": "left",
+   "title": "",
+   "checked_by": "",
+   "checked_at": "",
+   "checked_sha": "",
+   "title_card": "",
+   "text_card": "ch1-s4"
+  },
+  {
+   "n": 4,
+   "chapter_id": "ch1",
+   "chapter": "早く帰れる日の重い足取り",
+   "seconds": 17.9,
+   "lines": [
+    "ch1-s5#2",
+    "ch1-s5#3",
+    "ch1-s5#4",
+    "ch1-s5#5",
+    "ch1-s5#6"
+   ],
+   "text": "働く時間はほんとうに短くなったのか。ほんとうに楽になっていないのか。二つを確かめたら、楽にならない理由を探しにいく。すると、残業のほかにも減っていそうなものが見えてくる。百年以上前に同じことを不思議がった人の言葉も、終わりのほうで借りる。",
+   "before": "",
+   "starts": [],
+   "cat": "left",
+   "title": "",
+   "checked_by": "",
+   "checked_at": "",
+   "checked_sha": "",
+   "title_card": "",
+   "text_card": ""
+  },
+  {
+   "n": 5,
+   "chapter_id": "ch2",
+   "chapter": "働く時間はほんとうに短くなったのか",
+   "seconds": 19.5,
+   "lines": [
+    "ch2-s2#0",
+    "ch2-s3#0",
+    "ch2-s3#1",
+    "ch2-s3#2"
+   ],
+   "text": "長い時間働く人は、はっきり減っている。総務省の労働力調査を見てみよう。雇われて働く人のうち、週に六十時間以上働いた人は、2018年には百人に七人ほどいた。それが2025年には四人ほどになった。",
+   "before": "",
+   "starts": [],
+   "cat": "right",
+   "title": "",
+   "checked_by": "",
+   "checked_at": "",
+   "checked_sha": "",
+   "title_card": "ch2-s1",
+   "text_card": "ch2-s3"
+  },
+  {
+   "n": 6,
+   "chapter_id": "ch2",
+   "chapter": "働く時間はほんとうに短くなったのか",
+   "seconds": 15.9,
+   "lines": [
+    "ch2-s4#0",
+    "ch2-s4#1",
+    "ch2-s4#2",
+    "ch2-s4#3"
+   ],
+   "text": "きっかけの一つは法律だろう。2019年の4月、残業に罰則の付いた上限ができた。次の年の4月には中小企業にも広がった。Aさんの上司が「そろそろ帰ろう」と声をかけて回るのも、部下の残業が上限を超えないようにするためである。",
+   "before": "",
+   "starts": [],
+   "cat": "right",
+   "title": "",
+   "checked_by": "",
+   "checked_at": "",
+   "checked_sha": "",
+   "title_card": "",
+   "text_card": "ch2-s4"
+  },
+  {
+   "n": 7,
+   "chapter_id": "ch2",
+   "chapter": "働く時間はほんとうに短くなったのか",
+   "seconds": 16.2,
+   "lines": [
+    "ch2-s5#0",
+    "ch2-s5#1",
+    "ch2-s5#2"
+   ],
+   "text": "正社員などフルタイムで働く人の時間も短くなった。厚生労働省の毎月勤労統計調査を見ると、上限ができる前の2018年から2025年までに、ひと月あたり七時間ほど減っている。残業も減ったが、仕事に出る日が減った分のほうが大きい。",
+   "before": "",
+   "starts": [],
+   "cat": "right",
+   "title": "",
+   "checked_by": "",
+   "checked_at": "",
+   "checked_sha": "",
+   "title_card": "",
+   "text_card": "ch2-s5"
+  },
+  {
+   "n": 8,
+   "chapter_id": "ch2",
+   "chapter": "働く時間はほんとうに短くなったのか",
+   "seconds": 21.7,
+   "lines": [
+    "ch2-s6#0",
+    "ch2-s6#1",
+    "ch2-s6#2",
+    "ch2-s6#3",
+    "ch2-s6#4"
+   ],
+   "text": "うちの職場では働く時間なんてちっとも短くなっていない、と言いたい人もいるだろう。いま挙げた数字は全体をならしたもので、減り方は職場によって違う。時間が減っていない職場に余裕がないのは、不思議でも何でもない。けれど全体で見れば、働く時間は短くなった。それなら、余裕も増えていていいはずである。",
+   "before": "",
+   "starts": [],
+   "cat": "right",
+   "title": "",
+   "checked_by": "",
+   "checked_at": "",
+   "checked_sha": "",
+   "title_card": "",
+   "text_card": ""
+  },
+  {
+   "n": 9,
+   "chapter_id": "ch3",
+   "chapter": "余裕はほんとうに増えていないのか",
+   "seconds": 19.8,
+   "lines": [
+    "ch3-s2#0",
+    "ch3-s3#0",
+    "ch3-s3#1",
+    "ch3-s3#2"
+   ],
+   "text": "では、時間が短くなった分だけ、正社員の仕事に余裕はできたのだろうか。リクルートワークス研究所は全国の働く人に毎年同じことをたずねている。質問の一つはこうだ。去年の一年間、あなたの職場は「処理しきれないほどの仕事であふれていた」か。",
+   "before": "",
+   "starts": [],
+   "cat": "left",
+   "title": "",
+   "checked_by": "",
+   "checked_at": "",
+   "checked_sha": "",
+   "title_card": "ch3-s1",
+   "text_card": ""
+  },
+  {
+   "n": 10,
+   "chapter_id": "ch3",
+   "chapter": "余裕はほんとうに増えていないのか",
+   "seconds": 17.6,
+   "lines": [
+    "ch3-s4#0",
+    "ch3-s4#1",
+    "ch3-s4#2",
+    "ch3-s5#0",
+    "ch3-s5#1"
+   ],
+   "text": "あてはまると答えた正社員は、2018年が三割近く。2025年も三割近く。ほとんど同じ数字である。そうなのだ。正社員全体で見ると、時間が減った分だけ余裕ができたとは言えない。",
+   "before": "",
+   "starts": [],
+   "cat": "left",
+   "title": "",
+   "checked_by": "",
+   "checked_at": "",
+   "checked_sha": "",
+   "title_card": "",
+   "text_card": "ch3-s4"
+  },
+  {
+   "n": 11,
+   "chapter_id": "ch3",
+   "chapter": "余裕はほんとうに増えていないのか",
+   "seconds": 24.4,
+   "lines": [
+    "ch3-s6#0",
+    "ch3-s6#1",
+    "ch3-s6#2",
+    "ch3-s6#3",
+    "ch3-s7#0",
+    "ch3-s7#1",
+    "ch3-s7#2"
+   ],
+   "text": "公平のために、良くなったことも話しておきたい。パーソル総合研究所の調査では、正社員が仕事のある日に眠る時間は、2018年より長くなっていた。早く帰れるようになったおかげもあるのだと思う。私は少しほっとした。だから、昔のように夜まで働くほうがいい、という話ではない。夜は前より休めているのだろう。気になるのは昼間のほうである。",
+   "before": "",
+   "starts": [],
+   "cat": "left",
+   "title": "",
+   "checked_by": "",
+   "checked_at": "",
+   "checked_sha": "",
+   "title_card": "",
+   "text_card": "ch3-s6"
+  },
+  {
+   "n": 12,
+   "chapter_id": "ch4",
+   "chapter": "残業はどうやって減ったのか",
+   "seconds": 22.6,
+   "lines": [
+    "ch4-s2#0",
+    "ch4-s2#1",
+    "ch4-s3#0",
+    "ch4-s3#1",
+    "ch4-s3#2"
+   ],
+   "text": "昼間の仕事に何が起きているのか。手がかりは残業の減り方にある。パーソル総合研究所は残業をしなくなった正社員に理由をたずねた。いちばん多かったのは「労働時間の管理が厳格になった」である。「業務プロセスが見直された」、つまり仕事の進め方が変わったと答えた人は、その半分ほどだった。",
+   "before": "",
+   "starts": [],
+   "cat": "right",
+   "title": "",
+   "checked_by": "",
+   "checked_at": "",
+   "checked_sha": "",
+   "title_card": "ch4-s1",
+   "text_card": "ch4-s3"
+  },
+  {
+   "n": 13,
+   "chapter_id": "ch4",
+   "chapter": "残業はどうやって減ったのか",
+   "seconds": 23.6,
+   "lines": [
+    "ch4-s4#0",
+    "ch4-s4#1",
+    "ch4-s4#2",
+    "ch4-s5#0",
+    "ch4-s5#1"
+   ],
+   "text": "部下のいる上司は、働き方改革で何が変わったと見ているのか。四割がこう答えている。「会社は『残業削減』ばかりを強調し、業務量の調整や削減は行われていない」。会社がほんとうに仕事を減らしていないのかは、上司の答えだけでは分からない。けれど、そう見ている上司が四割もいる。",
+   "before": "",
+   "starts": [],
+   "cat": "right",
+   "title": "",
+   "checked_by": "",
+   "checked_at": "",
+   "checked_sha": "",
+   "title_card": "",
+   "text_card": "ch4-s4"
+  },
+  {
+   "n": 14,
+   "chapter_id": "ch4",
+   "chapter": "残業はどうやって減ったのか",
+   "seconds": 20.2,
+   "lines": [
+    "ch4-s6#0",
+    "ch4-s6#1",
+    "ch4-s6#2",
+    "ch4-s6#3",
+    "ch4-s6#4"
+   ],
+   "text": "人も足りていない。Aさんの職場では、辞めた人の席が空いたままだ。その人の仕事は、残った人が少しずつ分けて持っている。人が足りないのはAさんの職場だけではない。厚生労働省の労働経済動向調査では、2026年の十一月、働く人が三十人以上いる職場の半分が、正社員などが足りないと答えた。",
+   "before": "",
+   "starts": [],
+   "cat": "right",
+   "title": "",
+   "checked_by": "",
+   "checked_at": "",
+   "checked_sha": "",
+   "title_card": "",
+   "text_card": "ch4-s6"
+  },
+  {
+   "n": 15,
+   "chapter_id": "ch4",
+   "chapter": "残業はどうやって減ったのか",
+   "seconds": 21.2,
+   "lines": [
+    "ch4-s7#0",
+    "ch4-s7#1",
+    "ch4-s7#2",
+    "ch4-s7#3"
+   ],
+   "text": "マラソンにたとえてみよう。走る距離は仕事の量、制限時間は働ける時間である。仕事を減らさずに残業だけを減らすのは、距離はそのままで制限時間だけを短くするようなものだ。人が減った職場なら、一人が走る距離はむしろ伸びている。",
+   "before": "",
+   "starts": [],
+   "cat": "right",
+   "title": "",
+   "checked_by": "",
+   "checked_at": "",
+   "checked_sha": "",
+   "title_card": "",
+   "text_card": ""
+  },
+  {
+   "n": 16,
+   "chapter_id": "ch5",
+   "chapter": "AIで浮いた時間の行き先",
+   "seconds": 18.8,
+   "lines": [
+    "ch5-s2#0",
+    "ch5-s2#1",
+    "ch5-s2#2",
+    "ch5-s2#3"
+   ],
+   "text": "たしかに、AIは速い。では、どれくらい時間が浮くのだろう。パーソル総合研究所が、生成AIを仕事で使う正規雇用の人を調べている。AIを使った作業で浮いた時間は、一日あたりに直すと、平均で五分くらいだった。",
+   "before": "",
+   "starts": [],
+   "cat": "left",
+   "title": "",
+   "checked_by": "",
+   "checked_at": "",
+   "checked_sha": "",
+   "title_card": "ch5-s1",
+   "text_card": "ch5-s2"
+  },
+  {
+   "n": 17,
+   "chapter_id": "ch5",
+   "chapter": "AIで浮いた時間の行き先",
+   "seconds": 24.7,
+   "lines": [
+    "ch5-s3#0",
+    "ch5-s3#1",
+    "ch5-s3#2",
+    "ch5-s3#3",
+    "ch5-s4#0",
+    "ch5-s4#1",
+    "ch5-s4#2",
+    "ch5-s4#3"
+   ],
+   "text": "平均だから、もっと浮いた人もいる。では、その時間はどこへ行ったのか。AIで業務時間が減った人に聞くと、浮いた分の六割は「仕事をする」に回っていた。「睡眠・休養」に回った分はずっと少ない。Aさんにも覚えがある。会議の記録の下書きは前より早く終わる。終わったころには次の頼まれごとが来ている。速く走って空いた時間で、また走っているのである。",
+   "before": "",
+   "starts": [],
+   "cat": "left",
+   "title": "",
+   "checked_by": "",
+   "checked_at": "",
+   "checked_sha": "",
+   "title_card": "",
+   "text_card": "ch5-s3"
+  },
+  {
+   "n": 18,
+   "chapter_id": "ch5",
+   "chapter": "AIで浮いた時間の行き先",
+   "seconds": 20.4,
+   "lines": [
+    "ch5-s5#0",
+    "ch5-s5#1",
+    "ch5-s5#2",
+    "ch5-s5#3",
+    "ch5-s5#4",
+    "ch5-s5#5"
+   ],
+   "text": "しかも、AIが来てから増えた仕事もある。AIは頼めばいくらでも文章を書いてくれる。すると、それを読む人が要る。IDEATECHという会社が、仕事の文章や資料に生成AIを使う会社員に聞いている。勤め先で生成AIの利用が進んでから、読む文章や資料は増えたか。六割が「増えた」と答えた。",
+   "before": "",
+   "starts": [],
+   "cat": "left",
+   "title": "",
+   "checked_by": "",
+   "checked_at": "",
+   "checked_sha": "",
+   "title_card": "",
+   "text_card": "ch5-s5"
+  },
+  {
+   "n": 19,
+   "chapter_id": "ch5",
+   "chapter": "AIで浮いた時間の行き先",
+   "seconds": 19.0,
+   "lines": [
+    "ch5-s6#0",
+    "ch5-s6#1",
+    "ch5-s6#2",
+    "ch5-s7#0",
+    "ch5-s7#1",
+    "ch5-s7#2"
+   ],
+   "text": "Aさんの上司の机にも、前より長くて前より立派な報告が積まれていく。書くのは速くなった。けれど、読むほうは人間の速さのままである。残業は減った。AIも来た。それでも昼間の時間が足りないのだとしたら、足りない分を、私たちはどうやって埋めてきたのだろう。",
+   "before": "",
+   "starts": [],
+   "cat": "left",
+   "title": "",
+   "checked_by": "",
+   "checked_at": "",
+   "checked_sha": "",
+   "title_card": "",
+   "text_card": ""
+  },
+  {
+   "n": 20,
+   "chapter_id": "ch6",
+   "chapter": "推定：昼間から消えた二十分",
+   "seconds": 37.5,
+   "lines": [
+    "ch6-s2#0",
+    "ch6-s3#0",
+    "ch6-s3#1",
+    "ch6-s3#2",
+    "ch6-s3#3",
+    "ch6-s3#4",
+    "ch6-s3#5",
+    "ch6-s3#6"
+   ],
+   "text": "ここから先は調査の数字ではなく、数字をもとにした私の推定である。残業が減り、仕事に出る日も減って、働く時間はひと月に七時間ほど短くなった。仕事の量も、こなす速さも、前と同じだとしてみよう。すると、七時間分の仕事がはみ出す。それでも終わらせるなら、残った時間に押し込むしかない。仕事に出るのは月に二十日ほどだから、七時間を日数で割る。一日におよそ二十分である。AIで浮くのは一日に五分くらいだったから、それだけでは足りそうにない。",
+   "before": "",
+   "starts": [],
+   "cat": "right",
+   "title": "",
+   "checked_by": "",
+   "checked_at": "",
+   "checked_sha": "",
+   "title_card": "ch6-s1",
+   "text_card": "ch6-s3"
+  },
+  {
+   "n": 21,
+   "chapter_id": "ch6",
+   "chapter": "推定：昼間から消えた二十分",
+   "seconds": 12.4,
+   "lines": [
+    "ch6-s4#0",
+    "ch6-s4#1",
+    "ch6-s4#2",
+    "ch6-s4#3",
+    "ch6-s4#4"
+   ],
+   "text": "私もそう思った。けれど、二十分は毎日やってくる。一年分を集めると、およそ八十時間。一日八時間の仕事なら十日分だ。一日だけなら走れても、一年じゅう走りつづけるのはきつい。",
+   "before": "",
+   "starts": [],
+   "cat": "right",
+   "title": "",
+   "checked_by": "",
+   "checked_at": "",
+   "checked_sha": "",
+   "title_card": "",
+   "text_card": "ch6-s4"
+  },
+  {
+   "n": 22,
+   "chapter_id": "ch6",
+   "chapter": "推定：昼間から消えた二十分",
+   "seconds": 16.8,
+   "lines": [
+    "ch6-s5#0",
+    "ch6-s5#1",
+    "ch6-s5#2",
+    "ch6-s6#0"
+   ],
+   "text": "これは平均の話で、仕事が少しも減っていないと仮定した計算である。仕事も一緒に減った職場なら、はみ出す分はもっと少ない。辞めた人の分まで持っているAさんなら、もっと多い。では、毎日の二十分を、私たちはどうやってひねり出してきたのか。",
+   "before": "",
+   "starts": [],
+   "cat": "right",
+   "title": "",
+   "checked_by": "",
+   "checked_at": "",
+   "checked_sha": "",
+   "title_card": "",
+   "text_card": ""
+  },
+  {
+   "n": 23,
+   "chapter_id": "ch6",
+   "chapter": "推定：昼間から消えた二十分",
+   "seconds": 15.9,
+   "lines": [
+    "ch6-s6#1",
+    "ch6-s6#2",
+    "ch6-s6#3",
+    "ch6-s6#4",
+    "ch6-s6#5"
+   ],
+   "text": "仕事のやり方がうまくなって、浮かせた人もいるだろう。家に持ち帰った人もいるだろう。けれど私がいちばん疑っているのは、仕事と仕事のすき間である。会議や書類は、誰かに相談しないと減らせない。すき間なら、一人で黙って削れる。",
+   "before": "",
+   "starts": [],
+   "cat": "right",
+   "title": "",
+   "checked_by": "",
+   "checked_at": "",
+   "checked_sha": "",
+   "title_card": "",
+   "text_card": ""
+  },
+  {
+   "n": 24,
+   "chapter_id": "ch6",
+   "chapter": "推定：昼間から消えた二十分",
+   "seconds": 26.8,
+   "lines": [
+    "ch6-s7#0",
+    "ch6-s7#1",
+    "ch6-s7#2",
+    "ch6-s7#3",
+    "ch6-s7#4",
+    "ch6-s8#0",
+    "ch6-s8#1",
+    "ch6-s8#2",
+    "ch6-s8#3",
+    "ch6-s8#4"
+   ],
+   "text": "お茶をいれに立つ。隣の席の人と話す。うまくいくか分からないやり方を、ちょっと試してみる。どれも、やめたところで誰にも叱られない。だから真っ先に消えるのだろう。Aさんの昼間もそうなっている。昼休みはおにぎりを片手にメールを返す。午後、隣の席の人が画面の前で固まっているのに気づいた。どうしたの、と聞きかけたが、時計を見てやめた。話を聞いていたら、今日の分が終わらない。",
+   "before": "",
+   "starts": [],
+   "cat": "right",
+   "title": "",
+   "checked_by": "",
+   "checked_at": "",
+   "checked_sha": "",
+   "title_card": "",
+   "text_card": ""
+  },
+  {
+   "n": 25,
+   "chapter_id": "ch6",
+   "chapter": "推定：昼間から消えた二十分",
+   "seconds": 22.1,
+   "lines": [
+    "ch6-s9#0",
+    "ch6-s9#1",
+    "ch6-s9#2",
+    "ch6-s9#3",
+    "ch6-s9#4"
+   ],
+   "text": "私の推定と重なる声もある。パーソル総合研究所が働き方改革についてたずねると、部下のいる上司の四割あまりがこう答えた。「無駄を省くあまり、仕事に対する『遊び心』や『試行錯誤』の余裕がなくなった」。数はもっと少ないが、こんな答えもあった。「同僚や部下が困っていても、自分の業務時間を気にして手助けを躊躇う」。",
+   "before": "",
+   "starts": [],
+   "cat": "right",
+   "title": "",
+   "checked_by": "",
+   "checked_at": "",
+   "checked_sha": "",
+   "title_card": "",
+   "text_card": "ch6-s9"
+  },
+  {
+   "n": 26,
+   "chapter_id": "ch6",
+   "chapter": "推定：昼間から消えた二十分",
+   "seconds": 14.4,
+   "lines": [
+    "ch6-s10#0",
+    "ch6-s10#1",
+    "ch6-s10#2",
+    "ch6-s10#3",
+    "ch6-s10#4"
+   ],
+   "text": "すき間の時間はほんとうに無駄だったのだろうか。あれはマラソンの給水所のようなものだったと、私は思う。水を一口飲んで、息を整える場所である。素通りすれば、しばらくは速く走れる。制限時間にも間に合うだろう。",
+   "before": "",
+   "starts": [],
+   "cat": "right",
+   "title": "",
+   "checked_by": "",
+   "checked_at": "",
+   "checked_sha": "",
+   "title_card": "",
+   "text_card": ""
+  },
+  {
+   "n": 27,
+   "chapter_id": "ch6",
+   "chapter": "推定：昼間から消えた二十分",
+   "seconds": 29.7,
+   "lines": [
+    "ch6-s10#5",
+    "ch6-s11#0",
+    "ch6-s11#1",
+    "ch6-s11#2",
+    "ch6-s11#3",
+    "ch6-s12#0",
+    "ch6-s12#1"
+   ],
+   "text": "けれど、水も飲まずに走りつづけて楽なはずがない。残業は減ったのに、なぜ息つくひまもないのか。仕事の量があまり変わらないのだとすれば、働く時間が短くなった分はどこかで埋めるしかない。真っ先に削られたのは、ひと息つく時間だったのではないか。これが私の推定である。では、ひと息つく時間はどうすれば取り戻せるのか。手がかりを探して、百年以上前の講演をのぞいてみよう。",
+   "before": "",
+   "starts": [],
+   "cat": "right",
+   "title": "",
+   "checked_by": "",
+   "checked_at": "",
+   "checked_sha": "",
+   "title_card": "",
+   "text_card": ""
+  },
+  {
+   "n": 28,
+   "chapter_id": "ch7",
+   "chapter": "夏目漱石が1911年に話した楽にならないわけ",
+   "seconds": 11.1,
+   "lines": [
+    "ch7-s2#0",
+    "ch7-s2#1"
+   ],
+   "text": "1911年の8月、夏目漱石は和歌山で、急いで変わっていく日本について講演した。その中でこう言っている。",
+   "before": "",
+   "starts": [],
+   "cat": "left",
+   "title": "",
+   "checked_by": "",
+   "checked_at": "",
+   "checked_sha": "",
+   "title_card": "ch7-s1",
+   "text_card": "ch7-s2"
+  },
+  {
+   "n": 29,
+   "chapter_id": "ch7",
+   "chapter": "夏目漱石が1911年に話した楽にならないわけ",
+   "seconds": 13.3,
+   "lines": [
+    "ch7-s3#0",
+    "ch7-s3#1",
+    "ch7-s3#2"
+   ],
+   "text": "昔よりも生活が楽になっていなければならないはずであります。けれども実際はどうか？打明けて申せば御互の生活ははなはだ苦しい。",
+   "before": "",
+   "starts": [],
+   "cat": "left",
+   "title": "",
+   "checked_by": "",
+   "checked_at": "",
+   "checked_sha": "",
+   "title_card": "",
+   "text_card": "ch7-s3"
+  },
+  {
+   "n": 30,
+   "chapter_id": "ch7",
+   "chapter": "夏目漱石が1911年に話した楽にならないわけ",
+   "seconds": 20.9,
+   "lines": [
+    "ch7-s4#0",
+    "ch7-s4#1",
+    "ch7-s4#2",
+    "ch7-s4#3",
+    "ch7-s4#4",
+    "ch7-s4#5"
+   ],
+   "text": "なぜ楽にならないのか。世の中が進むほど競争がはげしくなるからだ、と漱石は言う。たとえに出したのは人力車だ。自動車を使う人が出てくれば、汗をかいて走る人力車は負ける。負けたままではいられないから、追いつこうとする。楽をするための道具が出てくるたびに、追いかけるのをやめられなくなるのである。",
+   "before": "",
+   "starts": [],
+   "cat": "left",
+   "title": "",
+   "checked_by": "",
+   "checked_at": "",
+   "checked_sha": "",
+   "title_card": "",
+   "text_card": "ch7-s4"
+  },
+  {
+   "n": 31,
+   "chapter_id": "ch7",
+   "chapter": "夏目漱石が1911年に話した楽にならないわけ",
+   "seconds": 20.4,
+   "lines": [
+    "ch7-s5#0",
+    "ch7-s5#1",
+    "ch7-s5#2",
+    "ch7-s6#0",
+    "ch7-s6#1",
+    "ch7-s6#2"
+   ],
+   "text": "人ごとではない。AIで浮いた時間も、六割は仕事に戻っていた。Aさんだって、まわりが速くなっていくのを見ると、自分だけ手を止めるのはこわい。では、どうすればいいのか。漱石は講演の終わり近くで、日本人がこの苦しさをどう切り抜ければいいかを話している。答えは拍子抜けするほど正直だ。",
+   "before": "",
+   "starts": [],
+   "cat": "left",
+   "title": "",
+   "checked_by": "",
+   "checked_at": "",
+   "checked_sha": "",
+   "title_card": "",
+   "text_card": ""
+  },
+  {
+   "n": 32,
+   "chapter_id": "ch7",
+   "chapter": "夏目漱石が1911年に話した楽にならないわけ",
+   "seconds": 11.8,
+   "lines": [
+    "ch7-s7#0",
+    "ch7-s8#0",
+    "ch7-s8#1",
+    "ch7-s8#2"
+   ],
+   "text": "私には名案も何もない。漱石ほどの人でも、名案がない。そう聞いて、私は少し気が楽になった。文豪にも解けなかったのなら、私たちがなかなか楽になれないのも無理はない。",
+   "before": "",
+   "starts": [],
+   "cat": "left",
+   "title": "",
+   "checked_by": "",
+   "checked_at": "",
+   "checked_sha": "",
+   "title_card": "",
+   "text_card": "ch7-s7"
+  },
+  {
+   "n": 33,
+   "chapter_id": "ch7",
+   "chapter": "夏目漱石が1911年に話した楽にならないわけ",
+   "seconds": 12.8,
+   "lines": [
+    "ch7-s8#3",
+    "ch7-s8#4",
+    "ch7-s8#5"
+   ],
+   "text": "それでも、楽にならないわけは見えてきた。まわりが速くなるから、浮いた時間は放っておくとまた仕事で埋まっていくのだろう。それなら、埋まる前に少し残しておけないだろうか。",
+   "before": "",
+   "starts": [],
+   "cat": "left",
+   "title": "",
+   "checked_by": "",
+   "checked_at": "",
+   "checked_sha": "",
+   "title_card": "",
+   "text_card": ""
+  },
+  {
+   "n": 34,
+   "chapter_id": "ch8",
+   "chapter": "空いた時間をぜんぶ埋めない",
+   "seconds": 20.8,
+   "lines": [
+    "ch8-s2#0",
+    "ch8-s2#1",
+    "ch8-s2#2",
+    "ch8-s2#3",
+    "ch8-s2#4",
+    "ch8-s2#5"
+   ],
+   "text": "残すにはまず時間を空けないといけない。仕事の始めに、手元の仕事を一つずつ見て、自分に聞いてみる。そもそも必要か。必要なら、どこまでやれば足りるか。自分で決められないものは、仕事を頼んできた人に確かめる。やらなくていいことは外して、それから残りに手を付ける。",
+   "before": "",
+   "starts": [],
+   "cat": "right",
+   "title": "",
+   "checked_by": "",
+   "checked_at": "",
+   "checked_sha": "",
+   "title_card": "ch8-s1",
+   "text_card": "ch8-s2"
+  },
+  {
+   "n": 35,
+   "chapter_id": "ch8",
+   "chapter": "空いた時間をぜんぶ埋めない",
+   "seconds": 16.2,
+   "lines": [
+    "ch8-s3#0",
+    "ch8-s3#1",
+    "ch8-s3#2",
+    "ch8-s3#3"
+   ],
+   "text": "手を抜くようで、たずねにくいと思う人もいるだろう。けれど、どこまでやれば足りるのか分からないまま働くのは、誰だってつらい。聞いてみたら、全部要ると言われる日もある。そういう日はやりきるしかないが、毎日がそうだとは限らない。",
+   "before": "",
+   "starts": [],
+   "cat": "right",
+   "title": "",
+   "checked_by": "",
+   "checked_at": "",
+   "checked_sha": "",
+   "title_card": "",
+   "text_card": ""
+  },
+  {
+   "n": 36,
+   "chapter_id": "ch8",
+   "chapter": "空いた時間をぜんぶ埋めない",
+   "seconds": 16.9,
+   "lines": [
+    "ch8-s4#0",
+    "ch8-s4#1",
+    "ch8-s4#2",
+    "ch8-s4#3"
+   ],
+   "text": "Aさんなら、朝いちばんに、会議に出す資料を手に取る。色の付いたグラフまで、ほんとうに要るだろうか。頼んできた上司にたずねると、数字の表だけで足りるという。グラフを作る時間がまるまる空いた。",
+   "before": "",
+   "starts": [],
+   "cat": "right",
+   "title": "",
+   "checked_by": "",
+   "checked_at": "",
+   "checked_sha": "",
+   "title_card": "",
+   "text_card": ""
+  },
+  {
+   "n": 37,
+   "chapter_id": "ch8",
+   "chapter": "空いた時間をぜんぶ埋めない",
+   "seconds": 19.4,
+   "lines": [
+    "ch8-s5#0",
+    "ch8-s5#1",
+    "ch8-s5#2",
+    "ch8-s5#3",
+    "ch8-s5#4"
+   ],
+   "text": "そこに落とし穴がある。空いた時間をぜんぶ次の仕事で埋めたら、また走りどおしになる。これは私の考えだが、ひと息つく分は残しておくのがいいのではないだろうか。お茶をいれに立つのでも、隣の席の人と話すのでもいい。席を離れられない仕事なら、手を止めて顔を上げるだけでもいい。",
+   "before": "",
+   "starts": [],
+   "cat": "right",
+   "title": "",
+   "checked_by": "",
+   "checked_at": "",
+   "checked_sha": "",
+   "title_card": "",
+   "text_card": "ch8-s5"
+  },
+  {
+   "n": 38,
+   "chapter_id": "ch8",
+   "chapter": "空いた時間をぜんぶ埋めない",
+   "seconds": 22.7,
+   "lines": [
+    "ch8-s6#0",
+    "ch8-s6#1",
+    "ch8-s6#2",
+    "ch8-s7#0",
+    "ch8-s7#1",
+    "ch8-s7#2",
+    "ch8-s7#3"
+   ],
+   "text": "さぼっているように見えないか、と気になる人もいるだろう。けれど、どこまでで足りるかはもう頼んできた人に確かめてある。要る分を終えてのひと息なら、後ろめたく思わなくていい。Aさんは手を止めて、顔を上げる。隣の席の人が、きょうも画面の前で固まっていた。「どうしたの？」。きのう飲み込んだ一言がやっと出た。",
+   "before": "",
+   "starts": [],
+   "cat": "right",
+   "title": "",
+   "checked_by": "",
+   "checked_at": "",
+   "checked_sha": "",
+   "title_card": "",
+   "text_card": ""
+  },
+  {
+   "n": 39,
+   "chapter_id": "ch9",
+   "chapter": "ひと息つく時間を取り戻す",
+   "seconds": 16.8,
+   "lines": [
+    "ch9-s2#0",
+    "ch9-s3#0",
+    "ch9-s3#1",
+    "ch9-s3#2",
+    "ch9-s3#3"
+   ],
+   "text": "残業は減ったのに、なぜ息つくひまもないのか。私の推定はこうだ。働く時間は短くなったのに、仕事はあまり減らなかった。足りない分を、私たちはひと息つく時間を削って埋めてきた。だから、息つくひまもない。",
+   "before": "",
+   "starts": [],
+   "cat": "left",
+   "title": "",
+   "checked_by": "",
+   "checked_at": "",
+   "checked_sha": "",
+   "title_card": "ch9-s1",
+   "text_card": "ch9-s3"
+  },
+  {
+   "n": 40,
+   "chapter_id": "ch9",
+   "chapter": "ひと息つく時間を取り戻す",
+   "seconds": 27.8,
+   "lines": [
+    "ch9-s4#0",
+    "ch9-s4#1",
+    "ch9-s5#0",
+    "ch9-s5#1",
+    "ch9-s5#2",
+    "ch9-s6#0",
+    "ch9-s6#1"
+   ],
+   "text": "仕事の量は一人では変えられないことも多い。それでも、空いた時間をどう使うかは、自分で決められる日もある。明日、仕事を始める前に、まずは手元の仕事を一つだけ選んで「どこまでで足りるか」を考えてみてほしい。迷ったら、頼んできた人に聞けばいい。時間が空いたら、ぜんぶは埋めずに、ひと息つこう。仕事の途中でひと息つけるなら、あなたは何をしたいだろう。コメントで教えてほしい。",
+   "before": "",
+   "starts": [],
+   "cat": "left",
+   "title": "",
+   "checked_by": "",
+   "checked_at": "",
+   "checked_sha": "",
+   "title_card": "",
+   "text_card": ""
+  }
+ ],
+ "specs": {
+  "ch1-s4": {
+   "seg_id": "ch1-s4",
+   "type": "screen_card",
+   "title": "",
+   "text": "",
+   "source": "",
+   "label": "",
+   "license_note": "",
+   "note": "",
+   "lines": [
+    {
+     "kind": "thesis",
+     "text": "問い：残業は減ったのに、なぜ息つくひまもないのか"
+    }
+   ],
+   "stat": null
+  },
+  "ch2-s1": {
+   "seg_id": "ch2-s1",
+   "type": "title_card",
+   "title": "働く時間はほんとうに短くなったのか",
+   "text": "",
+   "source": "",
+   "label": "",
+   "license_note": "",
+   "note": "",
+   "lines": [],
+   "stat": null
+  },
+  "ch2-s3": {
+   "seg_id": "ch2-s3",
+   "type": "line_chart",
+   "title": "",
+   "text": "",
+   "source": "",
+   "label": "",
+   "license_note": "",
+   "note": "",
+   "lines": [],
+   "stat": {
+    "label": "雇われて働く人のうち、実際に週60時間以上仕事をした人の割合",
+    "unit": "%",
+    "survey": "労働力調査",
+    "publisher": "総務省",
+    "value1": "6.9",
+    "value2": "4.2",
+    "period_label1": "2018年",
+    "period_label2": "2025年",
+    "year1": "2018",
+    "year2": "2025",
+    "points": [
+     {
+      "period": "2018",
+      "label": "2018年",
+      "value": "6.9"
+     },
+     {
+      "period": "2019",
+      "label": "2019年",
+      "value": "6.4"
+     },
+     {
+      "period": "2020",
+      "label": "2020年",
+      "value": "5.1"
+     },
+     {
+      "period": "2021",
+      "label": "2021年",
+      "value": "5.0"
+     },
+     {
+      "period": "2022",
+      "label": "2022年",
+      "value": "5.1"
+     },
+     {
+      "period": "2023",
+      "label": "2023年",
+      "value": "5.0"
+     },
+     {
+      "period": "2024",
+      "label": "2024年",
+      "value": "4.6"
+     },
+     {
+      "period": "2025",
+      "label": "2025年",
+      "value": "4.2"
+     }
+    ],
+    "cycle": 0,
+    "screen_year_notes": [
+     "2019年から、一部の地域ではネットでも答えられる",
+     "2020年から、全国でネットでも答えられる"
+    ]
+   }
+  },
+  "ch2-s4": {
+   "seg_id": "ch2-s4",
+   "type": "screen_card",
+   "title": "",
+   "text": "",
+   "source": "",
+   "label": "",
+   "license_note": "",
+   "note": "",
+   "lines": [
+    {
+     "kind": "fact",
+     "text": "2019年4月、残業に罰則の付いた上限ができ、2020年4月からは中小企業にも広がった。"
+    },
+    {
+     "kind": "source",
+     "text": "出典：厚生労働省「時間外労働の上限規制 わかりやすい解説」"
+    }
+   ],
+   "stat": null
+  },
+  "ch2-s5": {
+   "seg_id": "ch2-s5",
+   "type": "screen_card",
+   "title": "",
+   "text": "",
+   "source": "",
+   "label": "",
+   "license_note": "",
+   "note": "",
+   "lines": [
+    {
+     "kind": "stat",
+     "text": "フルタイムで働く人の、ひと月に働いた時間　167.5時間（2018年）→ 160.5時間（2025年）"
+    },
+    {
+     "kind": "stat",
+     "text": "フルタイムで働く人の、ひと月の残業　14.4時間（2018年）→ 13.2時間（2025年）"
+    },
+    {
+     "kind": "stat",
+     "text": "フルタイムで働く人が、ひと月に仕事に出た日　20.0日（2018年）→ 19.2日（2025年）"
+    },
+    {
+     "kind": "source",
+     "text": "出典：毎月勤労統計調査（厚生労働省）"
+    },
+    {
+     "kind": "note",
+     "text": "2022年と2024年に、国が推計のもとにする働く人の数を新しくした。2018年と2025年の数のあいだには段差がある"
+    }
+   ],
+   "stat": null
+  },
+  "ch3-s1": {
+   "seg_id": "ch3-s1",
+   "type": "title_card",
+   "title": "余裕はほんとうに増えていないのか",
+   "text": "",
+   "source": "",
+   "label": "",
+   "license_note": "",
+   "note": "",
+   "lines": [],
+   "stat": null
+  },
+  "ch3-s4": {
+   "seg_id": "ch3-s4",
+   "type": "screen_card",
+   "title": "",
+   "text": "",
+   "source": "",
+   "label": "",
+   "license_note": "",
+   "note": "",
+   "lines": [
+    {
+     "kind": "stat",
+     "text": "「処理しきれないほどの仕事であふれていた」と答えた正社員　28.2%（2018年）→ 28.1%（2025年）"
+    },
+    {
+     "kind": "source",
+     "text": "出典：リクルートワークス研究所「全国就業実態パネル調査2019」・リクルートワークス研究所「全国就業実態パネル調査2026」"
+    },
+    {
+     "kind": "note",
+     "text": "毎年続けて答える人に、新しい人を足していく調査。同じ人たちの変化ではない"
+    }
+   ],
+   "stat": null
+  },
+  "ch3-s6": {
+   "seg_id": "ch3-s6",
+   "type": "screen_card",
+   "title": "",
+   "text": "",
+   "source": "",
+   "label": "",
+   "license_note": "",
+   "note": "",
+   "lines": [
+    {
+     "kind": "stat",
+     "text": "役職のない正社員の、仕事がある日の眠る時間　5.91時間（2018年）→ 6.18時間（2026年）"
+    },
+    {
+     "kind": "source",
+     "text": "出典：パーソル総合研究所・中原淳「第二回 長時間労働に関する実態調査」・パーソル総合研究所「働き方改革による就業と意識の変化に関する定量調査」"
+    },
+    {
+     "kind": "note",
+     "text": "2018年と2026年は、別の人たちに聞いた数"
+    }
+   ],
+   "stat": null
+  },
+  "ch4-s1": {
+   "seg_id": "ch4-s1",
+   "type": "title_card",
+   "title": "残業はどうやって減ったのか",
+   "text": "",
+   "source": "",
+   "label": "",
+   "license_note": "",
+   "note": "",
+   "lines": [],
+   "stat": null
+  },
+  "ch4-s3": {
+   "seg_id": "ch4-s3",
+   "type": "screen_card",
+   "title": "",
+   "text": "",
+   "source": "",
+   "label": "",
+   "license_note": "",
+   "note": "",
+   "lines": [
+    {
+     "kind": "stat",
+     "text": "残業が減った理由は「労働時間の管理が厳格になった」　27.8%（2026年）"
+    },
+    {
+     "kind": "stat",
+     "text": "残業が減った理由は「業務プロセスが見直された」　14.8%（2026年）"
+    },
+    {
+     "kind": "source",
+     "text": "出典：パーソル総合研究所「働き方改革による就業と意識の変化に関する定量調査」"
+    },
+    {
+     "kind": "note",
+     "text": "同じ勤め先に7年以上いて、残業しなくなった一般の正社員の答え。いくつでも選べる"
+    }
+   ],
+   "stat": null
+  },
+  "ch4-s4": {
+   "seg_id": "ch4-s4",
+   "type": "screen_card",
+   "title": "",
+   "text": "",
+   "source": "",
+   "label": "",
+   "license_note": "",
+   "note": "",
+   "lines": [
+    {
+     "kind": "stat",
+     "text": "「会社は『残業削減』ばかりを強調し、業務量の調整や削減は行われていない」と答えた、部下のいる上司　40.5%（2026年）"
+    },
+    {
+     "kind": "source",
+     "text": "出典：パーソル総合研究所「働き方改革による就業と意識の変化に関する定量調査」"
+    }
+   ],
+   "stat": null
+  },
+  "ch4-s6": {
+   "seg_id": "ch4-s6",
+   "type": "screen_card",
+   "title": "",
+   "text": "",
+   "source": "",
+   "label": "",
+   "license_note": "",
+   "note": "",
+   "lines": [
+    {
+     "kind": "stat",
+     "text": "正社員などが「不足」と答えた、働く人が30人以上いる職場　50%（2026年11月1日）"
+    },
+    {
+     "kind": "source",
+     "text": "出典：労働経済動向調査（厚生労働省）"
+    },
+    {
+     "kind": "note",
+     "text": "職場は、民営の事業所"
+    }
+   ],
+   "stat": null
+  },
+  "ch5-s1": {
+   "seg_id": "ch5-s1",
+   "type": "title_card",
+   "title": "AIで浮いた時間の行き先",
+   "text": "",
+   "source": "",
+   "label": "",
+   "license_note": "",
+   "note": "",
+   "lines": [],
+   "stat": null
+  },
+  "ch5-s2": {
+   "seg_id": "ch5-s2",
+   "type": "screen_card",
+   "title": "",
+   "text": "",
+   "source": "",
+   "label": "",
+   "license_note": "",
+   "note": "",
+   "lines": [
+    {
+     "kind": "stat",
+     "text": "生成AIを使っている作業の、1週間の時間　使わないとき 157.8分 → 使ったとき 131.4分（2025年）"
+    },
+    {
+     "kind": "stat",
+     "text": "計算：1週間に短くなった26.4分 ÷ 5日　一日に5.3分"
+    },
+    {
+     "kind": "source",
+     "text": "出典：パーソル総合研究所「生成AIとはたらき方に関する実態調査」"
+    },
+    {
+     "kind": "note",
+     "text": "生成AIを仕事で使う、正規雇用の人の平均。一日あたりは、週に5日働くと置いた計算"
+    }
+   ],
+   "stat": null
+  },
+  "ch5-s3": {
+   "seg_id": "ch5-s3",
+   "type": "screen_card",
+   "title": "",
+   "text": "",
+   "source": "",
+   "label": "",
+   "license_note": "",
+   "note": "",
+   "lines": [
+    {
+     "kind": "stat",
+     "text": "生成AIで浮いた時間のうち「仕事をする」に回した分　61.2%（2025年）"
+    },
+    {
+     "kind": "stat",
+     "text": "生成AIで浮いた時間のうち「睡眠・休養」に回した分　9.6%（2025年）"
+    },
+    {
+     "kind": "source",
+     "text": "出典：パーソル総合研究所「生成AIとはたらき方に関する実態調査」"
+    },
+    {
+     "kind": "note",
+     "text": "生成AIで業務時間を減らせた、正規雇用の人の答え"
+    }
+   ],
+   "stat": null
+  },
+  "ch5-s5": {
+   "seg_id": "ch5-s5",
+   "type": "screen_card",
+   "title": "",
+   "text": "",
+   "source": "",
+   "label": "",
+   "license_note": "",
+   "note": "",
+   "lines": [
+    {
+     "kind": "stat",
+     "text": "仕事で読む文章・資料が「増えた」と答えた会社員　61.0%（2026年）"
+    },
+    {
+     "kind": "source",
+     "text": "出典：リサピー®（株式会社IDEATECH）「生成AIを活用した文章・資料の『確認・編集』に関する実態調査」"
+    },
+    {
+     "kind": "note",
+     "text": "生成AIを使った文章・資料を、社内外の人に渡している会社員の答え"
+    }
+   ],
+   "stat": null
+  },
+  "ch6-s1": {
+   "seg_id": "ch6-s1",
+   "type": "title_card",
+   "title": "推定：昼間から消えた二十分",
+   "text": "",
+   "source": "",
+   "label": "",
+   "license_note": "",
+   "note": "",
+   "lines": [],
+   "stat": null
+  },
+  "ch6-s3": {
+   "seg_id": "ch6-s3",
+   "type": "screen_card",
+   "title": "",
+   "text": "",
+   "source": "",
+   "label": "",
+   "license_note": "",
+   "note": "",
+   "lines": [
+    {
+     "kind": "stat",
+     "text": "推定：ひと月に短くなった7.0時間 × 60分 ÷ 20日　一日に21分"
+    },
+    {
+     "kind": "source",
+     "text": "出典：毎月勤労統計調査（厚生労働省）"
+    },
+    {
+     "kind": "note",
+     "text": "仕事の量も、こなす速さも、前と同じだと置いた計算。フルタイムで働く人の平均から"
+    }
+   ],
+   "stat": null
+  },
+  "ch6-s4": {
+   "seg_id": "ch6-s4",
+   "type": "screen_card",
+   "title": "",
+   "text": "",
+   "source": "",
+   "label": "",
+   "license_note": "",
+   "note": "",
+   "lines": [
+    {
+     "kind": "stat",
+     "text": "推定：ひと月に短くなった7.0時間 × 12か月　一年に84時間"
+    },
+    {
+     "kind": "stat",
+     "text": "推定：一年に短くなった84時間 ÷ 一日8時間　10.5日分"
+    },
+    {
+     "kind": "source",
+     "text": "出典：毎月勤労統計調査（厚生労働省）"
+    },
+    {
+     "kind": "note",
+     "text": "仕事の量も、こなす速さも、前と同じだと置いた計算。フルタイムで働く人の平均から"
+    }
+   ],
+   "stat": null
+  },
+  "ch6-s9": {
+   "seg_id": "ch6-s9",
+   "type": "screen_card",
+   "title": "",
+   "text": "",
+   "source": "",
+   "label": "",
+   "license_note": "",
+   "note": "",
+   "lines": [
+    {
+     "kind": "stat",
+     "text": "「無駄を省くあまり、仕事に対する『遊び心』や『試行錯誤』の余裕がなくなった」と答えた、部下のいる上司　43.4%（2026年）"
+    },
+    {
+     "kind": "stat",
+     "text": "「同僚や部下が困っていても、自分の業務時間を気にして手助けを躊躇う」と答えた、部下のいる上司　19.2%（2026年）"
+    },
+    {
+     "kind": "source",
+     "text": "出典：パーソル総合研究所「働き方改革による就業と意識の変化に関する定量調査」"
+    }
+   ],
+   "stat": null
+  },
+  "ch7-s1": {
+   "seg_id": "ch7-s1",
+   "type": "title_card",
+   "title": "夏目漱石が1911年に話した楽にならないわけ",
+   "text": "",
+   "source": "",
+   "label": "",
+   "license_note": "",
+   "note": "",
+   "lines": [],
+   "stat": null
+  },
+  "ch7-s2": {
+   "seg_id": "ch7-s2",
+   "type": "screen_card",
+   "title": "",
+   "text": "",
+   "source": "",
+   "label": "",
+   "license_note": "",
+   "note": "",
+   "lines": [
+    {
+     "kind": "fact",
+     "text": "夏目漱石は、1911年8月に和歌山で『現代日本の開化』という題の講演をした。"
+    },
+    {
+     "kind": "source",
+     "text": "出典：青空文庫 夏目漱石『現代日本の開化』（底本：『夏目漱石全集10』ちくま文庫）"
+    }
+   ],
+   "stat": null
+  },
+  "ch7-s3": {
+   "seg_id": "ch7-s3",
+   "type": "quote_card",
+   "title": "",
+   "text": "昔よりも生活が楽になっていなければならないはずであります。けれども実際はどうか？　打明けて申せば御互の生活ははなはだ苦しい。",
+   "source": "夏目漱石『現代日本の開化』（1911年、和歌山での講演）",
+   "label": "",
+   "license_note": "著作権の保護期間満了",
+   "note": "昔より楽に暮らせるはずなのに、正直に言えば、私たちの暮らしはとても苦しい",
+   "lines": [],
+   "stat": null
+  },
+  "ch7-s4": {
+   "seg_id": "ch7-s4",
+   "type": "screen_card",
+   "title": "",
+   "text": "",
+   "source": "",
+   "label": "",
+   "license_note": "",
+   "note": "",
+   "lines": [
+    {
+     "kind": "words",
+     "text": "「人力車は自動車に負けなければならない。負ければ追つかなければならない。」"
+    },
+    {
+     "kind": "source",
+     "text": "出典：夏目漱石『現代日本の開化』（1911年、和歌山での講演）"
+    }
+   ],
+   "stat": null
+  },
+  "ch7-s7": {
+   "seg_id": "ch7-s7",
+   "type": "quote_card",
+   "title": "",
+   "text": "私には名案も何もない。",
+   "source": "夏目漱石『現代日本の開化』（1911年、和歌山での講演）",
+   "label": "",
+   "license_note": "著作権の保護期間満了",
+   "note": "",
+   "lines": [],
+   "stat": null
+  },
+  "ch8-s1": {
+   "seg_id": "ch8-s1",
+   "type": "title_card",
+   "title": "空いた時間をぜんぶ埋めない",
+   "text": "",
+   "source": "",
+   "label": "",
+   "license_note": "",
+   "note": "",
+   "lines": [],
+   "stat": null
+  },
+  "ch8-s2": {
+   "seg_id": "ch8-s2",
+   "type": "screen_card",
+   "title": "",
+   "text": "",
+   "source": "",
+   "label": "",
+   "license_note": "",
+   "note": "",
+   "lines": [
+    {
+     "kind": "thesis",
+     "text": "提案：仕事の始めに、手元の仕事のそれぞれに、そもそも必要か、必要ならどこまでやれば足りるかを問い、決めかねるものは頼んできた人に確かめ、外してよい分だけ外してから手を付ける"
+    }
+   ],
+   "stat": null
+  },
+  "ch8-s5": {
+   "seg_id": "ch8-s5",
+   "type": "screen_card",
+   "title": "",
+   "text": "",
+   "source": "",
+   "label": "",
+   "license_note": "",
+   "note": "",
+   "lines": [
+    {
+     "kind": "thesis",
+     "text": "提案：空いた時間をぜんぶ仕事で埋めずに、ひと息つく分を残しておく"
+    }
+   ],
+   "stat": null
+  },
+  "ch9-s1": {
+   "seg_id": "ch9-s1",
+   "type": "title_card",
+   "title": "ひと息つく時間を取り戻す",
+   "text": "",
+   "source": "",
+   "label": "",
+   "license_note": "",
+   "note": "",
+   "lines": [],
+   "stat": null
+  },
+  "ch9-s3": {
+   "seg_id": "ch9-s3",
+   "type": "screen_card",
+   "title": "",
+   "text": "",
+   "source": "",
+   "label": "",
+   "license_note": "",
+   "note": "",
+   "lines": [
+    {
+     "kind": "thesis",
+     "text": "問い：残業は減ったのに、なぜ息つくひまもないのか"
+    },
+    {
+     "kind": "thesis",
+     "text": "答え：働く時間が短くなった分を、ひと息つく時間を削って埋めてきたから（調査の数字に推定を足した答え）"
+    }
+   ],
+   "stat": null
+  }
+ },
+ "thumbs": [
+  {
+   "kind": "question",
+   "text": "残業は減ったのに息つくひまもない",
+   "lines": "残業は減ったのに/*[息つくひま]も/ない",
+   "label": "",
+   "year": "",
+   "source": "",
+   "scene": "plain",
+   "dark": false,
+   "picture": ""
+  },
+  {
+   "kind": "question",
+   "text": "早く帰れるのに足が重い",
+   "lines": "早く帰れるのに/*足が[重い]",
+   "label": "",
+   "year": "",
+   "source": "",
+   "scene": "plain",
+   "dark": false,
+   "picture": ""
+  },
+  {
+   "kind": "question",
+   "text": "ひと息つく時間はどこへ消えた？",
+   "lines": "ひと息つく時間は/*[どこへ消えた]？",
+   "label": "",
+   "year": "",
+   "source": "",
+   "scene": "plain",
+   "dark": false,
+   "picture": ""
+  }
+ ],
+ "looks": {
+  "Aさん": "無地の丸首のセーター",
+  "上司": "無地の襟付きの上着",
+  "隣の席の人": "無地の襟付きのシャツ、上着なし",
+  "夏目漱石": "耳が出る短い髪、明治の無地の背広と立ち襟のシャツ"
+ }
+}
