@@ -182,19 +182,21 @@ def test_official_surveys_name_the_office():
     assert cite("世論調査", sports) == "世論調査（スポーツ庁）"
     assert cite("世論調査", "https://www.mext.go.jp/content/x.pdf") == "世論調査（文部科学省）"
     assert cite("甲研究所「調査」", WORKS, "2026") == "甲研究所「調査」（2026年）"  # 民間はそのまま
+    # e-Stat は、どの役所の調査も載る。場所からは決まらないので、調査の名前で引く
+    portal = "https://www.e-stat.go.jp/stat-search/files?stat_infid=000032224352"
+    assert cite("社会生活基本調査", portal, "2021") == "社会生活基本調査（総務省、2021年）"
+    assert cite("名前を知らない調査", portal) == "名前を知らない調査"
     row = {"value": "160.5", "unit": "時間", "year": "2025", "survey": "雇用動向調査", "url": mhlw}
     shown = Resolver({}, {"a": row}, {}).resolve("{{stat_src:a}}")
     assert shown == "雇用動向調査（厚生労働省）"
 
 
 def test_every_official_row_of_the_ledger_names_an_office():
-    """国の調査の行を足したら、役所の名前の表（OFFICES）も足す。"""
+    """国の調査の行を足したら、役所の名前の表（OFFICES・PORTAL_OFFICES）も足す。"""
     pubs = load_publishers(DEFAULT_CONFIG_DIR)
     with (DEFAULT_CONFIG_DIR / "stats.csv").open(encoding="utf-8", newline="") as f:
         rows = [r for r in csv.DictReader(f) if pubs.is_official(r["url"])]
-    # e-Stat は、どの役所の調査も載るページなので、場所からは決まらない
-    missing = {r["url"] for r in rows if not office(r["url"])}
-    assert all(u.startswith("https://www.e-stat.go.jp/") for u in missing), missing
+    assert not {(r["survey"], r["url"]) for r in rows if not office(r["url"], r["survey"])}
 
 
 def test_line_research_is_credited_in_its_own_words():

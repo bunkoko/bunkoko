@@ -188,7 +188,7 @@ def dictionary_words(conn: sqlite3.Connection, ep: Episode) -> list[tuple[str, s
     """
     from koten.voice.reading import modernize
 
-    ids = used_ids(ep.script)
+    ids = used_ids(ep.script, ep.resolver.numbers)
     words: dict[str, str] = {}
 
     def add(surface: str, yomi: str) -> None:
@@ -1131,7 +1131,7 @@ def _kit(s: Settings, ep: Episode, conn: sqlite3.Connection):
     credit = (s.section("voicevox").get("credit") or "").strip()
     credits = [voice_credit_line(s, ep.script)] if credit else []
     # e-Stat の API で取った系列を使った回は、API の規約 第7条のクレジット（設計 §5.10・D-039）
-    used = used_ids(ep.script)["stats"]
+    used = used_ids(ep.script, ep.resolver.numbers)["stats"]
     if uses_estat_api(ep.resolver.stats[k] for k in used if k in ep.resolver.stats):
         credits.append(ESTAT_API_CREDIT)
     source_ids = [c["source_id"] for c in ep.resolver.candidates.values() if c.get("source_id")]
@@ -1386,7 +1386,7 @@ def estat_credit_blocker(ep: Episode, desc: Path) -> str | None:
     承認できない理由（VOICEVOX のクレジットと同じ。設計 §5.10・D-039）。
 
     説明欄がまだ無い回は、公開用キットが無いことのほうで止めるので None。"""
-    used = used_ids(ep.script)["stats"]
+    used = used_ids(ep.script, ep.resolver.numbers)["stats"]
     if not uses_estat_api(ep.data.stats[k] for k in used if k in ep.data.stats):
         return None
     if not desc.exists() or ESTAT_API_CREDIT in desc.read_text("utf-8"):
@@ -1445,7 +1445,7 @@ def unchecked_parts(ep: Episode, config_dir: Path | None = None) -> dict[str, An
     from koten.stats.keys import parse_key
     from koten.story.thesis import has_thesis, thesis_card, thesis_checked
 
-    used = used_ids(ep.script)
+    used = used_ids(ep.script, ep.resolver.numbers)
     stats: list[str] = []
     series: list[str] = []
     keys: dict[str, list[str]] = {}

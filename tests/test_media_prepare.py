@@ -573,6 +573,25 @@ def test_used_ids_count_the_stats_shown_only_on_screen():
     assert used_ids(script)["stats"] == ["a@2025", "b@2025", "c@2018~2025"]
 
 
+def test_used_ids_count_the_rows_behind_a_calculation():
+    """「なぜ」の回の計算した数（{{num:…}}・{{val:…}}）は、式のもとの統計を数える。数えないと、
+    計算だけに使った、確かめていない統計が承認を通る。"""
+    from koten.media.prepare import used_ids
+    from koten.why.numbers import read_numbers
+
+    numbers = read_numbers(
+        {
+            "cut": {"calc": "[a_2011] - [a_2021]", "unit": "分", "digits": 1, "say": "四分"},
+            "days": {"assume": 5, "unit": "日", "why": "週に働く日の数を置いた"},
+            "day": {"calc": "(cut + [b_2021]) / days", "unit": "分", "digits": 1},
+        }
+    )
+    seg = _narr_seg("ch1-s1", "十年で{{num:cut}}減った。")
+    screen = [{"seg_id": "ch1-s1", "kind": "stat", "text": "一日に　{{val:day}}"}]
+    script = {"chapters": [{"title": "見出し", "segments": [seg], "screen": screen}]}
+    assert used_ids(script, numbers)["stats"] == ["a_2011", "a_2021", "b_2021"]
+
+
 def test_number_hold_only_for_s_stat_screens():
     from koten.media.prepare import prepare_lines
 

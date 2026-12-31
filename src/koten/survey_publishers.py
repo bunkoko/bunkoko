@@ -22,7 +22,7 @@ PUBLISHERS_FILE = "survey_publishers.yaml"
 OK, NO, HOLD = "ok", "no", "hold"
 CLAUDE, OWNER = "claude", "owner"
 # 国の調査を作った役所。統計の台帳（stats.csv）には作成機関の列が無いので、資料のページの場所から
-# 引く。いちばん長く合うものを使う。e-Stat は、どの役所の調査も載るので入れない
+# 引く。いちばん長く合うものを使う。e-Stat は、どの役所の調査も載るので PORTAL_OFFICES で引く
 OFFICES = {
     "www.mhlw.go.jp/": "厚生労働省",
     "www.stat.go.jp/": "総務省",
@@ -33,6 +33,13 @@ OFFICES = {
     "www.mext.go.jp/sports/": "スポーツ庁",
     "www.bunka.go.jp/": "文化庁",
     "www.ipss.go.jp/": "国立社会保障・人口問題研究所",
+}
+# e-Stat の表を資料にした調査は、調査の名前で引く。
+# 役所は、e-Stat の「担当機関」か、報告書の表紙で確認してから足す
+PORTAL = "www.e-stat.go.jp/"
+PORTAL_OFFICES = {
+    "社会生活基本調査": "総務省",
+    "人々のつながりに関する基礎調査": "内閣府",
 }
 
 
@@ -100,15 +107,17 @@ def _host(url: str) -> str:
     return (urlsplit(str(url or "").strip()).hostname or "").lower()
 
 
-def office(url: str) -> str:
+def office(url: str, survey: str = "") -> str:
     """国の調査を作った役所の名前（分からなければ ""）。"""
     place = str(url or "").strip().partition("://")[2]
+    if place.startswith(PORTAL):
+        return PORTAL_OFFICES.get(survey, "")
     return OFFICES.get(max((k for k in OFFICES if place.startswith(k)), key=len, default=""), "")
 
 
 def cite(survey: str, url: str, year: str = "") -> str:
     """出典に出す調査の名前。国の調査には、作った役所の名前を添える（画面だけで分かるように）。"""
-    maker = office(url)
+    maker = office(url, survey)
     if maker in survey:
         maker = ""
     if maker and (m := re.fullmatch(r"(.*)（([^（）]*)）", survey)):

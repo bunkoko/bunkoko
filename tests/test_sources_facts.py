@@ -352,5 +352,6 @@ def test_unchecked_parts_lists_ai_facts_used():
             "F-ai-screen": fact("F-ai-screen", AI_CHECKER),
         },
     )
-    parts = unchecked_parts(SimpleNamespace(script=script, data=data))
+    resolver = SimpleNamespace(numbers={})
+    parts = unchecked_parts(SimpleNamespace(script=script, data=data, resolver=resolver))
     assert parts["facts"] == ["F-ai", "F-ai-screen"]

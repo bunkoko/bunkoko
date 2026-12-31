@@ -1,6 +1,7 @@
 """ページ「あなたのやること」を作る（オーナーのすることの一覧。docs/tasks.md の「オーナーがすること」と同じ中身）。
 
-動かし方：.venv/bin/python docs/research/2026-12-31-todo-page/make.py.txt 書き出すフォルダ [回の ID]
+動かし方：.venv/bin/python docs/research/2026-12-31-todo-page/make.py.txt 書き出すフォルダ [回の ID] [--with-screens]
+- --with-screens を付けると、ChatGPT に絵を頼む文と、民間の数字の見比べを「いますぐできるもの」に入れる。付けなければ「Claude が知らせたあとにするもの」に入る。台本を直したあとは、docs/screens の文を作り直してから付ける
 - 項目の文は、となりの page.html に書く。ChatGPT に貼る文は docs/screens、チャンネルの説明は config/how_made.yaml から入る
 - できたフォルダの中身を、アーティファクト https://claude.ai/artifact/WJxJFSnXb4eozJ4uoK94T2 に載せ直す
 - オーナーが入れたチェックは、アーティファクトの保存先の「todo」にある（鍵・終わったか・時刻）。項目の鍵は変えない
@@ -15,7 +16,9 @@ import yaml
 
 HERE = Path(__file__).parent
 REPO = Path(__file__).resolve().parents[3]
-EP = sys.argv[2] if len(sys.argv) > 2 else "E20261231-01"
+args = [a for a in sys.argv[1:] if a != "--with-screens"]
+READY = "--with-screens" in sys.argv  # docs/screens の文が、いまの台本と合っている
+EP = args[1] if len(args) > 1 else "E20261231-01"
 md = (REPO / f"docs/screens/{EP}.md").read_text("utf-8")
 blocks = re.findall(r"^## (.+?)\n\n```text\n(.*?)\n```", md, re.M | re.S)
 assert blocks[0][0].startswith("枠1"), [b[0] for b in blocks]
@@ -34,11 +37,15 @@ assert len(thumb) == 1
 about = yaml.safe_load((REPO / "config/how_made.yaml").read_text("utf-8"))["about_lines"]
 assert len(about) == 5 and "政治" in about[4]
 page = (HERE / "page.html").read_text("utf-8")
+drop = "waiting" if READY else "screens"
+page, n = re.subn(rf"<!--{drop}-->.*?<!--/{drop}-->\n?", "", page, flags=re.S)
+assert n == 1, drop
+page = re.sub(r"<!--/?(?:waiting|screens)-->\n?", "", page)
 for k, v in {"SCREENS": str(last), "CHAPTERS": "".join(rows), "TEXTS": "".join(texts), "THUMB": escape(thumb[0]), "ABOUT": escape("\n".join(about))}.items():
-    assert "{{" + k + "}}" in page, k
+    assert not READY or "{{" + k + "}}" in page, k
     page = page.replace("{{" + k + "}}", v)
 assert "{{" not in page
-out = Path(sys.argv[1])
+out = Path(args[0])
 out.mkdir(parents=True, exist_ok=True)
 (out / "index.html").write_text(page, "utf-8")
 for f in ("scene_bicycle.jpg", "scene_counter.jpg", "thumb_success_art.png", "cat_poses.png"):

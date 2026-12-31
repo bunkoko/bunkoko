@@ -23,7 +23,6 @@ from koten.script.placeholders import (
     UnresolvedPlaceholder,
     marks,
     stat_keys,
-    stat_refs,
 )
 from koten.senjin import SENJIN_COLUMNS, SENJIN_FILE
 from koten.shortlines import (
@@ -344,7 +343,6 @@ def test_marks_order_and_dedup():
         ("stat_value", "x@2020"),
     ]
     text = "{{stat:a}}{{stat_name: b@2020 }}{{finding_say:FN-1}}{{stat_year:b@2020}}{{stat_src:a}}"
-    assert stat_refs(text) == ["a", "b@2020"]
     assert stat_keys(text) == ["a"]  # 今の stat_keys は {{stat:}} だけ
     assert set(STAT_KINDS) >= {"stat", "stat_value"}
 

@@ -6,7 +6,7 @@
 
 - 式（calc）：[台帳の記号]・ほかの数の鍵・四則・かっこ。数字は単位の換算（12・60・100 など）だけ。
   ほかの数を使いたいときは、置いた仮定（assume）にして、名前と理由を付ける
-- 声の言い方（say）：「四割」「半分ほど」「五人に一人ほど」「百人のうち十三人ほど」
+- 声の言い方（say）：「四割」「半分ほど」「四分の一ほど」「五人に一人ほど」「百人のうち十三人ほど」
   「およそ二十分」「七時間」の形
 """
 
@@ -38,6 +38,7 @@ _TAIL = r"(?P<tail>ほど|くらい|ぐらい|近く|あまり|以上|弱|強)?"
 _UNITS = "割|パーセント|時間|日分|か月|分|日|年|人|倍|回|通|円|歳"
 _PER = re.compile(rf"(?P<of>{_NUM})人(?:に|のうち)(?P<n>{_NUM})人{_TAIL}$")
 _HALF = re.compile(rf"{_ABOUT_HEAD}半分{_TAIL}$")
+_PART = re.compile(rf"{_ABOUT_HEAD}(?P<of>{_NUM})分の(?P<n>{_NUM}){_TAIL}$")
 _PLAIN = re.compile(rf"{_ABOUT_HEAD}(?P<n>{_NUM})(?P<unit>{_UNITS}){_TAIL}$")
 
 
@@ -236,10 +237,11 @@ def say_problem(say: str, value: Fraction, unit: str) -> str:
         if unit not in ("%", ""):
             return f"「{say}」は割合の言い方で、もとの数の単位（{unit}）と合わない"
         ok = _fits(said, share, None, m["tail"])
-    elif m := _HALF.match(say):
+    elif m := _HALF.match(say) or _PART.match(say):
         if unit not in ("%", ""):
             return f"「{say}」は割合の言い方で、もとの数の単位（{unit}）と合わない"
-        ok = _fits(Fraction(1, 2), share, m["head"], m["tail"])
+        said = kanji_number(m["n"]) / kanji_number(m["of"]) if m.re is _PART else Fraction(1, 2)
+        ok = _fits(said, share, m["head"], m["tail"])
     elif m := _PLAIN.match(say):
         n, said_unit = kanji_number(m["n"]), m["unit"]
         if said_unit in ("割", "パーセント", "人") and unit in ("%", ""):
@@ -251,7 +253,7 @@ def say_problem(say: str, value: Fraction, unit: str) -> str:
         else:
             return f"「{say}」が、もとの数の単位（{unit or '割合'}）と合わない"
     else:
-        return f"「{say}」は、確かめられる言い方ではない（四割・半分ほど・およそ二十分 など）"
+        return f"「{say}」は、確かめられる言い方ではない（四割・四分の一・およそ二十分 など）"
     if ok:
         return ""
     exact = Decimal(value.numerator) / Decimal(value.denominator)

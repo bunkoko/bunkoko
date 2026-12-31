@@ -446,6 +446,13 @@ def test_todo_page_uses_the_ledger_text_and_the_draft_location(config_dir):
     assert read_findings(config_dir)[0].human_verified
 
 
+def _episode(script, data):
+    """計算した数（企画の numbers）の無い回。"""
+    from types import SimpleNamespace
+
+    return SimpleNamespace(script=script, data=data, resolver=SimpleNamespace(numbers={}))
+
+
 def test_unchecked_sources_lists_cited_rows_without_a_human_check():
     from types import SimpleNamespace
 
@@ -471,7 +478,7 @@ def test_unchecked_sources_lists_cited_rows_without_a_human_check():
         },
         findings={"FN-ai": {"status": "ai_checked"}, "FN-human": {"status": "verified"}},
     )
-    assert unchecked_sources(SimpleNamespace(script=script, data=data)) == ["s_ai", "FN-ai"]
+    assert unchecked_sources(_episode(script, data)) == ["s_ai", "FN-ai"]
 
 
 def test_unchecked_parts_counts_delegated_stats_as_checked():
@@ -495,7 +502,7 @@ def test_unchecked_parts_counts_delegated_stats_as_checked():
         stats={"s_ai": {"checked_by": AI_CHECKER}, "s_deleg": {"checked_by": DELEGATED_CHECKER}},
         findings={},
     )
-    got = unchecked_parts(SimpleNamespace(script=script, data=data))
+    got = unchecked_parts(_episode(script, data))
     assert got["stats"] == ["s_ai"]
 
 
@@ -528,7 +535,7 @@ def test_unchecked_sources_lists_the_series_behind_unchecked_keys():
         },
         findings={"FN-ai": {"status": "ai_checked"}},
     )
-    ep = SimpleNamespace(script=script, data=data)
+    ep = _episode(script, data)
     assert unchecked_sources(ep) == ["s_ai", "p", "FN-ai"]
     assert unchecked_parts(ep) == {
         "stats": ["s_ai"],
@@ -4062,7 +4069,7 @@ def _unchecked(config_dir, keys, finding_ids):
     segs.append({"seg_id": "f", "kind": "narration", "text": "", "findings": finding_ids})
     data = SimpleNamespace(stats=stats, findings=load_findings(conn, finding_ids))
     script = {"chapters": [{"chapter_id": "ch1", "segments": segs}]}
-    got = unchecked_parts(SimpleNamespace(script=script, data=data))
+    got = unchecked_parts(_episode(script, data))
     return got["stats"], got["series"], got["findings"]
 
 

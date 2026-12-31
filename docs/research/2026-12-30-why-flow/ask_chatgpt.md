@@ -1,5 +1,7 @@
 # ひと息の提案と台本について、ChatGPT に意見を聞く文（2026-12-31 の版）
 
+書き直す前の台本の文。いま ChatGPT に貼る文は [ask_chatgpt](../2026-12-31-overtime-script/ask_chatgpt.md)。
+
 オーナー（2026-12-30）：「3.基本的に良いです。chatgptにも聞けるように準備して欲しい」
 
 - ChatGPT のふつうの新しいチャットに、枠の中を全部貼る（台本の全文も入っている。ファイルは要らない）。オーナーだけが見られるページ「[新しい流れの見本](https://claude.ai/artifact/2dwZqp5xc4Lj1bpvENJfsU)」の「ChatGPT に貼る文」に、コピーのボタンがある

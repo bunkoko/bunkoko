@@ -390,7 +390,8 @@ def _episode(kdb, key: str) -> SimpleNamespace:
     assert d is not None, why
     seg = {"seg_id": "ch1-s1", "kind": "narration", "text": f"{{{{stat:{key}}}}}"}
     script = {"chapters": [{"chapter_id": "ch1", "segments": [seg]}]}
-    return SimpleNamespace(script=script, data=SimpleNamespace(stats={key: d}, findings={}))
+    data = SimpleNamespace(stats={key: d}, findings={})
+    return SimpleNamespace(script=script, data=data, resolver=SimpleNamespace(numbers={}))
 
 
 def test_input_cards_keep_their_one_sentence(kdb, sconf):

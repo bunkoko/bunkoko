@@ -72,24 +72,29 @@ footer{padding-top:44px;padding-bottom:70px}
 </head>
 <body>
 <header>
-<div><h1>あなたのやること</h1><p class="lead">1 本目の動画「残業は減ったのに、なぜ息つくひまもないのか」は、台本が決まりました。次に必要なのは、ChatGPT に頼む絵です。2 本目の台本もでき、質問 2 つへの返事を待っています。</p></div>
+<div><h1>あなたのやること</h1><p class="lead">1 本目の動画「残業は減ったのに、なぜ息つくひまもないのか」は、台本を書き直しました。先に、台本を読んで質問 2 つに答えてください。絵を頼むのは、台本が決まってからです。</p></div>
 <img src="cat.png" alt="座っている黒い猫">
 </header>
-<div class="state"><div><b id="count">いますぐできるもの　0／8 が終わり</b><output id="save" role="status">保存先につないでいます</output></div><i id="fill"></i></div>
+<div class="state"><div><b id="count">いますぐできるもの</b><output id="save" role="status">保存先につないでいます</output></div><i id="fill"></i></div>
 <main>
 <h2 id="now">いますぐできるもの</h2>
 <p class="soft">題を押すと、やり方が開きます。順番は自由です。終わったものにチェックを入れると保存され、Claude も読めます。</p>
+
+<article data-k="script1"><input type="checkbox" id="script1" aria-label="終わった：1 本目の台本を読み、質問 2 つに答える"><details class="how" open><summary><span><h3>1 本目の台本を読み、質問 2 つに答える</h3><span class="when">いちばん先に。返事のあと、画面の絵を頼む文を作れます</span></span></summary>
+<div class="body"><p>質問は、台本を決めて声と画面づくりに進んでよいかと、仕事を頼む側の人への提案を足してよいかの 2 つです。退屈した所や引っかかった所があれば、章の名前と一言で教えてください。</p>
+<p><a class="go" href="https://claude.ai/artifact/Eh3HG5NibB8g27rxm7HV2C">「1 本目の台本」を開く</a></p>
+<p class="soft">返事は、Claude の会話に「1.はい」のように書いてください。</p></div></details></article>
+
+<article data-k="gpt1"><input type="checkbox" id="gpt1" aria-label="終わった：1 本目の台本を、ChatGPT に読んでもらう"><details class="how"><summary><span><h3>1 本目の台本を、ChatGPT に読んでもらう</h3><span class="when">台本が決まる前</span></span></summary>
+<div class="body"><ol><li>「1 本目の台本」のページで、「ChatGPT に貼る文をコピー」を押す。台本の全文と、聞きたいこと 9 つが入っています。</li><li>ChatGPT の新しいチャットに貼って送る。</li><li>返事を、Claude の会話に貼る。</li></ol>
+<p><a class="go" href="https://claude.ai/artifact/Eh3HG5NibB8g27rxm7HV2C">「1 本目の台本」を開く</a></p></div></details></article>
 
 <article data-k="login"><input type="checkbox" id="login" aria-label="終わった：Mac で Claude にサインインし直す"><details class="how"><summary><span><h3>Mac で Claude にサインインし直す</h3><span class="when">2027年1月5日より前</span></span></summary>
 <div class="body"><p>いまのサインインは、1 月 5 日から 8 日のあいだに切れる見込みです。切れると、ChatGPT に絵を頼む文を Mac で作れなくなります。</p>
 <ol><li>Mac の「ターミナル」を開き、コピーした 1 行を貼って Enter を押す。</li><li>ブラウザが開いたら、いつもの Claude のアカウントでサインインする。</li></ol>
 <div><pre class="one" id="t-login">claude auth login</pre><button type="button" data-copy="t-login">1 行をコピー</button><output class="said"></output></div></div></details></article>
 
-<article data-k="second"><input type="checkbox" id="second" aria-label="終わった：2 本目の台本を読み、質問 2 つに答える"><details class="how"><summary><span><h3>2 本目の台本を読み、質問 2 つに答える</h3><span class="when">返事のあと、2 本目の絵を頼む文を作れます</span></span></summary>
-<div class="body"><p>2 本目は「なぜ『最近の若者はすぐ辞める』と言われ続けるのか」です。質問は、すすめる行動 2 つと、柳田国男の言葉 1 つを使ってよいかの 2 つです。</p>
-<p><a class="go" href="https://claude.ai/artifact/RzwsYUTH7icipAYTP3zGf2">「2 本目の台本」を開く</a></p>
-<p class="soft">返事は、Claude の会話に「1.はい」のように書いてください。</p></div></details></article>
-
+<!--screens-->
 <article data-k="screens"><input type="checkbox" id="screens" aria-label="終わった：ChatGPT に、動画の画面の絵を頼む"><details class="how"><summary><span><h3>ChatGPT に、動画の画面の絵を頼む</h3><span class="when">{{SCREENS}} 枚。数枚ずつでかまいません</span></span></summary>
 <div class="body"><p>全部そろわなくても、動画は作れます。絵の無い画面は、文字だけの画面か、いつもの場面の絵になります。はじめの 1 分（画面 1〜4）だけ先に頼む進め方もあります。</p>
 <ol><li>見本の絵 2 枚を保存する（絵を長押し。パソコンは右クリック）。</li><li>ChatGPT の新しいチャットに、見本の絵 2 枚を添付し、「はじめに貼る文」を貼って送る。</li><li>章の文を 1 つ貼って送る。絵が 1 枚できたら「次」と送ると、次の画面の絵ができる。</li><li>章の絵がそろったら、次の章の文を貼る。</li><li>絵を保存し、「画面1」のように番号を書いて、Claude の会話に添付する。</li></ol>
@@ -105,9 +110,15 @@ footer{padding-top:44px;padding-bottom:70px}
 <div><button type="button" data-copy="t-thumb">サムネイルを頼む文をコピー</button><output class="said"></output></div>
 <details><summary>貼る文の中身を見る</summary><pre id="t-thumb" tabindex="0">{{THUMB}}</pre></details></div></details></article>
 
-<article data-k="compare"><input type="checkbox" id="compare" aria-label="終わった：民間の調査の数字 14 個を、元の資料と見比べる"><details class="how"><summary><span><h3>民間の調査の数字 14 個を、元の資料と見比べる</h3><span class="when">動画を承認する前</span></span></summary>
+<article data-k="compare"><input type="checkbox" id="compare" aria-label="終わった：民間の調査の数字 6 個を、元の資料と見比べる"><details class="how"><summary><span><h3>民間の調査の数字 6 個を、元の資料と見比べる</h3><span class="when">動画を承認する前</span></span></summary>
 <div class="body"><p>「合っている」か「違う」を押すだけです。パソコンで開くと、資料のそのページが出ます。</p>
 <p><a class="go" href="https://claude.ai/artifact/W1osPijeGCDkAF1uTWJ62u">「数字の見比べ」を開く</a></p></div></details></article>
+<!--/screens-->
+
+<article data-k="second"><input type="checkbox" id="second" aria-label="終わった：2 本目の台本を読み、質問 2 つに答える"><details class="how"><summary><span><h3>2 本目の台本を読み、質問 2 つに答える</h3><span class="when">急がない。1 本目の台本のあとでかまいません</span></span></summary>
+<div class="body"><p>2 本目は「なぜ『最近の若者はすぐ辞める』と言われ続けるのか」です。質問は、すすめる行動 2 つと、柳田国男の言葉 1 つを使ってよいかの 2 つです。</p>
+<p><a class="go" href="https://claude.ai/artifact/RzwsYUTH7icipAYTP3zGf2">「2 本目の台本」を開く</a></p>
+<p class="soft">返事は、Claude の会話に「1.はい」のように書いてください。</p></div></details></article>
 
 <article data-k="features"><input type="checkbox" id="features" aria-label="終わった：YouTube で使える機能を見る"><details class="how"><summary><span><h3>YouTube で使える機能を見る</h3><span class="when">公開する前</span></span></summary>
 <div class="body"><p>YouTube の「機能の利用資格」を開き、次の 2 つが「有効」かを見て、Claude に伝えてください。</p>
@@ -125,6 +136,8 @@ footer{padding-top:44px;padding-bottom:70px}
 <h2 id="later">Claude が知らせたあとにするもの</h2>
 <p class="soft">上から順に進みます。その時が来たら、Claude の会話で知らせます。</p>
 <ol class="steps">
+<!--waiting--><li><b>ChatGPT に、動画の画面の絵とサムネイルの絵を頼む</b><span class="soft">台本が決まったあと。貼る文を、書き直した台本から作り直して、コピーのボタンと一緒に並べます。前に作った文は、書き直す前の台本のものなので使わないでください。</span></li>
+<li><b>民間の調査の数字 6 個を、元の資料と見比べる</b><span class="soft">台本が決まったあとで、動画を承認する前まで。「合っている」か「違う」を押すだけです。</span></li><!--/waiting-->
 <li><b>文字を重ねた絵を見て、「はい」か「直す」を押す</b><span class="soft">絵を Claude に送ったあと。スマホでもできます。</span></li>
 <li><b>外付けの HDD を Mac につなぐ</b><span class="soft">声と動画を作るとき。Claude が Mac でコマンドを動かすたびに承認の画面が出るので、「許可」を押します。</span></li>
 <li><b>動画を最後まで見て、題とサムネイルを選び、承認する</b><span class="soft">Mac で見ます。</span></li>

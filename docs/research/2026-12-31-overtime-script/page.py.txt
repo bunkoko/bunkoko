@@ -1,0 +1,186 @@
+"""1 本目の台本を見せるページ（アーティファクト「1 本目の台本」）を作る。
+
+動かし方（リポジトリのいちばん上のフォルダで）：
+  uv run python docs/research/2026-12-31-overtime-script/page.py.txt 書き出すフォルダ
+台本（config/whys/overtime.md）と数字の一覧から作るので、台本を直したら作り直せる。
+ChatGPT に貼る文は、ページのほかに、ask_chatgpt.md にも書く。
+"""
+
+import csv
+import re
+import sys
+from html import escape
+from pathlib import Path
+
+from koten.config import DEFAULT_CONFIG_DIR, load_settings
+from koten.script.gates import resolver_for
+from koten.script.writer import ScriptConfig
+from koten.why.numbers import compute
+from koten.why.run import check
+
+HERE = Path("docs/research/2026-12-31-overtime-script")
+NAME = "overtime"
+s = load_settings(DEFAULT_CONFIG_DIR / "settings.toml")
+episode = {**s.section("episode"), "chars_per_min": s.chars_per_min()}
+got = check(DEFAULT_CONFIG_DIR, NAME, ScriptConfig.from_settings(s.section("script"), episode))
+assert not got.problems, got.problems
+r = resolver_for(got.data, got.script)
+with (DEFAULT_CONFIG_DIR / "stats.csv").open(encoding="utf-8", newline="") as f:
+    STATS = {x["stat_id"]: x for x in csv.DictReader(f)}
+STEPS = {
+    "なぜ": "昼の十二時半、Aさんは片手でメールを返しながら、おにぎりを食べている。昼の十二時半に働く正社員は、夕方の六時とほとんど同じ人数だった",
+    "ほんとうか": "夕方の六時に働く人は、十年で減った。その裏で、昼休みの時間に働く人だけが、はっきり増えていた",
+    "理由": "仕事があふれている職場は減っていない。生成AIで浮くのは一日に五分くらいで、その六割は仕事に戻っている",
+    "推定": "残業で片づけていた仕事の一部が、昼休みと、仕事のすきまに引っ越してきた",
+    "言葉": "夏目漱石に助けを求めると、「私には名案も何もない」と打ち明けられる",
+    "明日ひとつ": "仕事を一つ選んで、どこまでやれば足りるかを考える。空いた時間は、ひと息つく分を残しておく",
+    "答え": "仕事はあふれたままで、残業の時間だけが短くなったから。次の日の昼、Aさんはおにぎりを両手で食べる",
+}
+
+
+# 質問2で見せる、仕事を頼む側の人への提案と、足す文の見本（オーナーの「はい」の前は、台本に入れない）
+IDEA = "仕事を頼むときに、要らないものは先に「要らない」と伝える"
+ADDED = (
+    "もし、あなたが仕事を頼む側なら、「表紙は要らないよ」と先に言っておくのはどうだろう。"
+    "頼まれていないものほど、やめるのは心細い。要らないと言えるのは、頼んだ人だけである。"
+)
+
+
+def value(key: str) -> float:
+    return float(STATS[key]["value"])
+
+
+def para(kind: str, text: str) -> str:
+    t = escape(text)
+    if kind == "cat":
+        return f'<div class="cat"><i role="img" aria-label="黒い猫"></i><p>{t}</p></div>'
+    if kind == "quote":
+        return f"<blockquote>{t}<small>夏目漱石「現代日本の開化」から、声で読む言葉</small></blockquote>"
+    return f"<p>{t}</p>"
+
+
+def two_lines() -> str:
+    """昼 12 時半と夕方 6 時に働いていた正社員の割合（3 回の調査）。"""
+    years = (2011, 2016, 2021)
+    rows = {k: [value(f"shakai_{k}_{y}") for y in years] for k in ("work1800", "work1230")}
+    x = dict(zip(years, (62, 200, 338), strict=True))
+    y_of = lambda p: 226 - p * 3.4  # noqa: E731
+    out = ['<line x1="20" x2="380" y1="226" y2="226"/>']
+    for key, cls in (("work1800", "eve"), ("work1230", "noon")):
+        pts = [(x[y], y_of(v)) for y, v in zip(years, rows[key], strict=True)]
+        out.append(f'<polyline class="{cls}" points="{" ".join(f"{a},{b:.1f}" for a, b in pts)}"/>')
+        out += [f'<circle class="{cls}" cx="{a}" cy="{b:.1f}" r="6"/>' for a, b in pts]
+    eve, noon = rows["work1800"], rows["work1230"]
+    texts = (
+        ("lb", 20, y_of(eve[0]) - 38, "start", "夕方6時"), ("n", 20, y_of(eve[0]) - 14, "start", f"{eve[0]}%"),
+        ("lb", 20, y_of(noon[0]) + 56, "start", "昼12時半"), ("n", 20, y_of(noon[0]) + 32, "start", f"{noon[0]}%"),
+        ("n", 384, y_of(noon[2]) - 18, "end", f"昼 {noon[2]}%"), ("n", 384, y_of(eve[2]) + 34, "end", f"夕方 {eve[2]}%"),
+    )
+    out += [f'<text class="{c}" x="{a}" y="{b:.1f}" text-anchor="{w}">{t}</text>' for c, a, b, w, t in texts]
+    out += [f'<text class="yr" x="{x[y]}" y="250" text-anchor="middle">{y}年</text>' for y in years]
+    label = "、".join(f"{y}年は夕方6時 {a}%、昼12時半 {b}%" for y, a, b in zip(years, eve, noon, strict=True))
+    return f'<svg viewBox="0 0 400 258" role="img" aria-label="{label}">{"".join(out)}</svg>'
+
+
+def day_bars() -> str:
+    """2011 年から 2021 年への、時刻の区切りごとの働く時間の増えと減り（分）。"""
+    change = lambda k: round(float(compute(k, got.why.numbers, got.data.stats)), 1)  # noqa: E731
+    blocks = (
+        ("朝", "9時まで", -change("less_morning")), ("午前", "9〜12時", -change("less_forenoon")),
+        ("昼", "12〜1時", change("more_noon")), ("午後", "1〜5時", -change("less_afternoon")),
+        ("夕方から", "5時から", -change("less_evening")),
+    )
+    zero, out = 74, []
+    for n, (name, when, v) in enumerate(blocks):
+        mid, h = 42 + n * 79, abs(v) * 7
+        up = v > 0
+        top = zero - h if up else zero
+        out.append(f'<rect class="{"noon" if up else "eve"}" x="{mid - 26}" y="{top:.1f}" width="52" height="{h:.1f}" rx="3"><title>{name} {when} {v:+.1f}分</title></rect>')
+        num = f"{'+' if up else '−'}{abs(v):.1f}分"
+        at = top - 9 if up else top + h + 22
+        first, second = (zero + 24, zero + 45) if up else (zero - 32, zero - 11)
+        out.append(f'<text class="n s" x="{mid}" y="{at:.1f}" text-anchor="middle">{num}</text>')
+        out.append(f'<text class="lb" x="{mid}" y="{first}" text-anchor="middle">{name}</text>')
+        out.append(f'<text class="yr" x="{mid}" y="{second}" text-anchor="middle">{when}</text>')
+    out.append(f'<line x1="8" x2="392" y1="{zero}" y2="{zero}"/>')
+    label = "、".join(f"{a}（{b}）{v:+.1f}分" for a, b, v in blocks)
+    return f'<svg viewBox="0 0 400 258" role="img" aria-label="{label}">{"".join(out)}</svg>'
+
+
+parts, talk = [], []
+for n, (why, ch) in enumerate(zip(got.why.chapters, got.script["chapters"], strict=True)):
+    rows, lines = [], []
+    for x in ch.get("screen", []):
+        t = escape(r.resolve(x["text"]))
+        if x["kind"] == "source":
+            rows.append("<li>" + "<br>".join([*lines, f"<small>{t}</small>"]) + "</li>")
+            lines = []
+        elif x["kind"] == "thesis":
+            rows.append(f"<li>{t}</li>")
+        else:
+            lines.append(t)
+    rows += [f"<li>{'<br>'.join(lines)}</li>"] if lines else []
+    title = escape(r.resolve(why.title))
+    screen = f"<details><summary>「{title}」の画面に出す文と出典</summary><ul>{''.join(rows)}</ul></details>" if rows else ""
+    body = "\n".join(para(p.kind, r.resolve(p.text)) for p in why.paras)
+    talk.append([(p.kind, r.resolve(p.text)) for p in why.paras])
+    parts.append(f'<section class="ch" id="ch{n}"><h3>{title}</h3><p class="tag">{why.stage}</p>{body}{screen}</section>')
+
+stages = [c.stage for c in got.why.chapters]
+idea = talk[stages.index("明日ひとつ")]
+SHAKAI = "https://www.e-stat.go.jp/stat-search/files?stat_infid="
+sources = "".join(
+    f'<li><a href="{u}">{escape(t)}</a>：{escape(w)}</li>'
+    for u, t, w in (
+        (SHAKAI + "000032224352", "総務省「社会生活基本調査」2021年", "平日の時刻ごとに、仕事や食事をしていた人の割合"),
+        (SHAKAI + "000031617786", "総務省「社会生活基本調査」2016年", "同じ表"),
+        (SHAKAI + "000014896498", "総務省「社会生活基本調査」2011年", "同じ表"),
+        ("https://www.stat.go.jp/data/shakai/2026/gaiyou.html", "総務省統計局「令和8年社会生活基本調査」", "2026年の調査の時期"),
+        ("https://www.e-stat.go.jp/release-calendar/statistics/00200533", "e-Stat の公表予定", "2026年の調査の結果が出る時期"),
+        ("https://www.e-stat.go.jp/dbview?sid=0003037314", "総務省「労働力調査」", "週60時間以上働いた人の割合"),
+        (STATS["works_2019_overload_regular"]["url"], "リクルートワークス研究所「全国就業実態パネル調査2019」", "仕事であふれていた職場（2018年）"),
+        (STATS["works_2026_overload_regular"]["url"], "リクルートワークス研究所「全国就業実態パネル調査2026」", "仕事であふれていた職場（2025年）"),
+        (STATS["persol_2026_only_overtime_boss"]["url"], "パーソル総合研究所「働き方改革による就業と意識の変化に関する定量調査」", "部下のいる上司の答え"),
+        (STATS["persol_ai_2025_before"]["url"], "パーソル総合研究所「生成AIとはたらき方に関する実態調査」", "生成AIで浮いた時間と、その使い道"),
+        ("https://www.aozora.gr.jp/cards/000148/files/759_44901.html", "夏目漱石「現代日本の開化」（青空文庫）", "1911年の講演"),
+        ("https://www.aozora.gr.jp/cards/000148/files/789_14547.html", "夏目漱石『吾輩は猫である』（青空文庫）", "名前のない猫"),
+    )
+)
+NAMES = {"cat": "（黒い猫）", "quote": "（引用）"}
+plain = "\n\n".join(
+    "\n\n".join([f"■ {r.resolve(why.title)}", *(NAMES.get(k, "") + t for k, t in ch)])
+    for why, ch in zip(got.why.chapters, talk, strict=True)
+)
+ask = (HERE / "ask_head.txt").read_text("utf-8") + "\n" + plain
+fill = {
+    "QUESTION": escape(got.why.question),
+    "STEPS": "".join(f"<li><b>{k}</b><span>{escape(v)}</span></li>" for k, v in STEPS.items()),
+    "LINES": two_lines(),
+    "BARS": day_bars(),
+    "YEARS": "　".join(
+        f"{y}年：夕方6時 {value(f'shakai_work1800_{y}')}%、昼12時半 {value(f'shakai_work1230_{y}')}%"
+        for y in (2011, 2016, 2021)
+    ),
+    "IDEA": escape(IDEA),
+    "BEFORE": para(*idea[-1]),
+    "ADDED": para("say", ADDED),
+    "SCRIPT": "\n".join(parts),
+    "SOURCES": sources,
+    "ASK": escape(ask),
+}
+page = (HERE / "page.html").read_text("utf-8")
+for k, v in fill.items():
+    assert "{{" + k + "}}" in page, k
+    page = page.replace("{{" + k + "}}", v)
+assert "{{" not in page, page[page.index("{{") :][:60]
+out = Path(sys.argv[1])
+out.mkdir(parents=True, exist_ok=True)
+(out / "index.html").write_text(page, "utf-8")
+(HERE / "ask_chatgpt.md").write_text(
+    "# 1 本目の台本について、ChatGPT に意見を聞く文\n\n"
+    "ふつうの新しいチャットに、枠の中をそのまま貼る。返事は、Claude の会話に貼る。\n\n"
+    f"```\n{ask}\n```\n",
+    "utf-8",
+)
+chars = sum(len(re.sub(r"\s", "", t)) for ch in talk for _, t in ch)
+print(len(parts), "章", chars, "字", len(page), set(stages) == set(STEPS))

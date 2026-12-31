@@ -287,6 +287,16 @@ def test_todo_and_compare_before_the_episode(cli, config, tmp_path):
     assert "動画「残業は減ったのに、なぜ息つくひまもないのか」で使う" in html
 
 
+def test_todo_lists_the_rows_used_only_in_a_calculation(cli, config, tmp_path):
+    """画面に計算の答えだけを出した数も、もとの行を確かめるまで一覧に残る。"""
+    call, _, _ = cli
+    row = next(x for x in WHY.splitlines() if x.startswith("> 数字：フルタイム"))
+    write_why(config, WHY.replace(row, "> 計算：フルタイムで働く人のひと月の差　{{val:cut}}"))
+    out = tmp_path / "todo.json"
+    assert call("todo", "--id", "test", "--out", str(out))[0] == 0
+    assert json.loads(out.read_text("utf-8"))["stats"] == ["hours_2018", "hours_2025"]
+
+
 def test_todo_when_every_row_is_checked(cli, monkeypatch, tmp_path):
     """確かめる行が無いのに、ページを作るコマンドを案内しない。"""
     call, _, _ = cli

@@ -155,11 +155,6 @@ def marks(text: str) -> list[tuple[str, str]]:
     return list(dict.fromkeys(found))
 
 
-def stat_refs(text: str) -> list[str]:
-    """文の中の統計の記号（STAT_KINDS のどれか）の鍵。出てきた順・重ねない。"""
-    return list(dict.fromkeys(key for kind, key in marks(text) if kind in STAT_KINDS))
-
-
 class UnresolvedPlaceholder(KeyError):
     pass
 

@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>1 本目の台本</title>
+<meta name="claude:search" content="1 本目の動画「残業は減ったのに、なぜ息つくひまもないのか」の台本。昼の十二時半と夕方の六時に働く正社員の割合の折れ線、時刻ごとの働く時間の増えと減りの棒、前の台本から変わった所の表、話の流れ、オーナーへの質問 2 つ、ChatGPT に貼る文、言い切っていない所、台本の全文、章ごとの画面の文と出典。暗い地に生成りの字、黒い猫の吹き出し。">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{color-scheme:dark;--bg:#1c2024;--up:#262b31;--ink:#eee7d8;--soft:#b9b3a6;--line:#5a6068;--key:#86cff5;--sun:#f0c46a}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:20px}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.9 "Hiragino Sans","Hiragino Kaku Gothic ProN","Yu Gothic","Noto Sans JP",sans-serif;overflow-x:clip;line-break:strict}
+header,main,footer{max-width:820px;margin:0 auto;padding-left:20px;padding-right:20px}
+header{padding-top:36px}
+a{color:var(--key);text-underline-offset:.2em}
+a:focus-visible,summary:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
+h1{font-size:clamp(28px,6vw,42px);line-height:1.38;margin:0 0 14px;text-wrap:balance;word-break:auto-phrase}
+h2{font-size:clamp(23px,4.8vw,30px);line-height:1.45;margin:64px 0 14px;text-wrap:balance;word-break:auto-phrase}
+h3{font-size:clamp(20px,4.2vw,25px);line-height:1.5;margin:0 0 8px;text-wrap:balance;word-break:auto-phrase}
+p{margin:0 0 1.05em}
+.lead{color:var(--soft);font-size:16px;line-height:1.8;margin:0 0 24px}
+.lead b{color:var(--ink)}
+.facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+figure{margin:0;background:var(--up);border-radius:10px;padding:18px 18px 14px;display:flex;flex-direction:column}
+figcaption{font-weight:700;line-height:1.55;font-size:18px;margin-bottom:8px;text-wrap:pretty;word-break:auto-phrase}
+figcaption span{display:block;font-weight:400;font-size:14px;color:var(--soft);line-height:1.65;margin-top:2px}
+figure>svg{display:block;width:100%;height:auto;margin-top:auto}
+polyline{fill:none;stroke-width:3.5;stroke-linejoin:round;stroke-linecap:round}
+polyline.eve{stroke:var(--key)}polyline.noon{stroke:var(--sun)}
+circle{stroke:var(--up);stroke-width:2}
+circle.eve,rect.eve{fill:var(--key)}circle.noon,rect.noon{fill:var(--sun)}
+line{stroke:var(--line);stroke-width:1.5}
+.n{fill:var(--ink);font-size:22px;font-weight:700}.n.s{font-size:19px}
+.lb{fill:var(--ink);font-size:18.5px}.yr{fill:var(--soft);font-size:18.5px}
+.key{font-size:14px;color:var(--soft);line-height:1.65;margin:10px 0 0}
+.diff{border-collapse:collapse;width:100%;line-height:1.7;font-size:16px}
+.diff th,.diff td{text-align:left;vertical-align:top;border-top:1px solid var(--line);padding:11px 14px 11px 0}
+.diff th{white-space:nowrap;color:var(--key)}
+.diff thead th{border-top:0;color:var(--soft);font-size:14px;font-weight:400;padding-bottom:4px}
+.diff td:nth-child(2){color:var(--soft)}
+.steps{list-style:none;margin:0;padding:0}
+.steps li{display:grid;grid-template-columns:6.4em minmax(0,1fr);gap:0 16px;border-top:1px solid var(--line);padding:11px 0;line-height:1.7}
+.steps b{color:var(--key)}
+.plain{margin:0;padding-left:1.2em}
+.plain li+li{margin-top:.5em}
+.ask{background:var(--ink);color:#1c2024;border-radius:12px;padding:26px 24px 22px;margin:0 0 26px}
+.ask h3{line-height:1.6}
+.ask .show{background:var(--bg);color:var(--ink);border-radius:10px;padding:20px 18px 8px;margin:16px 0 18px;font-size:16px;line-height:1.85}
+.ask .where{font-weight:700;margin:0}
+.ask .where+dl{margin-top:14px}
+.ask a{color:#0b5a86}
+.new{border-left:4px solid var(--sun);padding-left:14px}
+.new b{display:block;color:var(--sun);font-size:14px}
+.two{border:2px solid #1c2024;border-radius:8px;padding:10px 14px;line-height:1.65;font-weight:700}
+dl{display:grid;grid-template-columns:4em minmax(0,1fr);gap:8px 12px;margin:0;line-height:1.7}
+dt{font-weight:700}dd{margin:0}
+.ch{padding-top:44px}
+.tag{display:inline-block;border:1px solid var(--key);color:var(--key);border-radius:99px;padding:0 12px;line-height:1.8;font-size:14px;margin:0 0 16px}
+.cat{display:grid;grid-template-columns:34px minmax(0,1fr);gap:10px;align-items:start;margin:0 0 1.2em}
+.cat i{width:34px;height:40px;background:url(cat.png) 50% 17%/62px auto no-repeat}
+.cat p{margin:0;justify-self:start;border:1.5px solid currentColor;border-radius:18px;padding:7px 16px;line-height:1.75}
+blockquote{margin:0 0 1.2em;padding:18px 20px 14px;background:var(--up);border-radius:6px;font:19px/1.95 "Hiragino Mincho ProN","Yu Mincho","Noto Serif JP",serif}
+blockquote small{display:block;margin-top:6px;font:14px/1.7 "Hiragino Sans","Yu Gothic","Noto Sans JP",sans-serif;color:var(--soft)}
+details{margin-top:12px;font-size:15px;line-height:1.75}
+summary{cursor:pointer;color:var(--key);min-height:44px;display:flex;align-items:center}
+details ul,.src{margin:6px 0 0;padding-left:1.2em}
+details li,.src li{margin-bottom:.7em}
+details small{color:var(--soft);font-size:14px}
+.src{font-size:15px;line-height:1.75}
+button{font:inherit;font-weight:700;min-height:46px;border:0;border-radius:8px;background:var(--key);color:#1c2024;cursor:pointer;padding:10px 18px}
+button:hover{background:#a5dcf8}button:focus-visible,pre:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
+output{color:var(--key);font-size:15px}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#14171a;border-radius:8px;padding:14px 16px;margin:8px 0 0;font:15px/1.75 inherit;font-family:inherit;max-height:360px;overflow-y:auto}
+footer{padding-top:36px;padding-bottom:70px;color:var(--soft);font-size:15px}
+@media(max-width:640px){
+.facts{grid-template-columns:minmax(0,1fr)}
+.steps li{grid-template-columns:minmax(0,1fr)}
+.ask{padding:22px 18px 18px}
+.diff thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.diff tr{display:block;border-top:1px solid var(--line);padding:10px 0}
+.diff th,.diff td{display:block;border:0;padding:1px 0;white-space:normal}
+.diff td::before{content:attr(data-l) "：";color:var(--soft);font-size:14px}
+}
+</style>
+</head>
+<body>
+<header>
+<h1>「{{QUESTION}}」の台本を書き直しました</h1>
+<p class="lead">1 本目の動画の台本です。国の調査を時刻ごとに見直して、話の山場と終わりを作り直しました。長さは 12 分ほどです（プログラムの見積もり）。<b>質問が 2 つあります。</b>「1.はい」のように番号で、Claude の会話に返してください。</p>
+<div class="facts">
+<figure><figcaption>昼の十二時半に働く人が、夕方の六時とほとんど同じになった<span>平日に、それぞれの時刻に仕事をしていた正社員の割合（休みだった人も入れた割合）</span></figcaption>{{LINES}}<details><summary>三回の調査の数を見る</summary><p class="key">{{YEARS}}</p></details></figure>
+<figure><figcaption>働く時間がはっきり増えたのは、昼休みの時間だけ<span>正社員が平日に働いた時間の平均が、2011年から2021年までに増えた分と減った分</span></figcaption>{{BARS}}<p class="key">総務省「社会生活基本調査」の、15分ごとの割合を足して計算</p></figure>
+</div>
+</header>
+<main>
+<h2 id="diff">前の台本から変わった所</h2>
+<table class="diff"><thead><tr><th scope="col"></th><th scope="col">前</th><th scope="col">いま</th></tr></thead><tbody>
+<tr><th scope="row">始まり</th><td data-l="前">早く帰れる日に、駅まで重い足で歩く</td><td data-l="いま">昼の十二時半、片手でメールを返しながらおにぎりを食べる</td></tr>
+<tr><th scope="row">山場</th><td data-l="前">計算。毎日およそ二十分の仕事がはみ出す</td><td data-l="いま">国の調査。昼の十二時半に働く正社員が、夕方の六時とほとんど同じ人数</td></tr>
+<tr><th scope="row">たとえ</th><td data-l="前">マラソンと給水所</td><td data-l="いま">仕事の引っ越し。残業の仕事が、昼休みへ引っ越してきた</td></tr>
+<tr><th scope="row">漱石の章</th><td data-l="前">楽にならないわけを、漱石の話で説明する</td><td data-l="いま">漱石に助けを求めたら、「名案も何もない」と言われる</td></tr>
+<tr><th scope="row">終わり</th><td data-l="前">ひと息つこう、と呼びかける</td><td data-l="いま">次の日の昼、おにぎりを両手で食べて、隣の人に「どうしたの？」と聞く</td></tr>
+</tbody></table>
+
+<h2 id="flow">話の流れ</h2>
+<ul class="steps">{{STEPS}}</ul>
+
+<h2 id="ask">質問</h2>
+<section class="ask" id="q1">
+<h3>質問1　この台本で、動画の声と画面づくりに進んでよいですか？</h3>
+<p class="where">見る所：<a href="#script">台本の全文</a></p>
+<dl><dt>はい</dt><dd>台本を動画用に組み立てて、ChatGPT に頼む絵の一覧を作ります</dd><dt>いいえ</dt><dd>退屈した所や、引っかかった所を、章の名前と一言で書いてもらえれば直します</dd></dl>
+</section>
+<section class="ask" id="q2">
+<h3>質問2　仕事を頼む側の人（上司）への提案を、一つ足してよいですか？</h3>
+<p class="two">{{IDEA}}</p>
+<p>台本を試しに AI に読ませると、上司の役の読み手が「上司は何をすればいいのか」と毎回言いました。いまの台本の提案は、仕事を受ける側の人に向けたものだけです。</p>
+<p class="where">足す場所：仕事を減らせない人に「あなたの工夫が足りないのではない」と話した、すぐあと</p>
+<div class="show">{{BEFORE}}<div class="new"><b>足す文の見本</b>{{ADDED}}</div></div>
+<dl><dt>はい</dt><dd>見本の文を台本に足します</dd><dt>いいえ</dt><dd>いまの台本のまま進めます</dd></dl>
+</section>
+
+<h2 id="gpt">ChatGPT に頼むこと</h2>
+<p>台本の全文と、聞きたいこと 9 つを 1 つの文にまとめました。コピーして、ChatGPT の新しいチャットに貼ってください。返事を Claude の会話に貼ってもらえれば、台本を直す参考にします。</p>
+<p><button type="button" id="copy">ChatGPT に貼る文をコピー</button> <output id="said" role="status"></output></p>
+<details><summary>貼る文の中身を見る</summary><pre id="ask-text" tabindex="0">{{ASK}}</pre></details>
+<p>動画の画面の絵とサムネイルを頼むのは、台本が決まってからにします。</p>
+
+<h2 id="limits">言い切っていない所</h2>
+<ul class="plain">
+<li>残業の仕事が昼休みに移った、という証拠はありません。同じ人を追いかけた数字ではないので、動画でも「推定」と言います</li>
+<li>昼に働く人は、残業が大きく減る前の 2016 年にも、もう増えていました</li>
+<li>時刻ごとの数字は、2021 年の調査がいちばん新しいものです。2026 年の調査の結果は、2027 年 9 月末に出る予定です</li>
+<li>「仕事であふれていた」という答えは、働く人の感じ方です。仕事の量をはかった数字ではありません</li>
+</ul>
+
+<h2 id="script">台本の全文</h2>
+<p>黒い猫の吹き出しは、猫の声で読みます。章の終わりの青い文字を押すと、画面に出す文と出典が開きます。</p>
+{{SCRIPT}}
+
+<h2 id="src">数字と言葉の出典</h2>
+<ul class="src">{{SOURCES}}</ul>
+</main>
+<footer>2026年12月31日の台本です。台本を直したときは、ページも作り直します。</footer>
+<script>
+{
+const pre = document.getElementById('ask-text'), said = document.getElementById('said');
+document.getElementById('copy').addEventListener('click', async () => {
+  let ok = false;
+  try { await navigator.clipboard.writeText(pre.textContent); ok = true; } catch (e) {
+    pre.closest('details').open = true;
+    const r = document.createRange(), s = getSelection();
+    r.selectNodeContents(pre); s.removeAllRanges(); s.addRange(r);
+    try { ok = document.execCommand('copy'); } catch (e2) { ok = false; }
+  }
+  said.textContent = ok ? 'コピーしました' : '自動でコピーできませんでした。選んである文を、コピーしてください';
+});
+}
+</script>
+</body>
+</html>

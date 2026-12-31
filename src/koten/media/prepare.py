@@ -10,7 +10,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import replace
 from typing import Any
 
@@ -21,18 +21,20 @@ from koten.media.model import CardSpec, ClassicSource, KitInput, Line, split_sen
 from koten.sayings import TRANSLATED, Saying
 from koten.script.placeholders import (
     FINDING_SAY_KINDS,
+    NUMBER_KINDS,
     SENJIN_KINDS,
+    STAT_KINDS,
     STORY_KINDS,
     Resolver,
     format_source,
     is_saying,
     marks,
     short_section,
-    stat_refs,
 )
 from koten.stats.keys import parse_key
 from koten.stats.series import DERIVED
 from koten.survey_publishers import Publishers, cite, credit
+from koten.why.numbers import Number, ledger_keys
 
 # 画面に出すライセンスの短い表示（R7。詳しくは説明欄）
 LICENSE_NOTE = {
@@ -289,14 +291,18 @@ def uses_estat_api(stats: Iterable[dict[str, Any]]) -> bool:
     return any(bool(s.get("uses_api")) for s in stats)
 
 
-def used_ids(script: dict[str, Any]) -> dict[str, list[str]]:
+def used_ids(
+    script: dict[str, Any], numbers: Mapping[str, Number] | None = None
+) -> dict[str, list[str]]:
     """台本で使った一節・統計・事実・語釈と解釈・研究の ID（出てきた順。重ねない）。
 
     統計は、統計の段落の記号に加えて、語りなどの段落と章タイトルに書いた統計の記号も数える
     （{{stat:…}} と、形式 S の {{stat_name:…}}・{{stat_value:…}}・{{stat_year:…}}・
     {{stat_move:…}}・{{stat_src:…}}。どれも差し込まれて画面と読み上げに出る。設計 §6.2）。
     形式 S は、章の画面の文字（screen）の統計の記号も数える（語りで数を読まずに、画面と説明欄に
-    出す統計。確かめが済んでいるかも、出典も、読んだ統計と同じに見る）。
+    出す統計。確かめが済んでいるかも、出典も、読んだ統計と同じに見る）。「なぜ」の回の計算した数
+    （{{num:…}}・{{val:…}}）は、式のもとの統計を数える（numbers は、企画の numbers を読んだ形。
+    回の Resolver が持っている）。
     研究は段落の findings に加えて、語りの形式 S の研究の記号（{{finding_say:…}} など）も数える。
     事実は段落の facts に加えて、章の画面の文字（screen）の {{fact:…}} も数える（物語の章で語らずに
     画面に出す事実。形式 S）。story は語りのあらすじ・人物の状況の記号の ID（段3-4）。sayings は
@@ -310,15 +316,22 @@ def used_ids(script: dict[str, Any]) -> dict[str, list[str]]:
             if i and i not in out[key]:
                 out[key].append(i)
 
+    def add_stats(text: str) -> None:
+        for kind, key in marks(text):
+            if kind in STAT_KINDS:
+                add("stats", [key])
+            elif kind in NUMBER_KINDS:
+                add("stats", ledger_keys(key, numbers or {}))
+
     for ch in script["chapters"]:
-        add("stats", stat_refs(ch.get("title") or ""))
+        add_stats(ch.get("title") or "")
         for seg in ch["segments"]:
             visual = seg.get("visual") or {}
             if seg["kind"] == "quote" and visual.get("ref"):
                 add("sayings" if is_saying(seg) else "quotes", [visual["ref"]])
             if seg["kind"] == "stat" and visual.get("ref"):
                 add("stats", [visual["ref"]])
-            add("stats", stat_refs(seg.get("text") or ""))
+            add_stats(seg.get("text") or "")
             add("facts", list(seg.get("facts") or []))
             add("refs", list(seg.get("refs") or []))
             add("findings", list(seg.get("findings") or []))
@@ -328,7 +341,7 @@ def used_ids(script: dict[str, Any]) -> dict[str, list[str]]:
             add("senjin", [key for kind, key in says if kind in SENJIN_KINDS])
         for item in ch.get("screen") or []:
             shown = marks(item.get("text") or "")
-            add("stats", stat_refs(item.get("text") or ""))
+            add_stats(item.get("text") or "")
             add("facts", [key.partition(".")[0].strip() for kind, key in shown if kind == "fact"])
     return out
 
@@ -383,7 +396,7 @@ def kit_input(
     renderings の行。ref_credit・ref_url・ref_pid・locator）。底本と URL の代わりに出す（R7）。
     """
     source_renderings = source_renderings or {}
-    ids = used_ids(script)
+    ids = used_ids(script, resolver.numbers)
     cands = [resolver.candidates[c] for c in ids["quotes"] if c in resolver.candidates]
     worry = next(iter(resolver.worries.values()), "")
     said = [resolver.sayings[m] for m in ids["sayings"] if m in resolver.sayings]
