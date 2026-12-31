@@ -1,0 +1,48 @@
+"""「なぜ」の回の語りを、聞こえるとおりのカタカナだけにする（docs/why_flow.md「耳で聞く確認」）。
+
+動かし方（クラウドで。リポジトリの外に、カタカナにする道具だけの Python を作る）：
+  python3 -m venv /tmp/ear && /tmp/ear/bin/pip install pyopenjtalk-plus
+  uv run koten why check --id 名前 --show > show.txt
+  /tmp/ear/bin/python docs/research/2026-12-30-why-flow/ear_check.py.txt show.txt > ear.txt
+できた ear.txt（頼む文とカタカナの語り）を、台本を知らない AI に渡す（空のフォルダで
+claude -p --model opus --tools "" --safe-mode < ear.txt）。引用の読みは config/sayings.csv の
+reading_ja が使われるので、引用の所の指摘は、一覧の読みと比べてから考える。
+"""
+
+import re
+import sys
+from pathlib import Path
+
+import pyopenjtalk
+
+REPO = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(REPO / "src"))
+from koten.media.model import split_sentences  # noqa: E402
+from koten.voice.reading import apply_word_readings, load_word_readings, speech_text  # noqa: E402
+
+ASK = """これから渡すのは、10分ほどの動画の語りを、聞こえるとおりにカタカナだけで書いたものです。
+話すのは落ち着いた男の声の合成音声で、画面の文字は見ていない人が、耳だけで聞いています。
+
+あなたの仕事は、耳だけで聞いたときに「別の言葉に聞こえる」「どちらの意味か、その場で決まらない」
+所を見つけることです。
+
+- 同じ音の別の言葉（例：コウエン＝講演・公園）に取り違えやすい所
+- 続く言葉が出るまで意味が決まらず、聞く人が一瞬止まる所
+- 文の切れ目を間違えて聞きやすい所
+
+前後の話で自然に分かる所は挙げないでください。本当に取り違えそうな所だけを、取り違えやすい順に、
+多くて8つ。無ければ「なし」と書いてください。
+答えは JSON の配列だけ：[{"where":"その所のカタカナ（前後を含めて20字くらい）",
+"heard":"聞こえてしまう別の意味","meant":"本当の意味（推測）","level":"高|中|低"}]
+
+--- 語り ---"""
+
+words = load_word_readings(REPO / "config" / "reading_words.csv")
+print(ASK)
+for line in Path(sys.argv[1]).read_text("utf-8").splitlines():
+    if line.startswith("■"):
+        print()
+        continue
+    got = re.match(r"\d+-\d+　(?:黒い猫：|昔の人の言葉：)?(.+)", line)
+    for text in split_sentences(re.sub(r"[〔〕]", "", got[1])) if got else []:
+        print(pyopenjtalk.g2p(apply_word_readings(speech_text(text), words), kana=True))
