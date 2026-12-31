@@ -14,8 +14,8 @@ proposals:
     by: オーナー
     at: 2026-12-10
   - text: 空いた時間をぜんぶ仕事で埋めずに、ひと息つく分を残しておく
-    by:
-    at:
+    by: オーナー
+    at: 2026-12-31
 numbers:
   long_2018: {calc: "[lfs_long_hours_share@2018]", unit: "%", say: 百人に七人ほど}
   long_2025: {calc: "[lfs_long_hours_share@2025]", unit: "%", say: 四人ほど}
