@@ -15,6 +15,8 @@ from koten.db import load_stats
 from koten.media import produce
 from koten.media.produce import _who
 from koten.media.s_screens import s_card_specs
+from koten.media.screen_brief import _line_kind
+from koten.script.gates import resolver_for
 from koten.script.run import schema_errors
 from koten.script.writer import ScriptConfig
 from koten.why import is_why
@@ -23,7 +25,15 @@ from koten.why.run import _ledger_db, build, check
 from koten.why.source import WhyError, read_why
 from tests.s_fixture import settings_in
 from tests.test_produce_s import SProduce, _write_settings
-from tests.why_fixture import ANSWER, TITLES_ONLY, WHY, why_config, write_why
+from tests.why_fixture import (
+    ANSWER,
+    STUDY,
+    TITLES_ONLY,
+    WHY,
+    why_config,
+    with_study,
+    write_why,
+)
 
 SHORT = ScriptConfig(min_sec=60, max_sec=900)
 NOW = datetime(2026, 12, 30, 9, 0, tzinfo=UTC)
@@ -121,6 +131,24 @@ def test_the_screen_gets_heads_and_sources(got):
         ("thesis", f"問い：{QUESTION}"),
         ("thesis", f"答え：{ANSWER}"),
     ]
+
+
+def test_a_study_card_shows_who_was_studied_and_what_is_not_known(tmp_path):
+    got = check(with_study(why_config(tmp_path)), "test", SHORT)
+    assert got.problems == []
+    rows = screen(got, f"{{{{finding_how:{STUDY}}}}}")
+    assert rows == [
+        ("finding", f"{{{{finding_say:{STUDY}}}}}"),
+        ("finding", f"調べた人：{{{{finding_pop_point:{STUDY}}}}}"),
+        ("finding", f"注意：{{{{finding_limits_point:{STUDY}}}}}"),
+        ("source", f"出典：{{{{finding_src:{STUDY}}}}}"),
+    ]
+    by = {c["role"]: c for c in got.data.plan["chapters"]}
+    assert by["reason"]["finding_ids"] == [STUDY]
+    assert f"調べた人：{{{{finding_pop:{STUDY}}}}}" in got.script["description"]
+    specs = s_card_specs(got.script, resolver_for(got.data, got.script))
+    card = next(c for c in specs if any(x["kind"] == "finding" for x in c.lines))
+    assert _line_kind(card.lines) == "研究"
 
 
 def test_the_description_keeps_the_exact_words(got):

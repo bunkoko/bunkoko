@@ -44,7 +44,7 @@ from koten.script.s_writer import S_SCHEMA_VERSION
 from koten.stats.keys import key_sha, parse_key, resolve_key
 from koten.why import FLOW
 from koten.why.numbers import Number, assumptions, ledger_keys, number_row
-from koten.why.source import Chapter, Para, Why, WhyError
+from koten.why.source import Chapter, Item, Para, Why, WhyError
 
 if TYPE_CHECKING:
     from koten.script.data import EpisodeData
@@ -84,12 +84,22 @@ def why_sha(text: str) -> str:
 # --- 使った記号 ---------------------------------------------------------------
 
 
+def item_lines(item: Item) -> list[str]:
+    """画面の文字の行。グラフは折れ線の行、研究は「何が分かったか・調べた人・注意」の 3 行。"""
+    if item.kind == "chart":
+        return chart_lines(item.text)
+    if item.kind == "finding":
+        return [
+            mark("finding_say", item.text),
+            f"{POP_HEAD}{mark('finding_pop_point', item.text)}",
+            f"{CARE_HEAD}{mark('finding_limits_point', item.text)}",
+        ]
+    return [item.text]
+
+
 def para_texts(p: Para) -> list[str]:
-    """段落の文と画面の文字（グラフは、折れ線の行の形）。"""
-    out = [p.text]
-    for item in p.items:
-        out += chart_lines(item.text) if item.kind == "chart" else [item.text]
-    return out
+    """段落の文と画面の文字。"""
+    return [p.text, *(line for item in p.items for line in item_lines(item))]
 
 
 def shown_keys(p: Para) -> list[str]:
@@ -250,11 +260,13 @@ def save_plan(conn: sqlite3.Connection, plan: dict[str, Any], now: datetime | No
 
 
 def _para_screen(p: Para, data: EpisodeData) -> list[tuple[str, str]]:
-    """段落の画面の文字（層の種類, 文）。統計の数と出来事には、台帳の出典の行を足す。"""
+    """段落の画面の文字（層の種類, 文）。統計の数・研究・出来事には、台帳の出典の行を足す。"""
     rows: list[tuple[str, str]] = []
     for item in p.items:
         if item.kind == "chart":
             rows += [("stat", line) for line in chart_lines(item.text, data.stats.get(item.text))]
+        elif item.kind == "finding":
+            rows += [("finding", line) for line in item_lines(item)]
         else:
             rows.append((SCREEN[item.kind], HEADS.get(item.kind, "") + item.text))
 
@@ -265,6 +277,7 @@ def _para_screen(p: Para, data: EpisodeData) -> list[tuple[str, str]]:
     told = {survey(k) for _, text in rows for kind, k in marks(text) if kind == "stat_src"}
     need = {survey(k): mark("stat_src", k) for k in reversed(shown_keys(p))}
     sources = [need[s] for s in dict.fromkeys(map(survey, shown_keys(p))) if s not in told]
+    sources += [mark("finding_src", i.text) for i in p.items if i.kind == "finding"]
     sources += [
         s["title"]
         for fid in _used([text for _, text in rows], {})["fact_ids"]

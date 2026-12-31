@@ -35,12 +35,13 @@ OPTIONAL = frozenset({"guess"})  # 「時には推定を混ぜて」（2026-12-3
 ONCE = frozenset({"why", "tomorrow", "close"})
 CAT_HEAD = "猫："
 ITEM = re.compile(r"> ?(?P<label>[^：:\s]{1,4})：(?P<text>.+)$")
-# 画面の文字の種類。グラフは台帳の比べる記号だけを書く（文は build が作る）
+# 画面の文字の種類。グラフは台帳の比べる記号、研究は台帳の ID だけを書く（文は build が作る）
 ITEM_KINDS = {
     "数字": "figure",
     "グラフ": "chart",
     "計算": "calc",
     "推定": "guess",
+    "研究": "finding",
     "出来事": "fact",
     "言葉": "words",
     "注": "note",
@@ -50,6 +51,7 @@ ITEM_KINDS = {
     "提案": "proposal",
 }
 CHART = re.compile(r"[a-z][a-z0-9_]*@\d{4}~\d{4}$")
+STUDY = re.compile(r"FN-[A-Za-z0-9-]+$")
 SAYING = re.compile(r"\{\{saying:([^{}]+)\}\}$")
 KEYS = frozenset(
     "worry persona people theme question answer titles title proposals numbers plain speech words"
@@ -263,6 +265,8 @@ def _parse_body(body: str) -> tuple[list[Chapter], list[str]]:
                 bad.append(f"画面の文字は「> 数字：…」の形で書く（{line[:30]}）")
             elif kind == "chart" and not CHART.match(m["text"].strip()):
                 bad.append(f"グラフは、比べる統計の記号（系列@年~年）だけを書く（{line[:40]}）")
+            elif kind == "finding" and not STUDY.match(m["text"].strip()):
+                bad.append(f"研究は、研究の一覧の番号（FN-…）だけを書く（{line[:40]}）")
             elif not paras or paras[-1].kind == "cat":
                 bad.append(f"画面の文字は、語りの段落のすぐ下に書く（{line[:30]}）")
             else:

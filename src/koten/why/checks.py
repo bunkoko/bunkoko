@@ -11,6 +11,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlparse
 
 from koten.media.thumbs import plain_text
 from koten.plan.targets import EFFECT_WORDS
@@ -77,6 +78,14 @@ TREND = re.compile(
 )
 POLITE = re.compile(r"(?:です|ます|でした|ました|ません|でしょう|ください)(?:[ねよか]*)[。？！?!]")
 QUOTE = re.compile(r"「([^「」]{3,})」")
+KEYS_ONLY = ("chart", "finding")  # 台帳の記号か番号だけを書く画面（文はプログラムが作る）
+# 国の統計のページの場所 → 調べた所（stats.csv の行は、調べた所の名前を持たない）
+OFFICES = {
+    "mhlw.go.jp": "厚生労働省",
+    "stat.go.jp": "総務省",
+    "soumu.go.jp": "総務省",
+    "cao.go.jp": "内閣府",
+}
 INSTITUTE = re.compile(r"研究(?:所|機構|センター|会)")  # 調べた所の名前の「研究」
 THUMB_LINES = re.compile(r"[^*\[\]]*\*?[^*\[\]]*\[[^*\[\]/]+\][^*\[\]]*\*?[^*\[\]]*$")
 THINK = "これは私の考え"
@@ -123,6 +132,7 @@ def script_issues(
     _numbers(c)
     _shown(c)
     _screens(c)
+    _studies(c)
     _words(c)
     _wording(c)
     _cats(c)
@@ -220,7 +230,7 @@ def _numbers(c: _Ctx) -> None:
     for ch in c.why.chapters:
         known = _pairs(_ledger_text(c, ch))
         rows = [("", ch.title)] + [(p.kind, p.text) for p in ch.paras]
-        rows += [(i.kind, i.text) for p in ch.paras for i in p.items if i.kind != "chart"]
+        rows += [(i.kind, i.text) for p in ch.paras for i in p.items if i.kind not in KEYS_ONLY]
         for kind, text in rows:
             for m in TYPED.finditer(NOT_NUMBER.sub("\0", _without_plain(c, text))):
                 pair = (_value(m["n"]), m["unit"]) if m["n"] else None
@@ -286,7 +296,9 @@ def _shown(c: _Ctx) -> None:
 
 def _named(stat: dict[str, Any], told: str) -> bool:
     """語りが、調査の名前か、調べた所の名前を言っているか。"""
-    names = f"{stat.get('survey') or ''}「{stat.get('publisher') or ''}"
+    host = urlparse(str(stat.get("url") or "")).hostname or ""
+    office = next((x for h, x in OFFICES.items() if f".{host}".endswith(f".{h}")), "")
+    names = f"{stat.get('survey') or ''}「{stat.get('publisher') or ''}「{office}"
     parts = [re.sub(r"\d{4}$|®|^株式会社", "", x) for x in re.split(r"[「」・（）()]", names)]
     return any(len(x) >= 4 and x in told for x in map(str.strip, parts))
 
@@ -309,7 +321,7 @@ def _screens(c: _Ctx) -> None:
                 c.add(_where(ch), "答えの画面には、問い（> 問い：）も一緒に出す", p.text)
             for i in p.items:
                 bare = PLACEHOLDER.sub("", i.text)
-                if i.kind == "chart":
+                if i.kind in KEYS_ONLY:
                     continue
                 if i.kind == "source" and bare.strip("・　 "):
                     c.add(_where(ch), "出典は記号だけで書く（台帳から入る）", i.text)
@@ -326,6 +338,17 @@ def _screens(c: _Ctx) -> None:
                 if i.kind == "figure" and not _dated(i.text):
                     c.add(_where(ch), "数字の画面に、いつの数か（年）が無い", i.text)
                 _apart(c, _where(ch), "画面の文字", i.text)
+
+
+def _studies(c: _Ctx) -> None:
+    """研究を話す章の画面に、その研究の画面（何が分かったか・調べた人・注意・出典）があるか。"""
+    for ch in c.why.chapters:
+        told = {k for p in _talks(ch) for kind, k in marks(p.text) if kind in FINDING_KINDS}
+        shown = {i.text for p in ch.paras for i in p.items if i.kind == "finding"}
+        for fid in sorted(told - shown):
+            c.add(_where(ch), f"{fid} の研究の画面（> 研究：{fid}）が、同じ章に無い")
+        for fid in sorted(shown - told):
+            c.add(_where(ch), f"{fid} の研究を、語りで話していない")
 
 
 def _dated(text: str) -> bool:
@@ -427,7 +450,9 @@ def _sentence(c: _Ctx, where: str, s: Sentence, role: str) -> None:
         c.add(where, f"増え方・減り方を続きのように言わない（{m[0]}）", s.raw)
     if RESEARCH_WORD.search(INSTITUTE.sub("", s.ai)) and not kinds & set(FINDING_KINDS):
         c.add(where, "研究・実験・論文の話は、研究の記号と同じ文でだけ言う", s.raw)
-    if (m := QUANT_CLAIM.search(s.ai)) and not kinds & {"num", "stat_value", *FINDING_KINDS}:
+    speech = {x.strip("。") for x in c.why.speech}  # 人の言い方（台詞）は、見立てに数えない
+    told = QUOTE.sub(lambda m: "" if m[1].strip("。") in speech else m[0], s.ai)
+    if (m := QUANT_CLAIM.search(told)) and not kinds & {"num", "stat_value", *FINDING_KINDS}:
         c.add(where, f"どれだけの人かの言い方は、数と同じ文でだけ使う（{m[0]}）", s.raw)
     if PLAIN_HEARSAY.search(s.ai):
         c.add(where, "誰が言ったかの無い言い伝えの言い方", s.raw)

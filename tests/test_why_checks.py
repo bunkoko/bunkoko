@@ -9,7 +9,16 @@ import pytest
 from koten.sayings import write_sayings
 from koten.script.writer import ScriptConfig
 from koten.why.run import check
-from tests.why_fixture import ANSWER, WHY, WORDS, why_config, words_row, write_why
+from tests.why_fixture import (
+    ANSWER,
+    STUDY_CARD,
+    WHY,
+    WORDS,
+    why_config,
+    with_study,
+    words_row,
+    write_why,
+)
 
 SHORT = ScriptConfig(min_sec=60, max_sec=900)
 QUESTION = "残業は減ったのに、なぜ息つくひまもないのか"
@@ -119,6 +128,31 @@ def test_a_number_said_aloud_must_be_on_the_screen(config):
     found = problems(config, (line + "\n", ""))
     assert "{{num:cut}} のもとの数 hours_2018 が、画面に出ていない" in found
     assert "{{num:cut}} のもとの数 hours_2025 が、画面に出ていない" in found
+
+
+def test_the_office_that_made_the_survey_is_enough(config):
+    assert problems(config, ("毎月勤労統計調査では、", "厚生労働省の調べでは、")) == ""
+
+
+def test_words_people_say_are_not_a_claim_about_people(config):
+    said = "上司は「最近の若者は」と言いかけた。"
+    assert "どれだけの人かの言い方" in problems(config, (LINE, LINE + said))
+    speech = ("speech: [", "speech: [最近の若者は, ")
+    assert problems(config, (LINE, LINE + said), speech) == ""
+    claim = LINE + said + "最近の若者は、すぐに帰る。"
+    assert "どれだけの人かの言い方" in problems(config, (LINE, claim), speech)
+
+
+def test_a_study_told_aloud_needs_its_card(tmp_path):
+    found = "\n".join(check(with_study(why_config(tmp_path), card=""), "test", SHORT).problems)
+    assert "FN-s-study1 の研究の画面（> 研究：FN-s-study1）が、同じ章に無い" in found
+
+
+def test_a_study_card_needs_the_talk(tmp_path):
+    talk = "仕事が多い日ほど、帰り道まで仕事のことを考えてしまう。\n"
+    config = with_study(why_config(tmp_path), talk=talk, card=STUDY_CARD)
+    found = "\n".join(check(config, "test", SHORT).problems)
+    assert "FN-s-study1 の研究を、語りで話していない" in found
 
 
 def test_only_two_number_sentences_in_a_row_but_three_in_the_estimate(config):

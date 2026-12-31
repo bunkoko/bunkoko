@@ -24,9 +24,9 @@ from koten.plan.persona import persona_line
 from koten.script.gates import resolver_for
 from koten.script.placeholders import Resolver
 from koten.script.s_judge import _mark_resolved
-from koten.script.s_layers import chart_lines
 from koten.script.s_marks import mark
 from koten.stats.keys import parse_key
+from koten.why.build import item_lines
 from koten.why.numbers import compute, exact_text
 from koten.why.source import ITEM_KINDS, Why, WhyError, people_line
 
@@ -112,8 +112,8 @@ def script_text(why: Why, resolver: Resolver) -> str:
         for i, p in enumerate(ch.paras, 1):
             out.append(f"{n}-{i}　{PARA_HEADS.get(p.kind, '')}{shown(p.text)}")
             for item in p.items:
-                texts = chart_lines(item.text) if item.kind == "chart" else [item.text]
-                out += [f"　画面：{ITEM_NAMES[item.kind]}：{shown(x)}" for x in texts]
+                name = ITEM_NAMES[item.kind]
+                out += [f"　画面：{name}：{shown(x)}" for x in item_lines(item)]
     return "\n".join(out).strip()
 
 
@@ -125,6 +125,16 @@ def _stats(got: Checked, resolver: Resolver) -> list[str]:
         out += [
             f"  {head}：{x}" for head, x in (("資料の場所", where), ("注意", note)) if x.strip()
         ]
+    return out
+
+
+def _studies(got: Checked) -> list[str]:
+    """研究の、正確な文・調べた人・言えないこと・書きとめたこと。"""
+    out = []
+    for f in got.data.findings.values():
+        out.append(f"- [研究] {f['claim_ja']}（{f['authors_ja']}、{f['year']}年）")
+        rows = (("調べた人", "population_ja"), ("言えないこと", "limits_ja"), ("注意", "note"))
+        out += [f"  {head}：{f[key]}" for head, key in rows if f.get(key)]
     return out
 
 
@@ -155,7 +165,7 @@ def question(got: Checked, prompts_dir: Path, prompt: str) -> tuple[str, str]:
     system, user = load_prompt(prompts_dir, prompt)
     parts = {
         "proposals": [f"- {p.text}" for p in why.proposals],
-        "stats": _stats(got, resolver),
+        "stats": [*_stats(got, resolver), *_studies(got)],
         "numbers": _numbers(why, data.stats),
         "plain": [f"- 「{said}」：{reason}" for said, reason in why.plain.items()],
         "facts": [

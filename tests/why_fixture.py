@@ -10,7 +10,7 @@ from pathlib import Path
 
 from koten.db import STATS_COLUMNS
 from koten.sayings import accept_sayings, write_sayings
-from koten.shortlines import SHORT_COLUMNS, base_rows, ref_sha_of
+from koten.shortlines import SHORT_COLUMNS, SHORT_FILE, base_rows, ref_sha_of
 from koten.stats.series import POINTS_COLUMNS, POINTS_FILE, SERIES_COLUMNS, SERIES_FILE
 from tests.s_fixture import _write_rows, config_copy
 from tests.short_fixture import owner_row, write_short
@@ -155,6 +155,41 @@ def write_why(config_dir: Path, text: str = WHY, name: str = "test") -> Path:
     path = config_dir / "whys" / f"{name}.md"
     path.write_text(text, "utf-8")
     return path
+
+
+STUDY = "FN-s-study1"  # 番号に数字のある研究
+STUDY_CARD = f"> 研究：{STUDY}\n"
+STUDY_TALK = f"{{{{finding_how:{STUDY}}}}}{{{{finding_by:{STUDY}}}}}{{{{finding_say:{STUDY}}}}}\n"
+"""研究を話す段落（誰に何をしたか・どこの誰が何年に・何が分かったか）と、その画面。"""
+
+
+def with_study(config_dir: Path, *, talk: str = STUDY_TALK, card: str = STUDY_CARD) -> Path:
+    """why_config の写しに、研究の短い言い方と、理由の段で研究を話す段落を足す。"""
+    base = base_rows(config_dir)[f"finding:{STUDY}"]
+    rows = []
+    for kind, vals in (
+        (
+            "finding_how",
+            {"say_ja": "ヨーロッパの会社員に、仕事のあとの過ごし方をたずねた研究がある。"},
+        ),
+        (
+            "finding",
+            {
+                "say_ja": "メールを読む人ほど、仕事から気持ちを離しにくい傾向があった。",
+                "pop_point_ja": "ヨーロッパの会社員300人",
+                "limits_point_ja": "日本の働く人に当てはまるかは不明",
+            },
+        ),
+    ):
+        row = dict.fromkeys(SHORT_COLUMNS, "")
+        row.update(short_id=f"{kind}:{STUDY}", kind=kind, ref_id=STUDY, **vals)
+        row["ref_sha"] = ref_sha_of(kind, base)
+        rows.append(owner_row(row))
+    with (config_dir / SHORT_FILE).open(encoding="utf-8", newline="") as f:
+        write_short(config_dir, [*csv.DictReader(f), *rows])
+    line = "仕事の量は、働く時間ほどには減っていないのだろう。\n"
+    write_why(config_dir, WHY.replace(line, f"{line}\n{talk}{card}", 1))
+    return config_dir
 
 
 def why_config(tmp_path: Path, text: str = WHY, *, accepted: bool = True) -> Path:

@@ -20,7 +20,7 @@ from koten.why.judge import SCHEMA, ask, judge, question, question_sha, record_p
 from koten.why.run import _ledger_db, check
 from koten.why.source import WhyError, read_why
 from tests.s_fixture import settings_in
-from tests.why_fixture import TITLES_ONLY, WHY, why_config, write_why
+from tests.why_fixture import TITLES_ONLY, WHY, why_config, with_study, write_why
 
 SHORT = ScriptConfig(min_sec=60, max_sec=900)
 NOW = datetime(2026, 12, 30, 9, 0, tzinfo=UTC)
@@ -109,6 +109,16 @@ def test_the_judge_is_told_who_another_person_is(config):
     person = next(x for x in before.splitlines() if x.startswith("【例え話の人物】"))
     assert f"{person}\nBさん（半年で辞めた新人）\n" in shown(config)
     write_why(config)
+
+
+def test_the_judge_sees_the_exact_words_of_a_study(tmp_path, config):
+    prompts = config.parent / "prompts"
+    _, plain = question(check(config, "test", SHORT), prompts, PROMPT)
+    assert "- [研究]" not in plain
+    _, user = question(check(with_study(config), "test", SHORT), prompts, PROMPT)
+    assert "- [研究] 仕事のあとに仕事のメールを読む人ほど、仕事から気持ちを離しにくい傾向" in user
+    assert "  調べた人：ヨーロッパの会社員300人" in user
+    assert "  言えないこと：ヨーロッパの働く人を調べたもので、日本の働く人にも" in user
 
 
 def test_a_file_without_a_body_cannot_be_judged(tmp_path):
