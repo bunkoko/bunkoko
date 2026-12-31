@@ -451,13 +451,15 @@ function cardSeries(it) {
     kids.push(el("div", {}, el("span", { class: "label" }, "元のファイルの該当のまわり（赤が数、黄色が見出し・年・単位）"),
       ...tables.map((x) => el("div", {}, x.caption ? el("p", { class: "small" }, x.caption) : null, excerptTable(x)))));
   }
-  kids.push(opener(webUrl(it.link) || webUrl(it.url), it.source_kind === "estat_file" ? "e-Stat の元のファイルを開く" : "e-Stat の元の表を開く"));
+  kids.push(opener(webUrl(it.link) || webUrl(it.url), it.source_kind === "estat_file" ? "e-Stat の元のファイルを開く" : it.source_kind === "pdf_file" ? "元の資料（PDF）を開く" : "e-Stat の元の表を開く"));
   if (it.evidence) kids.push(el("details", {}, el("summary", {}, "調べ役が写したもの"), el("div", {}, el("pre", { class: "evidence" }, it.evidence))));
   if (it.check_note) kids.push(el("p", { class: "note" }, `見直し役のメモ：${it.check_note}`));
   if (it.selector_note) kids.push(el("p", { class: "note" }, it.selector_note));
   kids.push(el("p", { class: "small" }, (it.inputs || []).length
     ? "分子と分母の数はプログラムが e-Stat から写し、割合はプログラムが割り算した。確かめるのは、何の割合か・分子と分母・変わり目・読む文"
-    : "数はプログラムが e-Stat から写した。確かめるのは、何の数か・分類・変わり目・読む文"));
+    : it.source_kind === "pdf_file"
+      ? "数はプログラムが PDF の図から写した。確かめるのは、何の数か・変わり目・読む文と、図の数が年ごとの表と合うか（始め・終わり・いちばん大きい年・小さい年）"
+      : "数はプログラムが e-Stat から写した。確かめるのは、何の数か・分類・変わり目・読む文"));
   if (it.trend) kids.push(tick(it, "trend", `増え方（${it.trend}：${it.trend_from}〜${it.trend_to}${yr}）も確かめた：${it.trend_note}`));
   if ((it.joins || []).some((j) => j.used)) kids.push(tick(it, "joins", "つないだ境の根拠も読んで、同じ問いだと確かめた"));
   kids.push(el("details", {}, el("summary", {}, "言い方を直す"), el("div", {},

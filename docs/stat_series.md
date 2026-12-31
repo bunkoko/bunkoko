@@ -7,7 +7,7 @@
 
 - 系列 ＝ 1つの調査 × 1つの問い × 1つの集団 × 1つの単位 を、年ごとに並べたもの。
 - 例：国民生活基礎調査の「生活が苦しいと感じる世帯の割合」を、年ごとに並べる。
-- **数はプログラムが写します**（e-Stat の API か、e-Stat のファイル）。AI は数を打ちません。API の系列は、調査名・作成機関・表の題・単位も、e-Stat のとおりにプログラムが写します。
+- **数はプログラムが写します**（e-Stat の API・e-Stat のファイル・国の PDF の図）。AI は数を打ちません。API の系列は、調査名・作成機関・表の題・単位も、e-Stat のとおりにプログラムが写します。
 - Claude が書くのは「どの表のどの分類・どのセルか」と「何の数か（label）」と「調べ方の変わり目（breaks）」と「見出しの言い方だけが違う年の境（joins）」と「年ごとの注（year_notes）」だけです。別の AI の見直し役が確かめます。
 - あなたが確かめるのは、**回で使った系列を、1系列ずつ、スマホで**。
   - 何の数か（label）
@@ -36,7 +36,8 @@
 - e-Stat の表を Claude に伝えるときは、API の URL（appId つき）でなく、e-Stat のサイトの表の URL（`https://www.e-stat.go.jp/dbview?sid=…` など）を伝えます。
 - `uv run koten doctor` は「設定済み」か「未設定」だけを出します（値は出しません）。
 - クラウドには ID がありません。API の系列を取るのは Mac だけです。
-- **数を書くのは Mac だけ**です（API もファイルも）。クラウドの Claude は、ファイルの系列を `stats fetch --check`・`--drafts` で確かめるだけにします（書かない）。
+- **e-Stat の数を書くのは Mac だけ**です（API もファイルも）。クラウドの Claude は、ファイルの系列を `stats fetch --check`・`--drafts` で確かめるだけにします（書かない）。
+- **国の PDF の図の数（`pdf_file`）は、クラウドの Claude が書きます。** PDF の字と位置を出す道具（poppler の pdftotext）が Mac に無いためです。Mac の `stats fetch` は「pdftotext が無いので飛ばす」と出して、前の数を残します。
 
 ### クラウドの連絡先（KOTEN_CONTACT）
 
@@ -53,7 +54,7 @@
 
 下書きは `docs/research/<日付>-source-drafts.json` の `series` です（統計・研究の下書きと同じファイル。形は src/koten/sources/check.py の先頭）。Claude がファイル名を伝えます。
 
-- どの系列も：`series_id`（英小文字・数字・_）・`themes`・`label`（年と数は入れない）・`unit`・`survey`・`publisher`・`table_title`・`source_kind`（`estat_api` か `estat_file`。割合の系列は `derived`。下の「割合の系列（derived）の下書き」）・`period_kind`（`年` か `年度`）・`url`（e-Stat のサイトの URL）・`latest_known`・`breaks`・`joins`（見出しの言い方だけが違う年の境。下の「見出しの言い方だけが違う年の境（joins）」）・`year_notes`（年ごとの注。下の「年ごとの注（year_notes）」）・`trend` など・`evidence`・`check_note`。
+- どの系列も：`series_id`（英小文字・数字・_）・`themes`・`label`（年と数は入れない）・`unit`・`survey`・`publisher`・`table_title`・`source_kind`（`estat_api`・`estat_file`・`pdf_file` のどれか。割合の系列は `derived`。下の「割合の系列（derived）の下書き」）・`period_kind`（`年` か `年度`）・`url`（e-Stat のサイトの URL）・`latest_known`・`breaks`・`joins`（見出しの言い方だけが違う年の境。下の「見出しの言い方だけが違う年の境（joins）」）・`year_notes`（年ごとの注。下の「年ごとの注（year_notes）」）・`trend` など・`evidence`・`check_note`。
 - `breaks`（調べ方の変わり目）：`[{"before": "2024", "note": "…", "say": "…"}]`。
   - `before`：新しい調べ方の最初の年。`note`：変わったことと根拠（出典も）。空にはできません。
   - `say`（任意。R2-34）：区切りの短い言い方。30 字まで・「た」で終える・数（算用数字。全角も）と、「三割」「半数」「二倍」のような数・割合・人数の言い方と、「。」を入れない（例「問いの形が一部変わった」。「一部」は数の言い方に入らない）。昔と比べられない今の値のあとに、台本で「この数は、2024年の調査で問いの形が一部変わったので、それより前の年とは比べない」と読みます。`say` が無ければ「調べ方が変わった」と言います（note は長く出典も入るので読みません）。
@@ -69,6 +70,15 @@
   - `values`：数のセル（`"D12:R12"` のように行か列の一方向）。
   - `periods_cells`（年のセル。`values` と同じ列の行の範囲、または同じ行の列の範囲）か、`periods`（`["2021"]` のような 4 桁の年の文字の並び）。
   - `label_cells`（見出しのセルの並び）・`unit_cell`（単位のセル）・`updated`（公開日）は、書くなら文字で（null にしない）。
+- 国の PDF の図の系列（`pdf_file`。2026-12-31）：長い年の数が、PDF の図にしか無い資料のため（例：厚生労働省「新規学卒就職者の離職状況」の、就職した年ごとの積み上げのグラフ）。年の見出しと同じ縦の列に並ぶ数を、その年の数として読みます。`selector` は次のとおりです。高さは、ページの上の端からの距離（pdftotext と同じポイント）の `[上, 下]` で書きます。
+  - `url`・`page`：PDF の場所と、ページ（1 から）。
+  - `title`・`title_band`：図の題と、題のある高さ（別の図を読まないための確認）。
+  - `year_band`・`first_year`：年の見出しのある高さと、いちばん左の年（西暦の文字）。見出しは「62年」「平成31年」「2019年」のどれでもよい。
+  - `value_band`・`take`：数のある高さと、年の列のどの数か（`"bottom"`＝いちばん下、`"top"`＝いちばん上）。
+  - `last_year`（任意）：読む最後の年。3 年たっていない年の合計のように、意味の違う数が並ぶときに止める。
+  - 年の見出しが 1 年ずつ並んでいない・数がどの年の列にも入らない・年の列に数が無いときは、読まずに赤で止まる。年の列の左右の外にある数は、目盛りなので読まない。
+  - 図の場所は `pdftotext -bbox-layout -f ページ -l ページ ファイル.pdf -` で見る。下書きは `stats fetch --drafts` で確かめ、台帳に入れたあと、クラウドで `stats fetch --series 系列の ID` をして config/stat_points.csv を commit する。
+  - 新しい年の PDF が出たら、場所（url）が変わるので、新しい系列の ID で下書きする。
 
 ## 流れ
 

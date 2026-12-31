@@ -5770,12 +5770,12 @@ def _estat_failures() -> tuple[type[Exception], ...]:
     return (EstatError, ApiError, SeriesError, httpx.HTTPError, ValueError)
 
 
-def _file_fetch(fetcher: Fetcher, refresh: bool, done: dict | None = None):
-    """files.file_points に渡す fetch。(ファイル, 取った日時) を返す。
+def _file_fetch(fetcher: Fetcher, refresh: bool, done: dict | None = None, *, problem=None):
+    """files.file_points（と pdf.pdf_points）に渡す fetch。(ファイル, 取った日時) を返す。
 
     CSV・xlsx・xls でない応答（エラーの HTML・PDF など）は、前の良いファイルを上書きせずに
-    断る（F7）。done を渡すと、同じ URL は 1 回の実行で 1 回だけ取り、あとは同じ結果
-    （失敗も）を返す（--refresh でも 2 回目からは取り直さない。R40）。"""
+    断る（F7。problem を渡すと、その決まりで断る）。done を渡すと、同じ URL は 1 回の実行で
+    1 回だけ取り、あとは同じ結果（失敗も）を返す（--refresh でも 2 回目は取り直さない。R40）。"""
     from koten.stats.files import file_problem
     from koten.stats.series import SeriesError
 
@@ -5787,7 +5787,7 @@ def _file_fetch(fetcher: Fetcher, refresh: bool, done: dict | None = None):
                 raise SeriesError(f"{got}（{why}）") from got
             return got
         try:
-            path = fetcher.fetch(url, rel, refresh=refresh, validate=file_problem)[0]
+            path = fetcher.fetch(url, rel, refresh=refresh, validate=problem or file_problem)[0]
         except Exception as e:
             if done is not None:
                 done[url] = e
@@ -5954,7 +5954,7 @@ def stats_fetch(
     ] = None,
     settings: SettingsOpt = None,
 ) -> None:
-    """系列の数を e-Stat（API・ファイル）から取り、config/stat_points.csv に書く。
+    """系列の数を e-Stat（API・ファイル）と国の PDF の図から取り、config/stat_points.csv に書く。
 
     API の系列は、e-Stat の調査名・作成機関・表の題と数の単位も、数と同じにプログラムが
     config/stat_series.csv に写す（違っていた欄は黄色で出す。R25）。数の単位が年ごとに
@@ -5968,13 +5968,16 @@ def stats_fetch(
     from datetime import UTC, datetime
 
     from koten.db import CHECKERS
+    from koten.stats import pdf
     from koten.stats import report as rp
     from koten.stats.estat import OFFICIAL_LABELS, meta_record, official_fields, units_of
     from koten.stats.files import file_points
     from koten.stats.series import (
         DERIVED,
+        PDF_FILE,
         POINTS_FILE,
         SERIES_FILE,
+        SOURCE_KINDS,
         SeriesError,
         check_sha,
         derive_points,
@@ -6099,6 +6102,13 @@ def stats_fetch(
         if t.source_kind == "estat_api" and not app_id:
             typer.secho(f"{t.series_id}：この環境には e-Stat の ID が無いので飛ばす", fg="yellow")
             continue
+        if t.source_kind == PDF_FILE and not pdf.has_pdftotext():
+            typer.secho(
+                f"{t.series_id}：pdftotext が無いので飛ばす（前の数は残す。PDF の系列は Claude が"
+                "クラウドで取る）",
+                fg="yellow",
+            )
+            continue
         try:
             if not valid_series_id(t.series_id):
                 raise SeriesError(f"series_id {t.series_id!r} が使えない形")
@@ -6117,9 +6127,14 @@ def stats_fetch(
                     t, _file_fetch(run.fetcher(), refresh, run.file_done), run.grids
                 )
                 units = set()
+            elif t.source_kind == PDF_FILE:
+                points = pdf.pdf_points(
+                    t, _file_fetch(run.fetcher(), refresh, run.file_done, problem=pdf.pdf_problem)
+                )
+                units = set()
             else:
                 raise SeriesError(
-                    f"source_kind {t.source_kind!r} は取れない（estat_api・estat_file・derived）"
+                    f"source_kind {t.source_kind!r} は取れない（{'・'.join(SOURCE_KINDS)}）"
                 )
         except (*_estat_failures(), TypeError, AttributeError) as e:
             # TypeError・AttributeError も、その系列の失敗（型の名前を前に付ける。R30）

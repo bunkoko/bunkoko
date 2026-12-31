@@ -53,7 +53,9 @@ META_DIR = "docs/estat"  # REPO_ROOT から。config_dir があるときは meta
 DERIVED = "derived"
 DERIVED_UNIT = "%"
 DIGITS_MAX = 3  # 割合の小数の桁（0〜3）
-SOURCE_KINDS = ("estat_api", "estat_file", DERIVED)
+# 国の PDF の図から読む系列（読み方は koten.stats.pdf）
+PDF_FILE = "pdf_file"
+SOURCE_KINDS = ("estat_api", "estat_file", PDF_FILE, DERIVED)
 
 _ID_RE = re.compile(r"[a-z0-9][a-z0-9_]*")
 _YEAR_RE = re.compile(r"[0-9]{4}")  # \d は全角などの数字にも当たるので使わない
@@ -68,8 +70,8 @@ _LABEL_YEAR_RE = re.compile(
     rf"|[{_KANJI_NUM}]{{4}}\s*年"
     rf"|(?:明治|大正|昭和|平成|令和)\s*[0-9元{_KANJI_NUM}十百]+\s*年"
 )
-_ERA_BASE = {"明治": 1868, "大正": 1912, "昭和": 1926, "平成": 1989, "令和": 2019}
-_ERA_LAST = {"明治": 45, "大正": 15, "昭和": 64, "平成": 31}  # 令和は終わりが無い
+ERA_BASE = {"明治": 1868, "大正": 1912, "昭和": 1926, "平成": 1989, "令和": 2019}
+ERA_LAST = {"明治": 45, "大正": 15, "昭和": 64, "平成": 31}  # 令和は終わりが無い
 _ERA_YEAR_RE = re.compile(r"(?P<era>明治|大正|昭和|平成|令和)\s*(?P<en>[0-9]+|元)\s*年(?P<fy>度?)")
 _AD_YEAR_RE = re.compile(r"(?<![0-9])(?P<ad>[0-9]{4})\s*年(?P<fy>度?)")
 # 国民生活基礎調査の「1986(昭和61)年」「2020(令和2)年度」（度は閉じ括弧のあと）
@@ -459,6 +461,48 @@ def part_problems(part: dict) -> list[str]:
     return out
 
 
+PDF_KEYS = (
+    "url", "page", "title", "title_band", "year_band", "first_year", "last_year", "value_band",
+    "take",
+)  # fmt: skip
+
+
+def _band_ok(band: Any) -> bool:
+    return (
+        isinstance(band, list)
+        and len(band) == 2
+        and all(isinstance(x, int | float) and not isinstance(x, bool) for x in band)
+        and 0 <= band[0] < band[1]
+    )
+
+
+def pdf_selector_problems(sel: dict) -> list[str]:
+    """pdf_file の選び方の形の問題（鍵の意味は koten.stats.pdf の頭の説明）。"""
+    out: list[str] = []
+    if odd := [k for k in sel if k not in PDF_KEYS]:
+        out.append(f"selector に知らない鍵がある：{'・'.join(odd)}")
+    if not re.match(r"https://", str(sel.get("url") or "")):
+        out.append("selector の url は https:// で始める（PDF の場所）")
+    page = sel.get("page")
+    if not isinstance(page, int) or isinstance(page, bool) or page < 1:
+        out.append(f"selector の page は 1 以上の整数（{page!r}）")
+    if not str(sel.get("title") or "").strip():
+        out.append("selector の title が空（図の題）")
+    for k in ("title_band", "year_band", "value_band"):
+        if not _band_ok(sel.get(k)):
+            out.append(f"selector の {k} は [上, 下] の高さ（{sel.get(k)!r}）")
+    first, last = sel.get("first_year"), sel.get("last_year")
+    if not (isinstance(first, str) and _YEAR_RE.fullmatch(first)):
+        out.append(f"selector の first_year は半角 4 桁の年の文字（{first!r}）")
+    elif last is not None and not (
+        isinstance(last, str) and _YEAR_RE.fullmatch(last) and last > first
+    ):
+        out.append(f"selector の last_year は first_year より後の、半角 4 桁の年の文字（{last!r}）")
+    if sel.get("take") not in ("bottom", "top"):
+        out.append(f"selector の take は bottom か top（{sel.get('take')!r}）")
+    return out
+
+
 def _selector_problems(kind: str, sel: Any) -> list[str]:
     if isinstance(sel, dict) and not sel:
         return ["selector が空（{}）"]
@@ -485,6 +529,8 @@ def _selector_problems(kind: str, sel: Any) -> list[str]:
                 out.append(f"selector の parts[{i}] がオブジェクトでない")
                 continue
             out += [f"selector の parts[{i}] {m}" for m in part_problems(part)]
+    elif kind == PDF_FILE:
+        out += pdf_selector_problems(sel)
     elif kind == DERIVED:
         if not all(_ID_RE.fullmatch(x) for x in _input_ids(sel)):
             out.append(
@@ -790,7 +836,7 @@ def series_problems(
             out.append(f"{p}latest_known は空か YYYY（半角）（{lk!r}）")
         kind = r.get("source_kind", "").strip()
         if kind not in SOURCE_KINDS:
-            out.append(f"{p}source_kind は estat_api・estat_file・derived のどれか（{kind!r}）")
+            out.append(f"{p}source_kind は {'・'.join(SOURCE_KINDS)} のどれか（{kind!r}）")
         if kind == "estat_api" and sid:
             api_unit.setdefault(sid, r.get("unit", ""))
         if kind == DERIVED:
@@ -1104,9 +1150,9 @@ def parse_year(text: str) -> tuple[str, str]:
     era_year = None
     if era:
         n = 1 if era["en"] == "元" else int(era["en"])
-        if n < 1 or n > _ERA_LAST.get(era["era"], 10**4):
+        if n < 1 or n > ERA_LAST.get(era["era"], 10**4):
             raise SeriesError(f"元号の年が範囲外：{text!r}")
-        era_year = _ERA_BASE[era["era"]] + n - 1
+        era_year = ERA_BASE[era["era"]] + n - 1
     ad_year = int(ad["ad"]) if ad else None
     if ad and era and (ad_year != era_year or ad["fy"] != era["fy"]):
         raise SeriesError(f"西暦と和暦が食い違っている：{text!r}")

@@ -113,11 +113,13 @@ from koten.shortlines import (
 from koten.stats.estat import OFFICIAL_LABELS
 from koten.stats.files import FILE_URL, cell_pos, read_grid
 from koten.stats.keys import KeyFormatError, StatKey, parse_key, series_entry
+from koten.stats.pdf import place_text
 from koten.stats.report import series_from_draft
 from koten.stats.series import (
     DERIVED,
     DIGITS_RE,
     NOTE_JOIN,
+    PDF_FILE,
     SERIES_COLUMNS,
     SERIES_FILE,
     Point,
@@ -337,8 +339,9 @@ SELECTOR_CHANGED = "台帳の {id} と選び方が違う。新しい series_id �
 SELECTOR_UNRESOLVED = {
     "estat_api": "selector がまだ無い（Mac で uv run koten stats meta --drafts <下書き>）",
     "estat_file": "selector（parts）がまだ無い。ファイルの位置を下書きに書く",
+    PDF_FILE: "selector がまだ無い。PDF のページと読む高さを下書きに書く",
 }
-SELECTOR_NO_KIND = "selector がまだ無い。source_kind を estat_api か estat_file にする"
+SELECTOR_NO_KIND = f"selector がまだ無い。source_kind を estat_api・estat_file・{PDF_FILE} にする"
 SELECTOR_NOT_OBJECT = "selector が JSON のオブジェクトになっていない"
 SELECTOR_STALE = "下書きが台帳より古い（台帳の部分のほうが多い）。下書きを台帳に合わせる"
 SELECTOR_GROWTH = (
@@ -820,6 +823,11 @@ def _source_words(
             ["割合の出し方", f"分子 ÷ 分母 × 100 を、プログラムが{way}四捨五入（AI は割らない）"],
             ["台帳の単位", series_from_draft(item).unit],
         ]
+    elif series_from_draft(item).source_kind == PDF_FILE:
+        sel = series_from_draft(item).selector
+        pairs.append(["元の資料", place_text(sel)])
+        if sel.get("url"):
+            link = f"{sel['url']}#page={sel.get('page')}"
     else:
         part = _newest_part(item, points)
         if part:
