@@ -17,7 +17,7 @@
 | カ | Claude | `koten why todo` で、台本で使った数字と出来事のうち、まだ確かめていない行を書き出す。国の数字と出来事は、台本に関わっていない AI が元の資料を開いて確かめる（[任せた確かめ](sources_check.md)）。民間の調査の数字は、`koten sources compare` でページにする |
 | キ | Claude | `koten why judge` で、別の AI に台本の全文を読ませる。問題が挙がったら文を直し、オからやり直す。カの確かめで台帳の注が書き足されると判定はやり直しになるので、カを先に済ませる |
 | ク | オーナー | 台本を読む。新しい提案と、昔の人の言葉に「はい」と答える。民間の調査の数字を、ページで元の資料と見比べる（動画を承認する前まで） |
-| ケ | Mac | `git pull` → `koten db init && koten findings build && koten facts build` → `koten why build --id 名前`。回ができる（AI は使わない） |
+| ケ | Mac | `git pull` → `koten db init && koten findings build && koten facts build` → `koten why build --id 名前`。回ができる（AI は使わない。HDD が無くてもできる） |
 | コ | いつもの流れ | `scenes brief`（画面とサムネイルを ChatGPT に頼む文）→ `produce` → 承認 |
 
 題材がまだ決まっていない回は、題材のちがう題名の案を 3 つ見せる（「なぜ〜のか」を 2 つと、別の形を 1 つ。2 本目の例は [2026-12-31-second-video-titles](research/2026-12-31-second-video-titles.md)）。案ごとに、七つの段で話すこと・使う数字・弱い所の骨組みを付けて、台本が書けることを見せる（2026-12-31 オーナー「ちゃんと台本はどちらも書ける？」）。オーナーが題材を選んだあとに、頭だけのファイルを作る。

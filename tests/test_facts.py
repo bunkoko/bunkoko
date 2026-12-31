@@ -262,6 +262,64 @@ def test_cli_facts_commands(settings_file, tmp_path):
     assert f"koten facts draft --episode {eid}" in r.output
 
 
+def _rows(conn, sql):
+    return [tuple(r) for r in conn.execute(sql).fetchall()]
+
+
+KEPT = (  # HDD の書誌から作る行（人物・作品・自動の事実とその出典）
+    "SELECT * FROM persons ORDER BY person_id",
+    "SELECT * FROM works_meta ORDER BY work_id",
+    "SELECT * FROM facts WHERE origin = 'auto' ORDER BY fact_id",
+    "SELECT * FROM fact_sources WHERE fact_id LIKE 'A-%' ORDER BY fact_id, seq",
+)
+
+
+def test_build_without_hdd_keeps_bibliography_and_refreshes_curated(env, tmp_path):
+    """HDD をつないでいないときは、書誌は SSD にあるものを残し、確かめた事実だけを入れ直す。"""
+    conn = connect(env.ssd_root)
+    kept = [_rows(conn, sql) for sql in KEPT]
+    assert all(kept)
+    cfg = tmp_path / "facts_config"
+    write_curated(cfg, facts=[{**FACTS[1], "text_ja": "甲野一郎は、1905年に架空の国の作家と会いました。"}])
+    r = build_facts(conn, None, cfg, today=TODAY)
+    assert [_rows(conn, sql) for sql in KEPT] == kept
+    assert (r.persons, r.works, r.auto, r.curated) == (*map(len, kept[:3]), 1)
+    assert _rows(conn, "SELECT fact_id, text_ja FROM facts WHERE origin = 'curated'") == [
+        ("F-p1-001", "甲野一郎は、1905年に架空の国の作家と会いました。")
+    ]
+    ids = {i for (i,) in _rows(conn, "SELECT fact_id FROM fact_sources")}
+    assert "F-p1-001" in ids and "F-w001-001" not in ids  # 外した事実の出典も残さない
+
+
+def test_build_without_hdd_stops_when_ssd_has_no_bibliography(tmp_path):
+    cfg = tmp_path / "facts_config"
+    cfg.mkdir()
+    write_curated(cfg)
+    with pytest.raises(FactsError, match="HDD をつないで"):
+        build_facts(connect(tmp_path / "ssd"), None, cfg, today=TODAY)
+
+
+def test_cli_facts_build_without_hdd(settings_file, tmp_path):
+    from typer.testing import CliRunner
+
+    from koten.cli import app
+    from koten.config import load_settings
+
+    settings_file = header_only_settings(settings_file, tmp_path)
+    s = load_settings(settings_file)
+    build(s.require_hdd(), s.ssd_root, DEFAULT_CONFIG_DIR)
+    write_persons(s.require_hdd())
+    st = ["--settings", str(settings_file)]
+    run = CliRunner().invoke
+    assert run(app, ["facts", "build", *st]).exit_code == 0
+    s.hdd_root.rename(s.hdd_root.with_name("外した HDD"))
+    write_curated(settings_file.parent)
+    r = run(app, ["facts", "build", *st])
+    assert r.exit_code == 0, r.output
+    assert "HDD が未接続なので" in r.output and "SSD にあるもの" in r.output
+    assert "人が確かめた事実 2" in r.output and "自動の事実 1" in r.output
+
+
 def test_translation_fact_first_and_once_per_episode(env):
     from koten.facts.store import text_sha
 

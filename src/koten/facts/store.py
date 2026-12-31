@@ -1,6 +1,7 @@
 """背景の事実を SSD の SQLite に作り直す（koten facts build）。
 
 入力は3つ。どれかがおかしければ1件も入れ替えない（統計の stats.csv と同じ扱い）。
+HDD をつないでいないときは、1 の行は SSD にあるものを残し、2 と 3 だけを入れ直す。
 1. HDD の書誌（clean/*/works.parquet・persons.parquet）→ persons・works_meta と、自動の事実
    （生没年・訳者・初出・原題・出てから○年。origin=auto）
 2. config/facts.csv：人が出典で確かめた事実（origin=curated・status=verified。checked_by が必須）
@@ -446,12 +447,16 @@ class BuildResult:
 
 def build_facts(
     conn: sqlite3.Connection,
-    hdd_root: Path,
+    hdd_root: Path | None,
     config_dir: Path,
     *,
     today: date | None = None,
     blocked: Callable[[str], tuple[str, str] | None] = lambda _: None,
 ) -> BuildResult:
+    """hdd_root が None なら（HDD が未接続のとき）、書誌と自動の事実は SSD にあるものを残し、
+    確かめた事実だけを入れ直す。"""
+    if hdd_root is None:
+        return _refresh_curated(conn, config_dir, blocked)
     today = today or date.today()
     works: list[dict[str, Any]] = []
     persons: list[dict[str, Any]] = []
@@ -465,15 +470,9 @@ def build_facts(
         p["canonical_id"] = p.get("canonical_id") or p["person_id"]
     canon = {p["person_id"]: p["canonical_id"] for p in persons}
     auto, auto_src = derive_auto(works, persons, today)
-    known = {p["person_id"] for p in persons} | {p["canonical_id"] for p in persons}
-    known |= {w["work_id"] for w in works}
-    curated, cur_src = read_curated(config_dir, known, blocked)
-    for f in curated:
-        if f.subject_type == "person":
-            f.subject_id = canon.get(f.subject_id, f.subject_id)  # 別名で書いても代表の人物に付ける
-    clash = {f.fact_id for f in auto} & {f.fact_id for f in curated}
-    if clash:
-        raise FactsError(f"自動の事実と ID が重なる：{sorted(clash)}")
+    curated, cur_src = _curated(
+        config_dir, canon, {w["work_id"] for w in works}, {f.fact_id for f in auto}, blocked
+    )
     with conn:
         for table in ("persons", "works_meta", "facts", "fact_sources"):
             conn.execute(f"DELETE FROM {table}")
@@ -516,6 +515,46 @@ def build_facts(
         )
         insert_facts(conn, auto + curated, auto_src + cur_src)
     return BuildResult(len(persons), len(works), len(auto), len(curated))
+
+
+def _curated(
+    config_dir: Path,
+    canon: dict[str, str],
+    work_ids: set[str],
+    auto_ids: set[str],
+    blocked: Callable[[str], tuple[str, str] | None],
+) -> tuple[list[Fact], list[Source]]:
+    """確かめた事実を読み、書誌（canon は人物 ID → 代表の人物 ID）に合わせる。"""
+    known = set(canon) | set(canon.values()) | work_ids
+    curated, sources = read_curated(config_dir, known, blocked)
+    for f in curated:
+        if f.subject_type == "person":
+            f.subject_id = canon.get(f.subject_id, f.subject_id)  # 別名で書いても代表の人物に付ける
+    if clash := auto_ids & {f.fact_id for f in curated}:
+        raise FactsError(f"自動の事実と ID が重なる：{sorted(clash)}")
+    return curated, sources
+
+
+def _refresh_curated(
+    conn: sqlite3.Connection,
+    config_dir: Path,
+    blocked: Callable[[str], tuple[str, str] | None],
+) -> BuildResult:
+    """SSD にある書誌と自動の事実に手を付けず、確かめた事実とその出典だけを入れ直す。"""
+    canon = dict(conn.execute("SELECT person_id, canonical_id FROM persons").fetchall())
+    work_ids = {r[0] for r in conn.execute("SELECT work_id FROM works_meta")}
+    if not work_ids:
+        raise FactsError("SSD に書誌がありません。HDD をつないで koten facts build が先")
+    auto_ids = {r[0] for r in conn.execute("SELECT fact_id FROM facts WHERE origin = 'auto'")}
+    curated, sources = _curated(config_dir, canon, work_ids, auto_ids, blocked)
+    with conn:
+        conn.execute(
+            "DELETE FROM fact_sources WHERE fact_id NOT IN "
+            "(SELECT fact_id FROM facts WHERE origin = 'auto')"
+        )
+        conn.execute("DELETE FROM facts WHERE origin != 'auto'")
+        insert_facts(conn, curated, sources)
+    return BuildResult(len(canon), len(work_ids), len(auto_ids), len(curated))
 
 
 def insert_facts(conn: sqlite3.Connection, facts: list[Fact], sources: list[Source]) -> None:

@@ -2245,13 +2245,23 @@ app.add_typer(facts_app, name="facts")
 
 @facts_app.command("build")
 def facts_build(settings: SettingsOpt = None) -> None:
-    """HDD の書誌と config/facts.csv・fact_sources.csv から、SSD の事実の表を作り直す。"""
+    """HDD の書誌と config/facts.csv・fact_sources.csv から、SSD の事実の表を作り直す。
+
+    HDD をつないでいないときは、書誌は SSD にあるものを残し、config の事実だけを入れ直す。"""
     from koten.db import connect
     from koten.facts.store import FactsError, build_facts
     from koten.worries.master import keyword_block, load_blocked_keywords
 
     s = _settings(settings)
-    hdd = _hdd(s)
+    try:
+        hdd = s.require_hdd()
+    except HddNotConnectedError:
+        hdd = None
+        typer.secho(
+            "HDD が未接続なので、青空文庫の書誌と自動の事実は SSD にあるものを残し、"
+            "config の確かめた事実だけを入れ直します。",
+            fg="yellow",
+        )
     categories = load_blocked_keywords(s.config_dir)
     try:
         r = build_facts(
