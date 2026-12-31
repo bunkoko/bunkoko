@@ -30,3 +30,7 @@ proposal:overload_mind,proposal,overload_mind,自分を責める言葉が浮か�
 proposal:after_work_mind/FN-detachment-experiment-2020,proposal,after_work_mind/FN-detachment-experiment-2020,一日の仕事のあとに、仕事の作業もやりとりもしない時間を決める。そのあいだに仕事の嫌なことが浮かんだら、趣味など、仕事ではないことを考える。,,,,,,,504d11eb840d2e08,verified,Claude（オーナーが任せた）,2026-12-30,66285d4fd510db59,
 proposal:future_worry_stuck,proposal,future_worry_stuck,不安で手が止まった日は、心配ごとを紙に書き出す。それを、自分で決められることと、決められないことに分ける。そして、決められることの中から、今日することを選ぶ。,,,,,,,c6fbe9b6c19b6e4f,verified,Claude（オーナーが任せた）,2026-12-28,8cadd96be77f4b38,
 proposal:dwelling_on_mistake,proposal,dwelling_on_mistake,ミスを思い返してしまうときは、ノートに二つのことを書く。一つは、起きたこと。もう一つは、次に同じ場面でどうするか。書いたら、ノートを閉じる。,,,,,,,39a831afcc3ed453,verified,Claude（オーナーが任せた）,2026-12-28,a4f51fdf1bdb1537,
+series:shinsotsu_univ_1yr,series,shinsotsu_univ_1yr,大学を出てすぐ就職した人のうち、1年以内に辞めた人の割合（卒業した年ごと）,,,,,,,199b8632fb796f03,verified,Claude（オーナーが任せた）,2026-12-31,9c374e1865aeafa8,
+series:shinsotsu_univ_3yr,series,shinsotsu_univ_3yr,大学を出てすぐ就職した人のうち、3年以内に辞めた人の割合（卒業した年ごと）,,,,,,,9be28fdba84baf3b,verified,Claude（オーナーが任せた）,2026-12-31,64fec85bb59681c1,
+finding_how:FN-moral-decline-birth-2023,finding_how,FN-moral-decline-birth-2023,コロンビア大学などの研究者が、世の中の人の親切さや正直さが薄れ始めたのはいつからだと感じるかを、アメリカの大人で調べた研究がある。,,,,,,,1812dbb17aa132f0,verified,Claude（オーナーが任せた）,2026-12-31,74db7bd353036253,
+finding:FN-moral-decline-birth-2023,finding,FN-moral-decline-birth-2023,平均すると、答えたアメリカの大人は、自分が生まれたころから人の親切さや正直さが薄れ始めたと感じていた。,インターネットで募ったアメリカの大人387人,親切さや正直さの話で、日本で働く人や、仕事を辞める話に当てはまるかは不明,,,,,1812dbb17aa132f0,verified,Claude（オーナーが任せた）,2026-12-31,8d27548a0ac65cbf,

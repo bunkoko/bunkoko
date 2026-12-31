@@ -1,0 +1,8 @@
+{
+ "name": "young-quit",
+ "sha": "e3274983b68a318f",
+ "prompt": "why_judge_v1",
+ "judge": "claude-cli:opus@xhigh",
+ "judged_at": "2026-12-31T10:41:21+00:00",
+ "problems": []
+}

@@ -159,7 +159,9 @@ def write_why(config_dir: Path, text: str = WHY, name: str = "test") -> Path:
 
 STUDY = "FN-s-study1"  # 番号に数字のある研究
 STUDY_CARD = f"> 研究：{STUDY}\n"
-STUDY_TALK = f"{{{{finding_how:{STUDY}}}}}{{{{finding_by:{STUDY}}}}}{{{{finding_say:{STUDY}}}}}\n"
+STUDY_TALK = (
+    f"{{{{finding_how:{STUDY}}}}}{{{{finding_by:{STUDY}}}}}ものだ。{{{{finding_say:{STUDY}}}}}\n"
+)
 """研究を話す段落（誰に何をしたか・どこの誰が何年に・何が分かったか）と、その画面。"""
 
 

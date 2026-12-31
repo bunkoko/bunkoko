@@ -95,6 +95,8 @@ RUN_MAX = 2  # 数を言う文を、続けてよい数
 RUN_MAX_GUESS = 3  # 推定の章では、計算の順に話すので 1 つ多く
 SAYINGS_MAX = 3  # 1 本で読む、昔の人の言葉の数（一人・同じ作品から）
 MAYBE_MAX = 5  # 「〜かもしれない」で終わる文の、1 本の数
+# 「百人に十三人」は、耳では「百人、二十三人」に聞こえる（十日は「とおか」なので別）
+EAR_TWENTY = re.compile(rf"に(?:十(?!日)[{_K}]*|1[0-9](?![0-9]))(?:{_UNIT})?")
 
 
 @dataclass
@@ -135,6 +137,7 @@ def script_issues(
     _studies(c)
     _words(c)
     _wording(c)
+    _ear(c)
     _cats(c)
     _stages(c)
     _heads(c)
@@ -341,7 +344,8 @@ def _screens(c: _Ctx) -> None:
 
 
 def _studies(c: _Ctx) -> None:
-    """研究を話す章の画面に、その研究の画面（何が分かったか・調べた人・注意・出典）があるか。"""
+    """研究を話す章の画面に、その研究の画面（何が分かったか・調べた人・注意・出典）があるか。
+    発表した人の文（「…らが、2023年に発表した」）が、「ものだ。」で終わるか。"""
     for ch in c.why.chapters:
         told = {k for p in _talks(ch) for kind, k in marks(p.text) if kind in FINDING_KINDS}
         shown = {i.text for p in ch.paras for i in p.items if i.kind == "finding"}
@@ -349,6 +353,10 @@ def _studies(c: _Ctx) -> None:
             c.add(_where(ch), f"{fid} の研究の画面（> 研究：{fid}）が、同じ章に無い")
         for fid in sorted(shown - told):
             c.add(_where(ch), f"{fid} の研究を、語りで話していない")
+        for p in _talks(ch):
+            for m in PLACEHOLDER.finditer(p.text):
+                if m[1] == "finding_by" and not p.text.startswith("ものだ。", m.end()):
+                    c.add(_where(ch), f"{m[0]} のあとは「ものだ。」で文を終える", p.text)
 
 
 def _dated(text: str) -> bool:
@@ -456,6 +464,20 @@ def _sentence(c: _Ctx, where: str, s: Sentence, role: str) -> None:
         c.add(where, f"どれだけの人かの言い方は、数と同じ文でだけ使う（{m[0]}）", s.raw)
     if PLAIN_HEARSAY.search(s.ai):
         c.add(where, "誰が言ったかの無い言い伝えの言い方", s.raw)
+
+
+def _ear(c: _Ctx) -> None:
+    """耳では別の数に聞こえる並び。記号の所も、声で読む言い方を入れてから見る。"""
+    for ch in c.why.chapters:
+        for p in ch.paras:
+            if p.kind not in ("talk", "cat") or c.resolver.problems(p.text):
+                continue
+            for m in EAR_TWENTY.finditer(c.resolver.resolve(p.text)):
+                c.add(
+                    _where(ch),
+                    f"「{m[0]}」は、耳では「二{m[0][1:]}」に聞こえる（「〜のうち」「〜を」などに"
+                    "言いかえる）",
+                )
 
 
 def _cats(c: _Ctx) -> None:

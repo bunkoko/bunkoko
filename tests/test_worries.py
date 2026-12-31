@@ -1,5 +1,6 @@
-"""悩みマスター（M3）：シード30件の正規化・除外・クラスタ・優先度と、統計の読み込み。"""
+"""悩みマスター（M3）：シードの正規化・除外・クラスタ・優先度と、統計の読み込み。"""
 
+import csv
 import json
 from datetime import UTC, datetime, timedelta
 
@@ -24,6 +25,13 @@ from koten.worries.master import (
 )
 
 SEED = DEFAULT_CONFIG_DIR / "worries_seed.csv"
+# 回ごとに悩みの行が増えるので、件数はファイルの「出どころ」の欄から数える
+with SEED.open(encoding="utf-8", newline="") as _f:
+    _NOTES = [r["source_ref"] for r in csv.DictReader(_f)]
+ROWS = len(_NOTES)
+BLOCKED = sum("除外の確認用" in n for n in _NOTES)
+ACTIVE = ROWS - BLOCKED
+CLUSTERS = ACTIVE - sum("言い換え" in n for n in _NOTES)  # 言い換えは、元の悩みと一つにまとまる
 PROMPTS = REPO_ROOT / "prompts"
 VOCAB = load_themes(DEFAULT_CONFIG_DIR)
 CATEGORIES = load_blocked_keywords(DEFAULT_CONFIG_DIR)
@@ -103,20 +111,20 @@ def _normalized(conn, llm=None):
     return r, llm
 
 
-def test_seed_has_30_and_import_skips_duplicates(conn):
+def test_seed_import_skips_duplicates(conn):
     first = import_csv(conn, SEED)
-    assert first.added == 30 and not first.skipped
+    assert first.added == ROWS >= 30 and not first.skipped
     again = import_csv(conn, SEED)
-    assert again.added == 0 and again.duplicated == 30
+    assert again.added == 0 and again.duplicated == ROWS
     ids = [r[0] for r in conn.execute("SELECT worry_id FROM worries ORDER BY worry_id")]
-    assert ids[0] == "W0001" and ids[-1] == "W0030"
+    assert ids[0] == "W0001" and ids[-1] == f"W{ROWS:04d}"
 
 
 def test_normalize_and_block(conn):
     r, llm = _normalized(conn)
     # 受け入れ条件：除外カテゴリが blocked になる（キーワードで止め、LLM には送らない）
-    assert r.blocked == 4 and r.active == 26 and r.errors == 0
-    assert llm.calls == 26
+    assert r.blocked == BLOCKED == 4 and r.active == ACTIVE and r.errors == 0
+    assert llm.calls == ACTIVE
     assert set(r.blocked_by) == {"医療・診断・服薬", "お金の判断", "法律相談", "自傷・自殺・摂食"}
     sent = " ".join(llm.texts)
     for word in ("睡眠薬", "借金", "訴え", "消えてしまいたい"):
@@ -196,8 +204,8 @@ def test_keyword_block():
 def test_clusters_similar_worries(conn):
     _normalized(conn)
     n = cluster_worries(conn, FakeEncoder(), threshold=0.92)
-    # 受け入れ条件：似た悩みがクラスタにまとまる（言い換え3組 → 26件が23クラスタ）
-    assert n == 23
+    # 受け入れ条件：似た悩みがクラスタにまとまる（言い換え3組 → 言い換えの分だけ減る）
+    assert n == CLUSTERS == ACTIVE - 3
     pair = conn.execute(
         "SELECT worry_id, cluster_id, is_representative FROM worries "
         "WHERE worry_id IN ('W0001', 'W0002') ORDER BY worry_id"
@@ -214,7 +222,7 @@ def test_ranked_only_representatives(conn):
     cluster_worries(conn, FakeEncoder(), threshold=0.92)
     weights = load_theme_weights(DEFAULT_CONFIG_DIR)
     ranked = ranked_worries(conn, weights, 90)
-    assert len(ranked) == 23
+    assert len(ranked) == CLUSTERS
     assert all(a["score"] >= b["score"] for a, b in zip(ranked, ranked[1:], strict=False))
     ids = {r["worry_id"] for r in ranked}
     assert "W0002" not in ids and "W0027" not in ids  # 代表でない・除外
@@ -234,7 +242,7 @@ def test_priority_score():
 
 def test_load_stats(conn, tmp_path):
     # 受け入れ条件：stats.csv が読み込まれる
-    assert load_stats(conn, DEFAULT_CONFIG_DIR / "stats.csv") == 120
+    assert load_stats(conn, DEFAULT_CONFIG_DIR / "stats.csv") == 131
     row = conn.execute("SELECT * FROM stats WHERE stat_id = 'anzen_r7_relations'").fetchone()
     assert row["value"] == "32.9" and row["url"].startswith("https://")
     bad = tmp_path / "stats.csv"
@@ -247,7 +255,7 @@ def test_load_stats(conn, tmp_path):
     )
     with pytest.raises(StatsError, match="数字が無い"):
         load_stats(conn, bad)
-    assert conn.execute("SELECT COUNT(*) FROM stats").fetchone()[0] == 120  # 壊れたら入れ替えない
+    assert conn.execute("SELECT COUNT(*) FROM stats").fetchone()[0] == 131  # 壊れたら入れ替えない
 
 
 def test_cli_flow(settings_file, monkeypatch):
@@ -256,12 +264,13 @@ def test_cli_flow(settings_file, monkeypatch):
     st = ["--settings", str(settings_file)]
     run = CliRunner().invoke
     r = run(app, ["db", "init", *st])
-    assert r.exit_code == 0 and "統計 120 件" in r.output
+    assert r.exit_code == 0 and "統計 131 件" in r.output
     r = run(app, ["worries", "import", "--from", str(SEED), *st])
-    assert r.exit_code == 0 and "取り込み 30 件" in r.output
+    assert r.exit_code == 0 and f"取り込み {ROWS} 件" in r.output
     r = run(app, ["worries", "normalize", *st])
     assert r.exit_code == 0, r.output
-    assert "正規化 26 件、除外 4 件" in r.output and "クラスタ 23 個" in r.output
+    assert f"正規化 {ACTIVE} 件、除外 {BLOCKED} 件" in r.output
+    assert f"クラスタ {CLUSTERS} 個" in r.output
     r = run(app, ["worries", "list", *st])
     assert r.exit_code == 0 and "W0001" in r.output and "似た悩み 1 件" in r.output
     assert "嫉妬・比較／" in r.output  # テーマの区切りは「、」（テーマ名の「・」と混ざらない）

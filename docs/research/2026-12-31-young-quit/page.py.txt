@@ -1,0 +1,158 @@
+"""2 本目の台本を見せるページ（アーティファクト「2 本目の台本」）を作る。
+
+動かし方（リポジトリのいちばん上のフォルダで）：
+  uv run python docs/research/2026-12-31-young-quit/page.py.txt 書き出すフォルダ
+台本（config/whys/young-quit.md）と数字の一覧から作るので、台本を直したら作り直せる。
+"""
+
+import csv
+import re
+import sys
+from html import escape
+from pathlib import Path
+
+from koten.config import DEFAULT_CONFIG_DIR, load_settings
+from koten.script.gates import resolver_for
+from koten.script.writer import ScriptConfig
+from koten.why.run import check
+
+HERE = Path("docs/research/2026-12-31-young-quit")
+NAME = "young-quit"
+s = load_settings(DEFAULT_CONFIG_DIR / "settings.toml")
+episode = {**s.section("episode"), "chars_per_min": s.chars_per_min()}
+got = check(DEFAULT_CONFIG_DIR, NAME, ScriptConfig.from_settings(s.section("script"), episode))
+assert not got.problems, got.problems
+r = resolver_for(got.data, got.script)
+STEPS = {
+    "なぜ": "新人が辞めた月曜の朝、課長が「最近の若者は、すぐ辞めるなあ」とこぼす",
+    "ほんとうか": "大学を出て就職し、三年以内に辞めた人は、課長が新人だったころも、いまも三割ほど。辞める理由も、若者の性格とは決められない",
+    "理由": "変わったのは、空いた席に次の人が来なくなったこと",
+    "推定": "十人の職場で一人辞めると、残った人の仕事は一日におよそ五十分増える",
+    "言葉": "柳田国男が百年近く前に話した、四千年前の「この頃の若い者」。昔は、取り返せないから美しく見える",
+    "明日ひとつ": "「最近の若者は」を「いま困っているのは」に言いかえ、相手にも困っていることを聞く",
+    "答え": "人が抜けて困るたびに、美しく見える昔といまの若者を比べてしまうから",
+}
+
+
+def points(series: str) -> dict[int, float]:
+    with (DEFAULT_CONFIG_DIR / "stat_points.csv").open(encoding="utf-8", newline="") as f:
+        return {int(x["period"]): float(x["value"]) for x in csv.DictReader(f) if x["series_id"] == series}
+
+
+def ratio(key: str) -> float:
+    with (DEFAULT_CONFIG_DIR / "stats.csv").open(encoding="utf-8", newline="") as f:
+        return next(float(x["value"]) for x in csv.DictReader(f) if x["stat_id"] == key)
+
+
+def para(kind: str, text: str) -> str:
+    t = escape(text)
+    if kind == "cat":
+        return f'<div class="cat"><i role="img" aria-label="黒い猫"></i><p>{t}</p></div>'
+    if kind == "quote":
+        return f"<blockquote>{t}<small>柳田国男「昔風と当世風」から、声で読む言葉</small></blockquote>"
+    return f"<p>{t}</p>"
+
+
+def line_chart(v: dict[int, float], first: int, last: int, top: int) -> str:
+    years = list(range(first, last + 1))
+    w, h, side, head, foot = 400, 250, 14, 16, 28
+    x = {y: side + (w - 2 * side) * k / (len(years) - 1) for k, y in enumerate(years)}
+    y_of = lambda p: h - foot - (h - head - foot) * p / top  # noqa: E731
+    line = " ".join(f"{x[y]:.1f},{y_of(v[y]):.1f}" for y in years)
+    ends = "".join(
+        f'<circle cx="{x[y]:.1f}" cy="{y_of(v[y]):.1f}" r="5"/>'
+        f'<text class="n" x="{x[y] + d:.1f}" y="{y_of(v[y]) + 34:.1f}" text-anchor="{a}">{v[y]}%</text>'
+        f'<text class="yr" x="{x[y] + d:.1f}" y="{h - 6}" text-anchor="{a}">{y}年卒</text>'
+        for y, a, d in ((first, "start", -8), (last, "end", 8))
+    )
+    step = (w - 2 * side) / (len(years) - 1)
+    hits = "".join(
+        f'<rect x="{x[y] - step / 2:.1f}" y="0" width="{step:.1f}" height="{h - foot}"><title>{y}年卒 {v[y]}%</title></rect>'
+        for y in years
+    )
+    label = f"{first}年卒 {v[first]}%、{last}年卒 {v[last]}%。あいだの年は {min(v[y] for y in years)}〜{max(v[y] for y in years)}%"
+    return (
+        f'<svg viewBox="0 0 {w} {h}" role="img" aria-label="{label}"><line x1="{side}" x2="{w - side}" y1="{y_of(0):.1f}" y2="{y_of(0):.1f}"/>'
+        f'<polyline points="{line}"/>{ends}{hits}</svg>'
+    )
+
+
+def chairs(year: int, seats: int, people: int, note: str) -> str:
+    icon = lambda k, n, c="": f'<svg class="{c}" x="{n % 10 * 40}" y="{n // 10 * 40 if k == "man" else 0}" width="40" height="40"><use href="#{k}"/></svg>'  # noqa: E731
+    rows = "".join(icon("chair", n, "empty" if n >= people else "") for n in range(seats))
+    men = "".join(icon("man", n, "stand" if n >= seats else "") for n in range(people))
+    h = 44 + 40 * ((people + 9) // 10)
+    return (
+        f'<div class="seats"><h4>{year}年　{note}</h4><svg viewBox="0 0 400 {h}" role="img" aria-label="{year}年：いす{seats}脚に、仕事を探す人が{people}人">'
+        f'{rows}<svg y="44" width="400" height="{h - 44}">{men}</svg></svg></div>'
+    )
+
+
+three = points("shinsotsu_univ_3yr")
+men = {y: round(10 / ratio(f"kyujin_{y}_ratio")) for y in (1998, 2025)}
+parts, talk = [], []
+for n, (why, ch) in enumerate(zip(got.why.chapters, got.script["chapters"], strict=True)):
+    rows, lines = [], []
+    for x in ch.get("screen", []):
+        t = escape(r.resolve(x["text"]))
+        if x["kind"] == "source":
+            rows.append("<li>" + "<br>".join([*lines, f"<small>{t}</small>"]) + "</li>")
+            lines = []
+        elif x["kind"] == "thesis":
+            rows.append(f"<li>{t}</li>")
+        else:
+            lines.append(t)
+    rows += [f"<li>{'<br>'.join(lines)}</li>"] if lines else []
+    title = escape(r.resolve(why.title))
+    screen = f"<details><summary>「{title}」の画面に出す文と出典</summary><ul>{''.join(rows)}</ul></details>" if rows else ""
+    body = "\n".join(para(p.kind, r.resolve(p.text)) for p in why.paras)
+    talk.append([(p.kind, r.resolve(p.text)) for p in why.paras])
+    parts.append(
+        f'<section class="ch" id="ch{n}"><h3>{title}</h3><p class="tag">{why.stage}</p>{body}{screen}</section>'
+    )
+
+stages = [c.stage for c in got.why.chapters]
+idea = talk[stages.index("明日ひとつ")]
+word = talk[stages.index("言葉")]
+cut = next(k for k, (kind, _) in enumerate(word) if kind == "quote")
+sources = "".join(
+    f'<li><a href="{u}">{escape(t)}</a>：{escape(w)}</li>'
+    for u, t, w in (
+        ("https://www.mhlw.go.jp/content/11800000/001318986.pdf", "厚生労働省「学歴別就職後3年以内離職率の推移」", "三年以内・一年以内に辞めた人の割合"),
+        ("https://www.mhlw.go.jp/toukei/itiran/roudou/chingin/kouzou/z2025/dl/08.pdf", "厚生労働省「賃金構造基本統計調査」2025年", "課長級の人の平均の年齢"),
+        ("https://www.mhlw.go.jp/content/11602000/001642854.pdf", "厚生労働省「一般職業紹介状況」", "仕事を探す人1人あたりの求人の数"),
+        ("https://www.mhlw.go.jp/toukei_hakusho/hakusho/roudou/1998/dl/12.pdf", "「労働白書」1998年", "1997年の、初めての会社を辞めた理由"),
+        ("https://www.mhlw.go.jp/toukei/list/dl/4-21c-jyakunenkoyou-r05_gaikyou.pdf", "厚生労働省「若年者雇用実態調査」2023年", "2023年の、初めての会社を辞めた理由"),
+        ("https://pmc.ncbi.nlm.nih.gov/articles/PMC10284688/", "Mastroianni・Gilbert「The illusion of moral decline」2023年", "人の親切さや正直さが薄れ始めたのは、いつからだと感じるか"),
+        ("https://www.aozora.gr.jp/cards/001566/files/53104_50767.html", "柳田国男「昔風と当世風」（青空文庫『木綿以前の事』）", "四千年前の書きつけの話と、昔が美しく見える理由"),
+    )
+)
+NAMES = {"cat": "（黒い猫）", "quote": "（引用）"}
+plain = "\n\n".join(
+    "\n\n".join([f"■ {r.resolve(why.title)}", *(NAMES.get(k, "") + t for k, t in ch)])
+    for why, ch in zip(got.why.chapters, talk, strict=True)
+)
+fill = {
+    "QUESTION": escape(got.why.question),
+    "STEPS": "".join(f"<li><b>{k}</b><span>{escape(v)}</span></li>" for k, v in STEPS.items()),
+    "THREE": line_chart(three, 1998, 2023, 40),
+    "YEARS": "　".join(f"{y}年卒 {three[y]}%" for y in range(1998, 2024)),
+    "SEATS": chairs(1998, 10, men[1998], f"いす10脚に、{men[1998]}人") + chairs(2025, 10, men[2025], f"いす10脚に、{men[2025]}人"),
+    "IDEA": "".join(para(k, t) for k, t in idea),
+    "P1": escape(got.why.proposals[0].text),
+    "P2": escape(got.why.proposals[1].text),
+    "WORD": "".join(para(k, t) for k, t in word[: cut + 3]),
+    "SCRIPT": "\n".join(parts),
+    "SOURCES": sources,
+    "ASK": escape((HERE / "ask_head.txt").read_text("utf-8") + "\n" + plain),
+}
+page = (HERE / "page.html").read_text("utf-8")
+for k, v in fill.items():
+    assert "{{" + k + "}}" in page, k
+    page = page.replace("{{" + k + "}}", v)
+assert "{{" not in page, page[page.index("{{") :][:60]
+out = Path(sys.argv[1])
+out.mkdir(parents=True, exist_ok=True)
+(out / "index.html").write_text(page, "utf-8")
+chars = sum(len(re.sub(r"\s", "", t)) for ch in talk for _, t in ch)
+print(len(parts), "章", chars, "字", len(page), "いす", men, set(stages) == set(STEPS))

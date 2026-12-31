@@ -1,0 +1,89 @@
+"""「なぜ」の回の語りを、台本を知らない AI に一度だけ読ませて、感想を集める（docs/why_flow.md「台本を知らない AI に読ませる」）。
+
+動かし方（リポジトリのいちばん上のフォルダで。AI は claude コマンドで呼ぶ）：
+  uv run python docs/research/2026-12-31-young-quit/read_check.py.txt 名前 1 > 感想.txt
+名前は config/whys/（名前）.md の名前。終わりの数は、一人の役につき何回読ませるか（1 で 3 人ぶん）。
+役は、その回の話に出てくる立場に合わせて WHO を書きかえる。答えは、台本の採点には使わない。
+同じ所を何人が挙げたかを見て、直す所を探す。
+"""
+
+import concurrent.futures as cf
+import json
+import re
+import subprocess
+import sys
+import tempfile
+
+from koten.config import DEFAULT_CONFIG_DIR, load_settings
+from koten.script.gates import resolver_for
+from koten.script.writer import ScriptConfig
+from koten.why.run import check
+
+WHO = [
+    "二十四歳の会社員。去年入社した。上司に「最近の若い人は」と言われて、もやもやしたことがある",
+    "五十歳の課長。先月、新人が半年で辞めた。YouTube は寝る前に見る",
+    "三十八歳の事務職。新人に仕事を教える役。辞めた人の仕事を引き受けたことがある",
+]
+ASK = """あなたは次の人です：{who}。
+YouTube の動画の語りを、文字を見ずに、耳で一度だけ聞いたつもりで読んでください。題は「{title}」。
+語り手は落ち着いた男の人で、「黒い猫」は動画の始めから出ている聞き手です
+（声が違うので、誰が話しているかは分かります）。（引用）は、昔の人の言葉をそのまま読む所です。
+
+<語り>
+{talk}
+</語り>
+
+正直に、JSON だけで答えてください。ほめる必要はありません。良くない所があれば、はっきり書いてください。
+{{"一言": "友だちに『どんな話だった？』と聞かれたら、一言でどう答えるか",
+ "答え": "題の『なぜ』の答えは何だったか、一文で",
+ "すすめ": "この動画が明日すすめていたことは何か、一文で",
+ "面白さ": "1から10",
+ "最後まで見るか": "途中でやめるとしたら、どの章のどの辺りか。やめないなら『最後まで』",
+ "へえと思った所": ["順に多くて3つ。語りの言葉で短く"],
+ "笑った所": ["あれば、その言葉"],
+ "分かりにくい所": ["聞いて引っかかった言い方をそのまま書き、理由を短く"],
+ "納得できない所": ["言い返したくなった所と、その言い分"],
+ "明日やってみたいか": "1から5",
+ "嫌な感じがした所": ["誰かを悪く言われたように感じた所など。無ければ空"]}}"""
+
+
+def narration(name: str) -> tuple[str, str]:
+    """題名と、数や言葉を差し込んだ語り。"""
+    s = load_settings(DEFAULT_CONFIG_DIR / "settings.toml")
+    episode = {**s.section("episode"), "chars_per_min": s.chars_per_min()}
+    got = check(DEFAULT_CONFIG_DIR, name, ScriptConfig.from_settings(s.section("script"), episode))
+    r = resolver_for(got.data, got.script)
+    heads = {"cat": "（黒い猫）", "quote": "（引用）"}
+    out = []
+    for ch in got.why.chapters:
+        out.append(f"## {r.resolve(ch.title)}")
+        out += [heads.get(p.kind, "") + r.resolve(p.text) for p in ch.paras]
+    return got.why.question, "\n\n".join(out)
+
+
+def ask(job: tuple[int, str]) -> tuple[int, dict]:
+    n, text = job
+    model = "opus" if n < len(WHO) else ("sonnet" if n // len(WHO) % 2 else "opus")
+    with tempfile.TemporaryDirectory() as empty:
+        cmd = ["claude", "-p", "--model", model, "--tools", "", "--safe-mode"]
+        r = subprocess.run(cmd, input=text, capture_output=True, text=True, cwd=empty)
+    m = re.search(r"\{.*\}", r.stdout, re.S)
+    try:
+        return n, json.loads(m[0]) if m else {"壊れた答え": r.stdout[:300]}
+    except json.JSONDecodeError:
+        return n, {"壊れた答え": r.stdout[:300]}
+
+
+title, talk = narration(sys.argv[1])
+times = int(sys.argv[2]) if len(sys.argv) > 2 else 1
+jobs = [
+    (n, ASK.format(who=WHO[n % len(WHO)], title=title, talk=talk)) for n in range(times * len(WHO))
+]
+with cf.ThreadPoolExecutor(9) as ex:
+    answers = sorted(ex.map(ask, jobs), key=lambda x: x[0])
+for key in list(dict.fromkeys(k for _, d in answers for k in d)):
+    print("■", key)
+    for n, d in answers:
+        v = d.get(key, "")
+        for x in v if isinstance(v, list) else [v]:
+            print(f"   {WHO[n % len(WHO)][:8]}：{x}")

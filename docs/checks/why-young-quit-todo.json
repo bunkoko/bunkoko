@@ -1,0 +1,45 @@
+{
+ "episode_id": "young-quit",
+ "title": "なぜ「最近の若者はすぐ辞める」と言われ続けるのか",
+ "made": "2026-12-31",
+ "stats": [
+  "chingin_r7_kacho_age",
+  "jakunen_r5_firstquit_hours",
+  "jakunen_h9_firstquit_fit",
+  "jakunen_r5_firstquit_people",
+  "jakunen_r5_firstquit_wage",
+  "jakunen_r5_firstquit_fit",
+  "kyujin_1998_ratio",
+  "kyujin_2025_ratio",
+  "jakunen_r5_firstquit_people_3to6m",
+  "jakunen_r5_firstquit_people_0to3m",
+  "jakunen_r5_firstquit_people_6to12m"
+ ],
+ "series": [
+  "shinsotsu_univ_3yr",
+  "shinsotsu_univ_1yr"
+ ],
+ "keys": {
+  "shinsotsu_univ_3yr": [
+   "shinsotsu_univ_3yr@2023",
+   "shinsotsu_univ_3yr@1998",
+   "shinsotsu_univ_3yr@1998~2023"
+  ],
+  "shinsotsu_univ_1yr": [
+   "shinsotsu_univ_1yr@2025",
+   "shinsotsu_univ_1yr@1998",
+   "shinsotsu_univ_1yr@1998~2025"
+  ]
+ },
+ "findings": [
+  "FN-moral-decline-birth-2023"
+ ],
+ "facts": [
+  "F-p1566-mukashifu",
+  "F-p1566-tono"
+ ],
+ "synopses": [],
+ "scenes": [],
+ "targets": [],
+ "thesis": null
+}

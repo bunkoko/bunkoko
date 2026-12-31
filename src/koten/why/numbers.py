@@ -6,7 +6,8 @@
 
 - 式（calc）：[台帳の記号]・ほかの数の鍵・四則・かっこ。数字は単位の換算（12・60・100 など）だけ。
   ほかの数を使いたいときは、置いた仮定（assume）にして、名前と理由を付ける
-- 声の言い方（say）：「四割」「半分ほど」「五人に一人ほど」「およそ二十分」「七時間」の形
+- 声の言い方（say）：「四割」「半分ほど」「五人に一人ほど」「百人のうち十三人ほど」
+  「およそ二十分」「七時間」の形
 """
 
 from __future__ import annotations
@@ -35,7 +36,7 @@ _NUM = r"(?:[〇一二三四五六七八九十百千万]+|[0-9]+(?:\.[0-9]+)?)"
 _ABOUT_HEAD = r"(?P<head>およそ|約)?"
 _TAIL = r"(?P<tail>ほど|くらい|ぐらい|近く|あまり|以上|弱|強)?"
 _UNITS = "割|パーセント|時間|日分|か月|分|日|年|人|倍|回|通|円|歳"
-_PER = re.compile(rf"(?P<of>{_NUM})人に(?P<n>{_NUM})人{_TAIL}$")
+_PER = re.compile(rf"(?P<of>{_NUM})人(?:に|のうち)(?P<n>{_NUM})人{_TAIL}$")
 _HALF = re.compile(rf"{_ABOUT_HEAD}半分{_TAIL}$")
 _PLAIN = re.compile(rf"{_ABOUT_HEAD}(?P<n>{_NUM})(?P<unit>{_UNITS}){_TAIL}$")
 

@@ -12,6 +12,7 @@ from koten.why.run import check
 from tests.why_fixture import (
     ANSWER,
     STUDY_CARD,
+    STUDY_TALK,
     WHY,
     WORDS,
     why_config,
@@ -153,6 +154,41 @@ def test_a_study_card_needs_the_talk(tmp_path):
     config = with_study(why_config(tmp_path), talk=talk, card=STUDY_CARD)
     found = "\n".join(check(config, "test", SHORT).problems)
     assert "FN-s-study1 の研究を、語りで話していない" in found
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "heard"),
+    [
+        (LINE, LINE + "一日に十五分だけ空いた。", "に十五分"),
+        ("猫：残業は減ったのに？", "猫：机のまわりに十七人いるの？", "に十七人"),
+    ],
+)
+def test_ten_after_ni_sounds_like_twenty(config, old, new, heard):
+    # 「百人に十三人」は、耳では「百人、二十三人」に聞こえる
+    found = problems(config, (old, new))
+    assert f"「{heard}」は、耳では「二{heard[1:]}」に聞こえる" in found
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["一日のうち十五分だけ空いた。", "ひと月に十日は早く帰る。", "一日に、十五分だけ空いた。"],
+)
+def test_other_ways_to_say_ten_are_heard_right(config, line):
+    assert "耳では" not in problems(config, (LINE, LINE + line))
+
+
+def test_who_published_a_study_ends_its_own_sentence(tmp_path):
+    # 「…らが、2023年に発表した」のすぐあとに次の文を続けると、「発表した仕事のあとの…」と
+    # つながって聞こえる
+    talk = STUDY_TALK.replace("ものだ。", "")
+    assert talk != STUDY_TALK
+    found = "\n".join(check(with_study(why_config(tmp_path), talk=talk), "test", SHORT).problems)
+    assert "{{finding_by:FN-s-study1}} のあとは「ものだ。」で文を終える" in found
+
+
+def test_the_study_talk_passes(tmp_path):
+    found = "\n".join(check(with_study(why_config(tmp_path)), "test", SHORT).problems)
+    assert "finding_by" not in found
 
 
 def test_only_two_number_sentences_in_a_row_but_three_in_the_estimate(config):
