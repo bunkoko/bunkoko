@@ -1,8 +1,8 @@
 {
  "name": "overtime",
- "sha": "c8b8d66c3ce75cc3",
+ "sha": "18c46a701b48ecea",
  "prompt": "why_judge_v1",
  "judge": "claude-cli:opus@xhigh",
- "judged_at": "2026-12-31T05:38:47+00:00",
+ "judged_at": "2026-12-31T06:49:28+00:00",
  "problems": []
 }
