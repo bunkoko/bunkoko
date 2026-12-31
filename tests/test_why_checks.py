@@ -16,6 +16,7 @@ QUESTION = "残業は減ったのに、なぜ息つくひまもないのか"
 LINE = "仕事の量は、働く時間ほどには減っていないのだろう。"
 HOURS = "毎月勤労統計調査では、働く時間も短くなった。"
 TEA = "お茶一杯の分だけ先に取っておくのがいいのではないだろうか。"
+PEOPLE = ("plain:\n", "people:\n  Bさん: 半年で辞めた新人\nplain:\n")
 
 
 @pytest.fixture(scope="module")
@@ -102,6 +103,15 @@ def test_the_sample_has_no_problem(config):
 )
 def test_a_broken_script_is_found(config, old, new, message):
     assert message in problems(config, (old, new))
+
+
+def test_another_person_is_named_only_with_a_line_in_people(config):
+    said = (LINE, LINE + "Bさんの席は、きょうから空いている。")
+    assert "ほかの呼び名（「Bさん」）を使わない" in problems(config, said)
+    assert problems(config, PEOPLE, said) == ""
+    two = (LINE, LINE + "Bさんの席も、Cさんの席も空いている。")
+    assert "ほかの呼び名（「Cさん」）を使わない" in problems(config, PEOPLE, two)
+    assert "people：Bさん を使っていない" in problems(config, PEOPLE)
 
 
 def test_a_number_said_aloud_must_be_on_the_screen(config):

@@ -189,6 +189,7 @@ def make_plan(
         "theme": list(why.theme),
         "worries": [{"worry_id": why.worry, "text": worry["text_general"] or worry["text_raw"]}],
         "persona": persona,
+        **({"people": dict(why.people)} if why.people else {}),
         "listener": any(p.kind == "cat" for ch in why.chapters for p in ch.paras),
         "numbers": {k: number_row(n) for k, n in why.numbers.items()},
         "chapters": chapters,

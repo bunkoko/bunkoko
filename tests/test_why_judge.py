@@ -101,6 +101,16 @@ def test_the_judge_sees_the_whole_script_and_where_it_comes_from(config):
         assert part in text, part
 
 
+def test_the_judge_is_told_who_another_person_is(config):
+    before = shown(config)
+    line = "仕事の量は、働く時間ほどには減っていないのだろう。"
+    text = WHY.replace("plain:\n", "people:\n  Bさん: 半年で辞めた新人\nplain:\n", 1)
+    write_why(config, text.replace(line, line + "Bさんの席は、きょうから空いている。", 1))
+    person = next(x for x in before.splitlines() if x.startswith("【例え話の人物】"))
+    assert f"{person}\nBさん（半年で辞めた新人）\n" in shown(config)
+    write_why(config)
+
+
 def test_a_file_without_a_body_cannot_be_judged(tmp_path):
     config = why_config(tmp_path, TITLES_ONLY)
     with pytest.raises(WhyError, match="まだ本文が無い"):

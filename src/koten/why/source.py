@@ -52,11 +52,12 @@ ITEM_KINDS = {
 CHART = re.compile(r"[a-z][a-z0-9_]*@\d{4}~\d{4}$")
 SAYING = re.compile(r"\{\{saying:([^{}]+)\}\}$")
 KEYS = frozenset(
-    "worry persona theme question answer titles title proposals numbers plain speech words thumbs"
-    " feel comment".split()
+    "worry persona people theme question answer titles title proposals numbers plain speech words"
+    " thumbs feel comment".split()
 )
 NEEDED = ("worry", "persona", "theme", "question", "titles")
 TITLES = 3
+OTHER_PERSON = re.compile(r"[B-Z]さん")  # 例え話の人物（Aさん）のほかに、話に出てくる人の呼び名
 WHY_FORM = re.compile("なぜ|どうして")
 
 
@@ -116,6 +117,7 @@ class Why:
     feel: str
     comment: str
     chapters: tuple[Chapter, ...] = field(default=())
+    people: dict[str, str] = field(default_factory=dict)  # Aさんのほかの人の呼び名 → どんな人か
 
 
 def whys_dir(config_dir: Path) -> Path:
@@ -142,6 +144,11 @@ def read_why(config_dir: Path, name: str) -> Why:
 def _texts(raw: Any) -> tuple[str, ...]:
     rows = raw if isinstance(raw, list) else [raw] if raw else []
     return tuple(str(x).strip() for x in rows if str(x).strip())
+
+
+def people_line(people: Mapping[str, str]) -> str:
+    """話に出てくる、ほかの人の説明（判定役と、画面の場面を書く役に渡す 1 行）。"""
+    return "・".join(f"{name}（{who}）" for name, who in people.items())
 
 
 def _agreed(text: str, raw: Mapping[str, Any]) -> Agreed:
@@ -189,6 +196,12 @@ def parse_why(name: str, text: str) -> Why:
     if not isinstance(plain, dict) or not all(str(v or "").strip() for v in plain.values()):
         bad.append("plain は「言い方: 理由」の並びで書く")
         plain = {}
+    people = head.get("people") or {}
+    if not isinstance(people, dict) or not all(
+        OTHER_PERSON.fullmatch(str(k)) and str(v or "").strip() for k, v in people.items()
+    ):
+        bad.append("people は「Bさん: どんな人か」の並びで書く（本当にいそうな名前を付けない）")
+        people = {}
     chapters, body_bad = _parse_body(m[2])
     bad += body_bad
     if chapters:
@@ -214,6 +227,7 @@ def parse_why(name: str, text: str) -> Why:
         feel=str(head.get("feel") or "").strip(),
         comment=str(head.get("comment") or "").strip(),
         chapters=tuple(chapters),
+        people={str(k): str(v).strip() for k, v in people.items()},
     )
 
 

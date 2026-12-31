@@ -28,7 +28,7 @@ from koten.script.s_layers import chart_lines
 from koten.script.s_marks import mark
 from koten.stats.keys import parse_key
 from koten.why.numbers import compute, exact_text
-from koten.why.source import ITEM_KINDS, Why, WhyError
+from koten.why.source import ITEM_KINDS, Why, WhyError, people_line
 
 if TYPE_CHECKING:
     from koten.why.run import Checked
@@ -169,7 +169,9 @@ def question(got: Checked, prompts_dir: Path, prompt: str) -> tuple[str, str]:
         question=why.question,
         answer=why.answer,
         title=why.title.text or "（まだ選んでいない）",
-        persona=persona_line(data.plan["persona"]),
+        persona="\n".join(
+            x for x in (persona_line(data.plan["persona"]), people_line(why.people)) if x
+        ),
         script=script_text(why, resolver),
         **{k: "\n".join(v) or "なし" for k, v in parts.items()},
     )

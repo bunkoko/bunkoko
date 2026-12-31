@@ -36,8 +36,8 @@ def edited(**over):
 
 
 def test_the_ledger_itself_loads():
-    assert len(LEDGER) == 13
-    assert [p["id"] for p in LEDGER] == [f"P{i:02d}" for i in range(1, 14)]
+    assert len(LEDGER) == 14
+    assert [p["id"] for p in LEDGER] == [f"P{i:02d}" for i in range(1, 15)]
     assert all(p["name"] == "Aさん" for p in LEDGER)  # 2026-12-28 オーナー
     # 年代と仕事は、隣と続かない
     for a, b in zip(LEDGER, LEDGER[1:], strict=False):

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime
+from types import SimpleNamespace
 
 import pytest
 from typer.testing import CliRunner
@@ -12,6 +13,7 @@ from koten.cli import app
 from koten.config import load_settings
 from koten.db import load_stats
 from koten.media import produce
+from koten.media.produce import _who
 from koten.media.s_screens import s_card_specs
 from koten.script.run import schema_errors
 from koten.script.writer import ScriptConfig
@@ -62,6 +64,19 @@ def test_the_plan_counts_what_each_chapter_uses(got):
     assert plan["short"] == [["series", "lfs_x"]]  # グラフの名前の短い言い方だけ
     assert set(plan["stats"]) == set(by["truth"]["stat_ids"])
     assert plan["persona"]["job"] == "会社員" and plan["listener"] is True
+
+
+def test_another_person_reaches_the_one_who_writes_the_screens(got, tmp_path):
+    assert "people" not in got.data.plan
+    line = "仕事の量は、働く時間ほどには減っていないのだろう。"
+    text = WHY.replace("plain:\n", "people:\n  Bさん: 半年で辞めた新人\nplain:\n", 1)
+    config_dir = why_config(tmp_path, text.replace(line, line + "Bさんの席は空いている。", 1))
+    plan = check(config_dir, "test", SHORT).data.plan
+    assert plan["people"] == {"Bさん": "半年で辞めた新人"}
+    who = _who(SimpleNamespace(data=SimpleNamespace(plan=plan)))
+    assert who.startswith("Aさん・会社員・") and who.endswith(
+        "・ほかに出てくる人：Bさん（半年で辞めた新人）"
+    )
 
 
 def test_the_script_has_the_shape_the_later_steps_read(got):

@@ -44,6 +44,7 @@ from koten.media.s_screens import s_card_specs
 from koten.review.actions import voice_decided
 from koten.stats.estat import ESTAT_API_CREDIT
 from koten.why import is_why
+from koten.why.source import people_line
 
 if TYPE_CHECKING:
     from koten.media.model import Line
@@ -232,8 +233,12 @@ def spoken_lines(s: Settings, ep: Episode) -> list[Line]:
 
 def _who(ep: Episode) -> str:
     """例え話の人物（AI に渡す「名前・仕事・…」）。"""
-    persona = (ep.data.plan or {}).get("persona") or {}
-    return "・".join(str(persona[k]) for k in ("name", "job", "stage") if persona.get(k))
+    plan = ep.data.plan or {}
+    persona = plan.get("persona") or {}
+    about = [str(persona[k]) for k in ("name", "job", "stage") if persona.get(k)]
+    if others := people_line(plan.get("people") or {}):
+        about.append(f"ほかに出てくる人：{others}")
+    return "・".join(about)
 
 
 def _s_script(s: Settings, conn: sqlite3.Connection, episode_id: str) -> Episode:

@@ -59,6 +59,20 @@ def test_a_broken_file_says_what_to_fix(old, new, why):
     assert why in str(e.value)
 
 
+def test_another_person_in_the_story_has_a_letter_and_a_line():
+    people = "people:\n  Bさん: 半年で辞めた新人\nplain:\n"
+    assert parse_why("t", WHY.replace("plain:\n", people, 1)).people == {
+        "Bさん": "半年で辞めた新人"
+    }
+    assert parse_why("t", WHY).people == {}
+
+
+@pytest.mark.parametrize("row", ["森さん: 辞めた新人", "Aさん: 辞めた新人", "BCさん: x", "Bさん:"])
+def test_the_name_of_another_person_must_not_look_real(row):
+    with pytest.raises(WhyError, match="people は「Bさん: どんな人か」"):
+        parse_why("t", WHY.replace("plain:\n", f"people:\n  {row}\nplain:\n", 1))
+
+
 def test_the_stages_must_come_in_order():
     parts = BODY.split("## ")
     swapped = "## ".join([parts[0], *parts[1:3], parts[5], parts[3], parts[4], *parts[6:]])

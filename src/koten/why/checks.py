@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
 from koten.media.thumbs import plain_text
@@ -381,6 +381,7 @@ def _words(c: _Ctx) -> None:
 def _wording(c: _Ctx) -> None:
     persona = c.data.plan["persona"]
     others = [n for n in c.data.persona_names if n != persona["name"]]
+    known = re.compile("|".join(c.why.people) or r"(?!)")  # people に書いた人は、呼び名で出してよい
     chapters = c.script["chapters"]
     maybe = 0
     for n, (ch, out) in enumerate(zip(c.why.chapters, chapters, strict=True)):
@@ -392,7 +393,8 @@ def _wording(c: _Ctx) -> None:
                 if run == most + 1:
                     c.add(where, f"数を言う文が {run} つ続く（{most} つまで）", s.raw)
                 _sentence(c, where, s, ch.role)
-                for x in (*_breath_issues(s), *_persona_issues(s, persona, others)):
+                named = replace(s, ai=known.sub("", s.ai))
+                for x in (*_breath_issues(s), *_persona_issues(named, persona, others)):
                     c.add(where, x.removeprefix("検査："))
         told = [_without_question(x, c.why.question) for x in chapters[:n]]
         for x in _repeat_issues(_without_question(out, c.why.question), told, c.resolver):
@@ -524,6 +526,9 @@ def _unused(c: _Ctx) -> None:
         if phrase not in c.plain_used:
             c.add("plain", f"「{phrase}」を使っていない")
     body = "\n".join(texts)
+    for name in c.why.people:
+        if name not in body:
+            c.add("people", f"{name} を使っていない")
     for said in c.why.speech:
         if said not in body:
             c.add("speech", f"「{said}」を使っていない")
