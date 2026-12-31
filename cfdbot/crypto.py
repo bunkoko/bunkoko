@@ -25,6 +25,7 @@ GMO_PUBLIC = "https://api.coin.z.com/public/v1"
 SYMBOLS = {"BTC_JPY": ("BTC", "ビットコイン", 0.01), "ETH_JPY": ("ETH", "イーサリアム", 0.1)}   # 最小の数量は GMO の案内
 FIRST_YEAR = 2018
 BAR = pd.Timedelta(days=1)
+BAR_START = pd.Timedelta(hours=21)     # 足の始まり（UTC の 21 時 ＝ 日本の朝 6 時）
 VENUE = CRYPTO_VENUES["gmo"]           # 往復 0.1%・建玉に 0.04%/日・2 倍まで（docs/crypto.md 3 章）
 FINANCING_DAY = VENUE.financing / 365
 LOG_COLUMNS = ["logged_at", "symbol", "bar_time", "close", "position", "qty", "bid", "ask", "spread_pct"]
@@ -443,6 +444,22 @@ def ann_sharpe(r: pd.Series) -> float:
     return float(r.mean() / r.std() * np.sqrt(365)) if len(r) > 30 and r.std() > 0 else float("nan")
 
 
+def last_record_line(log: pd.DataFrame, now: pd.Timestamp) -> str:
+    """最後の記録と、その後の分が抜けていないか。止まっている間は日足も増えないので、表の「記録の無い日」には、いちばん新しい抜けが出ない。"""
+    last = log.groupby("symbol")["bar_time"].max()
+    have = last.max()
+    at = pd.Timestamp(log.loc[log["bar_time"] == have, "logged_at"].min()).tz_convert("Asia/Tokyo")
+    done = (now - BAR_START).floor("D") + BAR_START - BAR                 # now までに終わった、いちばん新しい足の始まり
+    late = int((done - have) / BAR)
+    names = {s: v[1] for s, v in (SYMBOLS | EXTRA).items()}
+    behind = "、".join(f"{names[s]} {int((done - last[s]) / BAR)} 日分" for s in names if s in last and last[s] < have)
+    if late <= 0:
+        return f"- 最後の記録: {at:%Y-%m-%d %H:%M}（日本時間）。今日の分まである" + (f"。**⚠ 遅れている: {behind}**" if behind else "")
+    return (f"- **⚠ 最後の記録: {at:%Y-%m-%d %H:%M}（日本時間）。その後の {late} 日分が、まだ無い**"
+            "（上の表の「記録の無い日」には、まだ入っていない。今日の分は、次の朝 6 時までに ./cfd crypto paper で書ける）"
+            + (f"。**⚠ もっと遅れている: {behind}**" if behind else ""))
+
+
 def paper_report(store: PaperStore, now: pd.Timestamp | None = None) -> tuple[list[str], dict]:
     now = now or pd.Timestamp.now(tz="UTC")
     log = store.load_log()
@@ -469,6 +486,7 @@ def paper_report(store: PaperStore, now: pd.Timestamp | None = None) -> tuple[li
                      f"{int((pos == 0).sum())} | {sp:.3%} | {s:.2f} | {gaps} |" if np.isfinite(s) else
                      f"| {SYMBOLS[sym][1]} | {len(g)} | {changes} | {int((pos > 0).sum())}／{int((pos < 0).sum())}／"
                      f"{int((pos == 0).sum())} | {sp:.3%} | – | {gaps} |")
+    lines.append("\n" + last_record_line(log, now))
     if not rets:
         return lines, info
     both = same_risk(rets, vols)
@@ -527,6 +545,7 @@ def paper_extra_report(store: PaperStore, now: pd.Timestamp | None = None) -> tu
             rets[sym], vols[sym] = r, price_vol(k)
         lines.append(f"| {EXTRA[sym][1]} | {len(g)} | {changes} | {int((pos > 0).sum())}／{int((pos < 0).sum())}／"
                      f"{int((pos == 0).sum())} | {sp:.3%} | {'–' if not np.isfinite(s) else f'{s:.2f}'} | {gaps} |")
+    lines.append("\n" + last_record_line(log, now))
     main = store.load_log()
     base = {}
     for sym in SYMBOLS:

@@ -21,11 +21,20 @@ def number(x: str) -> float:
     return float(x.replace("−", "-").replace("＋", "+").rstrip("%"))
 
 
+GROWS = {"docs/agents.md": "### 12.6 "}                              # 先の記録が足されていく章。ここから後ろは、番号がずれる
+
+
 def near(row) -> str:
-    """出どころの行と、その前後 3 行の文。行は、番号か、「その行にしか無い文」（まだ途中に記録が足される文書は、番号がずれるので、文で書く）。"""
+    """出どころの行と、その前後 3 行の文。行は、番号か、「その行にしか無い文」（まだ途中に記録が足される文書は、番号がずれるので、文で書く。いくつでも）。"""
     text = (ROOT / row["文書"]).read_text(encoding="utf-8").splitlines()
-    spots = [i + 1 for i, x in enumerate(text) if row["行"][1:-1] in x] if row["行"].startswith("「") else [int(n) for n in row["行"].split("・")]
-    assert spots and all(1 <= n <= len(text) for n in spots) and (len(spots) == 1 or not row["行"].startswith("「")), (row["検証"], spots)
+    if row["行"].startswith("「"):
+        found = [[i + 1 for i, x in enumerate(text) if words in x] for words in re.findall("「([^」]+)」", row["行"])]
+        assert found and all(len(at) == 1 for at in found), (row["検証"], found)
+        spots = [at[0] for at in found]
+    else:
+        spots = [int(n) for n in row["行"].split("・")]
+        grows = next((i + 1 for i, x in enumerate(text) if row["文書"] in GROWS and x.startswith(GROWS[row["文書"]])), len(text) + 1)
+        assert all(1 <= n < grows for n in spots), (row["検証"], spots, grows)
     return "\n".join(x for n in spots for x in text[max(n - 4, 0):n + 3])
 
 

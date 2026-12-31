@@ -107,7 +107,11 @@ def test_extra_report_waits_for_250_days_and_drops_wide_spreads(tmp_path):
                   extra=True)
     lines, info = paper_extra_report(st, now=bch["time"].iloc[100])
     assert "途中経過" in info["verdict"] and "あと 150 日" in info["verdict"]
-    st.append_log(_rows("BCH_JPY", bch, 1)[100:] + _rows("XRP_JPY", xrp, 1)[100:] + _rows("DOGE_JPY", doge, 1, 0.01)[100:],
+    assert any("- 最後の記録: " in ln and "今日の分まである" in ln for ln in lines)
+    assert any("⚠ 最後の記録" in ln and "その後の 5 日分" in ln for ln in paper_extra_report(st, now=bch["time"].iloc[105])[0])
+    st.append_log(_rows("BCH_JPY", bch, 1)[100:104], extra=True)
+    assert any("⚠ 遅れている: リップル 4 日分、ドージコイン 4 日分" in ln for ln in paper_extra_report(st, now=bch["time"].iloc[104])[0])
+    st.append_log(_rows("BCH_JPY", bch, 1)[104:] + _rows("XRP_JPY", xrp, 1)[100:] + _rows("DOGE_JPY", doge, 1, 0.01)[100:],
                   extra=True)
     lines, info = paper_extra_report(st, now=bch["time"].iloc[-1])
     assert info["groups"]["wide"] == ["DOGE_JPY"]                  # 往復 1% → 組から外す（下げている通貨でも）

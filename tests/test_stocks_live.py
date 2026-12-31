@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import sys
 from argparse import Namespace
 from pathlib import Path
 
@@ -700,8 +701,214 @@ def test_core_mark_from_the_e1_reason():
     assert "約 8,000 円・本業）" in L.notice_text(rows, {"mode": "real"}, TODAY)[1]
 
 
-def test_price_fetch_is_retried_until_14_45_and_a_stop_before_the_ledger_is_notified(tmp_path, monkeypatch):
-    """2026-10-19・10-20 は値段の取得が止まって台帳が抜けた。14:45 までは 10 分おきに取り直し、それでも止まれば知らせる。"""
+def test_price_fetch_waits_for_the_line_until_15_05(monkeypatch):
+    """2026-11-19・11-26・12-17・12-28 は、13:05 に動いたが回線が無く（名前が引けない）、台帳が抜けた。つながったら、すぐ取る。"""
+    from cfdbot import netwait as W
+
+    mod, calls, t, up_at, awake = _script(), [], [pd.Timestamp("2026-12-28 14:01")], [pd.Timestamp("2026-12-28 14:03")], []
+
+    class FakeM:
+        @staticmethod
+        def fetch_daily(tickers, start):
+            calls.append(t[0])
+            return "値段"
+
+    def sleep(s):
+        t[0] += pd.Timedelta(seconds=s)
+
+    monkeypatch.setattr(W, "reachable", lambda host: t[0] >= up_at[0])
+    monkeypatch.setattr(W, "stay_awake", awake.append)
+    assert mod.fetch_prices_patiently(FakeM, ["7203.T"], clock=lambda: t[0], sleep=sleep) == "値段"
+    assert calls == [pd.Timestamp("2026-12-28 14:03")] and awake == [900, 900]          # 10 分待たない。台帳を書き終わるまで眠らせない
+    calls.clear()
+    t[0], up_at[0] = pd.Timestamp("2026-11-19 13:05"), pd.Timestamp("2026-11-19 23:00")
+    with pytest.raises(RuntimeError, match="15:05 まで待ったが、回線がつながらなかった"):
+        mod.fetch_prices_patiently(FakeM, ["7203.T"], clock=lambda: t[0], sleep=sleep)
+    assert calls == [] and t[0] == pd.Timestamp("2026-11-19 15:05")                      # 15:25 までに書けないので、ここでやめる
+    t[0] = pd.Timestamp("2026-12-29 22:22")                                              # 夜に手で動かしたとき（15:05 より後）も、つながっていれば取る
+    up_at[0] = t[0]
+    assert mod.fetch_prices_patiently(FakeM, ["7203.T"], clock=lambda: t[0], sleep=sleep) == "値段"
+    up_at[0] = t[0] + pd.Timedelta(hours=1)
+    with pytest.raises(RuntimeError, match="回線がつながっていない（名前が引けない）。もう 15:05 を過ぎているので、待たない"):
+        mod.fetch_prices_patiently(FakeM, ["7203.T"], clock=lambda: t[0], sleep=sleep)
+
+
+def test_a_run_that_slept_into_the_next_day_does_not_decide_too_early(monkeypatch):
+    """13:05 の回が、回線を待つ間（か、値段を取る途中）に眠って、次の日の朝に起きたとき: 取った値段は次の日の分になり、13:00 の締めより前に、
+    その日の正式な判断が台帳に入ってしまう。書かずに止まり、その日の 13:05 の回に任せる。"""
+    from cfdbot import netwait as W
+
+    mod, calls, t, up = _script(), [], [pd.Timestamp("2026-12-28 13:05")], [False]
+
+    class FakeM:
+        @staticmethod
+        def fetch_daily(tickers, start):
+            calls.append(t[0])
+            if len(calls) == 1:
+                t[0] = pd.Timestamp("2026-12-29 09:40")                                 # 取っている途中で眠った
+            return "値段"
+
+    def sleep(s):
+        t[0], up[0] = pd.Timestamp("2026-12-29 09:40"), True
+
+    monkeypatch.setattr(W, "reachable", lambda host: up[0])
+    monkeypatch.setattr(W, "stay_awake", lambda s: None)
+    with pytest.raises(RuntimeError, match="日が変わった"):
+        mod.fetch_prices_patiently(FakeM, ["7203.T"], clock=lambda: t[0], sleep=sleep)
+    assert calls == []
+    t[0], up[0] = pd.Timestamp("2026-12-28 13:05"), True
+    with pytest.raises(RuntimeError, match="日が変わった"):
+        mod.fetch_prices_patiently(FakeM, ["7203.T"], clock=lambda: t[0], sleep=sleep)
+    assert len(calls) == 1
+
+
+def test_a_run_that_slept_until_the_next_afternoon_takes_over_that_day(monkeypatch):
+    """前の日の回がまだ動いている間に来た 13:05 の合図は、捨てられることがある。平日の 13:00〜15:05 に起きたら、今日の回として続ける。"""
+    from cfdbot import netwait as W
+
+    mod, calls, t, up_at = _script(), [], [pd.Timestamp("2026-12-28 13:06")], [pd.Timestamp("2026-12-29 13:40")]
+
+    class FakeM:
+        @staticmethod
+        def fetch_daily(tickers, start):
+            calls.append(t[0])
+            if len(calls) == 1 and t[0].day == 28:
+                t[0] = pd.Timestamp("2026-12-29 13:30")                                 # 取っている途中で眠った: 前の日の値段は使わずに、取り直す
+                return "きのうの値段"
+            return "値段"
+
+    def sleep(s):
+        t[0] = pd.Timestamp("2026-12-29 13:30") if t[0].day == 28 else t[0] + pd.Timedelta(seconds=s)
+
+    monkeypatch.setattr(W, "reachable", lambda host: t[0] >= up_at[0])
+    monkeypatch.setattr(W, "stay_awake", lambda s: None)
+    assert mod.fetch_prices_patiently(FakeM, ["7203.T"], clock=lambda: t[0], sleep=sleep) == "値段"
+    assert calls == [pd.Timestamp("2026-12-29 13:40")]
+    calls.clear()
+    t[0], up_at[0] = pd.Timestamp("2026-12-28 13:06"), pd.Timestamp("2026-12-28 13:00")
+    assert mod.fetch_prices_patiently(FakeM, ["7203.T"], clock=lambda: t[0], sleep=sleep) == "値段"
+    assert calls == [pd.Timestamp("2026-12-28 13:06"), pd.Timestamp("2026-12-29 13:30")]
+    t[0], up_at[0] = pd.Timestamp("2026-12-28 13:06"), pd.Timestamp("2027-01-01")        # 起きた後も、ずっと回線が無い: 今日の 15:05 まで待って、あきらめる
+    with pytest.raises(RuntimeError, match="15:05 まで待ったが"):
+        mod.fetch_prices_patiently(FakeM, ["7203.T"], clock=lambda: t[0], sleep=sleep)
+    assert t[0] == pd.Timestamp("2026-12-29 15:05")
+    naps = [pd.Timestamp("2026-12-29 13:30"), pd.Timestamp("2026-12-30 14:00")]          # 2 日続けて眠っても、起きた日の 15:05 まで待つ
+    calls.clear()
+    t[0], up_at[0] = pd.Timestamp("2026-12-28 13:06"), pd.Timestamp("2026-12-30 14:10")
+
+    def nap(s):
+        t[0] = naps.pop(0) if naps else t[0] + pd.Timedelta(seconds=s)
+
+    assert mod.fetch_prices_patiently(FakeM, ["7203.T"], clock=lambda: t[0], sleep=nap) == "値段"
+    assert calls == [pd.Timestamp("2026-12-30 14:10")]
+
+
+def test_a_missed_run_that_starts_early_next_morning_does_not_touch_the_day(monkeypatch):
+    """8:10 に Mac を開けると、逃した前の日の回が始まる。回線が 9:40 につながっても、今日の値段で一覧や注文を作らない（今日の 13:05 の回が作る）。"""
+    from cfdbot import netwait as W
+
+    mod, t = _script(), [pd.Timestamp("2026-12-29 08:10")]
+
+    class FakeM:
+        fetch_daily = staticmethod(lambda tickers, start: pytest.fail("取らない"))
+
+    def sleep(s):
+        t[0] += pd.Timedelta(seconds=s)
+
+    monkeypatch.setattr(W, "reachable", lambda host: t[0] >= pd.Timestamp("2026-12-29 09:40"))
+    monkeypatch.setattr(W, "stay_awake", lambda s: None)
+    with pytest.raises(mod.LeaveToAutoRun, match="次の自動実行（平日の 13:05）に任せる"):
+        mod.fetch_prices_patiently(FakeM, ["7203.T"], clock=lambda: t[0], sleep=sleep)
+
+
+def test_a_fetch_that_slept_across_13_00_is_thrown_away_and_done_again(monkeypatch):
+    """朝早くに始まった回が、値段を取っている途中で眠り、同じ日の 13:00 を過ぎて起きると、古い分と新しい分が混ざった値段になる。使わずに取り直す。"""
+    from cfdbot import netwait as W
+
+    mod, calls, t, wake = _script(), [], [None], [None]
+
+    class FakeM:
+        @staticmethod
+        def fetch_daily(tickers, start):
+            calls.append(t[0])
+            t[0] = wake.pop(0) if wake else t[0] + pd.Timedelta(minutes=4)
+            return f"{calls[-1]:%H:%M} に取った値段"
+
+    monkeypatch.setattr(W, "reachable", lambda host: True)
+    monkeypatch.setattr(W, "stay_awake", lambda s: None)
+
+    def run(began, *woke):
+        calls.clear()
+        t[0], wake[:] = pd.Timestamp(began), [pd.Timestamp(w) for w in woke]
+        return mod.fetch_prices_patiently(FakeM, ["7203.T"], clock=lambda: t[0], sleep=lambda s: None)
+
+    assert run("2026-12-29 02:00", "2026-12-29 13:01") == "13:01 に取った値段" and len(calls) == 2
+    assert run("2026-12-29 08:10", "2026-12-29 13:10") == "13:10 に取った値段" and len(calls) == 2
+    with pytest.raises(mod.LeaveToAutoRun, match="13:00 を過ぎた"):                       # 起きたのが 15:05 より後なら、間に合わないので作らない
+        run("2026-12-29 08:10", "2026-12-29 15:30")
+    assert run("2026-12-29 08:10") == "08:10 に取った値段" and len(calls) == 1             # 眠らなければ、今までどおり（前の日の分）
+    assert run("2026-12-29 13:06") == "13:06 に取った値段" and len(calls) == 1
+    assert run("2026-12-26 12:58") == "12:58 に取った値段" and len(calls) == 1             # 土曜に手で動かした回は、13:00 をまたいでもよい
+
+
+def test_the_official_run_cannot_be_given_a_made_up_time(monkeypatch, capsys):
+    """--now は、点検と注文の一覧を試すためのもの。判断を書く道で使うと、台帳の「書いた時刻」がうそになる。"""
+    mod = _script()
+    for name in ("run", "decide"):
+        monkeypatch.setattr(mod, f"cmd_{name}", lambda args: pytest.fail("動かさない"))
+        monkeypatch.setattr(sys, "argv", ["agents.py", name, "--now", "2026-12-29 14:00"])
+        with pytest.raises(SystemExit) as e:
+            mod.main()
+        assert e.value.code == 2 and "--now" in capsys.readouterr().err
+
+
+def test_the_stop_notice_does_not_ask_for_a_hand_run_that_would_be_refused(tmp_path, monkeypatch):
+    mod, sent = _script(), []
+    monkeypatch.setattr(mod, "notify_send", lambda files, title, text: sent.append(text) or [])
+    mod.notify_stopped(_ns(tmp_path), "値段", mod.LeaveToAutoRun("動いている間に日が変わった。判断は、次の自動実行（平日の 13:05）に任せる"))
+    mod.notify_stopped(_ns(tmp_path), "値段", RuntimeError("回線がつながらなかった"))
+    assert "次の自動実行（平日の 13:05）に任せる" in sent[0] and "動かせば" not in sent[0] and "始めれば" not in sent[0]
+    assert "15:10 までに ./cfd agents run --prices を始めれば、今日の分になる" in sent[1]    # 書き終わるまで 4〜9 分。15:25 より後に書いた日は数えない
+
+
+def test_the_day_is_not_decided_before_the_13_00_cutoff(tmp_path, capsys):
+    """平日の朝に手で `run --prices` を動かすと、今日の寄りの後の値段で、13:00 の開示の締めより前に、今日の正式な判断が台帳に入ってしまう。"""
+    mod = _script()
+    with pytest.raises(SystemExit, match="13:00 より前"):
+        mod.cmd_run(_ns(tmp_path, prices=True, now="2026-12-29 09:45"))
+    assert "自動実行: 始め" not in capsys.readouterr().out                                # 止まった印（点検の 1 章）も、知らせも残さない
+    early = lambda t: mod.before_cutoff(pd.Timestamp(t))                                 # noqa: E731
+    assert early("2026-12-29 08:30") and early("2026-12-29 12:59") and not early("2026-12-29 13:00") and not early("2026-12-29 22:00")
+    assert not early("2026-12-29 07:00") and not early("2027-01-09 10:00")               # 寄りより前・土日は、今日の値段がまだ無い
+
+
+def test_the_last_retry_is_the_one_at_15_05(monkeypatch):
+    from cfdbot import netwait as W
+
+    mod, calls, t = _script(), [], [pd.Timestamp("2026-10-20 13:05")]
+
+    class FakeM:
+        @staticmethod
+        def fetch_daily(tickers, start):
+            calls.append(t[0])
+            raise RuntimeError("Yahoo の不調")
+
+    def sleep(s):
+        t[0] += pd.Timedelta(seconds=s)
+
+    monkeypatch.setattr(W, "reachable", lambda host: True)
+    monkeypatch.setattr(W, "stay_awake", lambda s: None)
+    with pytest.raises(RuntimeError, match="13 回目"):
+        mod.fetch_prices_patiently(FakeM, ["7203.T"], clock=lambda: t[0], sleep=sleep)
+    assert calls[-1] == pd.Timestamp("2026-10-20 15:05")
+
+
+def test_price_fetch_is_retried_until_15_05_and_a_stop_before_the_ledger_is_notified(tmp_path, monkeypatch):
+    """2026-10-19・10-20 は値段の取得が止まって台帳が抜けた。15:05 までは 10 分おきに取り直し、それでも止まれば知らせる。"""
+    from cfdbot import netwait as W
+
+    monkeypatch.setattr(W, "reachable", lambda host: True)
+    monkeypatch.setattr(W, "stay_awake", lambda s: None)
     mod = _script()
     calls, waits, t = [], [], [pd.Timestamp("2026-10-19 13:25")]
 
@@ -720,10 +927,10 @@ def test_price_fetch_is_retried_until_14_45_and_a_stop_before_the_ledger_is_noti
     assert mod.fetch_prices_patiently(FakeM, ["7203.T"], clock=lambda: t[0], sleep=sleep) == "値段"
     assert waits == [600, 600] and calls == ["2000-01-01"] * 3                         # Mac が起きた直後の不調は、待てば取れる
     calls.clear(), waits.clear()
-    t[0] = pd.Timestamp("2026-10-19 14:40")
+    t[0] = pd.Timestamp("2026-10-19 15:00")
     with pytest.raises(RuntimeError, match="1 回目。RuntimeError: 名前が引けない。空き容量"):
         mod.fetch_prices_patiently(FakeM, ["7203.T"], clock=lambda: t[0], sleep=sleep)
-    assert waits == []                                                                  # 14:45 を過ぎるなら待たない
+    assert waits == []                                                                  # 15:05 を過ぎるなら待たない
 
     sent = []
     monkeypatch.setattr(mod, "notify_send", lambda files, title, text: sent.append((title, text)) or [("メッセージ", True, "送った")])
@@ -735,7 +942,7 @@ def test_price_fetch_is_retried_until_14_45_and_a_stop_before_the_ledger_is_noti
     with pytest.raises(OSError):
         mod.cmd_run(_ns(tmp_path, prices=False))
     assert sent[0][0] == "株の自動実行が止まった" and "「決算の数字の表」で止まった（OSError: No space left on device）" in sent[0][1]
-    assert "15:25 までに ./cfd agents run --prices" in sent[0][1]
+    assert "15:10 までに ./cfd agents run --prices" in sent[0][1]
 
     def no_parts(a):                                                                       # 2026-10-22〜28 はこの形で止まり、知らせも出なかった
         raise SystemExit("埋め込みの部品が無い。先に ./cfd news setup を実行する")

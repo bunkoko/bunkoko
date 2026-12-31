@@ -21,6 +21,16 @@ def _no_real_refusal_on_record(monkeypatch):
     monkeypatch.setattr(collector, "REFUSED_SEEN", None, raising=False)
 
 
+@pytest.fixture(autouse=True)
+def _the_line_is_up(request, monkeypatch):
+    """回線がつながるのを待つ所（cfdbot/netwait.py）は、試験では「つながっている」とみなす。待ち方の試験（test_netwait）だけが、本物を使う。"""
+    if request.module.__name__.rsplit(".", 1)[-1] != "test_netwait":
+        from cfdbot import netwait
+
+        monkeypatch.setattr(netwait, "reachable", lambda host: True)
+        monkeypatch.setattr(netwait, "stay_awake", lambda seconds: None)
+
+
 class FixedSignals(Strategy):
     """テスト用: 指定した足で指定の方向にシグナルを出す。"""
 

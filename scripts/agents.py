@@ -288,6 +288,13 @@ def cmd_collect(args) -> None:
                 print(f"  {i + 1}/{len(todo)} 社、{len(df):,} 件", flush=True)
             time.sleep(0.5)
     else:
+        if args.docs:                                            # 毎朝 8:00 の収集。回線の無いまま空振りすると、その日の 13:05 の E1 の一覧に、前の夕方の数字が入らない（後から足せない）
+            from cfdbot import netwait
+
+            while not netwait.wait_for_net(COLLECT_HOST, until=netwait.jst_now().normalize() + COLLECT_WAIT_UNTIL, awake=RUN_AWAKE):
+                now = netwait.jst_now()
+                if now >= now.normalize() + COLLECT_WAIT_UNTIL:  # 待つ間に眠って次の朝に起きたときは、その日の 12:30 まで待ち直す
+                    break
         clock = pd.Timestamp.now(tz=JST).tz_localize(None)
         today = clock.normalize()
         last = C.list_refreshed(p["disclosures"])                # 一覧を最後にそろえた時刻（控え。無ければ、ファイルの時刻）
@@ -574,6 +581,7 @@ def cmd_shap(args) -> Path:
 # --------------------------------------------------------------------------- 判断
 def cmd_decide(args) -> None:
     from cfdbot.agents import decider as D
+    from cfdbot.agents import evaluator as E
 
     p = paths(args.root)
     if not (p["selector"].exists() and p["ir_scores"].exists()):
@@ -588,7 +596,11 @@ def cmd_decide(args) -> None:
     names = pd.read_csv(Path(args.data) / "universe_jp.csv").set_index("ticker")["name"].to_dict()
     today = D.explain(table[(table["date"] == last) & table["book"].isin(["combined", "selector"])],
                       ir_long[ir_long["date"] == last], names)
-    today.insert(0, "decided_at", pd.Timestamp.now(tz=JST).tz_localize(None).strftime("%Y-%m-%d %H:%M:%S"))
+    now = pd.Timestamp(args.now) if getattr(args, "now", None) else pd.Timestamp.now(tz=JST).tz_localize(None)
+    today.insert(0, "decided_at", now.strftime("%Y-%m-%d %H:%M:%S"))
+    if now < last + E.CUTOFF:                                    # 今日の値段がもう入っていて、開示の締めはまだ（朝に手で動かした など）
+        print(f"判断: {last:%Y-%m-%d} の判断は、まだ台帳に書かない（開示の締めの 13:00 より前。13:05 の自動実行が書く。docs/agents.md 12.2）", flush=True)
+        return
     old = pd.read_csv(p["ledger"], dtype=str) if p["ledger"].exists() else pd.DataFrame()
     if len(old) and f"{last:%Y-%m-%d}" in set(old["date"].str[:10]):
         print(f"判断: {last:%Y-%m-%d} の判断は台帳にもうある（書き足さない）", flush=True)
@@ -1135,31 +1147,75 @@ def run_stamp(what: str) -> None:
     print(f"[{pd.Timestamp.now(tz=JST).tz_localize(None):%Y-%m-%d %H:%M:%S}] 自動実行: {what}", flush=True)
 
 
-PRICE_RETRY_UNTIL = pd.Timedelta(hours=14, minutes=45)   # 値段が取れないとき、この時刻（日本時間）までは取り直す（15:25 までに台帳を書くため）
+PRICE_RETRY_UNTIL = pd.Timedelta(hours=15, minutes=5)    # 値段が取れないとき、この時刻（日本時間）までは待つ・取り直す（ふだんは始めから台帳まで 4〜9 分。15:25 までに書くため）
 PRICE_RETRY_WAIT = 600                                    # 取り直すまでの秒
-PRICE_RETRY_MAX = 10
+PRICE_RETRY_MAX = 13                                      # 13:05 から 10 分おきで、15:05 の回まで
+PRICE_HOST = "query2.finance.yahoo.com"
+RUN_AWAKE = 900                                           # 始めと、回線がつながったときに、15 分だけ Mac を眠らせない（台帳を書き終わるまで）
+COLLECT_HOST = "www2.jpx.co.jp"
+COLLECT_WAIT_UNTIL = pd.Timedelta(hours=12, minutes=30)   # 朝の収集が回線を待つのは、この時刻まで（13:05 の回に重ねない）
+
+
+class LeaveToAutoRun(RuntimeError):
+    """この回は何も作らずに終わり、次の自動実行に任せる（前の日の回が、次の日の朝まで動いていた など）。"""
 
 
 def fetch_prices_patiently(M, tickers: list[str], clock=None, sleep=time.sleep):
-    """値段の取得が回線・Yahoo の一時の不調で止まっても、14:45 までは 10 分おきに取り直す。それでもだめなら RuntimeError。
+    """回線がつながるのを待ってから値段を取る。Yahoo の一時の不調なら、15:05 までは 10 分おきに取り直す。それでもだめなら RuntimeError。
 
     2026-10-19（Mac が起きた直後で名前が引けない）と 10-20（空き容量の不足とみられる）に、値段の取得が止まって台帳が抜けた。
-    取り直しても、判断に使う値段（その日の寄りまで）と台帳の決まりは変わらない。
+    11-19・11-26・12-17・12-28 にも、回線がつながらずに抜けたので、2026-12-31 に、20 秒ごとに回線を見て、つながったらすぐ取る形にした
+    （docs/agents.md 12.6）。待っても、判断に使う値段（その日の寄りまで）と台帳の決まり（15:25 より前に書いた行だけ数える）は変わらない。
     """
     import shutil
 
+    from cfdbot import netwait
+    from cfdbot.agents import evaluator as E
+
     clock = clock or (lambda: pd.Timestamp.now(tz=JST).tz_localize(None))
+    start = clock()
+    until = start.normalize() + PRICE_RETRY_UNTIL
+
+    def round_of(t: pd.Timestamp) -> tuple:
+        """どの日の回か: 日付と、（平日なら）その日の 13:00 を過ぎたか。"""
+        return t.normalize(), t.weekday() < 5 and t - t.normalize() >= E.CUTOFF
+
+    def moved_on() -> bool:
+        """待つ間・取る間に Mac が眠って、日が変わったか、平日の 13:00 をまたいだか。平日の 13:00〜15:05 に起きたなら、今日の回として続ける
+        （前の回が動いている間に来た 13:05 の合図は、捨てられることがあるため。またぐ前に取った値段は、古い分と混ざるので使わない）。
+        ほかの時刻なら止まる: 取った値段は今日の分になり、13:00 の締めより前に、今日の注文の一覧や正式な判断を作ってしまう。"""
+        nonlocal start, until
+        now = clock()
+        changed = round_of(now) != round_of(start)
+        what = "動いている間に、" + ("日が変わった" if now.normalize() != start.normalize() else "13:00 を過ぎた") + f"（始めは {start:%m-%d %H:%M}）"
+        if before_cutoff(now) or (changed and (now.weekday() >= 5 or not E.CUTOFF <= now - now.normalize() <= PRICE_RETRY_UNTIL)):
+            raise LeaveToAutoRun((what if changed else f"まだ 13:00（開示の締め）より前（始めは {start:%m-%d %H:%M}）") + "。判断は、次の自動実行（平日の 13:05）に任せる")
+        if changed:
+            print(f"[{now:%m-%d %H:%M}] {what}。今日の回として続ける", flush=True)
+            start, until = now, now.normalize() + PRICE_RETRY_UNTIL
+        return changed
+
     for k in range(1, PRICE_RETRY_MAX + 1):
+        while not netwait.wait_for_net(PRICE_HOST, until=until, awake=RUN_AWAKE, clock=clock, sleep=sleep):
+            if not moved_on():                                   # 日が変わっていたら、起きた日の 15:05 まで待ち直す
+                raise RuntimeError(f"{until:%H:%M} まで待ったが、回線がつながらなかった（名前が引けない）" if start < until else
+                                   f"回線がつながっていない（名前が引けない）。もう {until:%H:%M} を過ぎているので、待たない")
+        moved_on()
         try:
-            return M.fetch_daily(tickers, "2000-01-01")
+            got = M.fetch_daily(tickers, "2000-01-01")
         except Exception as e:  # noqa: BLE001
+            moved_on()
             now = clock()
             free = shutil.disk_usage(ROOT).free / 1e9
             msg = f"値段が取れなかった（{k} 回目。{type(e).__name__}: {str(e)[:160]}。空き容量 {free:.1f}GB）"
-            if k == PRICE_RETRY_MAX or now + pd.Timedelta(seconds=PRICE_RETRY_WAIT) > now.normalize() + PRICE_RETRY_UNTIL:
+            if k == PRICE_RETRY_MAX or now + pd.Timedelta(seconds=PRICE_RETRY_WAIT) > until:
                 raise RuntimeError(msg) from e
             print(f"{msg}。{PRICE_RETRY_WAIT // 60} 分後にもう一度", flush=True)
             sleep(PRICE_RETRY_WAIT)
+        else:
+            if not moved_on():                                   # 日か 13:00 をまたいでいたら、使わずに、取り直す
+                return got
+    raise RuntimeError(f"値段が取れなかった（{PRICE_RETRY_MAX} 回試した）")
 
 
 def notify_stopped(args, step: str, e: BaseException) -> None:
@@ -1167,13 +1223,22 @@ def notify_stopped(args, step: str, e: BaseException) -> None:
     from cfdbot.agents import live as L
 
     why = str(e.code) if isinstance(e, SystemExit) else f"{type(e).__name__}: {e}"
-    text = (f"「{step}」で止まった（{why[:200]}）。今日の判断はまだ台帳に無い。"
-            "理由を直して（部品が無いなら ./cfd update、回線・空き容量なら直るのを待つ・空ける）、15:25 までに ./cfd agents run --prices を動かせば今日の分になる")
+    text = (f"前の回が止まった: {e}" if isinstance(e, LeaveToAutoRun) else
+            f"「{step}」で止まった（{why[:200]}）。今日の判断はまだ台帳に無い。"
+            "理由を直して（部品が無いなら ./cfd update、回線・空き容量なら直るのを待つ・空ける）、15:10 までに ./cfd agents run --prices を始めれば、今日の分になる"
+            "（書き終わるまで 4〜9 分。15:25 より後に書いた日は数えない）")
     try:
         for kind, ok, detail in notify_send(L.LiveFiles(paths(args.root)["root"] / "live"), "株の自動実行が止まった", text):
             print(f"知らせ（{kind}）: {detail}", flush=True)
     except Exception as x:  # noqa: BLE001  知らせの失敗で、止まった理由の表示を隠さない
         print(f"知らせを送れなかった（{type(x).__name__}）", flush=True)
+
+
+def before_cutoff(now: pd.Timestamp) -> bool:
+    """平日の、寄りの少し前から 13:00 まで（今日の値段が出始めていて、開示の締め〈docs/agents.md 12.2〉がまだの時間）か。"""
+    from cfdbot.agents import evaluator as E
+
+    return now.weekday() < 5 and pd.Timedelta(hours=8, minutes=30) <= now - now.normalize() < E.CUTOFF
 
 
 def cmd_run(args) -> None:
@@ -1183,6 +1248,10 @@ def cmd_run(args) -> None:
     （docs/stocks_live.md 4.2）。台帳（ledger.csv・ledger_extra.csv）の中身と書く順番・時刻の決まりは変えない。
     予行演習の部分が失敗しても、台帳は書く。台帳を書く前に止まったら、iPhone に知らせる。
     """
+    now = pd.Timestamp(args.now) if getattr(args, "now", None) else pd.Timestamp.now(tz=JST).tz_localize(None)
+    if args.prices and before_cutoff(now):
+        sys.exit("平日の 13:00 より前は、値段を取り直して動かさない（今日の正式な判断が、開示の締めより前に台帳へ入ってしまう。docs/agents.md 12.2）。"
+                 "13:05 の自動実行に任せるか、13:00 を過ぎてから動かす")
     run_stamp("始め")
     step = "値段"
     try:
@@ -2539,10 +2608,12 @@ def cmd_check(args) -> None:
         print(t, flush=True)
         lines.append(t)
 
+    ledger = read_ledgers(p)
     say("# 台帳の点検と、先のデータの途中経過")
     say(f"作成: {now:%Y-%m-%d %H:%M}　決まり: docs/agents.md 12 章（結果を見る前に決めたもの）")
     say("\n## 1. 自動実行\n")
-    for t in schedule_state("run"):
+    state = schedule_state("run")
+    for t in state:
         say(f"- {t}")
     log = p["root"] / "run.log"
     if log.exists():
@@ -2555,11 +2626,18 @@ def cmd_check(args) -> None:
         say(f"- 記録（{log}）が無い。自動実行がまだ一度も動いていないか、登録の前")
     steps = run_timeline(log)
     say(f"- 最後の自動実行の時刻: {timeline_text(steps)}")
-    if steps and steps[-1][0] != "終わり":
-        say(f"- **⚠ 最後の自動実行は「{steps[-1][0]}」の後で止まった（「終わり」が無い）。その日の台帳は書かれていない。"
-            "理由は上の記録の最後の行**（部品が無いなら `./cfd update`）")
+    if any("state = running" in t for t in state):
+        say("- **今、動いている途中**（回線がつながるのを待っていることもある: 上の記録の最後の行）。止めない・`./cfd update` もしない。"
+            "終わってから、もう一度見る（ふつうは 10 分ほど。回線を待っているときは 15:15 ごろまで）")
+    elif steps and steps[-1][0] != "終わり":
+        cnt = E.counted_rows(ledger)
+        wrote = pd.to_datetime(cnt.loc[cnt["date"] == steps[0][1].normalize(), "decided_at"]) if len(cnt) else pd.Series(dtype="datetime64[ns]")
+        if len(wrote):
+            say(f"- 最後の自動実行は「{steps[-1][0]}」の後で止まったが、その日の判断は台帳に入っている（{wrote.max():%H:%M} に書いた。後から手で動かした分など）")
+        else:
+            say(f"- **⚠ 最後の自動実行は「{steps[-1][0]}」の後で止まった（「終わり」が無い）。その日の台帳は書かれていない。"
+                "理由は上の記録の最後の行**（部品が無いなら `./cfd update`）")
 
-    ledger = read_ledgers(p)
     try:
         _, close = record_prices(Path(args.data))
     except SystemExit:
@@ -2583,6 +2661,8 @@ def cmd_check(args) -> None:
                 + "、".join(f"{d:%m-%d}" for d in h["missing_weekdays"][:10]) + "（祝日を含むかもしれない。値段の取り直しが止まっている可能性）")
         if h["late"]:
             say("- 15:25 より後に書いた日（数えない）: " + "、".join(f"{d:%Y-%m-%d}" for d in h["late"][:10]))
+        say("- 13:00 より前に書いた日（その日の開示の締めより前）: "
+            + ("**⚠ " + "、".join(f"{d:%Y-%m-%d}" for d in h["early"][:10]) + "**（指令役に見せる。docs/agents.md 12.2）" if h["early"] else "無し"))
         for b, v in h["books"].items():
             say(f"- 帳 {b}: {v['days']} 日（{v['first']:%Y-%m-%d}〜）、1 日平均 {v['names_per_day']:.1f} 銘柄")
         if len(close) and "ticker" in ledger:
@@ -3107,7 +3187,7 @@ def main() -> None:
     p.add_argument("--no-embed", action="store_true", help="collect: 埋め込みをしない")
     p.add_argument("--prices", action="store_true", help="run: 先に値段を取り直す")
     p.add_argument("--placebo", type=int, default=300)
-    p.add_argument("--now", help="check・orders: 今の時刻として扱う時刻（試験用。例: 2026-10-20 16:00）")
+    p.add_argument("--now", help="check・orders: 今の時刻として扱う時刻（試験用。例: 2026-10-20 16:00。run・decide では使えない）")
     p.add_argument("--setup", action="store_true", help="orders: 予行演習の設定を作る・直す（金額・受付の終わり）")
     p.add_argument("--equity", type=int, help="orders --setup: 口座に入れる金額（10〜50 万円。既定 30 万円）")
     p.add_argument("--deadline", help="orders --setup: S 株でその日の引けで約定する受付の終わり（例 13:30。口座の画面で確かめた時刻）")
@@ -3132,6 +3212,8 @@ def main() -> None:
     p.add_argument("--top", type=int, default=20, help="rank: 何銘柄を表に出すか")
     p.add_argument("--exclude", help="orders --setup: 予行演習の外ですでに持っている株（例 7203,6758。空にするなら \"\"）")
     args = p.parse_args()
+    if args.now and args.command in ("run", "decide"):
+        p.error("--now は、run・decide では使えない（台帳の「書いた時刻」が、うその時刻になる）")
     {"collect": cmd_collect, "ir": cmd_ir, "select": cmd_select, "decide": cmd_decide, "evaluate": cmd_evaluate,
      "run": cmd_run, "status": cmd_status, "schedule": cmd_schedule, "earnings": cmd_earnings, "extra": cmd_extra,
      "check": cmd_check, "orders": cmd_orders, "manual": cmd_manual, "premium": cmd_premium, "shap": cmd_shap, "rank": cmd_rank, "residual": cmd_residual,

@@ -17,7 +17,12 @@ cmd="${1:-help}"
 [ $# -gt 0 ] && shift
 case "$cmd" in
   setup)  exec scripts/setup_mac.sh "$@" ;;
-  update) git pull --ff-only
+  update) # 株の自動実行（平日 13:05〜。回線がつながらない日は 15:15 ごろまで）の途中で中身を入れ替えると、その日の台帳が抜けることがある
+          if pgrep -f 'scripts/agents\.py run' >/dev/null 2>&1; then
+            echo "⚠ 株の自動実行（./cfd agents run）が動いている途中なので、今は更新しない。終わってから（ふつうは 10 分ほど後に）、もう一度 ./cfd update"
+            exit 1
+          fi
+          git pull --ff-only
           # 取得したばかりの新しい cfd で続きを行う（動いている古い cfd のままだと、新しく増えた手順が抜ける）
           exec ./cfd _after_update ;;
   _after_update)

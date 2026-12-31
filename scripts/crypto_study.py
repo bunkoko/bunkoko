@@ -10,6 +10,8 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
+import re
 import sys
 from dataclasses import replace
 from datetime import datetime
@@ -338,27 +340,91 @@ def cmd_extra(args) -> None:
 
 # --------------------------------------------------------------------------- 記録だけの売買（docs/crypto.md 6 章）
 LABEL = "com.bunkoko.crypto"
+GMO = "api.coin.z.com"
+EXTRA_TRIES = 8                      # 他の通貨を、同じ朝に試す数（全部で 1 時間あまり。記録済みの通貨は書き足さない）
 
 
-def run_extra(store, equity: float) -> None:
-    """他の通貨の記録（9.2）。BTC・ETH の記録の後に動かし、失敗しても BTC・ETH の記録と本番には広げない。"""
+def run_extra(store, equity: float, patient: bool = False) -> None:
+    """他の通貨の記録（9.2）。BTC・ETH の記録の後に動かし、失敗しても BTC・ETH の記録と本番には広げない。
+
+    patient（朝の記録だけ。本番の後では使わない）: 回線が切れた・取れなかった通貨があるときは、間をあけてやり直す。
+    """
+    from cfdbot import netwait
     from cfdbot.crypto import paper_extra_run
 
-    try:
+    class Missing(RuntimeError):
+        """取れなかった通貨がある（args[1] に、通貨ごとの理由）。"""
+
+        def __str__(self) -> str:
+            return str(self.args[0])
+
+    def once() -> dict:
         info = paper_extra_run(store, equity=equity)
+        if patient and info["problems"]:
+            raise Missing("、".join(info["problems"]), list(info["problems"]))
+        return info
+
+    def later(e: BaseException) -> bool:
+        return not any(refused(p) for p in e.args[1]) if isinstance(e, Missing) else maintenance(e)       # 1 つでも断られたら、たたみかけない
+
+    try:
+        info = netwait.run_when_online(once, GMO, later=later, tries=EXTRA_TRIES) if patient else once()
         print(f"他の通貨: {info['logged']} 件を記録 → {store.extra_log_path}")
     except Exception as e:  # noqa: BLE001
         print(f"⚠ 他の通貨の記録に失敗（BTC・ETH の記録には影響なし）: {str(e)[:200]}")
 
 
+def maintenance(e: BaseException) -> bool:
+    """GMO の側の都合（土曜の 9〜11 時などのメンテナンス・機械の不調 ＝ HTTP 5xx）か。待てば直る。断り（403・429）は含めない。"""
+    return isinstance(e, RuntimeError) and re.search(r"ERR-520|MAINTENANCE|HTTP 5\d\d", str(e)) is not None
+
+
+def refused(text: str) -> bool:
+    """GMO に断られた印（番号 403・429 など・番号の無い断りの返事）。メンテナンスは含めない。"""
+    return re.search(r"HTTP 4\d\d", text) is not None or ("API が断った" in text and re.search(r"ERR-520|MAINTENANCE", text) is None)
+
+
+def bar_day(now: pd.Timestamp | None = None) -> pd.Timestamp:
+    """GMO の 1 日（日本時間の朝 6 時から次の朝 6 時まで）の日付。"""
+    from cfdbot import netwait
+
+    return ((now if now is not None else netwait.jst_now()) - pd.Timedelta(hours=6)).normalize()
+
+
+@contextlib.contextmanager
+def only_one(store):
+    """記録を書く回は 1 つだけ。取れたら True（OS の錠なので、途中で止められても残らない）。回線を待っている回と、手で動かした回が、同じ日の行を 2 度書かないように。"""
+    import fcntl
+
+    path = store.root / "paper" / ".run.lock"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            yield False
+            return
+        yield True
+
+
 def cmd_paper(args) -> None:
+    from cfdbot import netwait
     from cfdbot.crypto import PaperStore, paper_extra_report, paper_report, paper_run
 
     store = PaperStore(args.root)
     if not args.report:
-        paper_run(store, equity=args.equity)
-        if not args.no_extra:
-            run_extra(store, args.equity)
+        # 朝 6:30 は、Mac が起きた直後で回線がまだ無いことがある。つながるのを待ってから、その日の分を書く（docs/crypto.md 6 章の 2026-12-31 の記録。
+        # 向きは確定した日足だけで決まるので、遅れて書いても同じ）。本物の注文の道（cmd_live）は、今までどおり、すぐ止まる
+        with only_one(store) as mine:
+            while mine:
+                day = bar_day()
+                netwait.run_when_online(lambda: paper_run(store, equity=args.equity), GMO, awake=netwait.AWAKE, later=maintenance)
+                if not args.no_extra:
+                    run_extra(store, args.equity, patient=True)
+                if bar_day() == day:                         # 待つ間に次の朝 6 時を過ぎた（眠っていた）ときだけ、その日の分も書く
+                    break
+            if not mine:
+                print("もう 1 つの記録の回が動いている（回線がつながるのを待っている など）。今日の分はそちらが書くので、この回は書かない")
     lines, info = paper_report(store)
     lines += paper_extra_report(store)[0]
     print("\n".join(lines))

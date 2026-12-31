@@ -90,6 +90,10 @@ def test_ledger_health_counts_missing_late_and_unpriced_days():
     early = E.ledger_health(lg, cal, pd.Timestamp("2026-10-14 13:00"))
     assert [d.strftime("%m-%d") for d in early["missing_weekdays"]] == ["10-12", "10-13"]        # 今日はまだ書く時刻の前
     assert h["books"]["selector"]["days"] == 3 and h["books"]["selector"]["names_per_day"] == 1.0
+    assert h["early"] == [] and E.ledger_health(pd.DataFrame(), cal, pd.Timestamp("2026-10-14"))["early"] == []
+    lg = pd.concat([lg, _ledger(cal[[3]], hour="09:45:00")])                       # 10-06 の行は、開示の締め（13:00）より前に書いた: 目で見えるようにするだけ
+    h = E.ledger_health(lg, cal, pd.Timestamp("2026-10-14 16:00"))
+    assert [d.strftime("%m-%d") for d in h["early"]] == ["10-06"] and h["counted_days"] == 4 and [d.strftime("%m-%d") for d in h["late"]] == ["10-08"]
     assert E.ledger_health(pd.DataFrame(), cal, pd.Timestamp("2026-10-14"))["rows"] == 0
 
 
@@ -164,14 +168,40 @@ def test_decide_writes_new_books_to_a_separate_file_and_check_reads_both(tmp_pat
     mod.cmd_check(Namespace(root=str(root), data=str(data), out=str(tmp_path / "out"), now=f"{idx[-1]:%Y-%m-%d} 16:00"))
     text = next((tmp_path / "out" / "check").glob("*.md")).read_text(encoding="utf-8")
     assert "## 2. 台帳" in text and "先の判断として数える日" in text and "抜けた営業日: 無し" in text
+    assert "- 13:00 より前に書いた日（その日の開示の締めより前）: 無し" in text
     assert "| selector |" in text and "| random |" in text and "| e1 |" in text and "まだ判定しない" in text
     assert "最後の自動実行は" not in text                                                  # run.log が無いときは何も言わない
-    (root / "run.log").write_text("[2026-10-15 13:05:05] 自動実行: 始め\n[2026-10-15 13:06:10] 自動実行: 値段\n"
-                                  "[2026-10-15 13:06:27] 自動実行: E1 の一覧と注文の一覧\n埋め込みの部品が無い。先に ./cfd news setup を実行する\n",
-                                  encoding="utf-8")
+    stopped = ("[2026-10-15 13:05:05] 自動実行: 始め\n[2026-10-15 13:06:10] 自動実行: 値段\n"
+               "[2026-10-15 13:06:27] 自動実行: E1 の一覧と注文の一覧\n埋め込みの部品が無い。先に ./cfd news setup を実行する\n")
+    (root / "run.log").write_text(stopped, encoding="utf-8")                          # 止まったが、後から手で動かして、その日の判断は台帳に入っている
+    mod.cmd_check(Namespace(root=str(root), data=str(data), out=str(tmp_path / "out"), now=f"{idx[-1]:%Y-%m-%d} 16:04"))
+    text = (tmp_path / "out" / "check" / f"{idx[-1]:%Y%m%d}-1604.md").read_text(encoding="utf-8")
+    assert "その日の判断は台帳に入っている（13:06 に書いた" in text and "その日の台帳は書かれていない" not in text
+    for name, df in (("ledger.csv", lg), ("ledger_extra.csv", ex)):                   # その日の分が台帳に無い（前の日まで）
+        df.assign(date=f"{idx[-2]:%Y-%m-%d}", decided_at=f"{idx[-2]:%Y-%m-%d} 13:06:00").to_csv(root / name, index=False)
     mod.cmd_check(Namespace(root=str(root), data=str(data), out=str(tmp_path / "out"), now=f"{idx[-1]:%Y-%m-%d} 16:01"))
     text = (tmp_path / "out" / "check" / f"{idx[-1]:%Y%m%d}-1601.md").read_text(encoding="utf-8")
     assert "**⚠ 最後の自動実行は「E1 の一覧と注文の一覧」の後で止まった（「終わり」が無い）" in text and "埋め込みの部品が無い" in text
+    # 動いている途中（回線がつながるのを待っている間も）は、「止まった」とは言わない
+    mod.schedule_state = lambda job="run": ["launchd: state = running、runs = 60"]
+    mod.cmd_check(Namespace(root=str(root), data=str(data), out=str(tmp_path / "out"), now=f"{idx[-1]:%Y-%m-%d} 16:02"))
+    text = (tmp_path / "out" / "check" / f"{idx[-1]:%Y%m%d}-1602.md").read_text(encoding="utf-8")
+    assert "**今、動いている途中**" in text and "止まった（「終わり」が無い）" not in text
+    mod.schedule_state = lambda job="run": ["launchd: state = not running、runs = 60"]
+    mod.cmd_check(Namespace(root=str(root), data=str(data), out=str(tmp_path / "out"), now=f"{idx[-1]:%Y-%m-%d} 16:03"))
+    text = (tmp_path / "out" / "check" / f"{idx[-1]:%Y%m%d}-1603.md").read_text(encoding="utf-8")
+    assert "動いている途中" not in text and "止まった（「終わり」が無い）" in text
+
+
+def test_decide_waits_for_the_13_00_cutoff_of_the_day(tmp_path, capsys):
+    """値段がもう今日の分になっていても、開示の締め（13:00）より前には、今日の正式な判断を書かない（どの道で動かしても）。"""
+    idx, cols, root, data = _decide_setup(tmp_path)
+    mod, at = _script("agents_forward_cutoff"), lambda t: Namespace(root=str(root), data=str(data), now=f"{idx[-1]:%Y-%m-%d} {t}")
+    mod.cmd_decide(at("12:59"))
+    assert not (root / "ledger.csv").exists() and not (root / "ledger_extra.csv").exists()
+    assert "13:00" in capsys.readouterr().out
+    mod.cmd_decide(at("13:08"))
+    assert set(pd.read_csv(root / "ledger.csv")["decided_at"]) == {f"{idx[-1]:%Y-%m-%d} 13:08:00"} and (root / "ledger_extra.csv").exists()
 
 
 def test_decide_still_writes_ledger_when_the_new_books_fail(tmp_path, capsys, monkeypatch):

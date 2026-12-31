@@ -159,6 +159,7 @@ LOOK_DAYS = (250, 500, 750)                # 見る時点（数えた判断の�
 STOP_T = -1.0                              # コスト前の月ごとの t がこれ未満なら閉じる
 RANDOM_ALARM_T = 2.58                      # でたらめの帳の |t| がこれ以上なら、データか計算の誤りを疑って点検する
 LATE_AFTER = pd.Timedelta(hours=15, minutes=25)   # この時刻より後に書いた行は「先の判断」に数えない
+CUTOFF = pd.Timedelta(hours=13)                   # その日の判断に使う開示の締め（docs/agents.md 12.2）。これより前に書いた日は、点検で知らせる（数え方は変えない）
 # 毎週の見張り（CUSUM、累積和）: M2 の帳だけ。5 営業日ごとの「コスト前の差」を、過去の記録の値動きの大きさで割って足していく
 BLOCK = 5                                  # 1 週 = 5 営業日（重なる 5 日保有の自己相関を週の中に閉じ込める）
 BLOCKS_PER_YEAR = 252 / BLOCK
@@ -181,12 +182,12 @@ def counted_rows(ledger: pd.DataFrame) -> pd.DataFrame:
 
 
 def ledger_health(ledger: pd.DataFrame, calendar: pd.DatetimeIndex, now: pd.Timestamp) -> dict:
-    """台帳の点検: 最後に書いた日、抜けた営業日、遅れて書いた日、帳ごとの日数。
+    """台帳の点検: 最後に書いた日、抜けた営業日、遅れて書いた日、開示の締めより前に書いた日、帳ごとの日数。
 
     calendar は営業日（値段のある日）。その最後の日より後は、平日を営業日とみなす（祝日を含むかもしれない）。
     営業日 d は、d が今日より前か、今日で 15:25 を過ぎていれば「書かれているはずの日」。
     """
-    out = {"rows": 0, "first": None, "last": None, "last_written": None, "missing": [], "missing_weekdays": [], "late": [],
+    out = {"rows": 0, "first": None, "last": None, "last_written": None, "missing": [], "missing_weekdays": [], "late": [], "early": [],
            "counted_days": 0, "books": {}}
     if ledger is None or ledger.empty:
         return out
@@ -197,6 +198,7 @@ def ledger_health(ledger: pd.DataFrame, calendar: pd.DatetimeIndex, now: pd.Time
     days_all = set(lg["date"])
     days_cnt = set(cnt["date"])
     out["late"] = sorted(days_all - days_cnt)
+    out["early"] = sorted(set(lg.loc[(pd.to_datetime(lg["decided_at"]) < lg["date"] + CUTOFF).to_numpy(), "date"]))
     out["last_written"] = str(lg["decided_at"].max())
     if not days_cnt:
         return out

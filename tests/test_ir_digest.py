@@ -249,6 +249,41 @@ def test_collection_notes_when_it_refreshed_the_list(tmp_path, monkeypatch):
     assert abs(C.list_refreshed(path) - datetime.now()) < timedelta(hours=10)       # 日本の時刻で控える（試験の機械の時刻とは、ずれてよい）
 
 
+def test_the_morning_collection_waits_for_the_line_and_the_one_at_noon_does_not(tmp_path, monkeypatch):
+    """8:00 の収集（--docs）が回線の無いまま空振りすると、その日の 13:05 の E1 の一覧に、前の夕方の数字が入らない（後から足せない）。"""
+    from cfdbot import netwait as W
+
+    root, m, path = collect_world(tmp_path, monkeypatch)
+    did = []
+    monkeypatch.setattr(W, "wait_for_net", lambda host, until=None, awake=0.0, **k: did.append((host, f"{until:%H:%M}", awake)) or True)
+    monkeypatch.setattr(C, "fetch_day", lambda day: did.append("一覧") or pd.DataFrame(columns=C.COLUMNS))
+    m.cmd_collect(collect_ns(root))                                                  # 13:05 の回の中の「情報収集」: 値段を取る所で、もう待っている
+    assert did == ["一覧"] * 5
+    did.clear()
+    monkeypatch.setattr(C, "collect_docs", lambda *a, **k: {"text": 0, "xbrl": 0, "missing": 0, "left": 0})
+    m.cmd_collect(collect_ns(root, docs=True, docs_days=30, max_docs=300))
+    assert did[0] == ("www2.jpx.co.jp", "12:30", 900) and did[1:6] == ["一覧"] * 5     # 13:05 の回に重ならない所まで待つ
+
+
+def test_a_collection_that_slept_into_the_next_morning_waits_again_for_that_day(tmp_path, monkeypatch):
+    from cfdbot import netwait as W
+
+    root, m, path = collect_world(tmp_path, monkeypatch)
+    t, limits, wakes = [pd.Timestamp("2026-12-28 08:00")], [], [pd.Timestamp("2026-12-29 08:30"), pd.Timestamp("2026-12-29 12:30")]
+
+    def wait(host, until=None, awake=0.0, **k):
+        limits.append(f"{until:%m-%d %H:%M}")
+        t[0] = wakes.pop(0)                                                              # 1 回目: 眠って次の朝に起きた。2 回目: その日の 12:30 までだめだった
+        return False
+
+    monkeypatch.setattr(W, "wait_for_net", wait)
+    monkeypatch.setattr(W, "jst_now", lambda: t[0])
+    monkeypatch.setattr(C, "fetch_day", lambda day: pd.DataFrame(columns=C.COLUMNS))
+    monkeypatch.setattr(C, "collect_docs", lambda *a, **k: {"text": 0, "xbrl": 0, "missing": 0, "left": 0})
+    m.cmd_collect(collect_ns(root, docs=True, docs_days=30, max_docs=300))
+    assert limits == ["12-28 12:30", "12-29 12:30"]
+
+
 def test_collection_keeps_the_old_note_when_a_day_could_not_be_fetched(tmp_path, monkeypatch, capsys):
     """一覧を取れなかった日があれば、「そろえた」とは控えない（ファイルを書き直しても、読む一覧が、途中の日を「そろった」と見ないように）。"""
     root, m, path = collect_world(tmp_path, monkeypatch)

@@ -129,6 +129,27 @@ def test_paper_report_judges_only_after_enough_days(tmp_path):
     assert any("ビットコイン" in ln for ln in lines)
 
 
+def test_report_says_when_the_latest_days_are_missing(tmp_path):
+    """止まっている間は日足も増えないので、表の「記録の無い日」には、いちばん新しい抜けが出ない。最後の記録と、今日の分の有る無しを、別の行で言う。"""
+    st = PaperStore(tmp_path)
+    bars = _bars("2026-12-01 21:00", 29, 5)                                             # いちばん新しい足は、日本の 12-30 の朝 6 時から
+    st.save_klines("BTC_JPY", bars)
+    st.append_log([{"logged_at": t + pd.Timedelta(hours=24.5), "symbol": "BTC_JPY", "bar_time": t, "close": c, "position": 0, "qty": 0.0,
+                    "bid": c, "ask": c, "spread_pct": 0.001} for t, c in zip(bars["time"], bars["close"])])
+
+    def line(when):
+        return next(ln for ln in paper_report(st, now=pd.Timestamp(when, tz="Asia/Tokyo").tz_convert("UTC"))[0] if "最後の記録" in ln)
+
+    assert "12-31 06:30" in line("2026-12-31 08:00") and "今日の分まである" in line("2026-12-31 08:00") and "⚠" not in line("2027-01-01 05:59")
+    assert "**⚠ 最後の記録: 2026-12-31 06:30（日本時間）。その後の 3 日分が、まだ無い" in line("2027-01-03 08:00")
+    assert "その後の 1 日分" in line("2027-01-01 06:00")
+    st.save_klines("ETH_JPY", bars)
+    st.append_log([{"logged_at": t + pd.Timedelta(hours=24.5), "symbol": "ETH_JPY", "bar_time": t, "close": c, "position": 0, "qty": 0.0,
+                    "bid": c, "ask": c, "spread_pct": 0.001} for t, c in zip(bars["time"][:-3], bars["close"])])
+    late = line("2026-12-31 08:00")                                                       # 1 つだけ遅れている銘柄を、名前で言う
+    assert "今日の分まである" in late and "**⚠ 遅れている: イーサリアム 3 日分**" in late and "ビットコイン" not in late
+
+
 # --------------------------------------------------------------------------- まとめ（同じリスク）の採点（2026-11-10 の直し）
 WARM, DAYS = 100, 300          # 記録の前からある日足（実物は 2018 年から）と、記録した日数（判定の 250 日以上）
 
