@@ -5,6 +5,8 @@
   引用カード
 - 数字の項目（stat）が 1 つだけで、ほかが出典（source）だけの段落は、今の統計のカード（比べる記号は
   折れ線、1 点は chart）。見出しは確かめた短い言い方（{{stat_name:鍵}}）
+- いくつかの統計を 1 枚にまとめるグラフの行（頭が「折れ線：」「増減：」。「なぜ」の回）のある
+  段落は、グラフのカード（graph_card）
 - それ以外で項目のある段落は、項目を層の順に並べた文字のカード（screen_card）
 - 項目の無い段落にはカードを作らない（語りに合う場面の絵。koten.visuals.scenes）
 - 文は台本の記号のまま持っている。ここで Resolver に差し込む。解けない記号は
@@ -22,9 +24,10 @@ from koten.media.prepare import (
     stat_card_spec,
     title_card_spec,
 )
+from koten.script.graphs import Graph, read_graph
 from koten.script.placeholders import Resolver, UnresolvedPlaceholder, is_saying, marks
 from koten.script.s_layers import SOURCE_HEAD
-from koten.script.s_marks import endpoints
+from koten.script.s_marks import endpoints, mark
 
 
 def _screen_by_seg(script: dict[str, Any]) -> dict[str, list[dict[str, str]]]:
@@ -127,6 +130,37 @@ def _single_stat(items: list[dict[str, str]]) -> str | None:
     return figures[0]["text"] if named and len(figures) == 1 and not others else None
 
 
+def _graph(items: list[dict[str, str]]) -> Graph | None:
+    """いくつかの統計を 1 枚にまとめるグラフの行があれば、その中身。"""
+    found = (read_graph(i["text"]) for i in items if i["kind"] == "stat")
+    return next((g for g in found if g), None)
+
+
+def _graph_card(
+    sid: str, graph: Graph, items: list[dict[str, str]], resolver: Resolver
+) -> CardSpec:
+    """グラフのカード。数と年は統計の行のまま、出典と注は台本の行。"""
+
+    def point(key: str) -> dict[str, str]:
+        label = resolver.resolve(mark("stat_year", key))  # 無い鍵は、ここで止まる
+        s = resolver.stats[key]
+        return {"year": str(s["year"]), "label": label, "value": str(s["value"])}
+
+    def texts(kind: str) -> list[str]:
+        return [resolver.resolve(i["text"]) for i in items if i["kind"] == kind]
+
+    rows = [{"name": name, "points": [point(k) for k in keys]} for name, keys in graph.rows]
+    stat = {
+        "shape": graph.shape,
+        "label": resolver.resolve(graph.title),
+        "unit": resolver.stats[graph.rows[0][1][0]].get("unit") or "",
+        "rows": rows,
+        "source": "　".join(texts("source")),
+        "notes": texts("note"),
+    }
+    return CardSpec(seg_id=sid, type="graph_card", stat=stat)
+
+
 def s_chart_answers(script: dict[str, Any], resolver: Resolver) -> list[dict[str, Any]]:
     """画面でグラフになる統計の答え（s_card_specs の chart・line_chart と同じ段落）。
     台本で出てきた順。説明欄の「を加工して作成」はこれから作る。"""
@@ -142,7 +176,15 @@ def s_chart_answers(script: dict[str, Any], resolver: Resolver) -> list[dict[str
     return out
 
 
+def s_graph_stats(script: dict[str, Any], resolver: Resolver) -> list[dict[str, Any]]:
+    """いくつかの統計を 1 枚にまとめるグラフに使った統計。台本で出てきた順。"""
+    graphs = (_graph(items) for items in _screen_by_seg(script).values())
+    return [resolver.stats[k] for g in graphs if g for _, keys in g.rows for k in keys]
+
+
 def _items_card(sid: str, items: list[dict[str, str]], resolver: Resolver) -> CardSpec:
+    if graph := _graph(items):
+        return _graph_card(sid, graph, items, resolver)
     if (text := _single_stat(items)) is not None:
         return _stat_card(sid, text, resolver)
     figures, named = _figures(items)

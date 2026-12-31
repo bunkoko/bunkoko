@@ -199,6 +199,7 @@ class CardSpec:
 
     seg_id: str
     # quote_card・title_card・chart・line_chart（比べる2点の折れ線。台本の visual は chart のまま）
+    # graph_card（いくつかの統計を 1 枚にまとめるグラフ）・screen_card
     type: str
     title: str = ""  # title_card：章のタイトル
     text: str = ""  # quote_card：一節の原文（旧仮名・くの字点もそのまま。縦書き）
@@ -212,7 +213,9 @@ class CardSpec:
     # chart：label・value・unit・survey・year（系列の1点は period_label も）。
     # line_chart：label・unit・survey・publisher・value1・value2・period_label1・period_label2・
     # year1・year2・points（同じ区切りの点。印の年は value ""）・cycle（数は DB の文字のまま）。
-    # 系列の記号は、画面の注があれば screen_year_notes（注の文の並び。出典の下に 1 行に 1 つ）も
+    # 系列の記号は、画面の注があれば screen_year_notes（注の文の並び。出典の下に 1 行に 1 つ）も。
+    # graph_card：shape（lines か change）・label・unit・rows（name と、年の順の points
+    # （year・label・value））・source（出典の行）・notes（注の文の並び）
     stat: dict[str, Any] | None = None
 
 

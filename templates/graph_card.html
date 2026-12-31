@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<!--
+  いくつかの統計を 1 枚にまとめるグラフのカード（1920×1080 を基準に作る。koten.visuals.cards が値を
+  差し込んで撮る）。題・グラフ・出典（「…を加工して作成」）・注を、上から順に置く。
+  グラフ（SVG）は koten.visuals.graphs が、統計の数から作る：折れ線（2 本まで。両端に名前と数）と、
+  増減の棒（増えた分は上、減った分は下）。黄色は 2 本目の線と増えた棒、水色は 1 本目の線と減った棒。
+  外のフォント・画像・スクリプトは読まない。#fit の中が枠に収まるまで --fs を下げる
+  （題・出典・注が小さくなる。グラフは残りの高さに収める）。
+-->
+<style>
+  :root {
+    --fs: 48px;
+    --bg: #1c2024;
+    --ink: #eee7d8;
+    --sub: #c4b58e;
+    --muted: #8e8c85;
+    --quiet: #c9c3b6;
+    --one: #86cff5;
+    --two: #f0c46a;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 100vw; height: 100vh; overflow: hidden; }
+  body {
+    background: radial-gradient(ellipse at 50% 45%, #262b30 0%, var(--bg) 72%);
+    color: var(--ink);
+    font-family: "Hiragino Mincho ProN", "Hiragino Mincho Pro", "Yu Mincho", "YuMincho",
+      "Noto Serif CJK JP", "Noto Serif JP", "IPAexMincho", "IPAMincho",
+      "Noto Sans CJK JP", "IPAexGothic", "IPAGothic", serif;
+  }
+  .card {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  #fit {
+    width: 1560px;
+    height: 880px;
+    display: flex;
+  }
+  .text {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+  }
+  .label {
+    flex: none;
+    max-width: 100%;
+    font-size: var(--fs);
+    line-height: 1.5;
+    letter-spacing: 0.04em;
+    word-break: auto-phrase;
+    text-wrap: balance;
+    overflow-wrap: anywhere;
+  }
+  .source {
+    flex: none;
+    max-width: 100%;
+    color: var(--muted);
+    font-size: calc(var(--fs) * 0.66);
+    line-height: 1.5;
+    font-family: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic", "YuGothic",
+      "Noto Sans CJK JP", "Noto Sans JP", "IPAexGothic", "IPAGothic", sans-serif;
+    overflow-wrap: anywhere;
+  }
+  .graph {
+    flex: 1 1 0;
+    min-height: 580px;
+    width: 100%;
+    margin: calc(var(--fs) * 0.7) 0 calc(var(--fs) * 0.4);
+    overflow: visible;
+  }
+  .graph text {
+    font-family: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic", "YuGothic",
+      "Noto Sans CJK JP", "Noto Sans JP", "IPAexGothic", "IPAGothic", sans-serif;
+    fill: var(--ink);
+    font-weight: 700;
+    paint-order: stroke;
+    stroke: var(--bg);
+    stroke-width: 8px;
+    stroke-linejoin: round;
+  }
+  .graph .value { font-weight: 900; }
+  .graph .year, .graph .zero { fill: var(--quiet); }
+  .graph .axis { stroke: var(--quiet); stroke-width: 3px; }
+  .graph .line { fill: none; stroke-width: 9px; stroke-linejoin: round; stroke-linecap: round; }
+  .graph .dot { stroke: var(--bg); stroke-width: 5px; }
+  .graph .line.one { stroke: var(--one); }
+  .graph .line.two { stroke: var(--two); }
+  .graph .one:not(.line), .graph .down { fill: var(--one); }
+  .graph .two:not(.line), .graph .up { fill: var(--two); }
+  .notes {
+    flex: none;
+    max-width: 100%;
+    margin-top: calc(var(--fs) * 0.15);
+    color: var(--muted);
+    font-size: max(calc(var(--fs) * 0.52), 24px);
+    line-height: 1.5;
+    font-family: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic", "YuGothic",
+      "Noto Sans CJK JP", "Noto Sans JP", "IPAexGothic", "IPAGothic", sans-serif;
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+  }
+  .notes:empty { display: none; }
+  /* 読点などで分けたまとまり（cards.phrases）。1 行に入らないときは、まとまりのあいだで折り返す */
+  .ph { display: inline-block; max-width: 100%; }
+  .keep, .source .ph { max-width: none; white-space: nowrap; }
+</style>
+</head>
+<body>
+<main class="card">
+  <div id="fit"><div class="text">
+    <div class="label">${label}</div>
+    ${graph}
+    <div class="source">${source}</div>
+    <div class="notes">${notes}</div>
+  </div></div>
+</main>
+</body>
+</html>

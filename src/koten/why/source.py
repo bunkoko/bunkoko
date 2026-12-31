@@ -16,6 +16,8 @@ from typing import Any
 
 import yaml
 
+from koten.script.graphs import NAMES as GRAPH_NAMES
+from koten.script.graphs import parse_graph
 from koten.why.numbers import Number, NumberError, read_numbers
 
 WHYS_DIR = "whys"
@@ -39,6 +41,7 @@ ITEM = re.compile(r"> ?(?P<label>[^：:\s]{1,4})：(?P<text>.+)$")
 ITEM_KINDS = {
     "数字": "figure",
     "グラフ": "chart",
+    **{name: shape for shape, name in GRAPH_NAMES.items()},  # いくつかの統計を 1 枚にまとめるグラフ
     "計算": "calc",
     "推定": "guess",
     "研究": "finding",
@@ -265,6 +268,9 @@ def _parse_body(body: str) -> tuple[list[Chapter], list[str]]:
                 bad.append(f"画面の文字は「> 数字：…」の形で書く（{line[:30]}）")
             elif kind == "chart" and not CHART.match(m["text"].strip()):
                 bad.append(f"グラフは、比べる統計の記号（系列@年~年）だけを書く（{line[:40]}）")
+            elif kind in GRAPH_NAMES and not parse_graph(kind, m["text"]):
+                form = f"> {m['label']}：何の数か　名前＝統計の ID・統計の ID／名前＝…"
+                bad.append(f"{m['label']}は「{form}」の形で書く（{line[:40]}）")
             elif kind == "finding" and not STUDY.match(m["text"].strip()):
                 bad.append(f"研究は、研究の一覧の番号（FN-…）だけを書く（{line[:40]}）")
             elif not paras or paras[-1].kind == "cat":

@@ -102,13 +102,16 @@ SPEC §8.8 G7・§8.9 音声・§8.10 映像・§8.11 公開用キット・§8.1
 `line_chart_card.html`（段2：比べる2点の記号の折れ線。見出し・単位・その系列の同じ区切りの年の線と点・
 比べる2点の印と数と期・横軸の両端の期・「出典：「調査名」（作成機関）を加工して作成」。SVG はテンプレートの
 中に書き、`line_chart_values` が数から作った座標の文字と DB の文字だけを差し込む）、
+`graph_card.html`（「なぜ」の回の「折れ線」「増減」。いくつかの統計を 1 枚にまとめるグラフ。SVG は
+`koten.visuals.graphs` が統計の数から作り、題・出典・注と一緒に差し込む。2026-12-31）、
 `thumb.html`（1280×720。ChatGPT の絵を全面に敷き、左に小さい行と大きい行の文字を重ねる。主役は数字・
 悩みの言葉・回の問いの 3 通り。絵がまだ無い回は、`templates/thumb/` の SVG を明るい地と黒地で使う。
 2026-12-29 オーナー）。差し込みは `string.Template`（$name）で、値はすべてエスケープ。
 外のファイルを読まない（写真は file:// の絶対パスか data: URI）。
 
-- CardSpec の type は quote_card・title_card・chart・line_chart。line_chart は台本の visual が chart の段落の
-  うち、比べる2点の記号のもの（prepare.card_specs が選ぶ。ショットリストは visual の chart のまま）。
+- CardSpec の type は quote_card・title_card・chart・line_chart・graph_card・screen_card。line_chart は
+  台本の visual が chart の段落のうち、比べる2点の記号のもの（prepare.card_specs が選ぶ。ショットリストは
+  visual の chart のまま）。
 - `line_chart_values(stat) -> dict[str, str]`：横軸は x(年)＝100＋(年−最初の年)÷(最後の年−最初の年)×1360、
   縦軸は y(数)＝640−(数−下の端)÷(上の端−下の端)×560（下の端は 0。負の数があればその最小。上の端は
   数の最大×1.1）。座標は小数1桁。印の年と、前の点との間が刻み（cycle。0 なら 1）より長いところで

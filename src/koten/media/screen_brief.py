@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Any
 from koten.llm import ChatLLM, LLMError, fill, load_prompt, parse_json_object
 from koten.media.model import CardSpec, VoiceManifest
 from koten.sayings import ID as SAYING_ID
+from koten.script.graphs import CHANGE, change_text
 from koten.script.placeholders import (
     FINDING_KINDS,
     PROPOSAL_KINDS,
@@ -148,6 +149,21 @@ def _stat_texts(spec: CardSpec) -> tuple[str, list[str]]:
     return "昔と今の数字", [*out, v["source"], *notes]
 
 
+def _graph_texts(stat: Mapping[str, Any]) -> tuple[str, list[str]]:
+    """いくつかの統計のグラフ：題・線か棒ごとの数・出典・注。"""
+    unit = str(stat["unit"])
+    rows = []
+    for r in stat["rows"]:
+        points = r["points"]
+        if stat["shape"] == CHANGE:
+            a, b = (x["value"] for x in points)
+            body = f"{change_text(a, b, unit)}（{a}{unit} → {b}{unit}）"
+        else:
+            body = "→ ".join(f"{x['value']}{unit}（{x['label']}）" for x in points)
+        rows.append(f"{r['name']}：{body}")
+    return "昔と今の数字", [stat["label"], *rows, stat["source"], *stat["notes"]]
+
+
 def _line_kind(lines: Sequence[Mapping[str, str]]) -> str:
     kinds = {x["kind"] for x in lines}
     for key, name in (
@@ -171,6 +187,8 @@ def card_texts(spec: CardSpec, ref: str = "") -> tuple[str, list[str]]:
     """文字の画面の種類と、出す文字。ref は台本の段落の visual.ref（名言か物語の一節か）。"""
     if spec.type in ("chart", "line_chart"):
         return _stat_texts(spec)
+    if spec.type == "graph_card":
+        return _graph_texts(spec.stat or {})
     if spec.type == "screen_card":
         return _line_kind(spec.lines), [x["text"] for x in spec.lines if x["text"]]
     lines = "／".join(x.strip() for x in spec.text.split("\n") if x.strip())

@@ -9,6 +9,7 @@
   切らずにそのまま撮って、警告を出す
 - 比べる2点の折れ線（line_chart）は、点の数から座標の文字をコードが作り、テンプレートの SVG に
   差し込む（line_chart_values。数の文字は DB のまま）
+- いくつかの統計を 1 枚にまとめるグラフ（graph_card）は、SVG をコードが作る（koten.visuals.graphs）
 - サムネイルは、ChatGPT の絵（koten.visuals.drawn がそろえた PNG）を全面に敷き、左の空いた所に
   確かめた文字を重ねる。絵がまだ無い回は、templates/thumb/ の場面の絵を使う
 - 系列の数のカード（chart の系列の1点・line_chart）は、出典の下に画面の注（答えの
@@ -32,6 +33,7 @@ from koten.media.model import CardSpec, ThumbSpec
 from koten.script.s_layers import SCREEN_KINDS
 from koten.stats.series import note_lines, to_decimal
 from koten.visuals.drawn import DrawnError, look, read_rgb
+from koten.visuals.graphs import graph_svg
 
 if TYPE_CHECKING:
     from koten.visuals.listener import CatFrame
@@ -41,6 +43,7 @@ CARD_TEMPLATES = {
     "title_card": "title_card.html",
     "chart": "chart_card.html",
     "line_chart": "line_chart_card.html",
+    "graph_card": "graph_card.html",
     "screen_card": "screen_card.html",
 }
 OVERLAY_TEMPLATE = "listener_overlay.html"  # 聞き手の猫の重ね絵
@@ -64,6 +67,7 @@ SIZES = {
 SIZES["screen_card"] = (60, 54, 48, 43, 39, 35, 32, 29, 26, 23)
 SIZES["listener"] = (38, 34, 30, 27, 24)  # 聞き手の猫の吹き出し
 SIZES["line_chart"] = SIZES["chart"]  # 折れ線のカードの見出しと出典（線と点の大きさは決まり）
+SIZES["graph_card"] = SIZES["chart"]  # いくつかの統計のグラフの、題と出典
 DESIGN_HEIGHT = 1080  # カードのテンプレートの基準の高さ
 THUMB_SIZE = (1280, 720)
 THUMB_LEFT, THUMB_GAP = 48, 28  # 文字の左の余白・文字と絵のあいだ（px）
@@ -369,6 +373,18 @@ def card_page(spec: CardSpec, template: str, *, cat: bool = False) -> tuple[str,
             raise CardError(f"{spec.seg_id}：{e}") from e
         values = {**values, "label": phrases(values["label"]), "notes": screen_notes(stat)}
         return fill(template, values, raw=("label",)), SIZES["line_chart"]
+    if spec.type == "graph_card":
+        stat = spec.stat or {}
+        source = str(stat.get("source") or "").strip()
+        if not stat.get("rows") or not source:
+            raise CardError(f"{spec.seg_id}：グラフのカードに数字か出典がありません")
+        values = {
+            "label": phrases(str(stat.get("label") or "").strip()),
+            "graph": graph_svg(stat),
+            "source": phrases(source, dot=True),
+            "notes": "\n".join(stat.get("notes") or []),
+        }
+        return fill(template, values, raw=("label", "graph", "source")), SIZES["graph_card"]
     raise CardError(f"{spec.seg_id}：カードの種類「{spec.type}」は作れません")
 
 

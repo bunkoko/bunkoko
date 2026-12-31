@@ -44,6 +44,21 @@ svg.chart .end { font-size: 60px; transform: translateY(22px); }
 svg.chart .line { stroke-width: 9px; }
 svg.chart .dots { stroke-width: 24px; }
 
+/* いくつかの統計のグラフ：横と縦は 2 対 1。文字を置ける幅に描き、題と出典が大きく入るまで少し縮める
+   （420px より低くしない。中の字を 24px より大きく保つ） */
+svg.graph {
+  flex: 0 1 auto;
+  width: auto;
+  max-width: 100%;
+  height: calc(var(--room) / 2);
+  min-height: min(calc(var(--room) / 2), 420px);
+  margin: calc(var(--fs) * 0.4) 0;
+}
+svg.graph text { text-shadow: none; stroke-width: 12px; }
+.graph_card .text > .source { margin-top: 0; }
+.graph_card .source .ph { white-space: nowrap; }
+.graph_card .notes { font-size: max(calc(var(--fs) * 0.52), 24px); }
+
 /* 文が並ぶ画面 */
 .line { line-height: 1.45; }
 .line.finding, .line.senjin, .line.thesis, .line.story, .line.fact, .line.words { color: var(--ink); font-weight: 700; }

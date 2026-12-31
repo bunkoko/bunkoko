@@ -139,6 +139,11 @@ def _add_rows(path: Path, rows: list[dict[str, str]]) -> None:
         csv.DictWriter(f, fieldnames=columns, restval="").writerows(rows)
 
 
+def more_stats(config_dir: Path, *rows: tuple[str, str, str]) -> None:
+    """why_config の数字の一覧に、同じ調査の行（ID・数・年）を足す。"""
+    _add_rows(config_dir / "stats.csv", [_stat(*row) for row in rows])
+
+
 def words_row(*, accepted: bool = True, **vals):
     """昔の人の言葉の行（accepted は、オーナーが「はい」と押したか）。"""
     row = saying(

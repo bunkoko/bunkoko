@@ -19,6 +19,7 @@ from koten.findings import FINDING_SEC
 from koten.media.details import detail_lines
 from koten.media.model import CardSpec, ClassicSource, KitInput, Line, split_sentences
 from koten.sayings import TRANSLATED, Saying
+from koten.script.graphs import MADE
 from koten.script.placeholders import (
     FINDING_SAY_KINDS,
     NUMBER_KINDS,
@@ -507,7 +508,7 @@ def kit_input(
     if note := data_notice(stats=bool(ids["stats"]), findings=bool(ids["findings"])):
         notices.append(note)
     # グラフを描いた回だけ（形式 S は画面の文字の層から実際に描くグラフ。A〜D は visual が chart）
-    if _charted_series(script, resolver):
+    if _charted_series(script, resolver) or _graph_stats(script, resolver):
         notices.append(NOTICE_CHART)
     if ids["refs"]:
         notices.append(NOTICE_REFS)
@@ -580,6 +581,22 @@ def _charted_series(script: dict[str, Any], resolver: Resolver) -> list[dict[str
     return out
 
 
+def _graph_stats(script: dict[str, Any], resolver: Resolver) -> list[dict[str, Any]]:
+    """いくつかの統計を 1 枚にまとめるグラフ（「なぜ」の回の折れ線・増減）に使った統計。"""
+    if script.get("format") != "S":
+        return []
+    from koten.media.s_screens import s_graph_stats
+
+    return s_graph_stats(script, resolver)
+
+
+def _made(s: dict[str, Any]) -> str:
+    """グラフにした統計・割って作った統計の「…を加工して作成」。"""
+    if s.get("kind") in SERIES_KINDS:
+        return f"{_survey_head(s)}{MADE}"
+    return f"{cite(s.get('survey') or s.get('label') or '', s.get('url') or '')}{MADE}"
+
+
 def _data_lines(
     script: dict[str, Any],
     resolver: Resolver,
@@ -594,7 +611,8 @@ def _data_lines(
     - 系列：系列ごとに1行「「調査名」（作成機関）使った期　URL」。使った期は、その系列の記号の期
       （比べる2点は2つ）を年の順に「・」で、重ねない
     - グラフ（visual が chart）の段落で使った系列は、全部の行のあとに、はじめて使った順で
-      「「調査名」（作成機関）を加工して作成」を、調査と作成機関の組ごとに1回
+      「「調査名」（作成機関）を加工して作成」を、調査と作成機関の組ごとに1回。いくつかの統計を
+      1 枚にまとめるグラフは、stats.csv の行も「調査名（役所の名前）を加工して作成」を1回
     - 割合の系列（source_kind が derived。元の数を割って作った数）は、グラフがあってもなくても、
       そのあとに同じ文を、使った順で（同じ調査と作成機関では2回書かない。設計 §6.10・D-039）
 
@@ -614,17 +632,12 @@ def _data_lines(
             url, y = s.get("url") or "", str(s.get("year") or "").strip().removesuffix("年")
             line = f"{cite(s.get('survey') or s.get('label') or '', url, y)}　{url}".strip()
         lines += [x for x in credit(s, line, publishers) if x not in lines]
-    for s in _charted_series(script, resolver):
-        if s.get("kind") in SERIES_KINDS:
-            made = f"{_survey_head(s)}を加工して作成"
-            if made not in lines:
-                lines.append(made)
-    for _, s in answers:
-        if s.get("kind") in SERIES_KINDS and s.get("source_kind") == DERIVED:
-            made = f"{_survey_head(s)}を加工して作成"
-            if made not in lines:
-                lines.append(made)
-    return lines
+    charted = [s for s in _charted_series(script, resolver) if s.get("kind") in SERIES_KINDS]
+    divided = [
+        s for _, s in answers if s.get("kind") in SERIES_KINDS and s.get("source_kind") == DERIVED
+    ]
+    made = [_made(s) for s in (*charted, *_graph_stats(script, resolver), *divided)]
+    return list(dict.fromkeys([*lines, *made]))
 
 
 def s_chapter_ranges(script: dict[str, Any], tolerance: float) -> dict[str, tuple[float, float]]:

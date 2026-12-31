@@ -22,6 +22,8 @@ from koten.script.gates import (
     TITLE_REF_NG,
     resolver_for,
 )
+from koten.script.graphs import HEADS as GRAPH_HEADS
+from koten.script.graphs import graph_problems
 from koten.script.placeholders import (
     FINDING_KINDS,
     NUMBER_KINDS,
@@ -45,7 +47,7 @@ from koten.script.s_checks import (
 from koten.script.s_marks import Sentence, sentences
 from koten.stats.keys import parse_key
 from koten.vague import pointing_phrases, vague_phrases
-from koten.why.build import para_texts
+from koten.why.build import graph_of, para_texts
 from koten.why.numbers import (
     CONVERSIONS,
     NumberError,
@@ -56,7 +58,7 @@ from koten.why.numbers import (
     parts,
     say_problem,
 )
-from koten.why.source import Chapter, Para, Why
+from koten.why.source import Chapter, Item, Para, Why
 
 if TYPE_CHECKING:
     from koten.script.data import EpisodeData
@@ -228,12 +230,18 @@ def _without_plain(c: _Ctx, text: str) -> str:
     return t
 
 
+def _typed(item: Item) -> str:
+    """画面の文字のうち、人が書いた文（グラフは、統計の ID を除いた、題と名前）。"""
+    graph = graph_of(item)
+    return graph.words if graph else item.text
+
+
 def _numbers(c: _Ctx) -> None:
     """記号の外に直接書いた数は、章で使った台帳の行にある数か、plain に理由を書いた言い方だけ。"""
     for ch in c.why.chapters:
         known = _pairs(_ledger_text(c, ch))
         rows = [("", ch.title)] + [(p.kind, p.text) for p in ch.paras]
-        rows += [(i.kind, i.text) for p in ch.paras for i in p.items if i.kind not in KEYS_ONLY]
+        rows += [(i.kind, _typed(i)) for p in ch.paras for i in p.items if i.kind not in KEYS_ONLY]
         for kind, text in rows:
             for m in TYPED.finditer(NOT_NUMBER.sub("\0", _without_plain(c, text))):
                 pair = (_value(m["n"]), m["unit"]) if m["n"] else None
@@ -320,12 +328,18 @@ def _screens(c: _Ctx) -> None:
                     "グラフの段落に、ほかの画面の文字を付けない（グラフにならない）",
                     p.text,
                 )
+            graphs = [k for k in kinds if k in GRAPH_HEADS]
+            if graphs and (len(graphs) > 1 or set(kinds) - {*graphs, "note"}):
+                c.add(_where(ch), "グラフの段落に、注のほかの画面の文字を付けない", p.text)
             if "answer" in kinds and "question" not in kinds:
                 c.add(_where(ch), "答えの画面には、問い（> 問い：）も一緒に出す", p.text)
             for i in p.items:
                 bare = PLACEHOLDER.sub("", i.text)
                 if i.kind in KEYS_ONLY:
                     continue
+                if graph := graph_of(i):
+                    for bad in graph_problems(graph, c.data.stats):
+                        c.add(_where(ch), bad, graph.words)
                 if i.kind == "source" and bare.strip("・　 "):
                     c.add(_where(ch), "出典は記号だけで書く（台帳から入る）", i.text)
                 if i.kind == "fact" and "fact" not in {k for k, _ in marks(i.text)}:
@@ -340,7 +354,7 @@ def _screens(c: _Ctx) -> None:
                     c.add(_where(ch), "何の数かと、数のあいだに全角の空白を置く", i.text)
                 if i.kind == "figure" and not _dated(i.text):
                     c.add(_where(ch), "数字の画面に、いつの数か（年）が無い", i.text)
-                _apart(c, _where(ch), "画面の文字", i.text)
+                _apart(c, _where(ch), "画面の文字", _typed(i))
 
 
 def _studies(c: _Ctx) -> None:

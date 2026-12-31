@@ -21,10 +21,7 @@ numbers:
   noon_2021: {calc: "[shakai_work1230_2021]", unit: "%", say: 四十二人}
   evening_2011: {calc: "[shakai_work1800_2011]", unit: "%", say: 五十人}
   noon_2011: {calc: "[shakai_work1230_2011]", unit: "%", say: 三十二人}
-  less_morning: {calc: "[shakai_work0009_2011] - [shakai_work0009_2021]", unit: 分, digits: 1}
-  less_forenoon: {calc: "[shakai_work0912_2011] - [shakai_work0912_2021]", unit: 分, digits: 1}
   more_noon: {calc: "[shakai_work1213_2021] - [shakai_work1213_2011]", unit: 分, digits: 1}
-  less_afternoon: {calc: "[shakai_work1317_2011] - [shakai_work1317_2021]", unit: 分, digits: 1}
   less_evening: {calc: "[shakai_work1724_2011] - [shakai_work1724_2021]", unit: 分, digits: 1}
   full_2018: {calc: "[works_2019_overload_regular]", unit: "%", say: 三割近く}
   full_2025: {calc: "[works_2026_overload_regular]", unit: "%", say: 三割近く}
@@ -105,12 +102,10 @@ Aさんだけの話だろうか。総務省の社会生活基本調査を開い�
 ## ほんとうか｜残業が減った裏で増えていた時間
 
 さて、お待ちかねの、昼ごはんの時間である。昼の十二時半に働いていた正社員は、{{stat_year:shakai_work1230_2011}}には百人のうち{{num:noon_2011}}だった。お店のように、昼がいちばん忙しい仕事もあるから、ゼロにはならない。それでも、夕方の六時よりはずっと少なかったのだ。それが十年で、夕方は減り、昼は増えて、とうとう同じくらいの人数になった。
-> 数字：平日の昼12時半に仕事をしていた正社員　{{stat_value:shakai_work1230_2011}}（{{stat_year:shakai_work1230_2011}}）→ {{stat_value:shakai_work1230_2016}}（{{stat_year:shakai_work1230_2016}}）→ {{stat_value:shakai_work1230_2021}}（{{stat_year:shakai_work1230_2021}}）
-> 数字：平日の夕方6時に仕事をしていた正社員　{{stat_value:shakai_work1800_2011}}（{{stat_year:shakai_work1800_2011}}）→ {{stat_value:shakai_work1800_2016}}（{{stat_year:shakai_work1800_2016}}）→ {{stat_value:shakai_work1800_2021}}（{{stat_year:shakai_work1800_2021}}）
+> 折れ線：平日に仕事をしていた正社員の割合　夕方6時＝shakai_work1800_2011・shakai_work1800_2016・shakai_work1800_2021／昼12時半＝shakai_work1230_2011・shakai_work1230_2016・shakai_work1230_2021
 
 働く人が増えたのは、昼だけなのだろうか。{{stat_year:shakai_work1213_2011}}の一日と、{{stat_year:shakai_work1213_2021}}の一日を並べて、朝からめくってみる。朝は増えていない。午前も、午後もだ。夕方からあとは大きく減っている。はっきり増えたのは、昼の十二時から一時まで。昼休みの時間だけだった。
-> 計算：正社員が平日に働いた時間の、2011年から2021年への変わり方（平均）　朝9時まで {{val:less_morning}}減／9時〜12時 {{val:less_forenoon}}減／昼12時〜1時 {{val:more_noon}}増／1時〜5時 {{val:less_afternoon}}減／夕方5時からあと {{val:less_evening}}減
-> 出典：{{stat_src:shakai_work1213_2021}}
+> 増減：正社員が平日に働いた時間の、2011年から2021年への変わり方（平均）　朝9時まで＝shakai_work0009_2011・shakai_work0009_2021／9時〜12時＝shakai_work0912_2011・shakai_work0912_2021／昼12時〜1時＝shakai_work1213_2011・shakai_work1213_2021／1時〜5時＝shakai_work1317_2011・shakai_work1317_2021／夕方5時から＝shakai_work1724_2011・shakai_work1724_2021
 
 猫：コロナのころは、うちの人、ずっと家にいたよ。ひざには乗せてくれなかったけど。
 

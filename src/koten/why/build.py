@@ -21,6 +21,8 @@ from koten.plan.planner import PLAN_SCHEMA_VERSION_S, insert_episode
 from koten.plan.targets import read_targets
 from koten.sayings import read_sayings, saying_sha
 from koten.script.gates import resolver_for
+from koten.script.graphs import HEADS as GRAPH_HEADS
+from koten.script.graphs import MADE, Graph, parse_graph
 from koten.script.placeholders import (
     FINDING_KINDS,
     NUMBER_KINDS,
@@ -42,6 +44,7 @@ from koten.script.s_layers import (
 from koten.script.s_marks import mark
 from koten.script.s_writer import S_SCHEMA_VERSION
 from koten.stats.keys import key_sha, parse_key, resolve_key
+from koten.stats.series import note_lines
 from koten.why import FLOW
 from koten.why.numbers import Number, assumptions, ledger_keys, number_row
 from koten.why.source import Chapter, Item, Para, Why, WhyError
@@ -53,6 +56,7 @@ if TYPE_CHECKING:
 CALC_HEAD = "計算："  # 調査の数を、割り算などで言いかえた画面と説明欄の頭
 GUESS_HEAD = "推定："  # 推定の画面と説明欄の頭（その 1 枚だけで、調査の数字でないと分かるように）
 HEADS = {
+    **GRAPH_HEADS,
     "calc": CALC_HEAD,
     "guess": GUESS_HEAD,
     "source": SOURCE_HEAD,
@@ -63,6 +67,7 @@ HEADS = {
 # ファイルの画面の文字の種類 → 台本の画面の層の種類
 SCREEN = {
     "figure": "stat",
+    **dict.fromkeys(GRAPH_HEADS, "stat"),
     "calc": "stat",
     "guess": "stat",
     "fact": "fact",
@@ -84,10 +89,17 @@ def why_sha(text: str) -> str:
 # --- 使った記号 ---------------------------------------------------------------
 
 
+def graph_of(item: Item) -> Graph | None:
+    """「折れ線」「増減」の中身。ほかの画面の文字なら None。"""
+    return parse_graph(item.kind, item.text) if item.kind in GRAPH_HEADS else None
+
+
 def item_lines(item: Item) -> list[str]:
-    """画面の文字の行。グラフは折れ線の行、研究は「何が分かったか・調べた人・注意」の 3 行。"""
+    """画面の文字の行。グラフは数と年の行、研究は「何が分かったか・調べた人・注意」の 3 行。"""
     if item.kind == "chart":
         return chart_lines(item.text)
+    if graph := graph_of(item):
+        return [graph.line()]
     if item.kind == "finding":
         return [
             mark("finding_say", item.text),
@@ -109,7 +121,8 @@ def shown_keys(p: Para) -> list[str]:
         if item.kind == "chart":
             out.append(item.text)
         else:
-            out += [k for kind, k in marks(item.text) if kind in ("stat", "stat_value")]
+            found = (m for line in item_lines(item) for m in marks(line))
+            out += [k for kind, k in found if kind in ("stat", "stat_value")]
     return list(dict.fromkeys(out))
 
 
@@ -268,7 +281,11 @@ def _para_screen(p: Para, data: EpisodeData) -> list[tuple[str, str]]:
         elif item.kind == "finding":
             rows += [("finding", line) for line in item_lines(item)]
         else:
-            rows.append((SCREEN[item.kind], HEADS.get(item.kind, "") + item.text))
+            head = HEADS.get(item.kind, "")
+            rows += [(SCREEN[item.kind], head + line) for line in item_lines(item)]
+        if graph := graph_of(item):  # 系列の年の断り（「グラフ」と同じように、画面にも出す）
+            stats = (data.stats.get(k) or {} for _, keys in graph.rows for k in keys)
+            rows += [("note", n) for n in dict.fromkeys(n for s in stats for n in note_lines(s))]
 
     def survey(key: str) -> tuple[str, str]:
         s = data.stats.get(key) or {}
@@ -285,7 +302,8 @@ def _para_screen(p: Para, data: EpisodeData) -> list[tuple[str, str]]:
         if s["role"] == "confirm"
     ]
     if sources:
-        rows.append(("source", SOURCE_HEAD + "・".join(dict.fromkeys(sources))))
+        made = MADE if any(i.kind in GRAPH_HEADS for i in p.items) else ""
+        rows.append(("source", SOURCE_HEAD + "・".join(dict.fromkeys(sources)) + made))
     return rows
 
 
