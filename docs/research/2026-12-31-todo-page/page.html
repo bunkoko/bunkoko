@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>あなたのやること</title>
+<meta name="claude:search" content="動画づくりで、オーナー本人がすることの一覧（やることリスト、チェックリスト）。いますぐできるもの、Claude が知らせたあとにするもの、2 本目と 3 本目、急がないもの、週に 1 回のバックアップに分けて並べる。ChatGPT に絵を頼む文と見本の絵、チャンネルの説明の文、Mac に貼る 1 行がコピーのボタンと一緒に置いてある。終わったものにチェックを入れると保存される。暗い灰色の地にクリーム色の文字。">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{color-scheme:dark;--bg:#1c2024;--up:#262b31;--ink:#eee7d8;--soft:#b9b3a6;--line:#5a6068;--key:#86cff5;--sun:#f0c46a}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.8 "Hiragino Sans","Hiragino Kaku Gothic ProN","Yu Gothic","Noto Sans JP",sans-serif;overflow-x:clip;line-break:strict}
+header,main,footer{max-width:780px;margin:0 auto;padding-left:20px;padding-right:20px}
+header{padding-top:32px;display:grid;grid-template-columns:minmax(0,1fr) 116px;gap:0 20px;align-items:end}
+header img{width:116px;display:block}
+h1{font-size:clamp(30px,7vw,44px);line-height:1.3;margin:0 0 10px}
+h2{font-size:clamp(22px,4.8vw,27px);line-height:1.45;margin:56px 0 4px;text-wrap:balance;word-break:auto-phrase}
+h3{font-size:19px;line-height:1.55;margin:0;text-wrap:pretty;word-break:auto-phrase}
+p,ol,ul,dl,dd{margin:0}
+.lead{padding-bottom:18px}
+a{color:var(--key)}
+.soft{color:var(--soft);font-size:15px;line-height:1.7}
+.state{position:sticky;top:0;z-index:1;background:var(--bg);border-bottom:1px solid var(--line)}
+.state div{max-width:780px;margin:0 auto;padding:9px 20px;display:flex;flex-wrap:wrap;gap:0 16px;justify-content:space-between;align-items:baseline;line-height:1.6}
+.state b{font-variant-numeric:tabular-nums}
+.state output{font-size:14px;color:var(--soft)}
+.state i{display:block;height:4px;width:0;background:var(--key)}
+article{border-top:1px solid var(--line);display:grid;grid-template-columns:30px minmax(0,1fr);gap:0 14px;align-items:start}
+article>input[type=checkbox]{margin-top:16px}
+article.week{grid-template-columns:1fr}
+h2+.soft{margin-bottom:14px}
+.tick{display:grid;grid-template-columns:30px minmax(0,1fr);gap:0 14px;align-items:start;cursor:pointer;min-height:44px}
+input[type=checkbox]{appearance:none;width:30px;height:30px;margin:0;border:2px solid var(--soft);border-radius:7px;background:var(--up);cursor:pointer;display:grid;place-content:center}
+input[type=checkbox]::before{content:"";width:16px;height:9px;border:solid #1c2024;border-width:0 0 4px 4px;transform:translateY(-2px) rotate(-45deg) scale(0)}
+input[type=checkbox]:checked{background:var(--key);border-color:var(--key)}
+input[type=checkbox]:checked::before{transform:translateY(-2px) rotate(-45deg) scale(1)}
+.when{display:inline-block;font-size:14px;line-height:1.6;color:var(--sun);font-weight:700}
+.how>summary{padding:15px 0;color:var(--ink);display:grid;grid-template-columns:minmax(0,1fr) 14px;gap:14px;align-items:center}
+.how>summary::before{order:2}
+.how>summary:hover h3{color:var(--key)}
+.body{padding:2px 0 28px}
+.body>*+*{margin-top:14px}
+ul{padding-left:1.4em}
+ol{padding-left:2em;list-style-type:katakana}
+li+li{margin-top:.35em}
+article.done h3{color:var(--soft);text-decoration:line-through;text-decoration-thickness:1px}
+button,.go{font:inherit;font-size:16px;font-weight:700;line-height:1.5;min-height:46px;border:0;border-radius:8px;background:var(--key);color:#1c2024;cursor:pointer;padding:10px 18px;text-decoration:none;display:inline-block}
+button:hover,.go:hover{background:#a5dcf8}
+.said{display:block;font-size:14px;line-height:1.6;color:var(--key);min-height:1.6em}
+.pics{display:grid;grid-template-columns:1fr 1fr;gap:14px;padding:0;list-style:none}
+.pics li{margin:0;font-size:14px;line-height:1.6;color:var(--soft)}
+.pics img{display:block;width:100%;border-radius:6px;border:1px solid var(--line);margin-bottom:4px}
+.rows{list-style:none;padding:0}
+.rows li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 14px;align-items:center;border-top:1px solid #3a4047;padding:10px 0;margin:0}
+.rows .tick{align-items:center}
+.rows b{display:block;font-size:14px;line-height:1.5;color:var(--soft);font-weight:400}
+.rows span{line-height:1.5;font-size:16px}
+.rows button{background:var(--up);color:var(--key);border:2px solid var(--line);padding:8px 14px}
+.rows button:hover{border-color:var(--key)}
+.rows .said{grid-column:1/-1;min-height:0}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#14171a;border-radius:8px;padding:14px 16px;margin:8px 0 0;font:14px/1.75 inherit;font-family:inherit;max-height:340px;overflow-y:auto}
+pre.one{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:14px;max-height:none;margin:0 0 10px}
+summary{cursor:pointer;font-size:15px;color:var(--key);padding:8px 0;min-height:44px;display:flex;align-items:center;gap:.5em}
+summary::before{content:"";width:9px;height:9px;border:solid var(--key);border-width:0 2px 2px 0;transform:rotate(-45deg);flex:none}
+details[open]>summary::before{transform:rotate(45deg)}
+.steps{list-style:none;padding:0;margin-top:16px}
+.steps li{border-top:1px solid var(--line);padding:13px 0;margin:0}
+.steps b{display:block;line-height:1.6}
+a:focus-visible,button:focus-visible,summary:focus-visible,input:focus-visible,pre:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
+footer{padding-top:44px;padding-bottom:70px}
+@media(max-width:560px){header{grid-template-columns:minmax(0,1fr) 84px}header img{width:84px}.tick,article{gap:0 12px}}
+</style>
+</head>
+<body>
+<header>
+<div><h1>あなたのやること</h1><p class="lead">1 本目の動画「残業は減ったのに、なぜ息つくひまもないのか」は、台本が決まりました。次に必要なのは、ChatGPT に頼む絵です。</p></div>
+<img src="cat.png" alt="座っている黒い猫">
+</header>
+<div class="state"><div><b id="count">いますぐできるもの　0／7 が終わり</b><output id="save" role="status">保存先につないでいます</output></div><i id="fill"></i></div>
+<main>
+<h2 id="now">いますぐできるもの</h2>
+<p class="soft">題を押すと、やり方が開きます。順番は自由です。終わったものにチェックを入れると保存され、Claude も読めます。</p>
+
+<article data-k="login"><input type="checkbox" id="login" aria-label="終わった：Mac で Claude にサインインし直す"><details class="how"><summary><span><h3>Mac で Claude にサインインし直す</h3><span class="when">2027年1月5日より前</span></span></summary>
+<div class="body"><p>いまのサインインは、1 月 5 日から 8 日のあいだに切れる見込みです。切れると、ChatGPT に絵を頼む文を Mac で作れなくなります。</p>
+<ol><li>Mac の「ターミナル」を開き、コピーした 1 行を貼って Enter を押す。</li><li>ブラウザが開いたら、いつもの Claude のアカウントでサインインする。</li></ol>
+<div><pre class="one" id="t-login">claude auth login</pre><button type="button" data-copy="t-login">1 行をコピー</button><output class="said"></output></div></div></details></article>
+
+<article data-k="screens"><input type="checkbox" id="screens" aria-label="終わった：ChatGPT に、動画の画面の絵を頼む"><details class="how"><summary><span><h3>ChatGPT に、動画の画面の絵を頼む</h3><span class="when">{{SCREENS}} 枚。数枚ずつでかまいません</span></span></summary>
+<div class="body"><p>全部そろわなくても、動画は作れます。絵の無い画面は、文字だけの画面か、いつもの場面の絵になります。はじめの 1 分（画面 1〜4）だけ先に頼む進め方もあります。</p>
+<ol><li>見本の絵 2 枚を保存する（絵を長押し。パソコンは右クリック）。</li><li>ChatGPT の新しいチャットに、見本の絵 2 枚を添付し、「はじめに貼る文」を貼って送る。</li><li>章の文を 1 つ貼って送る。絵が 1 枚できたら「次」と送ると、次の画面の絵ができる。</li><li>章の絵がそろったら、次の章の文を貼る。</li><li>絵を保存し、「画面1」のように番号を書いて、Claude の会話に添付する。</li></ol>
+<ul class="pics"><li><img src="scene_bicycle.jpg" alt="見本の絵 1 枚目：丸い頭と太い線で描いた人が、自転車に乗っている">見本の絵 1 枚目</li><li><img src="scene_counter.jpg" alt="見本の絵 2 枚目：髪と服を付けた店の人と客が、カウンターで向き合っている">見本の絵 2 枚目</li></ul>
+<div><button type="button" data-copy="t-first">はじめに貼る文をコピー</button><output class="said"></output></div>
+<ul class="rows" id="chapters">{{CHAPTERS}}</ul>
+<details id="d-text"><summary>貼る文の中身を見る</summary>{{TEXTS}}</details>
+<p class="soft">チャットを新しくしたときは、見本の絵と「はじめに貼る文」をもう一度送り、使ったたとえを「もう使ったたとえ：書類があふれる蛇口」のように 1 行で書いてください。</p></div></details></article>
+
+<article data-k="thumb"><input type="checkbox" id="thumb" aria-label="終わった：ChatGPT に、サムネイルの絵を頼む"><details class="how"><summary><span><h3>ChatGPT に、サムネイルの絵を頼む</h3><span class="when">気に入った絵が 1 枚あれば足ります</span></span></summary>
+<div class="body"><ol><li>見本の絵 2 枚を保存する。</li><li>ChatGPT の新しいチャットに、見本の絵を 1 枚目、2 枚目の順に添付し、「サムネイルを頼む文」を貼って送る。</li><li>案と絵が 1 枚出たら、直したい所を送る。「次」と送ると、別のたとえの絵が出る。</li><li>気に入った絵を保存し、Claude の会話に添付する。文字は、あとから Claude が重ねる。</li></ol>
+<ul class="pics"><li><img src="thumb_success_art.png" alt="見本の絵 1 枚目：書類の山を背負って歩く人と、山の上で眠る黒い猫">見本の絵 1 枚目</li><li><img src="cat_poses.png" alt="見本の絵 2 枚目：黒い猫のいろいろな姿">見本の絵 2 枚目</li></ul>
+<div><button type="button" data-copy="t-thumb">サムネイルを頼む文をコピー</button><output class="said"></output></div>
+<details><summary>貼る文の中身を見る</summary><pre id="t-thumb" tabindex="0">{{THUMB}}</pre></details></div></details></article>
+
+<article data-k="compare"><input type="checkbox" id="compare" aria-label="終わった：民間の調査の数字 14 個を、元の資料と見比べる"><details class="how"><summary><span><h3>民間の調査の数字 14 個を、元の資料と見比べる</h3><span class="when">動画を承認する前</span></span></summary>
+<div class="body"><p>「合っている」か「違う」を押すだけです。パソコンで開くと、資料のそのページが出ます。</p>
+<p><a class="go" href="https://claude.ai/artifact/W1osPijeGCDkAF1uTWJ62u">「数字の見比べ」を開く</a></p></div></details></article>
+
+<article data-k="features"><input type="checkbox" id="features" aria-label="終わった：YouTube で使える機能を見る"><details class="how"><summary><span><h3>YouTube で使える機能を見る</h3><span class="when">公開する前</span></span></summary>
+<div class="body"><p>YouTube の「機能の利用資格」を開き、次の 2 つが「有効」かを見て、Claude に伝えてください。</p>
+<ul><li><b>中級者向け機能</b>：自分で作ったサムネイルを使うのに必要。有効でなければ、同じ画面で電話番号の確認をする。</li><li><b>上級者向け機能</b>：目次、押せるリンク、コメントの固定に必要。有効でなくても、動画は公開できる。</li></ul>
+<p><a class="go" href="https://www.youtube.com/features?nv=1">「機能の利用資格」を開く</a></p></div></details></article>
+
+<article data-k="about"><input type="checkbox" id="about" aria-label="終わった：YouTube のチャンネルの説明に、5 行を貼る"><details class="how"><summary><span><h3>YouTube のチャンネルの説明に、5 行を貼る</h3><span class="when">公開する前</span></span></summary>
+<div class="body"><p>YouTube Studio の左のメニューで「カスタマイズ」→「プロフィール」を開き、「説明」に貼って「公開」を押します。もう貼ってあれば、5 行目に「政治」が入っているかだけ見てください。</p>
+<div><pre id="t-about" tabindex="0" style="max-height:none;margin:0 0 10px">{{ABOUT}}</pre><button type="button" data-copy="t-about">5 行をコピー</button><output class="said"></output></div></div></details></article>
+
+<article data-k="music"><input type="checkbox" id="music" aria-label="終わった：語りの下に流す曲を選ぶ"><details class="how"><summary><span><h3>語りの下に流す曲を選ぶ</h3><span class="when">飛ばしてもかまいません（音楽の無い動画になります）</span></span></summary>
+<div class="body"><ol><li>YouTube Studio の「オーディオ ライブラリ」で、「帰属表示が不要」の曲を 5 曲ほどダウンロードする。歌の入らない、ゆっくりした曲が合う。</li><li>外付けの HDD を Mac につなぐ。</li><li>コピーした 1 行を「ターミナル」に貼って Enter を押す。曲を聞き比べるページが開く。</li></ol>
+<div><pre class="one" id="t-music">cd /Users/bunkoko/koten &amp;&amp; git pull --no-rebase --no-edit &amp;&amp; uv run koten music add &amp;&amp; uv run koten music try --episode latest</pre><button type="button" data-copy="t-music">1 行をコピー</button><output class="said"></output></div></div></details></article>
+
+<h2 id="later">Claude が知らせたあとにするもの</h2>
+<p class="soft">上から順に進みます。その時が来たら、Claude の会話で知らせます。</p>
+<ol class="steps">
+<li><b>文字を重ねた絵を見て、「はい」か「直す」を押す</b><span class="soft">絵を Claude に送ったあと。スマホでもできます。</span></li>
+<li><b>外付けの HDD を Mac につなぐ</b><span class="soft">声と動画を作るとき。Claude が Mac でコマンドを動かすたびに承認の画面が出るので、「許可」を押します。</span></li>
+<li><b>動画を最後まで見て、題とサムネイルを選び、承認する</b><span class="soft">Mac で見ます。</span></li>
+<li><b>ハッシュタグの案に答える</b><span class="soft">Claude の会話で、案を見せます。</span></li>
+<li><b>YouTube に限定公開で上げて確認し、公開する</b><span class="soft">画面で選ぶことの順番は、動画ができたときに一緒に見せます。</span></li>
+<li><b>公開した日と、動画のアドレスを Claude に伝える</b></li>
+</ol>
+
+<h2 id="next">2 本目と 3 本目</h2>
+<ol class="steps">
+<li><b>2 本目「なぜ『最近の若者はすぐ辞める』と言われ続けるのか」</b><span class="soft">台本ができたら、すすめる行動の案と、柳田国男の言葉を見せます。「はい」か「いいえ」で答えてください。</span></li>
+<li><b>3 本目（転職の話）</b><span class="soft">2 本目の台本のあとに、同じように見せます。</span></li>
+</ol>
+
+<h2 id="slow">急がないもの</h2>
+<details><summary>10 個を見る</summary>
+<ol class="steps">
+<li><b><a href="https://claude.ai/artifact/Cw7CpotgKPwH5ZiPT95NNW">名言 37 個</a>から、使ってよい言葉に「はい」を押す</b><span class="soft">一覧の言葉を動画で使うとき。2 本目は柳田国男の言葉を使うので、待たなくてかまいません。</span></li>
+<li><b>公開データを新しく数える動画の、最初の題を選ぶ</b><span class="soft">作りたくなったとき。案はフォルダ「docs」の video_ideas にあります。</span></li>
+<li><b>ブランドの手引きを読み、違う所が無いかを見る</b><span class="soft">フォルダ「docs」→「brand」の brand です。</span></li>
+<li><b>チャンネルのアイコンと、名前に添える一言を決める</b><span class="soft">決まっていなくても、動画は公開できます。</span></li>
+<li><b>声のソフト VOICEVOX を、新しいバージョンに入れ替えるかを決める</b><span class="soft">1 本目を公開したあと。</span></li>
+<li><b>声をもっと大きくするかを、見本を聞いて決める</b><span class="soft">1 本目が、ほかの動画より小さく聞こえたとき。</span></li>
+<li><b>内閣府の世論調査のページから、数字 5 つを写す</b><span class="soft">嫉妬、老い、決められない悩みの動画を作る前。</span></li>
+<li><b>「日本人の国民性調査」の数字を使う許可を、メールで尋ねる</b><span class="soft">その調査の数字を使う前。送る文はできています。</span></li>
+<li><b>昔の辞書や古い訳の一覧を作り、書き起こす</b><span class="soft">言葉の昔の意味を話す動画を作る前。</span></li>
+<li><b>転職サービス「doda」の調査の、引用のルールを読む</b><span class="soft">doda の数字を使いたくなったとき。</span></li>
+</ol></details>
+
+<h2 id="weekly">週に 1 回</h2>
+<article class="week"><details class="how"><summary><span><h3>バックアップを取る</h3><span class="when">外付けの HDD と SD カードが必要</span></span></summary><div class="body"><p>外付けの HDD と SD カードを Mac につなぎ、コピーした 1 行を「ターミナル」に貼って Enter を押します。</p>
+<div><pre class="one" id="t-backup">cd /Users/bunkoko/koten &amp;&amp; uv run koten backup --to "/Volumes/SDカード/koten-backup"</pre><button type="button" data-copy="t-backup">1 行をコピー</button><output class="said"></output></div></div></details></article>
+</main>
+<footer><p class="soft">2026年12月31日の一覧です。変わったら、Claude がこのページを直します。</p></footer>
+<script>
+{
+const $ = (id) => document.getElementById(id);
+for (const b of document.querySelectorAll('[data-copy]')) b.addEventListener('click', async () => {
+  const pre = $(b.dataset.copy), out = b.closest('li,div').querySelector('.said');
+  let ok = false;
+  try { await navigator.clipboard.writeText(pre.textContent); ok = true; } catch (e) {
+    for (let e = pre.closest('details'); e; e = e.parentElement.closest('details')) e.open = true;
+    const r = document.createRange(), s = getSelection();
+    r.selectNodeContents(pre); s.removeAllRanges(); s.addRange(r);
+    try { ok = document.execCommand('copy'); } catch (e2) { ok = false; }
+  }
+  out.textContent = ok ? 'コピーしました' : '自動でコピーできませんでした。選んである文を、コピーしてください';
+});
+
+// チェック {鍵: 文書}。まだ送れていない分は、このブラウザにも残す
+const KEY = 'koten-todo-v1', got = {}, boxes = [...document.querySelectorAll('input[type=checkbox]')];
+const cards = [...document.querySelectorAll('article[data-k]')];
+let wait = {}, db = null, ready = false, busy = false;
+const say = (t) => { $('save').textContent = t; };
+const keep = () => { try { localStorage.setItem(KEY, JSON.stringify(wait)); } catch (e) { /* 開いているあいだだけ覚える */ } };
+try { wait = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { wait = {}; }
+function take(d) {
+  if (!d || !d.k || typeof d.done !== 'boolean') return;
+  if (!got[d.k] || Number(d.at) > Number(got[d.k].at)) got[d.k] = d;
+}
+function show() {
+  for (const b of boxes) b.checked = !!got[b.id] && got[b.id].done;
+  for (const c of cards) c.classList.toggle('done', $(c.dataset.k).checked);
+  const n = cards.filter((c) => $(c.dataset.k).checked).length;
+  $('count').textContent = `いますぐできるもの　${n}／${cards.length} が終わり`;
+  $('fill').style.width = `${(100 * n) / cards.length}%`;
+}
+async function send() {
+  if (!db || !ready || busy || !Object.keys(wait).length) return;
+  busy = true;
+  try {
+    for (let k; (k = Object.keys(wait)[0]); ) {
+      const d = wait[k];
+      say('保存しています');
+      await Promise.race([db.doc('todo/' + k).set(d), new Promise((_, no) => setTimeout(no, 10000))]);
+      if (wait[k] === d) { delete wait[k]; keep(); }
+    }
+    say('保存しました');
+  } catch (e) {
+    say('まだ保存できていません。開いておくと、もう一度送ります');
+    setTimeout(send, 15000);
+  }
+  busy = false;
+}
+for (const b of boxes) b.addEventListener('change', () => {
+  got[b.id] = wait[b.id] = { k: b.id, done: b.checked, at: Date.now() };
+  keep(); show();
+  if (db) send(); else say('保存先につながっていません。チェックは、このブラウザに残しています');
+});
+Object.values(wait).forEach(take);
+show();
+(async () => {
+  try { db = window.claude && window.claude.use ? await window.claude.use('db') : null; } catch (e) { db = null; }
+  if (!db) { say('保存先につながっていません。チェックは、このブラウザに残しています'); return; }
+  const start = (t) => { if (!ready) { ready = true; say(t); send(); } };
+  setTimeout(() => start('前のチェックをまだ読めていません。新しいチェックは保存されます'), 10000);
+  db.collection('todo').onSnapshot((snap) => {
+    for (const x of snap.docs) {
+      const d = x.data();
+      if (d && wait[d.k] && Number(d.at) > Number(wait[d.k].at)) { delete wait[d.k]; keep(); }
+      take(d);
+    }
+    show();
+    if (!(snap.metadata && snap.metadata.fromCache)) start('チェックは保存されます');
+  }, () => start('前のチェックを読めませんでした。新しいチェックは保存されます'));
+})();
+}
+</script>
+</body>
+</html>

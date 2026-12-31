@@ -1,0 +1,47 @@
+"""ページ「あなたのやること」を作る（オーナーのすることの一覧。docs/tasks.md の「オーナーがすること」と同じ中身）。
+
+動かし方：.venv/bin/python docs/research/2026-12-31-todo-page/make.py.txt 書き出すフォルダ [回の ID]
+- 項目の文は、となりの page.html に書く。ChatGPT に貼る文は docs/screens、チャンネルの説明は config/how_made.yaml から入る
+- できたフォルダの中身を、アーティファクト https://claude.ai/artifact/WJxJFSnXb4eozJ4uoK94T2 に載せ直す
+- オーナーが入れたチェックは、アーティファクトの保存先の「todo」にある（鍵・終わったか・時刻）。項目の鍵は変えない
+"""
+import re
+import shutil
+import sys
+from html import escape
+from pathlib import Path
+
+import yaml
+
+HERE = Path(__file__).parent
+REPO = Path(__file__).resolve().parents[3]
+EP = sys.argv[2] if len(sys.argv) > 2 else "E20261231-01"
+md = (REPO / f"docs/screens/{EP}.md").read_text("utf-8")
+blocks = re.findall(r"^## (.+?)\n\n```text\n(.*?)\n```", md, re.M | re.S)
+assert blocks[0][0].startswith("枠1"), [b[0] for b in blocks]
+rows, texts = [], [f'<h4>はじめに貼る文</h4><pre id="t-first" tabindex="0">{escape(blocks[0][1])}</pre>']
+last = 0
+for i, (head, text) in enumerate(blocks[1:], 1):
+    m = re.fullmatch(r"章「(.+)」（画面 (\d+)〜(\d+)）", head)
+    title, a, b = m[1], int(m[2]), int(m[3])
+    assert a == last + 1 and len(re.findall(r"^【画面\d+】", text, re.M)) == b - a + 1
+    last = b
+    rows.append(f'<li><label class="tick"><input type="checkbox" id="scr-{i}"><span><b>画面 {a}〜{b}</b>{escape(title)}</span></label>'
+                f'<button type="button" data-copy="t-{i}" aria-label="画面 {a}〜{b} の文をコピー">コピー</button><output class="said"></output></li>')
+    texts.append(f'<h4>画面 {a}〜{b}　{escape(title)}</h4><pre id="t-{i}" tabindex="0">{escape(text)}</pre>')
+thumb = re.findall(r"```text\n(.*?)\n```", (REPO / f"docs/screens/{EP}-thumb.md").read_text("utf-8"), re.S)
+assert len(thumb) == 1
+about = yaml.safe_load((REPO / "config/how_made.yaml").read_text("utf-8"))["about_lines"]
+assert len(about) == 5 and "政治" in about[4]
+page = (HERE / "page.html").read_text("utf-8")
+for k, v in {"SCREENS": str(last), "CHAPTERS": "".join(rows), "TEXTS": "".join(texts), "THUMB": escape(thumb[0]), "ABOUT": escape("\n".join(about))}.items():
+    assert "{{" + k + "}}" in page, k
+    page = page.replace("{{" + k + "}}", v)
+assert "{{" not in page
+out = Path(sys.argv[1])
+out.mkdir(parents=True, exist_ok=True)
+(out / "index.html").write_text(page, "utf-8")
+for f in ("scene_bicycle.jpg", "scene_counter.jpg", "thumb_success_art.png", "cat_poses.png"):
+    shutil.copy(REPO / "docs/brand/img" / f, out / f)
+shutil.copy(REPO / "config/assets/cat/idle.png", out / "cat.png")
+print(last, "枚", len(page), "字")
