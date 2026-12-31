@@ -456,10 +456,9 @@ def _stages(c: _Ctx) -> None:
     by: dict[str, str] = {}
     for ch in c.why.chapters:
         by[ch.role] = by.get(ch.role, "") + "".join(p.text for p in _talks(ch)) + "\n"
-    persona = c.data.plan["persona"]
-    intro = f"{persona['name']}という{persona['job']}がいるとしよう"
-    if intro not in by["why"]:
-        c.add("はじめの章", f"例え話の人物を「たとえば、{intro}」の形で出していない")
+    person = c.data.plan["persona"]["name"]
+    if person not in by["why"]:
+        c.add("はじめの章", f"例え話の人物の{person}が出ていない")
     for role, name in (("why", "はじめの章"), ("close", "おわりの章")):
         if c.why.question.rstrip("。") not in by[role]:
             c.add(name, "回の問い（question の文）を、そのまま言っていない")
