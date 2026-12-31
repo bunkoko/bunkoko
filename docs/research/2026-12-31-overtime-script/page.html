@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>1 本目の台本</title>
-<meta name="claude:search" content="1 本目の動画「残業は減ったのに、なぜ息つくひまもないのか」の台本。昼の十二時半と夕方の六時に働く正社員の割合の折れ線、時刻ごとの働く時間の増えと減りの棒、前の台本から変わった所の表、話の流れ、オーナーへの質問 2 つ、ChatGPT に貼る文、言い切っていない所、台本の全文、章ごとの画面の文と出典。暗い地に生成りの字、黒い猫の吹き出し。">
+<meta name="claude:search" content="1 本目の動画「残業は減ったのに、なぜ息つくひまもないのか」の台本。黒い猫の 9 つの問いの一覧（場面・問い・語り手の答え）、ChatGPT の感想と直した所の表、台本を確定してよいかの質問 1 つ、話の流れ、昼の十二時半と夕方の六時に働く正社員の割合の折れ線、時刻ごとの働く時間の増えと減りの棒、台本の全文、章ごとの画面の文と出典、ChatGPT に貼る文。暗い地に生成りの字、黒い猫の吹き出し。">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
 :root{color-scheme:dark;--bg:#1c2024;--up:#262b31;--ink:#eee7d8;--soft:#b9b3a6;--line:#5a6068;--key:#86cff5;--sun:#f0c46a}
@@ -37,12 +37,19 @@ line{stroke:var(--line);stroke-width:1.5}
 .diff th,.diff td{text-align:left;vertical-align:top;border-top:1px solid var(--line);padding:11px 14px 11px 0}
 .diff th{white-space:nowrap;color:var(--key)}
 .diff thead th{border-top:0;color:var(--soft);font-size:14px;font-weight:400;padding-bottom:4px}
-.diff td:nth-child(2){color:var(--soft)}
+.diff td:first-child{width:44%;color:var(--soft)}
 .kinds{border-collapse:collapse;width:100%;margin:10px 0 0;font-size:14px;line-height:1.5}
 .kinds th,.kinds td{text-align:left;vertical-align:top;border-top:1px solid var(--line);padding:8px 8px 8px 0;font-weight:400}
 .kinds td{white-space:nowrap;font-variant-numeric:tabular-nums}
 .kinds thead th{border-top:0;color:var(--soft)}
 .kinds .sub{color:var(--soft);padding-top:12px}
+.asks{list-style:none;counter-reset:q;margin:0;padding:0}
+.asks li{counter-increment:q;display:grid;grid-template-columns:minmax(0,17em) minmax(0,1fr);gap:4px 24px;border-top:1px solid var(--line);padding:16px 0 12px}
+.asks .scene{margin:0;font-size:16px;line-height:1.75;color:var(--soft)}
+.asks .scene::before{content:counter(q) " 番目";display:block;color:var(--key);font-size:14px}
+.asks .cat{margin:0 0 6px}
+.asks .re{margin:0 0 0 44px;font-size:16px;line-height:1.75}
+.after{margin-top:20px}
 .steps{list-style:none;margin:0;padding:0}
 .steps li{display:grid;grid-template-columns:6.4em minmax(0,1fr);gap:0 16px;border-top:1px solid var(--line);padding:11px 0;line-height:1.7}
 .steps b{color:var(--key)}
@@ -81,71 +88,58 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#14171a;border-radius
 footer{padding-top:36px;padding-bottom:70px;color:var(--soft);font-size:15px}
 @media(max-width:640px){
 .facts{grid-template-columns:minmax(0,1fr)}
-.steps li{grid-template-columns:minmax(0,1fr)}
+.steps li,.asks li{grid-template-columns:minmax(0,1fr)}
 .ask{padding:22px 18px 18px}
 .diff thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 .diff tr{display:block;border-top:1px solid var(--line);padding:10px 0}
 .diff th,.diff td{display:block;border:0;padding:1px 0;white-space:normal}
+.diff td:first-child{width:auto}
 .diff td::before{content:attr(data-l) "：";color:var(--soft);font-size:14px}
 }
 </style>
 </head>
 <body>
 <header>
-<h1>「{{QUESTION}}」の台本を書き直しました</h1>
-<p class="lead">1 本目の動画の台本です。国の調査を時刻ごとに見直して、話の山場と終わりを作り直しました。長さは 13 分ほどです（プログラムの見積もり）。<b>質問が 2 つあります。</b>「1.はい」のように番号で、Claude の会話に返してください。</p>
-<div class="facts">
-<figure><figcaption>昼の十二時半に働く人が、夕方の六時とほとんど同じになった<span>平日に、それぞれの時刻に仕事をしていた正社員の割合（休みだった人も入れた割合）</span></figcaption>{{LINES}}<details><summary>三回の調査の数を見る</summary><p class="key">{{YEARS}}</p></details><details><summary>夜勤の人はどう数えているか</summary><p class="key">夜勤の人も、仕事が休みだった人も、同じ百人の中に入っています。昼の十二時半に眠っていれば「働いていない人」、夕方の六時にもう働いていれば「働いている人」です。</p><p class="key">夜中の三時に働いていた正社員は、2011年が {{NIGHT_2011}}%、2021年が {{NIGHT_2021}}% でした。昼の十二時半に眠っていた正社員は、2011年も2021年も {{ASLEEP}}% です。夜中に働く人も、昼に眠っている人も、百人のうち二、三人です。昼に働く人が十人ほど増えたことは、夜勤の人の増え減りでは説明できません。</p><p class="key">働き方で分けても、昼に働く人はどの働き方でも増えています。毎日同じ時刻に始める人だけで見ると、2021年は昼のほうが夕方より多くなります。</p>{{PATTERNS}}</details></figure>
-<figure><figcaption>働く時間がはっきり増えたのは、昼休みの時間だけ<span>正社員が平日に働いた時間の平均が、2011年から2021年までに増えた分と減った分</span></figcaption>{{BARS}}<p class="key">総務省「社会生活基本調査」の、15分ごとの割合を足して計算</p></figure>
-</div>
+<h1>「{{QUESTION}}」の台本を直しました</h1>
+<p class="lead">1 本目の動画の台本です。黒い猫を、不思議に思ったことを無邪気に聞く役に変え、ChatGPT の感想で引っかかっていた所も直しました。長さは 14 分ほどです（プログラムの見積もり）。<b>質問が 1 つあります。</b>「1.はい」のように番号で、Claude の会話に返してください。</p>
 </header>
 <main>
-<h2 id="diff">前の台本から変わった所</h2>
-<table class="diff"><thead><tr><th scope="col"></th><th scope="col">前</th><th scope="col">いま</th></tr></thead><tbody>
-<tr><th scope="row">始まり</th><td data-l="前">早く帰れる日に、駅まで重い足で歩く</td><td data-l="いま">昼の十二時半、片手でメールを返しながらおにぎりを食べる</td></tr>
-<tr><th scope="row">山場</th><td data-l="前">計算。毎日およそ二十分の仕事がはみ出す</td><td data-l="いま">国の調査。昼の十二時半に働く正社員が、夕方の六時とほとんど同じ人数</td></tr>
-<tr><th scope="row">たとえ</th><td data-l="前">マラソンと給水所</td><td data-l="いま">仕事の引っ越し。残業の仕事が、昼休みへ引っ越してきた</td></tr>
-<tr><th scope="row">漱石の章</th><td data-l="前">楽にならないわけを、漱石の話で説明する</td><td data-l="いま">漱石に助けを求めたら、「名案も何もない」と言われる</td></tr>
-<tr><th scope="row">終わり</th><td data-l="前">ひと息つこう、と呼びかける</td><td data-l="いま">次の日の昼、おにぎりを両手で食べて、隣の人に「どうしたの？」と聞く</td></tr>
+<h2 id="cat">黒い猫の 9 つの問い</h2>
+<p>自分の話や冗談をやめて、不思議に思ったことをそのまま聞く役にしました。言葉はすべて新しくし、話を止めるだけの言葉は外したので、前の 12 から 9 つになりました。動画の終わりの一つのほかは、語り手がすぐに答えます。</p>
+<ol class="asks">{{CATS}}</ol>
+
+<h2 id="gpt-notes">ChatGPT の感想と、直した所</h2>
+<table class="diff"><thead><tr><th scope="col">ChatGPT の感想</th><th scope="col">直した所</th></tr></thead><tbody>
+<tr><td data-l="感想">昼に働く人が増えただけでは、残業の仕事が移ったとは言えないのでは</td><td data-l="直した所">語り手が、同じ人を追いかけた調査ではないこと、昼に働く人は夕方の人が大きく減る前から増えていたこと、まったく新しい仕事かもしれないことを先に認めてから、推定の手がかりを順に話す</td></tr>
+<tr><td data-l="感想">夕方の六時に働く人が、残業とは限らない</td><td data-l="直した所">遅番などの人も入っていることを、画面に出す。語り手も「残業が減ったのは、うそではなさそうだ」までしか言わない</td></tr>
+<tr><td data-l="感想">昼と夕方の人数を比べる所で、驚くまでに考えた</td><td data-l="直した所">昼も夕方も「百人のうち四十二人」と続けて言い、計算しなくても同じだと分かるようにした</td></tr>
+<tr><td data-l="感想">手を抜いて評価が下がるのが怖い。空いた時間に別の仕事を頼まれそう</td><td data-l="直した所">Aさんも「手を抜いたと思われないだろうか」と迷う。「外せるものが見つからない日は、外さなくていい」とも言う</td></tr>
+<tr><td data-l="感想">上司まで弁当のふたを開ける終わりは、きれいすぎる</td><td data-l="直した所">外した。終わりの場面で上司がするのは伸び一回だけで、机の書類は山のまま</td></tr>
+<tr><td data-l="感想">漱石の章が、少しそれる</td><td data-l="直した所">削ってよいと言われた 2 文を外して短くし、漱石も同じことを考えていたと、章の始めに言う</td></tr>
 </tbody></table>
+<p class="after">ほかに 2 つ変えました。「はい」をもらった、仕事を頼む人への一言を、{{CH7}}に入れました。「昼休みの時刻がずれただけでは」と思う人のために、毎日同じ時刻に働く人だけを数えた国の数字を、画面に出します（{{CH2}}）。</p>
+
+<h2 id="ask">質問</h2>
+<section class="ask" id="q1">
+<h3>質問1　1 本目の動画の台本を、「台本の全文」のとおりに確定してよいですか？</h3>
+<p class="where">読む所：<a href="#script">台本の全文</a>（約 {{CHARS}} 字）</p>
+<p>前の台本を読んでくださっていれば、<a href="#cat">黒い猫の 9 つの問い</a>と、<a href="#gpt-notes">ChatGPT の感想で直した所の表</a>だけで足ります。</p>
+<dl><dt>はい</dt><dd>動画の声と画面を作り始めます。あとから直すこともできます。直す場合は、文が変わった画面の絵だけ、もう一度 ChatGPT に頼んでもらいます</dd><dt>いいえ</dt><dd>直してほしい所を、一言で教えてください。猫の問いなら、「3 番目の問い」のように番号でも分かります</dd></dl>
+</section>
 
 <h2 id="flow">話の流れ</h2>
 <ul class="steps">{{STEPS}}</ul>
 
-<h2 id="ask">質問</h2>
-<section class="ask" id="q1">
-<h3>質問1　部下に仕事を頼む人に向けた一言を台本に足してよいですか？</h3>
-<p>いまの台本がすすめているのは、仕事を頼まれる人にできることだけです。仕事を頼む人にも、できることを一つ伝えたいと考えています。</p>
-<div class="show"><div class="new"><b>足したい文</b>{{ADDED}}</div></div>
-<p>足す場所は、主人公のAさんが、誰にも頼まれていない資料の表紙を作るのをやめる場面のあとです。</p>
-<dl><dt>はい</dt><dd>台本に足します</dd><dt>いいえ</dt><dd>足しません</dd></dl>
-</section>
-<section class="ask" id="q2">
-<h3>質問2　1 本目の動画の台本を、「台本の全文」のとおりに確定してよいですか？</h3>
-<p class="where">読む所：<a href="#script">台本の全文</a>（約 {{CHARS}} 字）</p>
-<p>前の版を読んでくださっていれば、変えた 6 つの章だけで足ります。ChatGPT に読んでもらってから答えても、かまいません。</p>
-<div class="show"><b>夜勤の人の質問をもらったあとに変えた、6 つの章</b>
-<ul class="changed">
-<li>{{CH2}}<br>グラフの画面に、交替勤務の人などを除いた数字を一行足した。昼に働く人は、コロナの前の 2016 年にも三十七人まで増えていたと、声で言うようにした</li>
-<li>{{CH3}}<br>「仕事であふれていた」と答えない人のほうが多いことも、声で言うようにした</li>
-<li>{{CH4}}<br>生成AIで短くなったのは「平均で一週間に二十六分」だと、声で言うようにした。AI の文を読む手間は、語り手の実感だと断った</li>
-<li>{{CH5}}<br>黒い猫のせりふを一つ、「居候、かな。あ、わたしのことじゃないよ。」に替えた</li>
-<li>{{CH6}}<br>「漱石が心配していたのは国のゆくえで、私の昼休みではない。」を足した</li>
-<li>{{CH8}}<br>答えを「短くなった時間に入りきらない仕事が、昼休みや仕事のすきまへ引っ越してきたのである。」に替えた。標語のように聞こえた「ぜんぶは埋めない。ひと息ぶん、残しておく。」は外した</li>
-</ul></div>
-<dl><dt>はい</dt><dd>動画の声と画面を作り始めます。質問1 が「はい」なら、一言を足した台本で作ります。あとから直すこともできます。直す場合は、文が変わった画面の絵だけ、もう一度 ChatGPT に頼んでもらいます</dd><dt>いいえ</dt><dd>直してほしい所を、一言で教えてください</dd></dl>
-</section>
-
-<h2 id="gpt">ChatGPT に頼むこと</h2>
-<p>台本の全文と、聞きたいこと 9 つを 1 つの文にまとめました。コピーして、ChatGPT の新しいチャットに貼ってください。返事を Claude の会話に貼ってもらえれば、台本を直す参考にします。</p>
-<p><button type="button" id="copy">ChatGPT に貼る文をコピー</button> <output id="said" role="status"></output></p>
-<details><summary>貼る文の中身を見る</summary><pre id="ask-text" tabindex="0">{{ASK}}</pre></details>
-<p>動画の画面の絵とサムネイルを頼むのは、台本が決まってからにします。</p>
+<h2 id="graphs">動画に出す 2 つのグラフ</h2>
+<div class="facts">
+<figure><figcaption>昼の十二時半に働く人が、夕方の六時とほとんど同じになった<span>平日に、それぞれの時刻に仕事をしていた正社員の割合（休みだった人も入れた割合）</span></figcaption>{{LINES}}<details><summary>三回の調査の数を見る</summary><p class="key">{{YEARS}}</p></details><details><summary>夜勤の人はどう数えているか</summary><p class="key">夜勤の人も、仕事が休みだった人も、同じ百人の中に入っています。昼の十二時半に眠っていれば「働いていない人」、夕方の六時にもう働いていれば「働いている人」です。</p><p class="key">夜中の三時に働いていた正社員は、2011年が {{NIGHT_2011}}%、2021年が {{NIGHT_2021}}% でした。昼の十二時半に眠っていた正社員は、2011年も2021年も {{ASLEEP}}% です。夜中に働く人も、昼に眠っている人も、百人のうち二、三人です。昼に働く人が十人ほど増えたことは、夜勤の人の増え減りでは説明できません。</p><p class="key">働き方で分けても、昼に働く人はどの働き方でも増えています。毎日同じ時刻に始める人だけで見ると、2021年は昼のほうが夕方より多くなります。</p>{{PATTERNS}}</details></figure>
+<figure><figcaption>働く時間がはっきり増えたのは、昼休みの時間だけ<span>正社員が平日に働いた時間の平均が、2011年から2021年までに増えた分と減った分</span></figcaption>{{BARS}}<p class="key">総務省「社会生活基本調査」の、15分ごとの割合を足して計算</p></figure>
+</div>
 
 <h2 id="limits">言い切っていない所</h2>
 <ul class="plain">
 <li>残業の仕事が昼休みに移った、という証拠はありません。同じ人を追いかけた数字ではないので、動画でも「推定」と言います</li>
-<li>昼に働く人は、残業が大きく減る前の 2016 年にも、もう増えていました</li>
+<li>昼に働く人は、夕方の六時に働く人が大きく減る前の 2016 年にも、もう増えていました。語り手も、そう話します</li>
 <li>時刻ごとの数字は、2021 年の調査がいちばん新しいものです。2026 年の調査の結果は、2027 年 9 月末に出る予定です</li>
 <li>「仕事であふれていた」という答えは、働く人の感じ方です。仕事の量をはかった数字ではありません</li>
 </ul>
@@ -156,6 +150,11 @@ footer{padding-top:36px;padding-bottom:70px;color:var(--soft);font-size:15px}
 
 <h2 id="src">数字と言葉の出典</h2>
 <ul class="src">{{SOURCES}}</ul>
+
+<h2 id="gpt">ChatGPT にもう一度聞くとき</h2>
+<p>しなくてもかまいません。もう一度感想を聞きたいときのために、直した台本の全文と、聞きたいこと 9 つを 1 つの文にまとめてあります。ChatGPT の新しいチャットに貼り、返事を Claude の会話に貼ってください。</p>
+<p><button type="button" id="copy">ChatGPT に貼る文をコピー</button> <output id="said" role="status"></output></p>
+<details><summary>貼る文の中身を見る</summary><pre id="ask-text" tabindex="0">{{ASK}}</pre></details>
 </main>
 <footer>2026年12月31日の台本です。台本を直したときは、ページも作り直します。</footer>
 <script>

@@ -93,6 +93,12 @@ THUMB_LINES = re.compile(r"[^*\[\]]*\*?[^*\[\]]*\[[^*\[\]/]+\][^*\[\]]*\*?[^*\[\
 THINK = "これは私の考え"
 ADVICE_ROLES = ("tomorrow", "close")  # 提案を話す章
 CAT_MAX, CAT_SENTENCES, CATS = 45, 2, 12  # 猫の一言の字数・文の数・1 本の回数
+# 猫が自分の話をする言い方（2026-12-31 オーナー「猫としての自我を出すというよりは純粋な疑問を」）。
+# 「わたした」（渡した）は当てない
+CAT_SELF = re.compile(
+    r"(?:ぼく|わたし|あたし|わがはい|吾輩)(?=[はがもをにのと、。？?]|$)"
+    r"|ひなた|昼寝|ひるね|しっぽ|ひげ|肉球|おやつ"
+)
 RUN_MAX = 2  # 数を言う文を、続けてよい数
 RUN_MAX_GUESS = 3  # 推定の章では、計算の順に話すので 1 つ多く
 SAYINGS_MAX = 3  # 1 本で読む、昔の人の言葉の数（一人・同じ作品から）
@@ -498,6 +504,9 @@ def _cats(c: _Ctx) -> None:
     cats = [(ch, p) for ch in c.why.chapters for p in ch.paras if p.kind == "cat"]
     if len(cats) > CATS:
         c.add("黒い猫", f"一言は {CATS} まで（いま {len(cats)}）")
+    asks = sum(p.text.endswith(("？", "?")) for _, p in cats)
+    if asks * 3 < len(cats) * 2:
+        c.add("黒い猫", f"ほとんどを問いにする（いま {len(cats)} のうち {asks}）")
     for ch, p in cats:
         where, text = f"{_where(ch)}の黒い猫", PLACEHOLDER.sub("", p.text)
         if not c.resolver.problems(p.text) and len(c.resolver.resolve(p.text)) > CAT_MAX:
@@ -510,6 +519,8 @@ def _cats(c: _Ctx) -> None:
             c.add(where, f"提案をしない（{m[0]}）", p.text)
         if NARRATOR.search(text):
             c.add(where, "語り手の言い方をしない", p.text)
+        if m := CAT_SELF.search(text):
+            c.add(where, f"自分の話をしない（{m[0]}）", p.text)
         for name in {m.person_ja for m in c.data.sayings.values()}:
             if name in text:
                 c.add(where, f"昔の人の名前（{name}）は語り手が言う", p.text)

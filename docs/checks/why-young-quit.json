@@ -1,8 +1,8 @@
 {
  "name": "young-quit",
- "sha": "e3274983b68a318f",
- "prompt": "why_judge_v1",
+ "sha": "9f961cb800bbc34f",
+ "prompt": "why_judge_v2",
  "judge": "claude-cli:opus@xhigh",
- "judged_at": "2026-12-31T10:41:21+00:00",
+ "judged_at": "2026-12-31T17:19:02+00:00",
  "problems": []
 }

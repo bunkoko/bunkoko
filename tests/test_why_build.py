@@ -101,11 +101,18 @@ def test_the_script_has_the_shape_the_later_steps_read(got):
         "visual": {"type": "title_card", "ref": None},
     }
     cats = [s for ch in script["chapters"] for s in ch["segments"] if s["kind"] == "listener"]
-    assert [(c["seg_id"], c["slot"]) for c in cats] == [
-        ("ch1-l1", "open"),
-        ("ch5-l1", "after_stat"),
-    ]
+    assert [(c["seg_id"], c["slot"]) for c in cats] == [("ch1-l1", "open"), ("ch5-l1", "open")]
     assert script["title"] == QUESTION
+
+
+def test_the_cat_tilts_its_head_only_when_it_asks(tmp_path):
+    line = "仕事の量は、働く時間ほどには減っていないのだろう。"
+    text = WHY.replace(line, line + "\n\n猫：ふしぎだね。", 1)
+    got = check(why_config(tmp_path, text), "test", SHORT)
+    assert got.problems == []
+    cats = [s for ch in got.script["chapters"] for s in ch["segments"] if s["kind"] == "listener"]
+    # open は首をかしげる絵、after_stat は驚いた絵
+    assert [c["slot"] for c in cats] == ["open", "after_stat", "open"]
 
 
 def test_the_screen_gets_heads_and_sources(got):

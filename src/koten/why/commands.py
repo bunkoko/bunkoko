@@ -29,7 +29,7 @@ SettingsOpt = Annotated[
     str | None,
     typer.Option("--settings", help="settings.toml のパス（既定は config/settings.toml）"),
 ]
-PROMPT = "why_judge_v1"  # settings.toml に [why] judge_prompt が無いとき
+PROMPT = "why_judge_v2"  # settings.toml に [why] judge_prompt が無いとき
 
 
 @contextmanager

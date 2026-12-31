@@ -24,7 +24,7 @@ from tests.why_fixture import TITLES_ONLY, WHY, why_config, with_study, write_wh
 
 SHORT = ScriptConfig(min_sec=60, max_sec=900)
 NOW = datetime(2026, 12, 30, 9, 0, tzinfo=UTC)
-PROMPT = "why_judge_v1"
+PROMPT = "why_judge_v2"
 QUOTE = "仕事の量は、働く時間ほどには減っていないのだろう。"
 BAD = {
     "kind": "guess_as_fact",
@@ -109,6 +109,25 @@ def test_the_judge_is_told_who_another_person_is(config):
     person = next(x for x in before.splitlines() if x.startswith("【例え話の人物】"))
     assert f"{person}\nBさん（半年で辞めた新人）\n" in shown(config)
     write_why(config)
+
+
+def test_the_judge_is_told_what_the_cat_is_like(config):
+    system, _ = question(check(config, "test", SHORT), config.parent / "prompts", PROMPT)
+    cat = next(x for x in system.splitlines() if x.startswith("- cat："))
+    for part in (
+        "無邪気",
+        "知らないこと",
+        "猫の暮らし",
+        "責め",
+        "問いに、あとの語りが答えていない",
+    ):
+        assert part in cat, part
+
+
+def test_the_settings_and_the_default_use_the_same_rules():
+    from koten.why import commands
+
+    assert load_settings().section("why")["judge_prompt"] == commands.PROMPT == PROMPT
 
 
 def test_the_judge_sees_the_exact_words_of_a_study(tmp_path, config):

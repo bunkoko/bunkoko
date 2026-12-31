@@ -89,6 +89,13 @@ def test_the_sample_has_no_problem(config):
         ("猫：残業は減ったのに？", "猫：え？　ほんと？　なんで？", "一言は 2 文まで"),
         ("猫：残業は減ったのに？", "猫：先に休むのがいいよ。", "提案をしない"),
         ("猫：残業は減ったのに？", "猫：夏目漱石も言ってたよね？", "昔の人の名前"),
+        ("猫：残業は減ったのに？", "猫：ぼくは、ひなたで寝てていい？", "自分の話をしない（ぼく）"),
+        ("猫：残業は減ったのに？", "猫：ひなたで寝てていい？", "自分の話をしない（ひなた）"),
+        (
+            "猫：残業は減ったのに？",
+            "猫：残業は減ったね。",
+            "ほとんどを問いにする（いま 2 のうち 1）",
+        ),
         (
             "ここからは、私の推定で話す。",
             "ここからは、私が計算する。",
@@ -113,6 +120,11 @@ def test_the_sample_has_no_problem(config):
 )
 def test_a_broken_script_is_found(config, old, new, message):
     assert message in problems(config, (old, new))
+
+
+def test_the_cat_may_ask_who_was_handed_the_paper(config):
+    """「わたした」（渡した）は、猫の「わたし」ではない。"""
+    assert problems(config, ("猫：残業は減ったのに？", "猫：その紙、だれにわたしたの？")) == ""
 
 
 def test_another_person_is_named_only_with_a_line_in_people(config):
