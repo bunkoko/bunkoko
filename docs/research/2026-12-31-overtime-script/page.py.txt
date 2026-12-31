@@ -14,8 +14,8 @@ from pathlib import Path
 
 from koten.config import DEFAULT_CONFIG_DIR, load_settings
 from koten.script.gates import resolver_for
+from koten.script.graphs import CHANGE, change_text, read_graph
 from koten.script.writer import ScriptConfig
-from koten.why.numbers import compute
 from koten.why.run import check
 
 HERE = Path("docs/research/2026-12-31-overtime-script")
@@ -84,11 +84,11 @@ def two_lines() -> str:
 
 def day_bars() -> str:
     """2011 年から 2021 年への、時刻の区切りごとの働く時間の増えと減り（分）。"""
-    change = lambda k: round(float(compute(k, got.why.numbers, got.data.stats)), 1)  # noqa: E731
+    change = lambda k: round(value(f"shakai_work{k}_2021") - value(f"shakai_work{k}_2011"), 1)  # noqa: E731
     blocks = (
-        ("朝", "9時まで", -change("less_morning")), ("午前", "9〜12時", -change("less_forenoon")),
-        ("昼", "12〜1時", change("more_noon")), ("午後", "1〜5時", -change("less_afternoon")),
-        ("夕方から", "5時から", -change("less_evening")),
+        ("朝", "9時まで", change("0009")), ("午前", "9〜12時", change("0912")),
+        ("昼", "12〜1時", change("1213")), ("午後", "1〜5時", change("1317")),
+        ("夕方から", "5時から", change("1724")),
     )
     zero, out = 74, []
     for n, (name, when, v) in enumerate(blocks):
@@ -107,18 +107,33 @@ def day_bars() -> str:
     return f'<svg viewBox="0 0 400 258" role="img" aria-label="{label}">{"".join(out)}</svg>'
 
 
+def shown(text: str) -> list[str]:
+    """画面の文字の行。グラフは、題と、線か棒ごとの数に分ける。"""
+    graph = read_graph(text)
+    if not graph:
+        return [r.resolve(text)]
+    out = [f"グラフ：{graph.title}"]
+    for name, keys in graph.rows:
+        rows = [STATS[k] for k in keys]
+        if graph.shape == CHANGE:
+            out.append(f"{name} {change_text(rows[0]['value'], rows[1]['value'], rows[0]['unit'])}")
+        else:
+            out.append(f"{name} " + "→ ".join(f"{x['value']}{x['unit']}（{x['year']}年）" for x in rows))
+    return out
+
+
 parts, talk = [], []
 for n, (why, ch) in enumerate(zip(got.why.chapters, got.script["chapters"], strict=True)):
     rows, lines = [], []
     for x in ch.get("screen", []):
-        t = escape(r.resolve(x["text"]))
+        t = [escape(line) for line in shown(x["text"])]
         if x["kind"] == "source":
-            rows.append("<li>" + "<br>".join([*lines, f"<small>{t}</small>"]) + "</li>")
+            rows.append("<li>" + "<br>".join([*lines, f"<small>{t[0]}</small>"]) + "</li>")
             lines = []
         elif x["kind"] == "thesis":
-            rows.append(f"<li>{t}</li>")
+            rows.append(f"<li>{t[0]}</li>")
         else:
-            lines.append(t)
+            lines += t
     rows += [f"<li>{'<br>'.join(lines)}</li>"] if lines else []
     title = escape(r.resolve(why.title))
     screen = f"<details><summary>「{title}」の画面に出す文と出典</summary><ul>{''.join(rows)}</ul></details>" if rows else ""
