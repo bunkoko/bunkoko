@@ -61,18 +61,10 @@ line{stroke:var(--line);stroke-width:1.5}
 .ask .where{font-weight:700;margin:0}
 .ask a{color:#0b5a86}
 .pic{display:block;width:100%;height:auto;border-radius:10px;margin:16px 0 18px}
-.opts{border-collapse:collapse;width:100%;margin:16px 0 18px;font-size:16px;line-height:1.7}
-.opts th,.opts td{text-align:left;vertical-align:top;border-top:1px solid #a89c84;padding:12px 16px 12px 0}
-.opts thead th{border-top:0;color:#5b5546;font-size:14px;font-weight:400;padding-bottom:4px}
-.opts tbody th{white-space:nowrap;font-size:20px;line-height:1.5}
-.opts tbody th span{display:block;font-size:14px}
-.opts tr>:last-child{padding-right:0}
-.now td:first-child{width:8.5em;font-weight:700}
-.now td:nth-child(2){color:#5b5546}
 .ask h4{margin:22px 0 6px;font-size:17px;line-height:1.6}
 .ask ul{margin:0 0 1em;padding-left:1.2em}
-dl{display:grid;grid-template-columns:4em minmax(0,1fr);gap:8px 12px;margin:0;line-height:1.7}
-dt{font-weight:700}dd{margin:0}
+.ask .do{margin:0 0 1em;padding-left:1.8em;list-style:katakana}
+.ask .do li{margin:0 0 .4em}
 .ch{padding-top:44px}
 .tag{display:inline-block;border:1px solid var(--key);color:var(--key);border-radius:99px;padding:0 12px;line-height:1.8;font-size:14px;margin:0 0 16px}
 .cat{display:grid;grid-template-columns:34px minmax(0,1fr);gap:10px;align-items:start;margin:0 0 1.2em}
@@ -100,47 +92,27 @@ footer{padding-top:36px;padding-bottom:70px;color:var(--soft);font-size:15px}
 .diff th,.diff td{display:block;border:0;padding:1px 0;white-space:normal}
 .diff td:first-child{width:auto}
 .diff td::before{content:attr(data-l) "：";color:var(--soft);font-size:14px}
-.opts thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
-.opts tr{display:block;border-top:1px solid #a89c84;padding:12px 0 10px}
-.opts th,.opts td{display:block;border:0;padding:2px 0}
-.opts tbody th span{display:inline;margin-left:.6em}
-.now td:first-child{width:auto}
-.opts td::before{content:attr(data-l);display:block;color:#5b5546;font-size:14px;line-height:1.6;margin-top:6px}
 }
 </style>
 </head>
 <body>
 <header>
-<h1>「{{QUESTION}}」の台本で、メールを次の日に延ばす場面をやめました</h1>
-<p class="lead">1 本目の動画の台本です。長さは 14 分半ほどです（プログラムの見積もり）。<b>質問は 1 つです。</b>「1.はい」か「1.イ」のように、Claude の会話に返してください。</p>
+<h1>「{{QUESTION}}」の台本</h1>
+<p class="lead">1 本目の動画の台本です。2027 年 1 月 1 日に確定しました。<b>次は、語りの声を Mac で通して聞いてください。</b>ページから答える質問はありません。</p>
 </header>
 <main>
-<h2 id="ask">質問</h2>
-<section class="ask" id="q1">
-<h3>質問1　1 本目の動画の台本を、今の文で確定してよいですか？</h3>
-<p>前の文では、Aさんが、返していないメールを次の日の昼へ延ばして、夕方の六時に帰っていました。返事は早いほうがよいので、延ばす話を無くしました。今の文では、前は夕方の六時すぎに返していたメールを、昼休みに返しています。</p>
-<table class="opts now"><thead><tr><th scope="col">場面</th><th scope="col">前の文</th><th scope="col">今の文</th></tr></thead><tbody>
-<tr><td data-l="場面">夕方の六時に帰る所</td><td data-l="前の文">返していないメールが、まだ何通もある。明日の朝は会議だ。残りは昼に返すことにして、Aさんはパソコンを閉じた。</td><td data-l="今の文">Aさんは、すぐにパソコンを閉じた。今日のうちに返すメールは、もう残っていない。昼休みに返しておいたのである。</td></tr>
-<tr><td data-l="場面">夕方の仕事が昼休みに移った、という推定を話し始める所</td><td data-l="前の文">Aさんは帰れた。その代わり、返していないメールは、明日の昼へ引っ越した。</td><td data-l="今の文">Aさんは帰れた。前は、帰れなかった。六時を過ぎてから、たまったメールを返していたのだ。そのメールを、いまは、昼休みに返している。夕方の仕事が、昼へ引っ越したのだ。</td></tr>
-<tr><td data-l="場面">会議の資料の表紙をやめる所</td><td data-l="前の文">Aさんはそう思いながら、作りかけの表紙を消した。</td><td data-l="今の文">Aさんは、もう一度、上司に聞いてみた。「表紙は、無くてもいいですか」。上司は、あっさり答えた。「ああ、表紙か。前から、要らないと思っていたんだ」。それなら、早く言ってほしかった。Aさんは席に戻って、作りかけの表紙を消した。</td></tr>
-<tr><td data-l="場面">次の日、昼になる前にメールを返す所</td><td data-l="前の文">Aさんは、きのう返せなかったメールを、会議のあと、昼になる前に返しておいた。</td><td data-l="今の文">会議が早めに終わったので、Aさんは、朝から届いていたメールを、昼になる前に返せた。</td></tr>
-<tr><td data-l="場面">動画の終わりに、もう一通届く所</td><td data-l="前の文">けれど読んでみると、昼のあとでも間に合う。ひと呼吸おいて、やっとテーブルに戻した。</td><td data-l="今の文">読んでみると、昼のあとでも間に合う用だった。それでも、すぐに返したくなる。ひと呼吸おいて、やっとテーブルに戻した。</td></tr>
-</tbody></table>
-<p>表紙をやめる所は、台本を知らない AI 8 人に「自分ならそうしない、と思った所」を聞いて見つけました。前の文では、グラフを減らしてよいかは上司に聞いたのに、表紙は聞かずにやめていました。</p>
-<p>推定を話し終える所には、「昼休みは、休むための時間のはずだ。そこへ移っただけの仕事を、減ったとは言えない。」を足しました。昼休みの仕事が労働時間になるかどうかは、法律の助言になるので、動画では話しません。</p>
-<p>昼休みのメールを、会社の休憩室で、スマホで返すところは変えていません。</p>
-<p class="where">ほかの文も読む所：<a href="#script">台本の全文</a>（約 {{CHARS}} 字）</p>
-<table class="opts"><thead><tr><th scope="col">案</th><th scope="col">すること</th><th scope="col">メリット</th><th scope="col">デメリット</th></tr></thead><tbody>
-<tr><th scope="row">ア<span>おすすめ</span></th><td data-l="すること">今の文で確定する。画面の絵を頼む前に、語りの声で一度通して聞いてもらう</td><td data-l="メリット">聞いて引っかかった文を、絵を頼む前に直せる</td><td data-l="デメリット">Mac の前で 14 分半ほど聞く時間が要る。絵を頼むのは、聞き終わってからになる</td></tr>
-<tr><th scope="row">イ</th><td data-l="すること">今の文で確定し、声は聞かずに、すぐ絵を頼む</td><td data-l="メリット">絵がいちばん早くそろう</td><td data-l="デメリット">動画になってから文を直すと、直した所の絵を頼み直すことになる</td></tr>
-<tr><th scope="row">ウ</th><td data-l="すること">AI の話（約 40 秒）を外し、前後をつなぎ直してから、もう一度見せる</td><td data-l="メリット">動画が短くなる。昼休みの話だけになり、筋が分かりやすくなる</td><td data-l="デメリット">読み手役の 8 人のうち 5 人が「へえ」に挙げた、AI の数字が無くなる。あなたの希望で調べた話が、動画に残らない</td></tr>
-</tbody></table>
-<p>「読み手役の AI」は、台本を知らない AI に、会社員や店員などの役で読んでもらったものです。</p>
-<h4>案アをすすめるわけ</h4>
-<p>動画の台本は、耳で聞くものです。文字で読んで良くても、聞くと引っかかる所が残っているかもしれません。絵は約 40 枚あるので、先に聞いておくほうが、頼み直しが少なくて済みます。聞く時間を取りにくいときは案イ、話が長いと感じたときは案ウが合います。</p>
-<h4>答え方</h4>
-<dl><dt>1.はい</dt><dd>案アで進めます。語りの声は、Claude があなたの Mac で作ります。HDD は要りません</dd><dt>1.イ</dt><dd>案イで進めます</dd><dt>1.ウ</dt><dd>案ウで進めます</dd><dt>いいえ</dt><dd>直してほしい文か、分かりにくい所を書いてください。直して、もう一度見せます</dd></dl>
-<p style="margin:14px 0 0">期限はありません。台本は、確定したあとでも直せます。</p>
+<h2 id="ask">次にすること</h2>
+<section class="ask" id="listen">
+<h3>語りの声を、Mac で通して聞く</h3>
+<p>長さは 13 分 20 秒です。声で聞くページは Mac の中にあり、Claude が Mac のブラウザで開きました。スマホでは聞けません。</p>
+<ol class="do">
+<li>ページの再生を押して、終わりまで聞きます。</li>
+<li>引っかかった文があれば、チェックを入れます。</li>
+<li>ページの終わりの「Claude に貼る文」をコピーして、Claude の会話に貼ります。</li>
+</ol>
+<p>絵、数字の画面、音楽は、まだ入っていません。期限はありません。</p>
+<p>引っかかった文が無ければ、Claude が画面の絵を ChatGPT に頼む準備に進みます。あれば、文を直して声を作り直します。</p>
+<p class="where">文字で読む所：<a href="#script">台本の全文</a>（約 {{CHARS}} 字）</p>
 </section>
 
 <h2 id="gpt-notes">ChatGPT の指摘と、直した所</h2>
@@ -156,7 +128,7 @@ footer{padding-top:36px;padding-bottom:70px;color:var(--soft);font-size:15px}
 <div class="said-box">{{END}}</div>
 
 <h2 id="weak">直しても残っている弱い所</h2>
-<p>台本を知らない AI 8 人に、会社員、課長、店員などの役で読んでもらいました。人の感想ではありませんが、つまずきやすい所の目安になります。メールを次の日に返すことに引っかかった人は、いなくなりました。読んでもらったあとに、耳で聞き違えやすい 5 か所だけ、言い方を直しています。</p>
+<p>台本を知らない AI 8 人に、会社員、課長、店員などの役で読んでもらいました。人の感想ではありませんが、つまずきやすい所の目安になります。読んでもらったあとに、耳で聞き違えやすい 5 か所だけ、言い方を直しています。</p>
 <ul class="plain">
 <li>8 人のうち 7 人が、残った書類を上司が一人で抱えるのは心配だと答えました。仕事の量が減らないと上司も困る、と見せる所なので残しています</li>
 <li>8 人のうち 4 人が、昼休みに働くのは労働時間の問題ではないかと答えました。動画では「昼休みは、休むための時間のはずだ。」とだけ言います</li>
@@ -167,7 +139,7 @@ footer{padding-top:36px;padding-bottom:70px;color:var(--soft);font-size:15px}
 </ul>
 
 <h2 id="pic">画面の絵</h2>
-<p>1 月 1 日の「はい」を受けて、画面の絵は、台本が確定したあとに、Claude があなたの Mac から ChatGPT に頼みます。できた絵はページに並べるので、使うかどうかを 1 枚ずつ決めてください。ChatGPT の使用量の上限に届いたら、止めて知らせます。</p>
+<p>1 月 1 日の「はい」を受けて、画面の絵は、あなたが語りの声を聞き終えたあとに、Claude があなたの Mac から ChatGPT に頼みます。できた絵はページに並べるので、使うかどうかを 1 枚ずつ決めてください。ChatGPT の使用量の上限に届いたら、止めて知らせます。</p>
 <p>前に試しで頼んだ絵（ノートパソコンのキーボードが、ぜんぶおにぎりになった絵）は、場面がスマホに変わったので使いません。動画のいちばん始めの画面も、ほかの画面と一緒に頼みます。</p>
 
 <h2 id="cat">黒い猫の 7 つの問い</h2>

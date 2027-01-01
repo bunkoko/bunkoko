@@ -249,10 +249,10 @@ fill = {
 }
 assert share("12:30", "睡眠", 2011) == fill["ASLEEP"], "「2011年も2021年も」と書けない"
 page = (HERE / "page.html").read_text("utf-8")
-# 質問の表の「今の文」は、いまの台本にそのままある文だけ
+# 前の文と比べる表を置くときは、「今の文」を、いまの台本にそのままある文だけにする
 whole = "\n".join(t for ch in talk for _, t in ch)
 now = re.findall(r'data-l="今の文">([^<]*)<', page)
-assert now and all(x in whole for x in now), [x for x in now if x not in whole]
+assert all(x in whole for x in now), [x for x in now if x not in whole]
 for k, v in fill.items():
     assert "{{" + k + "}}" in page, k
     page = page.replace("{{" + k + "}}", v)

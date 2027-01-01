@@ -1,7 +1,7 @@
 """ページ「あなたのやること」を作る（オーナーのすることの一覧。docs/tasks.md の「オーナーがすること」と同じ中身）。
 
 動かし方：.venv/bin/python docs/research/2026-12-31-todo-page/make.py.txt 書き出すフォルダ [回の ID] [--with-screens] [--by-hand]
-- --with-screens を付けると、サムネイルの絵を頼む文と、民間の数字の見比べを「いますぐできるもの」に入れる。付けなければ「Claude が知らせたあとにするもの」に入る。台本を直したあとは、docs/screens の文を作り直してから付ける
+- --with-screens を付けると、サムネイルの絵を頼む文を「いますぐできるもの」に入れる。付けなければ「Claude が知らせたあとにするもの」に入る。台本を直したあとは、docs/screens の文を作り直してから付ける
 - 動画の画面の絵は、Claude が Mac から ChatGPT に頼む（2027-01-01 オーナー「はい」）。オーナーが手で頼むことになったときだけ --by-hand も付けると、画面の絵を頼む文も並ぶ
 - 項目の文は、となりの page.html に書く。ChatGPT に貼る文は docs/screens、チャンネルの説明は config/how_made.yaml から入る
 - できたフォルダの中身を、アーティファクト https://claude.ai/artifact/WJxJFSnXb4eozJ4uoK94T2 に載せ直す

@@ -540,6 +540,7 @@ yet → planned → script_done → voice_done → image_done → composed → r
 | `koten retrieve --worry <id> --explain` | 上位候補、選んだ理由、ゲート結果を表示 |
 | `koten plan [--worry <id>] [--format A〜D・S] [--theme <テーマ>] [--work <作品>] [--question <1〜3 か的の鍵>] [--dry-run] [--force]` | 回の企画（plan_json）を作る。`--format` を省くと settings の `[episode] default_format`（S）。`--theme` は形式C、`--work` は形式B（R2-3）。`--worry` を省くと優先度の上位5件の悩みを順に試し、「統計が足りない」「的が無い」悩みは飛ばす。形式 S の `--question` は、的の一覧の問いの言い回しの番号か的の鍵を選ぶだけ（文は打ち込めない。R2-30）。`--dry-run` は保存せずに、統計の流れ・章・回の筋の4行（問い・研究とその強さ・提案とその根拠・この場面が見せること）と注を出す（R2-46） |
 | `koten why list`、`koten why check --id <名前> [--show]`、`koten why judge --id <名前> [--force]`、`koten why build --id <名前>`（Mac） | 「なぜ」の回の台本のファイル（config/whys）：一覧・プログラムの検査・別の AI の判定・回にする（docs/why_flow.md） |
+| `koten listen --episode <id> [--no-open]`（Mac） | 語りの声を通しで聞くページを作って開く。声は SSD の listen/<id>/ に置き、回の状態は変えない（docs/why_flow.md「声で通して聞く」） |
 | `koten targets list`、`koten targets accept --id <的の鍵>` | 形式 S の的の一覧（config/coping_targets.yaml）を回で読む文のまま見る／オーナーが確かめた行に印（checked_by・checked_at・checked_sha）を付ける（D-044） |
 | `koten script --episode <id>` | 台本JSONを作り、G1〜G6を実行 |
 | `koten voice --episode <id>`、`koten render --episode <id>` | 音声合成（G7を含む）と映像の組み立て |

@@ -26,6 +26,8 @@ SPEC §8.8 G7・§8.9 音声・§8.10 映像・§8.11 公開用キット・§8.1
 
 `koten produce --episode E…` で voice から review まで続けて動かす。
 
+`koten listen --episode E…` は、台本のあとに声だけを SSD に作り、通しで聞くページを開く（HDD は要らない。回の状態は変えない。[why_flow](why_flow.md) の「声で通して聞く」）。
+
 ## 共通の決まり
 
 - HDD のパス（hdd_root・photos_dir）は settings から。検索と API（koten serve）はこれらを読まない。
