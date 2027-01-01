@@ -29,25 +29,25 @@ r = resolver_for(got.data, got.script)
 with (DEFAULT_CONFIG_DIR / "stats.csv").open(encoding="utf-8", newline="") as f:
     STATS = {x["stat_id"]: x for x in csv.DictReader(f)}
 STEPS = (
-    ("なぜ", "昼の十二時半の休憩室で、Aさんはおにぎりを片手に、スマホで仕事のメールを返している。昼の十二時半に働く正社員は、夕方の六時とほとんど同じ人数だった"),
-    ("ほんとうか", "夕方の六時に働く人は、十年で減った。一方で、昼休みの時間に働く人だけが、はっきり増えていた。その分、昼にひと休みする人が減っていた"),
+    ("なぜ", "昼の十二時半の休憩室で、Aさんはおにぎりを片手に、スマホで仕事のメールを返している。昼の十二時半に働く正社員の割合は、夕方の六時とほとんど同じだった。早く帰れるようになったのに、Aさんは「最近、早くていいね」にうなずけない"),
+    ("ほんとうか", "夕方の六時に働く人は、十年で減った。一方で、昼休みの時間に働く人だけが、はっきり増えていた。その分、昼にひと休みする人が減っていた。名前を付けるなら「片手の昼休み」である"),
     ("理由", "残業は減っても、仕事があふれていると感じる人は、ほとんど減っていない"),
-    ("推定", "夕方に片づけていた仕事の一部が、昼休みに引っ越してきたのではないか。昼休みにも仕事をしたから早く帰れた、と考えれば、はじめの「おかしな話」は話が通る"),
-    ("理由", "AIに手伝ってもらって時間が空いても、次の仕事が来る。生成AIで業務時間を減らせた人は、浮いた時間の六割を、また仕事に使っていた"),
-    ("言葉", "いい考えが浮かばない語り手が、夏目漱石に助けを求める。漱石にも「名案も何もない」。語り手は少しほっとする"),
-    ("明日ひとつ", "仕事を一つ選んで、どこまでやれば足りるかを考える。空いた時間は、ひと息つく分を残しておく。仕事を頼む人は、要らないものを先に伝える"),
-    ("答え", "夕方に片づけていた仕事の一部が、ひと息つくはずの昼休みに、引っ越してきたのだろう（推定）。次の日の昼、Aさんはおにぎりを両手で食べる"),
+    ("推定", "夕方に片づけていた仕事の一部が、昼休みに引っ越してきたのではないか。自分の昼休みなら、誰にも断らずに、けずれてしまう"),
+    ("言葉", "息つくひまを取りもどす方法を、AIと夏目漱石に聞いてみる。AIで空いた時間には、次の仕事が来た。漱石も「私には名案も何もない」と打ち明けている"),
+    ("明日ひとつ", "手が空くと、仕事が入ってくる。黒い猫の「おにぎり、両手で食べちゃだめなの？」から、食べているあいだだけは仕事を置く、という答えが見つかる"),
+    ("答え", "仕事の山は低くならないまま、夕方の仕事の一部が昼休みへ引っ越してきたのだろう（推定）。次の日の昼、Aさんはおにぎりを両手で食べる"),
 )
 
 
 # 黒い猫の問いの、場面の説明（台本の順）。問いと答えは台本から入れる
 SCENES = (
     ("Aさんが、昼休みの休憩室で、おにぎりを片手に、スマホで仕事のメールを返している", "おにぎりの中身は、なに？"),
-    ("Aさんと隣の席の人が、片手で昼ごはんを食べながら、黙ってスマホの画面へ戻る", "お昼休みって、なにをお休みするの？"),
+    ("夕方の六時に働く人が、十年で減ったと、語り手が話す", "お仕事、おうちに持って帰ったんじゃないの？"),
+    ("昼の十二時半に、ごはんを食べている人より、働いている人のほうが多いと、語り手が話す", "Aさんは、食べてるの？ 働いてるの？"),
+    ("Aさんと隣の席の人が、片手で昼ごはんを食べながら、黙ってスマホの画面へ戻る", "お昼休みって仕事を休む時間じゃないの？"),
     ("「そろそろ帰ろう」と言った上司だけが、席に残っている", "帰ろうって言った人は、帰らないの？"),
-    ("おにぎり片手にスマホを開く昼休みが続いている、と語り手が話す", "おにぎり、両手で食べちゃだめなの？"),
-    ("グラフは三つとも要る、部長に必ず聞かれるから、と上司が言う", "部長さんは、グラフがすきなの？"),
-    ("Aさんが、いつもの表紙を作りはじめる", "その表紙、だれに頼まれたの？"),
+    ("誰も来ていないのに、Aさんの右手が、次の仕事の資料を開いている", "きょうのお仕事は、だれが持ってきたの？"),
+    ("おにぎりを左手で持つと、空いた右手にスマホと仕事が入ってくる、と語り手が話す", "おにぎり、両手で食べちゃだめなの？"),
     ("次の日の昼、Aさんがおにぎりを両手で食べる。動画の終わり", "おいしい？"),
 )
 
@@ -100,6 +100,30 @@ def two_lines() -> str:
     out += [f'<text class="{c}" x="{a}" y="{b:.1f}" text-anchor="{w}">{t}</text>' for c, a, b, w, t in texts]
     out += [f'<text class="yr" x="{x[y]}" y="250" text-anchor="middle">{y}年</text>' for y in years]
     label = "、".join(f"{y}年は夕方6時 {a}%、昼12時半 {b}%" for y, a, b in zip(years, eve, noon, strict=True))
+    return f'<svg viewBox="0 0 400 258" role="img" aria-label="{label}">{"".join(out)}</svg>'
+
+
+def lunch_lines() -> str:
+    """昼ごはんを食べながら、テレビを見ていた人とスマホなどを使っていた人の割合（3 回の調査）。"""
+    years = (2011, 2016, 2021)
+    x = dict(zip(years, (62, 200, 338), strict=True))
+    y_of = lambda p: 226 - p * 11.5  # noqa: E731
+    tv, phone = ([value(f"shakai_lunch{k}_{y}") for y in years] for k in ("tv", "phone"))
+    out = ['<line x1="20" x2="380" y1="226" y2="226"/>']
+    for row, cls in ((tv, "eve"), (phone, "noon")):
+        pts = [(x[y], y_of(v)) for y, v in zip(years, row, strict=True)]
+        out.append(f'<polyline class="{cls}" points="{" ".join(f"{a},{b:.1f}" for a, b in pts)}"/>')
+        out += [f'<circle class="{cls}" cx="{a}" cy="{b:.1f}" r="6"/>' for a, b in pts]
+    texts = (
+        ("lb", 20, y_of(tv[0]) - 38, "start", "テレビ"), ("n", 20, y_of(tv[0]) - 14, "start", f"{tv[0]}%"),
+        ("lb", 20, y_of(phone[0]) - 38, "start", "スマホなど"), ("n", 20, y_of(phone[0]) - 14, "start", f"{phone[0]}%"),
+        ("yr", 200, y_of(tv[1]) - 14, "middle", f"{tv[1]}%"), ("yr", 200, y_of(phone[1]) + 28, "middle", f"{phone[1]}%"),
+        ("lb", 384, y_of(phone[2]) - 42, "end", "スマホなど"), ("n", 384, y_of(phone[2]) - 17, "end", f"{phone[2]}%"),
+        ("lb", 384, y_of(tv[2]) + 58, "end", "テレビ"), ("n", 384, y_of(tv[2]) + 33, "end", f"{tv[2]}%"),
+    )
+    out += [f'<text class="{c}" x="{a}" y="{b:.1f}" text-anchor="{w}">{t}</text>' for c, a, b, w, t in texts]
+    out += [f'<text class="yr" x="{x[y]}" y="250" text-anchor="middle">{y}年</text>' for y in years]
+    label = "、".join(f"{y}年はテレビ {a}%、スマホなど {b}%" for y, a, b in zip(years, tv, phone, strict=True))
     return f'<svg viewBox="0 0 400 258" role="img" aria-label="{label}">{"".join(out)}</svg>'
 
 
@@ -201,6 +225,8 @@ sources = "".join(
         (SHAKAI + "000032224355", "総務省「社会生活基本調査」2021年、勤務形態ごとの表", "働き方ごとの割合"),
         (SHAKAI + "000031617789", "総務省「社会生活基本調査」2016年、勤務形態ごとの表", "同じ割合"),
         (SHAKAI + "000014896546", "総務省「社会生活基本調査」2011年、勤務形態ごとの表", "同じ割合"),
+        (STATS["shakai_lunchphone_2021"]["url"], "総務省「社会生活基本調査」2021年、詳しい調査票の結果の概要", "昼ごはんを食べながらスマホなどを使う人と、テレビを見る人の割合（4ページ）"),
+        (STATS["shakai_lunchphone_2016"]["url"], "総務省「社会生活基本調査」2016年、詳しい調査票の結果の概要", "同じ割合の、2016年と2011年の数（2ページ）"),
         ("https://www.stat.go.jp/data/shakai/2026/gaiyou.html", "総務省統計局「令和8年社会生活基本調査」", "2026年の調査の時期"),
         ("https://www.e-stat.go.jp/release-calendar/statistics/00200533", "e-Stat の公表予定", "2026年の調査の結果が出る時期"),
         ("https://www.e-stat.go.jp/dbview?sid=0003037314", "総務省「労働力調査」", "週60時間以上働いた人の割合"),
@@ -217,10 +243,7 @@ plain = "\n\n".join(
     "\n\n".join([f"■ {r.resolve(why.title)}", *(NAMES.get(k, "") + t for k, t in ch)])
     for why, ch in zip(got.why.chapters, talk, strict=True)
 )
-# 直した所の見本に見せる、推定の章の、黒い猫の問いから題名の答えまで（3 段落）
 stages = [c.stage for c in got.why.chapters]
-END = talk[stages.index("推定")][-4:-1]
-assert END[0] == ("cat", SCENES[3][1]) and END[2][1].startswith("はじめに、私はおかしな話だと言った。"), END
 # 段の名前は、台本の章の順と合わせる（続く同じ段は一つにまとめる）
 assert [k for k, _ in STEPS] == [x for n, x in enumerate(stages) if n == 0 or stages[n - 1] != x], stages
 # 台本を先に読ませ、聞きたいことを終わりに置く（台本の章と猫の問いの数は、質問の文と合っているかを確かめる）
@@ -232,6 +255,7 @@ fill = {
     "STEPS": "".join(f"<li><b>{k}</b><span>{escape(v)}</span></li>" for k, v in STEPS),
     "LINES": two_lines(),
     "BARS": day_bars(),
+    "LUNCH": lunch_lines(),
     "YEARS": "　".join(
         f"{y}年：夕方6時 {value(f'shakai_work1800_{y}')}%、昼12時半 {value(f'shakai_work1230_{y}')}%"
         for y in (2011, 2016, 2021)
@@ -239,9 +263,7 @@ fill = {
     "PATTERNS": patterns(),
     **{f"NIGHT_{y}": share("3:00", "仕事", y) for y in (2011, 2021)},
     "ASLEEP": share("12:30", "睡眠", 2021),
-    "END": "".join(para(k, t) for k, t in END),
     **{f"REST_{y}": STATS[f"shakai_rest1230_{y}"]["value"] for y in (2011, 2021)},
-    "CHARS": f"{round(sum(len(re.sub(chr(92) + 's', '', t)) for ch in talk for _, t in ch), -2):,}",
     "CATS": cats(talk),
     "SCRIPT": "\n".join(parts),
     "SOURCES": sources,

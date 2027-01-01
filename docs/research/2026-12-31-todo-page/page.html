@@ -72,7 +72,7 @@ footer{padding-top:44px;padding-bottom:70px}
 </head>
 <body>
 <header>
-<div><h1>あなたのやること</h1><p class="lead">1 本目の動画「残業は減ったのに、なぜ息つくひまもないのか」は、台本が確定しました。次は、語りの声を Mac で通して聞いてください。聞き終わったら、画面の絵を、Claude が ChatGPT に頼みます。</p></div>
+<div><h1>あなたのやること</h1><p class="lead">1 本目の動画「残業は減ったのに、なぜ息つくひまもないのか」は、{{LEAD}}</p></div>
 <img src="cat.png" alt="座っている黒い猫">
 </header>
 <div class="state"><div><b id="count">いますぐできるもの</b><output id="save" role="status">保存先につないでいます</output></div><i id="fill"></i></div>
@@ -80,13 +80,18 @@ footer{padding-top:44px;padding-bottom:70px}
 <h2 id="now">いますぐできるもの</h2>
 <p class="soft">題を押すと、やり方が開きます。順番は自由です。終わったものにチェックを入れると保存され、Claude も読めます。</p>
 
-<article data-k="listen"><input type="checkbox" id="listen" aria-label="終わった：語りの声を、Mac で通して聞く"><details class="how" open><summary><span><h3>語りの声を、Mac で通して聞く</h3><span class="when">いちばん先に。13 分 20 秒。終わると、画面の絵を頼む準備に進めます</span></span></summary>
+<!--answer--><article data-k="q-chapter"><input type="checkbox" id="q-chapter" aria-label="終わった：1 本目の台本の、質問1 に答える"><details class="how" open><summary><span><h3>1 本目の台本の、質問1 に答える</h3><span class="when">いちばん先に。答えが決まると、声を作り直せます</span></span></summary>
+<div class="body"><p>章「ひと息ぶん残しておく」を外し、6 章から 8 章を新しい文に替えてよいかを尋ねています。三つの案の表と、新しい文は、台本のページにあります。</p>
+<p><a class="go" href="https://claude.ai/artifact/Eh3HG5NibB8g27rxm7HV2C">「1 本目の台本」を開く</a></p>
+<p class="soft">返事は、Claude の会話に「1.はい」のように書いてください。</p></div></details></article>
+<!--/answer-->
+<!--voice--><article data-k="listen"><input type="checkbox" id="listen" aria-label="終わった：語りの声を、Mac で通して聞く"><details class="how" open><summary><span><h3>語りの声を、Mac で通して聞く</h3><span class="when">いちばん先に。{{VOICE}}。終わると、画面の絵を頼む準備に進めます</span></span></summary>
 <div class="body"><p>台本は確定しました。声で聞いて引っかかる文が残っていないかを、絵を頼む前に確認してください。</p>
 <ol><li>Mac のブラウザに開いた「声で聞く」のページで、再生を押す。</li><li>引っかかった文があれば、「いま聞いた文にチェック」を押す。</li><li>聞き終わったら、ページの終わりの「Claude に貼る文」をコピーして、Claude の会話に貼る。</li></ol>
 <p>ページを閉じてしまったときは、コピーした 1 行を「ターミナル」に貼って Enter を押すと、もう一度開きます。</p>
 <div><pre class="one" id="t-listen">open /Users/bunkoko/koten-hot/listen/E20261231-01/index.html</pre><button type="button" data-copy="t-listen">1 行をコピー</button><output class="said"></output></div>
 <p class="soft">絵、数字の画面、音楽は、まだ入っていません。文字で読むときは、<a href="https://claude.ai/artifact/Eh3HG5NibB8g27rxm7HV2C">「1 本目の台本」</a>を開いてください。</p></div></details></article>
-
+<!--/voice-->
 
 <article data-k="compare"><input type="checkbox" id="compare" aria-label="終わった：民間の調査の数字 6 個を、元の資料と見比べる"><details class="how"><summary><span><h3>民間の調査の数字 6 個を、元の資料と見比べる</h3><span class="when">動画を承認する前</span></span></summary>
 <div class="body"><p>「合っている」か「違う」を押すだけです。パソコンで開くと、資料のそのページが出ます。</p>
@@ -110,11 +115,6 @@ footer{padding-top:44px;padding-bottom:70px}
 
 <!--/screens-->
 
-<article data-k="second"><input type="checkbox" id="second" aria-label="終わった：2 本目の台本を読み、質問 2 つに答える"><details class="how"><summary><span><h3>2 本目の台本を読み、質問 2 つに答える</h3><span class="when">急がない。1 本目の台本のあとでかまいません</span></span></summary>
-<div class="body"><p>2 本目は「なぜ『最近の若者はすぐ辞める』と言われ続けるのか」です。質問は、すすめる行動 2 つと、柳田国男の言葉 1 つを使ってよいかの 2 つです。</p>
-<p><a class="go" href="https://claude.ai/artifact/RzwsYUTH7icipAYTP3zGf2">「2 本目の台本」を開く</a></p>
-<p class="soft">返事は、Claude の会話に「1.はい」のように書いてください。</p></div></details></article>
-
 <article data-k="features"><input type="checkbox" id="features" aria-label="終わった：YouTube で使える機能を見る"><details class="how"><summary><span><h3>YouTube で使える機能を見る</h3><span class="when">公開する前</span></span></summary>
 <div class="body"><p>YouTube の「機能の利用資格」を開き、次の 2 つが「有効」かを見て、Claude に伝えてください。</p>
 <ul><li><b>中級者向け機能</b>：自分で作ったサムネイルを使うのに必要。有効でなければ、同じ画面で電話番号の確認をする。</li><li><b>上級者向け機能</b>：目次、押せるリンク、コメントの固定に必要。有効でなくても、動画は公開できる。</li></ul>
@@ -131,6 +131,8 @@ footer{padding-top:44px;padding-bottom:70px}
 <h2 id="later">Claude が知らせたあとにするもの</h2>
 <p class="soft">上から順に進みます。その時が来たら、Claude の会話で知らせます。</p>
 <ol class="steps">
+<!--later-voice--><li><b>作り直した語りの声を、Mac で通して聞く</b><span class="soft">質問1 に答えたあと。約 10 分半の見込みです。引っかかる文が残っていないかを、画面の絵を頼む前に確認します。</span></li>
+<!--/later-voice-->
 <!--waiting--><li><b>ChatGPT に、サムネイルの絵を頼む</b><span class="soft">声を聞き終わったあと。貼る文を、コピーのボタンと一緒に並べます。動画の画面の絵は、Claude が Mac から直接頼みます。</span></li>
 <!--/waiting-->
 <li><b>文字を重ねた絵を見て、「はい」か「直す」を押す</b><span class="soft">Claude が頼んだ絵がそろったあと。スマホでもできます。</span></li>
@@ -143,7 +145,7 @@ footer{padding-top:44px;padding-bottom:70px}
 
 <h2 id="next">2 本目と 3 本目</h2>
 <ol class="steps">
-<li><b>2 本目「なぜ『最近の若者はすぐ辞める』と言われ続けるのか」</b><span class="soft">台本ができました。質問に答えると、絵の準備に進めます。</span></li>
+<li><b>2 本目「なぜ『最近の若者はすぐ辞める』と言われ続けるのか」</b><span class="soft">Claude が、1 本目でもらった指摘に合わせて台本を直してから、質問 2 つと一緒に見せます。</span></li>
 <li><b>3 本目（転職の話）</b><span class="soft">2 本目の返事のあとに台本を書き、同じように見せます。</span></li>
 </ol>
 
