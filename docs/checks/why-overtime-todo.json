@@ -1,14 +1,14 @@
 {
  "episode_id": "overtime",
  "title": "残業は減ったのに、なぜ息つくひまもないのか",
- "made": "2026-12-31",
+ "made": "2027-01-01",
  "stats": [
   "works_2019_overload_regular",
   "works_2026_overload_regular",
   "persol_2026_only_overtime_boss",
+  "persol_ai_2025_to_work",
   "persol_ai_2025_before",
-  "persol_ai_2025_after",
-  "persol_ai_2025_to_work"
+  "persol_ai_2025_after"
  ],
  "series": [],
  "keys": {},
