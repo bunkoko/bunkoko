@@ -35,7 +35,7 @@ title: {{pick: 1, by: オーナー, at: 2026-12-30}}
 MORE = """proposals:
   - {text: お茶一杯の分だけ先に取っておく, by: オーナー, at: 2026-12-30}
 numbers:
-  long_now: {calc: "[lfs_x@2025]", unit: "%", say: 百人に四人ほど}
+  long_now: {calc: "[lfs_x@2025]", unit: "%", say: 四パーセントほど}
   cut: {calc: "[hours_2018] - [hours_2025]", unit: 時間, digits: 1, say: 七時間}
   days: {assume: 20, unit: 日, say: 二十日, why: ひと月に働く日の数を置いた}
   cut_day: {calc: cut * 60 / days, unit: 分, say: およそ二十分}

@@ -1,8 +1,8 @@
 """「なぜ」の回の語りを、台本を知らない AI に一度だけ読ませて、感想を集める（docs/why_flow.md「台本を知らない AI に読ませる」）。
 
 動かし方（リポジトリのいちばん上のフォルダで。AI は claude コマンドで呼ぶ）：
-  uv run python docs/research/2026-12-31-young-quit/read_check.py.txt 名前 1 > 感想.txt
-名前は config/whys/（名前）.md の名前。終わりの数は、一人の役につき何回読ませるか（1 で 3 人ぶん）。
+  uv run python docs/research/2026-12-31-young-quit/read_check.py.txt 名前 > 感想.txt
+名前は config/whys/（名前）.md の名前。読ませるのは 2 人（2027-01-01 オーナー）。人数を変えるときは、名前のあとに数を書く。
 役は、その回の話に出てくる立場に合わせて WHO を書きかえる。答えは、台本の採点には使わない。
 同じ所を何人が挙げたかを見て、直す所を探す。
 """
@@ -46,6 +46,14 @@ YouTube の動画の語りを、文字を見ずに、耳で一度だけ聞いた
  "明日やってみたいか": "1から5",
  "動きや道具で変だと思った所": ["登場する人の動きを頭の中でまねてみて、実際にはやりにくい・ふつうはしないと思った所を、言葉のまま書き、理由を短く。無ければ空"],
  "仕事のしかたで引っかかった所": ["登場する人のすることや決め方で、自分ならそうしない・それはまずいのではと思った所を、言葉のまま書き、理由を短く。無ければ空"],
+ "まだ示していないことを前提にした所": ["数字も場面もまだ出ていないのに、分かっていることのように話していて、戸惑った所を、言葉のまま書き、理由を短く。無ければ空"],
+ "誰に言っているのか分からない言葉": ["語り手が誰に向かって言っているのか分からなかった言葉をそのまま。無ければ空"],
+ "慎重すぎて分かりにくい所": ["数字の正確さを気にした断りや言い訳のせいで、話が分かりにくくなった所を、言葉のまま。無ければ空"],
+ "前に聞いた説明を、もう一度聞いたと感じた所": ["もう聞いた説明や結論を、言い方を変えて繰り返していると感じた文を、言葉のまま。無ければ空"],
+ "話の向きが行ったり来たりした所": ["おかしい・おかしくない・でも困った、のように言うことの向きが変わって、けっきょく何が言いたいのか分かりにくくなった所を、言葉のまま。無ければ空"],
+ "暴力や事故を思い浮かべた動きや言葉": ["ふつうの場面なのに、けんか・暴力・事故を思い浮かべてしまった動きや言葉を、そのまま。無ければ空"],
+ "予告や説明で、無くてよい所": ["このあと何を話すか、どう話すかの説明で、無くてよいと思った所を、言葉のまま。無ければ空"],
+ "聞き手の問いで、答えが当たり前すぎるもの": ["黒い猫の問いのうち、聞くまでもないと感じたものを、言葉のまま。無ければ空"],
  "嫌な感じがした所": ["誰かを悪く言われたように感じた所など。無ければ空"]}}"""
 
 
@@ -65,7 +73,7 @@ def narration(name: str) -> tuple[str, str]:
 
 def ask(job: tuple[int, str]) -> tuple[int, dict]:
     n, text = job
-    model = "opus" if n < len(WHO) else ("sonnet" if n // len(WHO) % 2 else "opus")
+    model = "sonnet" if n % 2 else "opus"
     with tempfile.TemporaryDirectory() as empty:
         cmd = ["claude", "-p", "--model", model, "--tools", "", "--safe-mode"]
         r = subprocess.run(cmd, input=text, capture_output=True, text=True, cwd=empty)
@@ -77,10 +85,8 @@ def ask(job: tuple[int, str]) -> tuple[int, dict]:
 
 
 title, talk = narration(sys.argv[1])
-times = int(sys.argv[2]) if len(sys.argv) > 2 else 1
-jobs = [
-    (n, ASK.format(who=WHO[n % len(WHO)], title=title, talk=talk)) for n in range(times * len(WHO))
-]
+people = int(sys.argv[2]) if len(sys.argv) > 2 else 2
+jobs = [(n, ASK.format(who=WHO[n % len(WHO)], title=title, talk=talk)) for n in range(people)]
 with cf.ThreadPoolExecutor(9) as ex:
     answers = sorted(ex.map(ask, jobs), key=lambda x: x[0])
 for key in list(dict.fromkeys(k for _, d in answers for k in d)):

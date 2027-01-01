@@ -268,7 +268,7 @@ def test_voice_and_cards_come_from_the_same_script(env):
     m = produce.step_voice(s, conn, p.eid, client=p.client(), listener_client=p.client())
     segs = [x for ch in m.chapters for x in ch.segments]
     assert all("{{" not in x.display and "{{" not in x.reading for x in segs)
-    assert any("百人に四人ほどになった" in x.display for x in segs)
+    assert any("四パーセントほどになった" in x.display for x in segs)
     ep = p.episode()
     cards = {c.seg_id: c for c in s_card_specs(ep.script, ep.resolver)}
     assert cards["ch2-s3"].type == "line_chart"

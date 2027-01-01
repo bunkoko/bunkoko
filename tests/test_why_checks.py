@@ -79,6 +79,8 @@ def test_the_sample_has_no_problem(config):
         ("少しずつ減ってきたのだ", "年々減ってきたのだ", "続きのように言わない（年々）"),
         (LINE, "海外の研究では、仕事の量は減っていない。", "研究・実験・論文の話は"),
         (LINE, "多くの人が、いまも忙しいと思っている。", "どれだけの人かの言い方は"),
+        (LINE, "百人のうち、ひとりは休めない。", "割合はパーセントで言う（百人のうち）"),
+        (LINE, "百人に、ひとりは休めない。", "割合はパーセントで言う（百人に）"),
         (LINE, "仕事の量は減っていないと言われている。", "言い伝えの言い方"),
         (
             LINE,
@@ -98,8 +100,8 @@ def test_the_sample_has_no_problem(config):
         ),
         (
             "ここからは、私の推定で話す。",
-            "ここからは、私が計算する。",
-            "推定だと、声で言っていない",
+            "ここからは、数字を足し引きする。",
+            "調査の数字でなく考えだと、声で言っていない",
         ),
         ("私の推定を足すと、短く", "短く", "推定を足した答えだと、声と画面"),
         (
@@ -120,6 +122,20 @@ def test_the_sample_has_no_problem(config):
 )
 def test_a_broken_script_is_found(config, old, new, message):
     assert message in problems(config, (old, new))
+
+
+def test_my_own_thought_is_enough_to_open_the_estimate(config):
+    """2027-01-01 オーナー「「ここから先は私の考えだが」と言うだけで良い」"""
+    here = ("ここからは、私の推定で話す。ひと月に", "ここから先は私の考えだが、ひと月に")
+    close = ("私の推定を足すと、短く", "私の考えでは、短く")
+    assert problems(config, here, close) == ""
+
+
+def test_the_estimate_is_not_announced_in_the_first_chapter(config):
+    """2027-01-01 オーナー「事前に予告しなくて良い」"""
+    line = "Aさんの足取りは、早く帰れるのに重い。"
+    found = problems(config, (line, line + "途中からは、私の推定も話す。"))
+    assert "はじめの章：推定を話すことを、前もって言わない" in found
 
 
 def test_the_cat_may_ask_who_was_handed_the_paper(config):

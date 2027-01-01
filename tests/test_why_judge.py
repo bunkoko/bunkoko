@@ -82,7 +82,7 @@ def test_the_judge_sees_the_whole_script_and_where_it_comes_from(config):
     script = text.partition("【台本】")[2]
     assert "\n■ 2　働く時間は短くなったのか（ほんとうかの段）" in script
     # 差し込んだ所は〔 〕で囲み、画面の文字は、そのすぐ上の段落と一緒に見せる
-    said = "とても長く働く人は〔百人に四人ほど〕になった。"
+    said = "とても長く働く人は〔四パーセントほど〕になった。"
     assert f"{said}\n　画面：数字：週に60時間以上働いた人　〔4.2%〕" in script
     assert "\n　画面：グラフ：〔週60時間以上働いた人の割合〕　〔6.9%〕（〔2018年〕）" in script
     assert "\n1-3　黒い猫：" in script and "昔の人の言葉：〔昔よりも" in script
@@ -186,7 +186,7 @@ def test_an_answer_in_a_wrong_shape_is_asked_again(config, first):
 
 
 def test_the_quote_may_carry_the_brackets_of_the_listing(config):
-    run(config, [BAD | {"quote": "とても長く働く人は〔百人に四人ほど〕になった。"}])
+    run(config, [BAD | {"quote": "とても長く働く人は〔四パーセントほど〕になった。"}])
     assert len(told(config).must) == 1
 
 

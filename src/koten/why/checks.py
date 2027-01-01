@@ -91,6 +91,8 @@ OFFICES = {
 INSTITUTE = re.compile(r"研究(?:所|機構|センター|会)")  # 調べた所の名前の「研究」
 THUMB_LINES = re.compile(r"[^*\[\]]*\*?[^*\[\]]*\[[^*\[\]/]+\][^*\[\]]*\*?[^*\[\]]*$")
 THINK = "これは私の考え"
+# 推定を話す所の言い方（2027-01-01 オーナー「「ここから先は私の考えだが」と言うだけで良い」）
+MINE = re.compile(r"推定|私の考え|私は考え")
 ADVICE_ROLES = ("tomorrow", "close")  # 提案を話す章
 CAT_MAX, CAT_SENTENCES, CATS = 45, 2, 12  # 猫の一言の字数・文の数・1 本の回数
 # 猫が自分の話をする言い方（2026-12-31 オーナー「猫としての自我を出すというよりは純粋な疑問を」）。
@@ -105,6 +107,8 @@ SAYINGS_MAX = 3  # 1 本で読む、昔の人の言葉の数（一人・同じ�
 MAYBE_MAX = 5  # 「〜かもしれない」で終わる文の、1 本の数
 # 「百人に十三人」は、耳では「百人、二十三人」に聞こえる（十日は「とおか」なので別）
 EAR_TWENTY = re.compile(rf"に(?:十(?!日)[{_K}]*|1[0-9](?![0-9]))(?:{_UNIT})?")
+# 割合の言い方（2027-01-01 オーナー「100人のうち〜ではなく、%で言ってほしい」）
+PER_HUNDRED = re.compile(rf"(?:百|100|１００)人(?:のうち|中|に(?=、?(?:{_NUM}|ひとり)))")
 
 
 @dataclass
@@ -487,12 +491,15 @@ def _sentence(c: _Ctx, where: str, s: Sentence, role: str) -> None:
 
 
 def _ear(c: _Ctx) -> None:
-    """耳では別の数に聞こえる並び。記号の所も、声で読む言い方を入れてから見る。"""
+    """声で読む数の言い方。記号の所も、声で読む言い方を入れてから見る。"""
     for ch in c.why.chapters:
         for p in ch.paras:
             if p.kind not in ("talk", "cat") or c.resolver.problems(p.text):
                 continue
-            for m in EAR_TWENTY.finditer(c.resolver.resolve(p.text)):
+            spoken = c.resolver.resolve(p.text)
+            if m := PER_HUNDRED.search(spoken):
+                c.add(_where(ch), f"割合はパーセントで言う（{m[0]}）")
+            for m in EAR_TWENTY.finditer(spoken):
                 c.add(
                     _where(ch),
                     f"「{m[0]}」は、耳では「二{m[0][1:]}」に聞こえる（「〜のうち」「〜を」などに"
@@ -536,13 +543,18 @@ def _stages(c: _Ctx) -> None:
     for role, name in (("why", "はじめの章"), ("close", "おわりの章")):
         if c.why.question.rstrip("。") not in by[role]:
             c.add(name, "回の問い（question の文）を、そのまま言っていない")
+    if "推定" in by["why"]:  # 2027-01-01 オーナー「事前に予告しなくて良い」
+        c.add("はじめの章", "推定を話すことを、前もって言わない")
     items = [(ch.role, i.kind) for ch in c.why.chapters for p in ch.paras for i in p.items]
     if "guess" in by:
-        if "推定" not in by["guess"]:
-            c.add("推定の章", "推定だと、声で言っていない")
+        if not MINE.search(by["guess"]):
+            c.add(
+                "推定の章",
+                "調査の数字でなく考えだと、声で言っていない（「ここから先は私の考えだが」）",
+            )
         if ("guess", "guess") not in items:
             c.add("推定の章", "式と置いた仮定を書いた画面（> 推定：）が無い")
-        if "推定" not in by["close"] or "推定" not in c.why.answer:
+        if not MINE.search(by["close"]) or "推定" not in c.why.answer:
             c.add("おわりの章", "推定を足した答えだと、声と画面（answer の文）で言っていない")
     elif any(k == "guess" for _, k in items):
         c.add("推定", "推定の画面は、推定の章に置く")
