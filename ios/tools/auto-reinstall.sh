@@ -42,6 +42,7 @@ NOTIFIED_FILE="$STATE_DIR/last-notified"
 EXPIRY_FILE="$STATE_DIR/profile-expires"
 LOCK_DIR="$STATE_DIR/lock"
 BUILD_LOG="$STATE_DIR/last-build.log"
+INSTALL_LOG="$STATE_DIR/last-install.log"
 OLD_PROFILES_DIR="$STATE_DIR/old-profiles"
 DERIVED_DIR="$HOME/Library/Caches/KenkoKanri-auto-reinstall/DerivedData"
 APP_PATH="$DERIVED_DIR/Build/Products/Debug-iphoneos/KenkoKanri.app"
@@ -160,6 +161,24 @@ build_app() {
   return 1
 }
 
+# iPhone に入れる。うまくいかなければ、30秒待ってもう1回だけ試す
+install_app() {
+  local attempt
+  for attempt in 1 2; do
+    log "$2 に入れています…"
+    if run_with_timeout 900 xcrun devicectl device install app --device "$1" "$APP_PATH" >"$INSTALL_LOG" 2>&1; then
+      cat "$INSTALL_LOG" >>"$LOG_FILE"
+      return 0
+    fi
+    cat "$INSTALL_LOG" >>"$LOG_FILE"
+    if [ "$attempt" -eq 1 ]; then
+      log "入れられなかったので、30秒後にもう1回試す"
+      sleep 30
+    fi
+  done
+  return 1
+}
+
 cmd_run() {
   local force=0 last device_id device_name line_id line_tunnel tunnel found info expires uuid d f
   if [ "${1:-}" = "--force" ]; then force=1; fi
@@ -251,9 +270,9 @@ cmd_run() {
     log "署名の期限を読めなかった（入れ直しは続ける）"
   fi
 
-  log "$device_name に入れています…"
-  if ! run_with_timeout 900 xcrun devicectl device install app --device "$device_id" "$APP_PATH" >>"$LOG_FILE" 2>&1; then
-    log "$device_name に入れられなかった（ロック中、Wi-Fi が切れた など）。次の回にまた試す"
+  if ! install_app "$device_id" "$device_name"; then
+    log "$device_name に入れられなかった。次の回にまた試す。iPhone からの返事:"
+    grep -v '^[[:space:]]*$' "$INSTALL_LOG" | tail -n 15 | while IFS= read -r l; do log "  $l"; done
     if [ $(($(now) - last)) -gt "$WARN_IF_NO_SUCCESS_FOR" ]; then
       notify "何日か入れ直せていません。iPhone のロックを外して、Mac の近くに置いてください"
     fi
