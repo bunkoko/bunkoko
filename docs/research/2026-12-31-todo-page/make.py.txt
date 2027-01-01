@@ -1,7 +1,8 @@
 """ページ「あなたのやること」を作る（オーナーのすることの一覧。docs/tasks.md の「オーナーがすること」と同じ中身）。
 
-動かし方：.venv/bin/python docs/research/2026-12-31-todo-page/make.py.txt 書き出すフォルダ [回の ID] [--with-screens]
-- --with-screens を付けると、ChatGPT に絵を頼む文と、民間の数字の見比べを「いますぐできるもの」に入れる。付けなければ「Claude が知らせたあとにするもの」に入る。台本を直したあとは、docs/screens の文を作り直してから付ける
+動かし方：.venv/bin/python docs/research/2026-12-31-todo-page/make.py.txt 書き出すフォルダ [回の ID] [--with-screens] [--by-hand]
+- --with-screens を付けると、サムネイルの絵を頼む文と、民間の数字の見比べを「いますぐできるもの」に入れる。付けなければ「Claude が知らせたあとにするもの」に入る。台本を直したあとは、docs/screens の文を作り直してから付ける
+- 動画の画面の絵は、Claude が Mac から ChatGPT に頼む（2027-01-01 オーナー「はい」）。オーナーが手で頼むことになったときだけ --by-hand も付けると、画面の絵を頼む文も並ぶ
 - 項目の文は、となりの page.html に書く。ChatGPT に貼る文は docs/screens、チャンネルの説明は config/how_made.yaml から入る
 - できたフォルダの中身を、アーティファクト https://claude.ai/artifact/WJxJFSnXb4eozJ4uoK94T2 に載せ直す
 - オーナーが入れたチェックは、アーティファクトの保存先の「todo」にある（鍵・終わったか・時刻）。項目の鍵は変えない
@@ -16,8 +17,9 @@ import yaml
 
 HERE = Path(__file__).parent
 REPO = Path(__file__).resolve().parents[3]
-args = [a for a in sys.argv[1:] if a != "--with-screens"]
+args = [a for a in sys.argv[1:] if not a.startswith("--")]
 READY = "--with-screens" in sys.argv  # docs/screens の文が、いまの台本と合っている
+HAND = READY and "--by-hand" in sys.argv  # 画面の絵を、オーナーが手で頼む
 EP = args[1] if len(args) > 1 else "E20261231-01"
 md = (REPO / f"docs/screens/{EP}.md").read_text("utf-8")
 blocks = re.findall(r"^## (.+?)\n\n```text\n(.*?)\n```", md, re.M | re.S)
@@ -37,12 +39,13 @@ assert len(thumb) == 1
 about = yaml.safe_load((REPO / "config/how_made.yaml").read_text("utf-8"))["about_lines"]
 assert len(about) == 5 and "政治" in about[4]
 page = (HERE / "page.html").read_text("utf-8")
-drop = "waiting" if READY else "screens"
-page, n = re.subn(rf"<!--{drop}-->.*?<!--/{drop}-->\n?", "", page, flags=re.S)
-assert n == 1, drop
-page = re.sub(r"<!--/?(?:waiting|screens)-->\n?", "", page)
+for drop in (*(() if HAND else ("hand",)), "waiting" if READY else "screens"):
+    page, n = re.subn(rf"<!--{drop}-->.*?<!--/{drop}-->\n?", "", page, flags=re.S)
+    assert n == 1, drop
+page = re.sub(r"<!--/?(?:waiting|screens|hand)-->\n?", "", page)
+used = {"ABOUT"} | ({"THUMB"} if READY else set()) | ({"SCREENS", "CHAPTERS", "TEXTS"} if HAND else set())
 for k, v in {"SCREENS": str(last), "CHAPTERS": "".join(rows), "TEXTS": "".join(texts), "THUMB": escape(thumb[0]), "ABOUT": escape("\n".join(about))}.items():
-    assert not READY or "{{" + k + "}}" in page, k
+    assert ("{{" + k + "}}" in page) == (k in used), k
     page = page.replace("{{" + k + "}}", v)
 assert "{{" not in page
 out = Path(args[0])

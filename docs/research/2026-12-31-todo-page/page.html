@@ -72,7 +72,7 @@ footer{padding-top:44px;padding-bottom:70px}
 </head>
 <body>
 <header>
-<div><h1>あなたのやること</h1><p class="lead">1 本目の動画「残業は減ったのに、なぜ息つくひまもないのか」は、ChatGPT の 2 回目の感想を見て、台本を直しました。先に、台本のページの質問 2 つに答えてください。絵を頼むのは、台本が決まってからです。</p></div>
+<div><h1>あなたのやること</h1><p class="lead">1 本目の動画「残業は減ったのに、なぜ息つくひまもないのか」は、ChatGPT に 2 回意見をもらって、台本を直しました。先に、台本のページの質問 1 つに答えてください。画面の絵は、台本が決まったら、Claude が ChatGPT に頼みます。</p></div>
 <img src="cat.png" alt="座っている黒い猫">
 </header>
 <div class="state"><div><b id="count">いますぐできるもの</b><output id="save" role="status">保存先につないでいます</output></div><i id="fill"></i></div>
@@ -80,14 +80,16 @@ footer{padding-top:44px;padding-bottom:70px}
 <h2 id="now">いますぐできるもの</h2>
 <p class="soft">題を押すと、やり方が開きます。順番は自由です。終わったものにチェックを入れると保存され、Claude も読めます。</p>
 
-<article data-k="script1"><input type="checkbox" id="script1" aria-label="終わった：1 本目の台本を読み、質問 2 つに答える"><details class="how" open><summary><span><h3>1 本目の台本を読み、質問 2 つに答える</h3><span class="when">いちばん先に。返事のあと、画面の絵を頼む文を作れます</span></span></summary>
-<div class="body"><p>質問は 2 つです。流れから作り直した台本を、全文のとおりに確定してよいか。動画の画面の絵を、Claude があなたの Mac から ChatGPT に直接頼んでよいか（試しに頼んだ絵を 1 枚載せてあります）。台本に引っかかった所があれば、一言で教えてください。</p>
+<article data-k="script1"><input type="checkbox" id="script1" aria-label="終わった：1 本目の台本を読み、質問 1 つに答える"><details class="how" open><summary><span><h3>1 本目の台本を読み、質問 1 つに答える</h3><span class="when">いちばん先に。返事のあと、次の準備に進めます</span></span></summary>
+<div class="body"><p>質問は、台本を今の文で確定してよいかの 1 つです。次の 3 つから選べます。</p>
+<ul><li><b>案ア（おすすめ）</b>　今の文で確定し、画面の絵を頼む前に、語りの声で一度聞く</li><li><b>案イ</b>　今の文で確定し、すぐ絵を頼む</li><li><b>案ウ</b>　AI の話を外して短くしてから、もう一度見せてもらう</li></ul>
+<p>どの案も違うときは、直してほしい文か、分かりにくい所を教えてください。</p>
 <p><a class="go" href="https://claude.ai/artifact/Eh3HG5NibB8g27rxm7HV2C">「1 本目の台本」を開く</a></p>
-<p class="soft">返事は、Claude の会話に「1.はい 2.はい」のように書いてください。</p></div></details></article>
+<p class="soft">返事は、Claude の会話に「1.はい」（案ア）、「1.イ」、「1.ウ」のように書いてください。</p></div></details></article>
 
 
 <!--screens-->
-<article data-k="screens"><input type="checkbox" id="screens" aria-label="終わった：ChatGPT に、動画の画面の絵を頼む"><details class="how"><summary><span><h3>ChatGPT に、動画の画面の絵を頼む</h3><span class="when">{{SCREENS}} 枚。数枚ずつでかまいません</span></span></summary>
+<!--hand--><article data-k="screens"><input type="checkbox" id="screens" aria-label="終わった：ChatGPT に、動画の画面の絵を頼む"><details class="how"><summary><span><h3>ChatGPT に、動画の画面の絵を頼む</h3><span class="when">{{SCREENS}} 枚。数枚ずつでかまいません</span></span></summary>
 <div class="body"><p>全部そろわなくても、動画は作れます。絵の無い画面は、文字だけの画面か、いつもの場面の絵になります。はじめの 1 分（画面 1〜4）だけ先に頼む進め方もあります。</p>
 <ol><li>見本の絵 2 枚を保存する（絵を長押し。パソコンは右クリック）。</li><li>ChatGPT の新しいチャットに、見本の絵 2 枚を添付し、「はじめに貼る文」を貼って送る。</li><li>章の文を 1 つ貼って送る。絵が 1 枚できたら「次」と送ると、次の画面の絵ができる。</li><li>章の絵がそろったら、次の章の文を貼る。</li><li>絵を保存し、「画面1」のように番号を書いて、Claude の会話に添付する。</li></ol>
 <ul class="pics"><li><img src="scene_bicycle.jpg" alt="見本の絵 1 枚目：丸い頭と太い線で描いた人が、自転車に乗っている">見本の絵 1 枚目</li><li><img src="scene_counter.jpg" alt="見本の絵 2 枚目：髪と服を付けた店の人と客が、カウンターで向き合っている">見本の絵 2 枚目</li></ul>
@@ -95,7 +97,7 @@ footer{padding-top:44px;padding-bottom:70px}
 <ul class="rows" id="chapters">{{CHAPTERS}}</ul>
 <details id="d-text"><summary>貼る文の中身を見る</summary>{{TEXTS}}</details>
 <p class="soft">チャットを新しくしたときは、見本の絵と「はじめに貼る文」をもう一度送り、使ったたとえを「もう使ったたとえ：書類があふれる蛇口」のように 1 行で書いてください。</p></div></details></article>
-
+<!--/hand-->
 <article data-k="thumb"><input type="checkbox" id="thumb" aria-label="終わった：ChatGPT に、サムネイルの絵を頼む"><details class="how"><summary><span><h3>ChatGPT に、サムネイルの絵を頼む</h3><span class="when">気に入った絵が 1 枚あれば足ります</span></span></summary>
 <div class="body"><ol><li>見本の絵 2 枚を保存する。</li><li>ChatGPT の新しいチャットに、見本の絵を 1 枚目、2 枚目の順に添付し、「サムネイルを頼む文」を貼って送る。</li><li>案と絵が 1 枚出たら、直したい所を送る。「次」と送ると、別のたとえの絵が出る。</li><li>気に入った絵を保存し、Claude の会話に添付する。文字は、あとから Claude が重ねる。</li></ol>
 <ul class="pics"><li><img src="thumb_success_art.png" alt="見本の絵 1 枚目：書類の山を背負って歩く人と、山の上で眠る黒い猫">見本の絵 1 枚目</li><li><img src="cat_poses.png" alt="見本の絵 2 枚目：黒い猫のいろいろな姿">見本の絵 2 枚目</li></ul>
@@ -128,9 +130,10 @@ footer{padding-top:44px;padding-bottom:70px}
 <h2 id="later">Claude が知らせたあとにするもの</h2>
 <p class="soft">上から順に進みます。その時が来たら、Claude の会話で知らせます。</p>
 <ol class="steps">
-<!--waiting--><li><b>ChatGPT に、動画の画面の絵とサムネイルの絵を頼む</b><span class="soft">台本が決まったあと。貼る文を、書き直した台本から作り直して、コピーのボタンと一緒に並べます。前に作った文は、書き直す前の台本のものなので使わないでください。</span></li>
+<!--waiting--><li><b>語りの声を、Mac で通して聞く</b><span class="soft">台本の返事が案アのとき。14 分ほどです。声は Claude が Mac で作ります。</span></li>
+<li><b>ChatGPT に、サムネイルの絵を頼む</b><span class="soft">台本が決まったあと。貼る文を、コピーのボタンと一緒に並べます。動画の画面の絵は、Claude が Mac から直接頼みます。</span></li>
 <li><b>民間の調査の数字 6 個を、元の資料と見比べる</b><span class="soft">台本が決まったあとで、動画を承認する前まで。「合っている」か「違う」を押すだけです。</span></li><!--/waiting-->
-<li><b>文字を重ねた絵を見て、「はい」か「直す」を押す</b><span class="soft">絵を Claude に送ったあと。スマホでもできます。</span></li>
+<li><b>文字を重ねた絵を見て、「はい」か「直す」を押す</b><span class="soft">Claude が頼んだ絵がそろったあと。スマホでもできます。</span></li>
 <li><b>外付けの HDD を Mac につなぐ</b><span class="soft">声と動画を作るとき。Claude が Mac でコマンドを動かすたびに承認の画面が出るので、「許可」を押します。</span></li>
 <li><b>動画を最後まで見て、題とサムネイルを選び、承認する</b><span class="soft">Mac で見ます。</span></li>
 <li><b>ハッシュタグの案に答える</b><span class="soft">Claude の会話で、案を見せます。</span></li>
@@ -140,7 +143,7 @@ footer{padding-top:44px;padding-bottom:70px}
 
 <h2 id="next">2 本目と 3 本目</h2>
 <ol class="steps">
-<li><b>2 本目「なぜ『最近の若者はすぐ辞める』と言われ続けるのか」</b><span class="soft">台本ができました。質問に答えると、ChatGPT に絵を頼む文を Mac で作れます。</span></li>
+<li><b>2 本目「なぜ『最近の若者はすぐ辞める』と言われ続けるのか」</b><span class="soft">台本ができました。質問に答えると、絵の準備に進めます。</span></li>
 <li><b>3 本目（転職の話）</b><span class="soft">2 本目の返事のあとに台本を書き、同じように見せます。</span></li>
 </ol>
 
@@ -163,7 +166,7 @@ footer{padding-top:44px;padding-bottom:70px}
 <article class="week"><details class="how"><summary><span><h3>バックアップを取る</h3><span class="when">外付けの HDD と SD カードが必要</span></span></summary><div class="body"><p>外付けの HDD と SD カードを Mac につなぎ、コピーした 1 行を「ターミナル」に貼って Enter を押します。</p>
 <div><pre class="one" id="t-backup">cd /Users/bunkoko/koten &amp;&amp; uv run koten backup --to "/Volumes/SDカード/koten-backup"</pre><button type="button" data-copy="t-backup">1 行をコピー</button><output class="said"></output></div></div></details></article>
 </main>
-<footer><p class="soft">2026年12月31日の一覧です。変わったら、Claude がこのページを直します。</p></footer>
+<footer><p class="soft">2027年1月1日の一覧です。変わったら、Claude がこのページを直します。</p></footer>
 <script>
 {
 const $ = (id) => document.getElementById(id);

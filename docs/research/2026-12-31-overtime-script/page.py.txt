@@ -28,15 +28,16 @@ assert not got.problems, got.problems
 r = resolver_for(got.data, got.script)
 with (DEFAULT_CONFIG_DIR / "stats.csv").open(encoding="utf-8", newline="") as f:
     STATS = {x["stat_id"]: x for x in csv.DictReader(f)}
-STEPS = {
-    "なぜ": "昼の十二時半、Aさんは片手でメールを返しながら、おにぎりを食べている。昼の十二時半に働く正社員は、夕方の六時とほとんど同じ人数だった",
-    "ほんとうか": "夕方の六時に働く人は、十年で減った。一方で、昼休みの時間に働く人だけが、はっきり増えていた。その分、昼にひと休みする人が減っていた",
-    "理由": "仕事があふれていると感じる人は減っていない。生成AIで浮くのは一週間に二十六分で、六割はまた仕事に使われている",
-    "推定": "夕方に片づけていた仕事の一部が、昼休みに引っ越してきたのではないか。昼休みまで仕事をしたから早く帰れた、と考えれば、はじめの「おかしな話」は話が通る",
-    "言葉": "早く帰りたければ、昼ごはんを急ぐしかないのか。いい考えが浮かばない語り手が、夏目漱石に助けを求める。漱石にも「名案も何もない」。語り手は少しほっとする",
-    "明日ひとつ": "仕事を一つ選んで、どこまでやれば足りるかを考える。空いた時間は、ひと息つく分を残しておく。仕事を頼む人は、要らないものを先に伝える",
-    "答え": "ひと息つくはずの昼休みに、仕事が入りこんでいたから。夕方の仕事の一部が、引っ越してきたのだろう（推定）。次の日の昼、Aさんはおにぎりを両手で食べる",
-}
+STEPS = (
+    ("なぜ", "昼の十二時半、Aさんは片手でメールを返しながら、おにぎりを食べている。昼の十二時半に働く正社員は、夕方の六時とほとんど同じ人数だった"),
+    ("ほんとうか", "夕方の六時に働く人は、十年で減った。一方で、昼休みの時間に働く人だけが、はっきり増えていた。その分、昼にひと休みする人が減っていた"),
+    ("理由", "残業は減っても、仕事があふれていると感じる人は、ほとんど減っていない"),
+    ("推定", "夕方に片づけていた仕事の一部が、昼休みに引っ越してきたのではないか。昼休みまで仕事をしたから早く帰れた、と考えれば、はじめの「おかしな話」は話が通る"),
+    ("理由", "AIに手伝ってもらっても、短くなるのは一週間に二十六分。時間を減らせた人も、六割はまた仕事に使っている"),
+    ("言葉", "いい考えが浮かばない語り手が、夏目漱石に助けを求める。漱石にも「名案も何もない」。語り手は少しほっとする"),
+    ("明日ひとつ", "仕事を一つ選んで、どこまでやれば足りるかを考える。空いた時間は、ひと息つく分を残しておく。仕事を頼む人は、要らないものを先に伝える"),
+    ("答え", "夕方に片づけていた仕事の一部が、ひと息つくはずの昼休みに、引っ越してきたのだろう（推定）。次の日の昼、Aさんはおにぎりを両手で食べる"),
+)
 
 
 # 黒い猫の問いの、場面の説明（台本の順）。問いと答えは台本から入れる
@@ -44,6 +45,7 @@ SCENES = (
     ("Aさんが、昼休みに片手でおにぎりを食べている", "おにぎりの中身は、なに？"),
     ("Aさんと隣の席の人が、片手で昼ごはんを食べながら、黙って画面へ戻る", "お昼休みって、なにをお休みするの？"),
     ("「そろそろ帰ろう」と言った上司だけが、席に残っている", "帰ろうって言った人は、帰らないの？"),
+    ("昼休みを削って、片手でおにぎりを食べるのが続いている、と語り手が話す", "おにぎり、両手で食べちゃだめなの？"),
     ("グラフは三つとも要る、部長に必ず聞かれるから、と上司が言う", "部長さんは、グラフがすきなの？"),
     ("Aさんが、いつもの表紙を作りはじめる", "その表紙、だれに頼まれたの？"),
     ("次の日の昼、Aさんがおにぎりを両手で食べる。動画の終わり", "おいしい？"),
@@ -92,6 +94,7 @@ def two_lines() -> str:
     texts = (
         ("lb", 20, y_of(eve[0]) - 38, "start", "夕方6時"), ("n", 20, y_of(eve[0]) - 14, "start", f"{eve[0]}%"),
         ("lb", 20, y_of(noon[0]) + 56, "start", "昼12時半"), ("n", 20, y_of(noon[0]) + 32, "start", f"{noon[0]}%"),
+        ("yr", 200, y_of(eve[1]) - 14, "middle", f"{eve[1]}%"), ("yr", 200, y_of(noon[1]) + 28, "middle", f"{noon[1]}%"),
         ("n", 384, y_of(noon[2]) - 18, "end", f"昼 {noon[2]}%"), ("n", 384, y_of(eve[2]) + 34, "end", f"夕方 {eve[2]}%"),
     )
     out += [f'<text class="{c}" x="{a}" y="{b:.1f}" text-anchor="{w}">{t}</text>' for c, a, b, w, t in texts]
@@ -214,16 +217,19 @@ plain = "\n\n".join(
     "\n\n".join([f"■ {r.resolve(why.title)}", *(NAMES.get(k, "") + t for k, t in ch)])
     for why, ch in zip(got.why.chapters, talk, strict=True)
 )
-# 質問の所に見せる、推定の章の終わりの語り（2 段落）
-END = [t for k, t in talk[[c.stage for c in got.why.chapters].index("推定")] if k == "talk"][-2:]
-assert END[0].startswith("はじめに、私はおかしな話だと言った。"), END[0]
+# 直した所の見本に見せる、推定の章の、黒い猫の問いから題名の答えまで（3 段落）
+stages = [c.stage for c in got.why.chapters]
+END = talk[stages.index("推定")][-4:-1]
+assert END[0] == ("cat", SCENES[3][1]) and END[2][1].startswith("はじめに、私はおかしな話だと言った。"), END
+# 段の名前は、台本の章の順と合わせる（続く同じ段は一つにまとめる）
+assert [k for k, _ in STEPS] == [x for n, x in enumerate(stages) if n == 0 or stages[n - 1] != x], stages
 # 台本を先に読ませ、聞きたいことを終わりに置く（台本の章と猫の問いの数は、質問の文と合っているかを確かめる）
 head, tail = ((HERE / f"ask_{part}.txt").read_text("utf-8").strip() for part in ("head", "tail"))
 assert f"全部で {len(parts)} 章" in head and f"{len(SCENES)} つの問い" in tail, "章か猫の問いの数が変わった"
 ask = "\n\n".join((head, plain, tail))
 fill = {
     "QUESTION": escape(got.why.question),
-    "STEPS": "".join(f"<li><b>{k}</b><span>{escape(v)}</span></li>" for k, v in STEPS.items()),
+    "STEPS": "".join(f"<li><b>{k}</b><span>{escape(v)}</span></li>" for k, v in STEPS),
     "LINES": two_lines(),
     "BARS": day_bars(),
     "YEARS": "　".join(
@@ -233,10 +239,9 @@ fill = {
     "PATTERNS": patterns(),
     **{f"NIGHT_{y}": share("3:00", "仕事", y) for y in (2011, 2021)},
     "ASLEEP": share("12:30", "睡眠", 2021),
-    "END": "".join(para("say", t) for t in END),
+    "END": "".join(para(k, t) for k, t in END),
     "FIRST": escape(talk[0][0][1].split("。")[1]),
     **{f"REST_{y}": STATS[f"shakai_rest1230_{y}"]["value"] for y in (2011, 2021)},
-    **{f"CH{n}": f'<a href="#ch{n}">「{escape(r.resolve(got.why.chapters[n].title))}」の章</a>' for n in (2,)},
     "CHARS": f"{round(sum(len(re.sub(chr(92) + 's', '', t)) for ch in talk for _, t in ch), -2):,}",
     "CATS": cats(talk),
     "SCRIPT": "\n".join(parts),
@@ -259,4 +264,4 @@ out.mkdir(parents=True, exist_ok=True)
     "utf-8",
 )
 chars = sum(len(re.sub(r"\s", "", t)) for ch in talk for _, t in ch)
-print(len(parts), "章", chars, "字", len(page), {c.stage for c in got.why.chapters} == set(STEPS))
+print(len(parts), "章", chars, "字", len(page))

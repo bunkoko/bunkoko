@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>1 本目の台本</title>
-<meta name="claude:search" content="1 本目の動画「残業は減ったのに、なぜ息つくひまもないのか」の台本。仮定を重ねていたくだりを外し、流れから作り直した版。オーナーへの質問 2 つ（台本を確定してよいか、画面の絵を Claude が Mac から ChatGPT に直接頼んでよいか）、ChatGPT への 2 回の相談と直した所の表、黒い猫の 6 つの問い、話の流れ、2 つのグラフ、台本の全文と出典">
+<meta name="claude:search" content="1 本目の動画「残業は減ったのに、なぜ息つくひまもないのか」の台本。ChatGPT に 2 回意見をもらって直した版。オーナーへの質問 1 つ（台本を今の文で確定してよいか。案ア・イ・ウのメリットとデメリットの表）、ChatGPT の指摘と直した所の表、直しても残っている弱い所、黒い猫の 7 つの問い、話の流れ、2 つのグラフ、台本の全文と出典">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
 :root{color-scheme:dark;--bg:#1c2024;--up:#262b31;--ink:#eee7d8;--soft:#b9b3a6;--line:#5a6068;--key:#86cff5;--sun:#f0c46a}
@@ -57,20 +57,18 @@ line{stroke:var(--line);stroke-width:1.5}
 .plain li+li{margin-top:.5em}
 .ask{background:var(--ink);color:#1c2024;border-radius:12px;padding:26px 24px 22px;margin:0 0 26px}
 .ask h3{line-height:1.6}
-.ask .show{background:var(--bg);color:var(--ink);border-radius:10px;padding:20px 18px 8px;margin:16px 0 18px;font-size:16px;line-height:1.85}
+.said-box{background:var(--up);border-radius:10px;padding:20px 18px 6px;margin:16px 0 0;font-size:16px;line-height:1.85}
 .ask .where{font-weight:700;margin:0}
-.ask .where+dl{margin-top:14px}
 .ask a{color:#0b5a86}
-.ask+.ask{margin-top:22px}
-.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin:16px 0 20px}
-.two>div{background:var(--bg);color:var(--ink);border-radius:10px;padding:16px 16px 8px}
-.two .h{font-weight:700;margin:0 0 6px}
-.way{list-style:none;margin:0;padding:0;font-size:16px;line-height:1.7}
-.way li{border-top:1px solid var(--line);padding:9px 0 10px}
-.way b{display:block;font-size:14px;line-height:1.6}
-.way .fact{color:var(--key)}.way .guess{color:var(--sun)}.way .worry{color:var(--soft)}
 .pic{display:block;width:100%;height:auto;border-radius:10px;margin:16px 0 18px}
-.ask .show a{color:var(--key)}
+.opts{border-collapse:collapse;width:100%;margin:16px 0 18px;font-size:16px;line-height:1.7}
+.opts th,.opts td{text-align:left;vertical-align:top;border-top:1px solid #a89c84;padding:12px 16px 12px 0}
+.opts thead th{border-top:0;color:#5b5546;font-size:14px;font-weight:400;padding-bottom:4px}
+.opts tbody th{white-space:nowrap;font-size:20px;line-height:1.5}
+.opts tbody th span{display:block;font-size:14px}
+.opts tr>:last-child{padding-right:0}
+.ask h4{margin:22px 0 6px;font-size:17px;line-height:1.6}
+.ask ul{margin:0 0 1em;padding-left:1.2em}
 dl{display:grid;grid-template-columns:4em minmax(0,1fr);gap:8px 12px;margin:0;line-height:1.7}
 dt{font-weight:700}dd{margin:0}
 .ch{padding-top:44px}
@@ -92,7 +90,7 @@ output{color:var(--key);font-size:15px}
 pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#14171a;border-radius:8px;padding:14px 16px;margin:8px 0 0;font:15px/1.75 inherit;font-family:inherit;max-height:360px;overflow-y:auto}
 footer{padding-top:36px;padding-bottom:70px;color:var(--soft);font-size:15px}
 @media(max-width:640px){
-.facts,.two{grid-template-columns:minmax(0,1fr)}
+.facts{grid-template-columns:minmax(0,1fr)}
 .steps li,.asks li{grid-template-columns:minmax(0,1fr)}
 .ask{padding:22px 18px 18px}
 .diff thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
@@ -100,58 +98,65 @@ footer{padding-top:36px;padding-bottom:70px;color:var(--soft);font-size:15px}
 .diff th,.diff td{display:block;border:0;padding:1px 0;white-space:normal}
 .diff td:first-child{width:auto}
 .diff td::before{content:attr(data-l) "：";color:var(--soft);font-size:14px}
+.opts thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.opts tr{display:block;border-top:1px solid #a89c84;padding:12px 0 10px}
+.opts th,.opts td{display:block;border:0;padding:2px 0}
+.opts tbody th span{display:inline;margin-left:.6em}
+.opts td::before{content:attr(data-l);display:block;color:#5b5546;font-size:14px;line-height:1.6;margin-top:6px}
 }
 </style>
 </head>
 <body>
 <header>
-<h1>「{{QUESTION}}」の台本を、流れから作り直しました</h1>
-<p class="lead">1 本目の動画の台本です。長さは 14 分ほどです（プログラムの見積もり）。<b>質問が 2 つあります。</b>「1.はい 2.はい」のように番号で、Claude の会話に返してください。</p>
+<h1>「{{QUESTION}}」の台本を、ChatGPT の意見をもらって直しました</h1>
+<p class="lead">1 本目の動画の台本です。長さは 14 分ほどです（プログラムの見積もり）。<b>質問は 1 つです。</b>「1.はい」か「1.イ」のように、Claude の会話に返してください。</p>
 </header>
 <main>
 <h2 id="ask">質問</h2>
 <section class="ask" id="q1">
-<h3>質問1　1 本目の動画の台本を、直した全文のとおりに確定してよいですか？</h3>
-<p>仮定が重なって分かりにくかったくだりを外し、話の流れを組み直しました。三つあった推定は、一つになっています。</p>
-<div class="two">
-<div><p class="h">前の台本</p><ol class="way">
-<li><b class="fact">調査の数字</b>昼休みに働く人が増えた</li>
-<li><b class="guess">推定</b>残業の仕事が、昼休みへ移った</li>
-<li><b class="guess">推定</b>昼休みに入りきらない仕事が、仕事のすきまに入った</li>
-<li><b class="guess">推定</b>伸びのような小さな休みも減った（数えた調査は無い）</li>
-</ol></div>
-<div><p class="h">今の台本</p><ol class="way">
-<li><b class="fact">調査の数字</b>昼休みに働く人が増えた</li>
-<li><b class="fact">調査の数字</b>昼に、ひと休みする人が減った</li>
-<li><b class="guess">推定</b>夕方の仕事の一部が、昼休みへ移った</li>
-<li><b class="worry">語り手の困りごと</b>早く帰りたければ、昼ごはんを急ぐしかないのか</li>
-</ol></div>
-</div>
-<p>外したくだりの代わりに入れたのは、「はじめに、私はおかしな話だと言った。」で始まる語りです。夕方の仕事の一部が昼へ移ったのだろう、と推定したすぐあとで話します。答えに困った語り手は、夏目漱石の言葉に助けを求めます。</p>
-<div class="show">{{END}}</div>
+<h3>質問1　1 本目の動画の台本を、今の文で確定してよいですか？</h3>
+<p>ChatGPT に 2 回意見をもらい、筋の通る指摘で直した台本です。答えは 2 回とも「小さく直せばよい。」でした。2 回目には、章の順番、黒い猫の問い、夏目漱石の章、最後の「おいしい？」は、いまのままでよいと書いてありました。</p>
 <p class="where">読む所：<a href="#script">台本の全文</a>（約 {{CHARS}} 字）</p>
-<dl><dt>はい</dt><dd>台本を確定し、画面の絵を頼む準備を始めます。声は、絵がそろい、Mac に HDD をつないでもらってから作ります（つなぐ日が来たら知らせます）。台本は、あとから直すこともできます。直す場合は、文が変わった画面の絵を作り直します</dd><dt>いいえ</dt><dd>直してほしい文か、分かりにくい所を書いてください。その所を直して、もう一度見せます</dd></dl>
-</section>
-<section class="ask" id="q2">
-<h3>質問2　動画の画面の絵を、Claude があなたの Mac から ChatGPT に直接頼んでよいですか？</h3>
-<p>試しに 1 枚だけ頼んで、できた絵です。動画のいちばん始めに、「{{FIRST}}」と話す所で出す画面です。場面は ChatGPT が考えました。左下の黒い猫は、動画を作るときにプログラムが重ねます。</p>
-<img class="pic" src="picture-1.jpg" width="1600" height="900" alt="大きなノートパソコンのキーボードが、ぜんぶおにぎりになっている。Aさんが片手でおにぎりを食べながら、もう片方の手でキーのおにぎりを押している。画面には水色の封筒。左下に黒い猫">
-<p>Mac に新しく入れる物も、サインインも要りませんでした。試しの絵を動画に使うかどうかは、残りの絵と一緒に、あとで尋ねます。</p>
-<dl><dt>はい</dt><dd>台本が決まったあと、残りの絵（前の台本では全部で 40 枚でした）を、Claude が頼みます。できた絵はページに並べるので、1 枚ずつ見て、使うかどうかを決めてください。頼んだ分は、あなたの ChatGPT のプランの使用量に入ります。上限に届いたら、止めて知らせます</dd><dt>いいえ</dt><dd>今までどおり、頼む文を Claude が用意します。その文を ChatGPT に貼り、できた絵を Claude の会話に添付してください</dd></dl>
-</section>
-
-<h2 id="gpt-notes">ChatGPT に 2 回相談して、直した所</h2>
-<table class="diff"><thead><tr><th scope="col">ChatGPT の指摘</th><th scope="col">直した所</th></tr></thead><tbody>
-<tr><td data-l="指摘">「仕事が昼へ移った」「昼に入りきらない分がある」「それが仕事のすきまに入った」と、三つの推測を続けて信じることになる</td><td data-l="直した所">推定は一つ目だけにした。すきまの話と「きょう、伸びした？」は外した</td></tr>
-<tr><td data-l="指摘">「残業で片づけていた仕事は、どこかへ行くしかないはずだ」は言いすぎ</td><td data-l="直した所">外した</td></tr>
-<tr><td data-l="指摘">昼に働く人が増えただけでは、昼のひと息が消えたとは言えない</td><td data-l="直した所">国の調査を調べ直した。昼の十二時半に「休養・くつろぎ」をしていた正社員は、2011年の {{REST_2011}}% から 2021年の {{REST_2021}}% に減っていた。昼のひと息が減ったと言える数字として、{{CH2}}に足した</td></tr>
-<tr><td data-l="指摘">仕事の山から AI の話へ、推定から漱石の話へ移る所で、流れが途切れる</td><td data-l="直した所">「早く帰れと言われたら、どうやって仕事を片づければいいのだろう」などの、つなぎの文を足した</td></tr>
-<tr><td data-l="指摘">最後の答えは、夕方に働く人が減ったことと、昼に働く人が増えたことを分けて言うほうが分かりやすい</td><td data-l="直した所">分けて言い、昼にひと休みする人が減ったことも続けた</td></tr>
-<tr><td data-l="指摘">語り手のおかしみが減ったので、「伸びのほうが、間に合わなかった」という文を入れてはどうか</td><td data-l="直した所">入れていない。似た文を別の AI 8 人に読ませると、全員が「何のことか分からない」と答えた</td></tr>
+<table class="opts"><thead><tr><th scope="col">案</th><th scope="col">すること</th><th scope="col">メリット</th><th scope="col">デメリット</th></tr></thead><tbody>
+<tr><th scope="row">ア<span>おすすめ</span></th><td data-l="すること">今の文で確定する。画面の絵を頼む前に、語りの声で一度通して聞いてもらう</td><td data-l="メリット">聞いて引っかかった文を、絵を頼む前に直せる</td><td data-l="デメリット">Mac の前で 14 分ほど聞く時間が要る。絵を頼むのは、そのあとになる</td></tr>
+<tr><th scope="row">イ</th><td data-l="すること">今の文で確定し、声は聞かずに、すぐ絵を頼む</td><td data-l="メリット">絵がいちばん早くそろう</td><td data-l="デメリット">動画になってから文を直すと、その画面の絵を頼み直すことになる</td></tr>
+<tr><th scope="row">ウ</th><td data-l="すること">AI の話（約 45 秒）を外し、前後をつなぎ直してから、もう一度見せる</td><td data-l="メリット">動画が短くなる。読み手役の AI 8 人のうち 2 人が、気がゆるむと答えた所が無くなる</td><td data-l="デメリット">読み手役の 8 人のうち 6 人が「へえ」に挙げた、AI の数字が無くなる。あなたの希望で調べた話が、動画に残らない</td></tr>
 </tbody></table>
+<p>「読み手役の AI」は、台本を知らない AI に、会社員や店員などの役で読んでもらったものです。</p>
+<h4>案アをすすめるわけ</h4>
+<p>動画の台本は、耳で聞くものです。文字で読んで良くても、聞くと引っかかる所が残っているかもしれません。絵は約 40 枚あるので、先に聞いておくほうが、頼み直しが少なくて済みます。聞く時間を取りにくいときは案イ、話が長いと感じたときは案ウが合います。</p>
+<h4>答え方</h4>
+<dl><dt>1.はい</dt><dd>案アで進めます。語りの声は、Claude があなたの Mac で作ります。HDD は要りません</dd><dt>1.イ</dt><dd>案イで進めます</dd><dt>1.ウ</dt><dd>案ウで進めます</dd><dt>いいえ</dt><dd>直してほしい文か、分かりにくい所を書いてください。直して、もう一度見せます</dd></dl>
+<p style="margin:14px 0 0">期限はありません。台本は、確定したあとでも直せます。</p>
+</section>
 
-<h2 id="cat">黒い猫の 6 つの問い</h2>
-<p>前の 8 つから、「きょう、伸びした？」と「お昼休みのお仕事は、残業っていわないの？」を外しました。どちらも、外したくだりの中の問いです。動画の終わりの一つのほかは、語り手がすぐに答えます。</p>
+<h2 id="gpt-notes">ChatGPT の指摘と、直した所</h2>
+<table class="diff"><thead><tr><th scope="col">ChatGPT の指摘</th><th scope="col">直した所</th></tr></thead><tbody>
+<tr><td data-l="指摘">昼休みの謎を追っている途中で AI の話が始まり、別の話に聞こえる</td><td data-l="直した所">AI の話を、推定のあとへ移した。昼休みの謎が解けたあとで、「AIに手伝ってもらえばいい、と言う人もいるだろう。」と始まる</td></tr>
+<tr><td data-l="指摘">「昼休みまで仕事をしたから、早く帰れた」という逆転を、黒い猫の問いから引き出すと、もっと面白い</td><td data-l="直した所">猫の問いを 1 つ足した（表の下に、その語りを載せました）</td></tr>
+<tr><td data-l="指摘">数字を確かめる話が続き、昼に何が減ったのかを早く聞きたくなる</td><td data-l="直した所">年ごとに、昼と夕方の人数を並べて言う形にした。コロナの話と、昼ごはんの時刻の話は短くした</td></tr>
+<tr><td data-l="指摘">表紙をやめて空いた時間を、伸びにもメールにも使ったように聞こえる</td><td data-l="直した所">メールは「会議のあとに送っておいた」とだけ言う</td></tr>
+<tr><td data-l="指摘">調査で分かることと、推定の境目がはっきりしない</td><td data-l="直した所">答えの章で「調査の数字で分かるのは、そこまでだ。その先は、私の推定である。」と言う</td></tr>
+<tr><td data-l="指摘">夕方の六時に働いていても残業とは限らない、と声でも言うほうがよい</td><td data-l="直した所">直していない。画面の注に出してある。断りを声で重ねると、数字の話がさらに長くなる</td></tr>
+</tbody></table>
+<p class="after">黒い猫の問いを足した所の語りです。「はじめに、私はおかしな話だと言った。」は、動画の始めの「昼休みまで仕事をしている。おかしな話だ。」を受けています。</p>
+<div class="said-box">{{END}}</div>
+
+<h2 id="weak">直しても残っている弱い所</h2>
+<p>台本を知らない AI に、会社員、課長、店員などの役で、8 回読んでもらいました。人の感想ではありませんが、つまずきやすい所の目安になります。読んでもらったあとに、言い方を 4 か所だけ直しています。</p>
+<ul class="plain">
+<li>8 人のうち 7 人が、夏目漱石の章で気がゆるむと答えました。題名の答えが出たあとの章だからです。昔の人の言葉に助けを求める所なので、短くして残しています</li>
+<li>8 人のうち 7 人が、年と人数が続く所は、一度聞いただけでは混ざると答えました。同じ所で、折れ線のグラフを画面に出します</li>
+<li>おもしろさは 10 点のうち 7 点が 7 人、6 点が 1 人でした。題名の「なぜ」の答えは、8 人とも一文で言えました</li>
+</ul>
+
+<h2 id="pic">画面の絵</h2>
+<p>1 月 1 日の「はい」を受けて、画面の絵は、台本が確定したあとに、Claude があなたの Mac から ChatGPT に頼みます。できた絵はページに並べるので、使うかどうかを 1 枚ずつ決めてください。ChatGPT の使用量の上限に届いたら、止めて知らせます。</p>
+<p>載せてあるのは、試しに頼んだ 1 枚です。動画のいちばん始めに、「{{FIRST}}」と話す所で出す画面です。使うかどうかは、残りの絵と一緒に尋ねます。</p>
+<img class="pic" src="picture-1.jpg" width="1600" height="900" alt="大きなノートパソコンのキーボードが、ぜんぶおにぎりになっている。Aさんが片手でおにぎりを食べながら、もう片方の手でキーのおにぎりを押している。画面には水色の封筒。左下に黒い猫">
+
+<h2 id="cat">黒い猫の 7 つの問い</h2>
+<p>前に見せた 6 つに、4 番目の「おにぎり、両手で食べちゃだめなの？」を足しました。動画の終わりの一つのほかは、語り手がすぐに答えます。</p>
 <ol class="asks">{{CATS}}</ol>
 
 <h2 id="flow">話の流れ</h2>
@@ -162,6 +167,7 @@ footer{padding-top:36px;padding-bottom:70px;color:var(--soft);font-size:15px}
 <figure><figcaption>昼の十二時半に働く人が、夕方の六時とほとんど同じになった<span>平日に、それぞれの時刻に仕事をしていた正社員の割合（休みだった人も入れた割合）</span></figcaption>{{LINES}}<details><summary>三回の調査の数を見る</summary><p class="key">{{YEARS}}</p></details><details><summary>夜勤の人はどう数えているか</summary><p class="key">夜勤の人も、仕事が休みだった人も、同じ百人の中に入っています。昼の十二時半に眠っていれば「働いていない人」、夕方の六時にもう働いていれば「働いている人」です。</p><p class="key">夜中の三時に働いていた正社員は、2011年が {{NIGHT_2011}}%、2021年が {{NIGHT_2021}}% でした。昼の十二時半に眠っていた正社員は、2011年も2021年も {{ASLEEP}}% です。夜中に働く人も、昼に眠っている人も、百人のうち二、三人です。昼に働く人が十人ほど増えたことは、夜勤の人の増え減りでは説明できません。</p><p class="key">働き方で分けても、昼に働く人はどの働き方でも増えています。毎日同じ時刻に始める人だけで見ると、2021年は昼のほうが夕方より多くなります。</p>{{PATTERNS}}</details></figure>
 <figure><figcaption>働く時間がはっきり増えたのは、昼休みの時間だけ<span>正社員が平日に働いた時間の平均が、2011年から2021年までに増えた分と減った分</span></figcaption>{{BARS}}<p class="key">総務省「社会生活基本調査」の、15分ごとの割合を足して計算</p></figure>
 </div>
+<p class="after">同じ調査で、昼の十二時半に「休養・くつろぎ」をしていた正社員は、2011年の {{REST_2011}}% から 2021年の {{REST_2021}}% に減りました。</p>
 
 <h2 id="limits">言い切っていない所</h2>
 <ul class="plain">
@@ -180,8 +186,8 @@ footer{padding-top:36px;padding-bottom:70px;color:var(--soft);font-size:15px}
 <h2 id="src">数字と言葉の出典</h2>
 <ul class="src">{{SOURCES}}</ul>
 
-<h2 id="gpt">ChatGPT にもう一度聞くとき</h2>
-<p>しなくてもかまいません。もう一度感想を聞きたいときのために、台本の全文と、聞きたいこと 8 つを 1 つの文にまとめてあります。ChatGPT の新しいチャットに貼り、返事を Claude の会話に貼ってください。</p>
+<h2 id="gpt">あなたが ChatGPT にもう一度聞きたいとき</h2>
+<p>しなくてもかまいません。自分でも感想を聞いてみたいときのために、台本の全文と、聞きたいこと 8 つを 1 つの文にまとめてあります。ChatGPT の新しいチャットに貼り、返事を Claude の会話に貼ってください。</p>
 <p><button type="button" id="copy">ChatGPT に貼る文をコピー</button> <output id="said" role="status"></output></p>
 <details><summary>貼る文の中身を見る</summary><pre id="ask-text" tabindex="0">{{ASK}}</pre></details>
 </main>
