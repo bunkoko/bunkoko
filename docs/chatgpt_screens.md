@@ -59,15 +59,15 @@
 | 順 | どこで | すること |
 |---|---|---|
 | ア | Mac | 台本ができたあと `git pull` → `uv run koten scenes brief --episode latest`。[screens](screens/) に、その回の一覧ができる。文字は台本と台帳から入り、「おまかせ」でない画面の場面と入れる物は AI が書く。新しく書いた場面は、Claude が小説の本文や研究の台帳と照らし、違う所を一覧の文で直す（くり返し出る人の姿は、`config/screens/<回>/index.json` も） |
-| イ | Mac（Claude） | 一覧の「枠1」と章ごとの枠を、見本の絵 2 枚（`brand/img/scene_bicycle.jpg`・`brand/img/scene_counter.jpg`）と一緒に ChatGPT に頼む（節「Mac から ChatGPT に直接頼む」） |
-| ウ | Mac（Claude） | できた絵を、画面の番号と合わせて GitHub に入れる。クラウドの Claude が受け取る |
-| エ | Claude | 絵を受け取り（`koten scenes put`）、文字と黒い猫を重ねた姿を見る（`koten scenes look`）。直したい絵は、直しの頼み方を返す |
+| イ | Mac（Claude） | `uv run koten scenes ask --episode latest --ideas`。「おまかせ」の画面のたとえを、ChatGPT が 1 行ずつ決める。できた案（`screens/<回>-ideas.md`）を GitHub に入れ、クラウドの Claude が読んで、決まりに合わない案を直す |
+| ウ | Mac（Claude） | `git pull` → `uv run koten scenes ask --episode latest`。画面の絵を 1 枚ずつ頼み、できた絵をそろえて置く。残りがあれば、同じコマンドをもう一度動かす。できた絵を GitHub に入れる（節「Mac から ChatGPT に直接頼む」） |
+| エ | Claude | 文字と黒い猫を重ねた姿を見る（`koten scenes look`）。直したい絵は、案の行を書き替えて GitHub に入れ、Mac で `koten scenes ask --n 画面の番号` を動かす |
 | オ | Claude | 文字と黒い猫を重ねた姿を並べたページを作る（`koten scenes page`） |
 | カ | オーナー | ページで、絵ごとに「はい」か「直す」を押す |
 | キ | Claude | 「はい」の絵に印を付けて GitHub に入れる（`koten scenes accept`） |
 | ク | Mac | `git pull` → `uv run koten produce --episode latest`。「はい」の絵に、いまの台帳の文字を重ねて動画にする |
 
-- Mac がつながらないときや、使用量の上限に届いて待てないときは、オーナーが手で頼む：ChatGPT に見本の絵 2 枚を添付し、「枠1」と章ごとの枠を順に貼る。できた絵を手で保存し、「画面1〜11」のように番号を書いて、Claude の会話に添付する。チャットを新しくしたら、見本の絵と「枠1」をもう一度渡し、使ったたとえを 1 行で書いて送る（例：もう使ったたとえ：書類があふれる蛇口・大きな弁当箱）。
+- Mac がつながらないときや、使用量の上限に届いて待てないときは、オーナーが手で頼む：ChatGPT に見本の絵 2 枚（`brand/img/scene_bicycle.jpg`・`brand/img/scene_counter.jpg`）を添付し、「枠1」と章ごとの枠を順に貼る。できた絵を手で保存し、「画面1〜11」のように番号を書いて、Claude の会話に添付する（Claude が `koten scenes put` で受け取る）。チャットを新しくしたら、見本の絵と「枠1」をもう一度渡し、使ったたとえを 1 行で書いて送る（例：もう使ったたとえ：書類があふれる蛇口・大きな弁当箱）。
 - 絵が全部そろわなくても動画は作れる。「はい」の絵が無い画面は、文字のある画面なら文字だけで、語りだけの画面ならいつも使う場面の絵で埋め、確認画面の注意に出す。
 - 一覧を書いたあとで台本が変わると、語りが変わった画面の絵は使わない（語りが同じ画面の絵は、番号がずれても使う）。数字や出典だけを直したときは、絵はそのままで、文字だけが新しくなる。
 - 声の一言を録っても、読みを直しても、絵は外れない。12 秒より長い一言のあいだは、いつも使う場面の絵を出す（短い一言のあいだは、前の画面のまま）。
@@ -104,15 +104,31 @@ OpenAI の Codex というコマンドを使う。ChatGPT の Mac のアプリ�
 | 渡すもの | 一覧の文・台本・質問・見本の絵だけ。空のフォルダで動かし、コマンドを動かす機能・ネットを調べる機能・ほかのアプリとつなぐ機能は切る |
 | 使う絵 | 文字と黒い猫を重ねた姿をページに並べ、オーナーが「はい」と言った絵だけ |
 | 使用量 | オーナーの ChatGPT のプランの使用量に入る。上限に届いたら止めて、オーナーに知らせる。ほかの入口から続けない |
-| 承認 | Mac でコマンドを動かすたびに、オーナーに承認の画面が出る。1 回の承認で、頼む文を順に渡し、上限で止まるプログラムを、絵を頼む前に作る（まだ無い） |
+| 承認 | Mac でコマンドを動かすたびに、オーナーに承認の画面が出る。絵は `koten scenes ask` でまとめて頼み、承認の回数を減らす |
 
-文で答えてもらうとき（`/Users/bunkoko/koten-hot/chatgpt/` に、頼む文・答え・記録を置く）：
+### 画面の絵を頼む（`koten scenes ask`）
+
+| すること | 動き |
+|---|---|
+| `--ideas` を付けて動かす | 絵は作らない。全部の画面を 1 回の会話で読んでもらい、「場面：おまかせ」の画面のたとえを 1 行ずつ決めてもらう。絵は 1 枚ずつ別の会話で頼むので、先に決めておかないと、同じたとえが重なる |
+| 案を読んで直す | 怖い絵・グラフに見える物・黒い猫・字が無いと分からない物・効き目の約束に見える絵・台本に無い行いをすすめる絵になっていないかを、語りと並べて見る。直すときは、案の行を書き替える。場面が書いてある画面に注文を足すときは、「- 画面5：…」の形の行を足す |
+| `--ideas` を付けずに動かす | まだ絵の無い画面を、1 枚ずつ新しい会話で頼む（同時に 3 枚まで）。ほかの画面のたとえは「使わない」と渡す。できた絵は、背景の色をそろえて `config/screens/<回>/` に置く |
+| `--n 3 --n 7` | 選んだ画面だけを頼む。絵があっても描き直す |
+
+- 1 回で頼むのは 9 分まで。残った画面は、同じコマンドをもう一度動かすと続きから頼む。
+- 使用量の上限に届いたとき、続けて 2 回受け取れなかったときは、新しく頼むのをやめ、残りの画面の番号を出す。
+- 台本が変わって一覧を書き直したあとも、語りが同じ画面の案は残る。語りが変わった画面だけ、もう一度 `--ideas` で決める。
+- 頼んだ文・答え・記録・元の絵は `/Users/bunkoko/koten-hot/chatgpt/<回>/` に残る。e-Stat の番号などの鍵と、連絡先は渡さない。
+
+### 文で答えてもらう
+
+`/Users/bunkoko/koten-hot/chatgpt/` に、頼む文・答え・記録を置く：
 
 ```
 /Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex exec --ignore-user-config --skip-git-repo-check --sandbox read-only --web-search disabled --no-subagents --no-read-memories --disable shell_tool --disable unified_exec --disable apps --disable plugins --disable computer_use --disable browser_use --effort high -C /Users/bunkoko/koten-hot/chatgpt/empty -o 答えのファイル < 頼む文のファイル 2> 記録のファイル
 ```
 
-- 絵を頼むときは、`--effort high` を外し、`-i 見本の絵` を 2 つ付ける。できた絵は `~/.codex/generated_images/（会話の番号）/` に PNG で残る（2027-01-01 に 1 枚で確認）。
+- 絵を頼むとき（`koten scenes ask` の中身）は、`--effort high` を外し、`-i 見本の絵` を 2 つ付ける。できた絵は `~/.codex/generated_images/（会話の番号）/` に PNG で残る（2027-01-01 に 1 枚で確認）。
 - 同じ会話を続けるときは、終わりに `resume 会話の番号 -` を付ける。このとき `--no-subagents` と `--no-read-memories` は付けられない。会話の番号は、記録のファイルの始めに出る。
 - 1 本分（前の台本では 40 枚）を頼むと、プランの使用量の上限に届くかは、まだ分からない。
 - 試したときの記録：[decisions](decisions.md) の「仮定を重ねたくだりの作り直しと、ChatGPT を直接呼ぶ試し」。

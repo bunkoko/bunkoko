@@ -83,6 +83,10 @@ effort = "medium"
 extra_args = ["--safe-mode"]
 timeout_sec = 600
 
+[chatgpt]                     # 画面の絵を Mac から頼む（koten scenes ask。docs/chatgpt_screens.md）
+# OpenAI の Codex というコマンド。ChatGPT の Mac のアプリの中にあり、そのサインインで動く
+codex = "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex"
+
 [why]                         # 「なぜ」の回（docs/why_flow.md）。AI は [llm.judge] と同じ
 judge_prompt = "why_judge_v2"
 

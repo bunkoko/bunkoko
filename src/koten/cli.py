@@ -3218,6 +3218,106 @@ def scenes_brief(
     typer.echo(f"{out} と config/screens/{episode_id} を git add・commit・push する")
 
 
+@scenes_app.command("ask")
+def scenes_ask(
+    episode: Annotated[str, typer.Option(help="回の ID（latest も可）")] = "latest",
+    ideas: Annotated[
+        bool,
+        typer.Option("--ideas", help="絵の前に、画面ごとのたとえを決めてもらう（絵は作らない）"),
+    ] = False,
+    number: Annotated[
+        list[int] | None,
+        typer.Option("--n", help="頼む画面の番号（省くと、まだ絵の無い画面の全部）"),
+    ] = None,
+    minutes: Annotated[float, typer.Option(help="新しい絵を頼むのをやめるまでの分")] = 9,
+    docs: Annotated[Path, typer.Option(help="画面の一覧があるフォルダ")] = Path("docs/screens"),
+    settings: SettingsOpt = None,
+) -> None:
+    """画面の絵を、Mac から ChatGPT にまとめて頼む（オーナーの ChatGPT のプランの使用量に入る）。
+
+    先に --ideas で、「場面：おまかせ」の画面のたとえを <回>-ideas.md に書いてもらい、読んで直す。
+    そのあと --ideas を付けずに動かすと、まだ絵の無い画面を頼み、できた絵を config/screens/<回> に
+    置く。時間の上限で止まったら、もう一度動かすと続きから頼む。終わりの番号は、0 が全部済んだ、
+    1 が残りか失敗がある、2 が頼めない、3 が使用量の上限。"""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from koten.config import REPO_ROOT
+    from koten.media import screen_ask as sa
+    from koten.visuals.screens import spans
+
+    s = _settings(settings)
+    found = _pictures(settings, episode, False)
+    episode_id = found.episode_id
+    page_path, ideas_path = docs / f"{episode_id}.md", docs / f"{episode_id}-ideas.md"
+    command = Path(s.section("chatgpt").get("codex") or sa.CODEX)
+    home = Path(os.environ.get("CODEX_HOME") or "~/.codex").expanduser()
+    codex = sa.Codex(command, home, s.ssd_root / "chatgpt")
+    samples = [REPO_ROOT / "docs" / "brand" / "img" / x for x in sa.SAMPLES]
+    try:
+        if not page_path.is_file():
+            raise sa.AskError(f"{page_path} がありません（uv run koten scenes brief が先）")
+        if not command.is_file():
+            raise sa.AskError(f"{command} がありません（ChatGPT の Mac のアプリの中のコマンド）")
+        page = page_path.read_text("utf-8")
+        blocks = sa.read_page(page)[1]
+        before = ideas_path.read_text("utf-8") if ideas_path.is_file() else ""
+        known = sa.kept_ideas(before, found)
+        if ideas:
+            got, answer = sa.ask_ideas(found, page, known, codex, samples=samples)
+        else:
+            asked = number or [p.n for p in found.pictures if found.issues(p)]
+            if missing := [n for n in sa.missing_ideas(blocks, known) if n in asked]:
+                raise sa.AskError(
+                    f"画面{spans(missing)} のたとえがまだありません（先に --ideas を付けて動かす）"
+                )
+            out = sa.ask_screens(
+                found,
+                page,
+                known,
+                codex,
+                samples=samples,
+                numbers=number or [],
+                seconds=minutes * 60,
+                log=typer.echo,
+            )
+    except sa.AskError as e:
+        typer.secho(str(e), fg="red", err=True)
+        raise typer.Exit(2) from e
+    if ideas:
+        if got == known:
+            typer.echo(f"{ideas_path} の案は、そのまま（新しい案は無い）")
+        else:
+            day = datetime.now(ZoneInfo("Asia/Tokyo")).date().isoformat()
+            title = page.splitlines()[0].partition("：")[2] or episode_id
+            ideas_path.write_text(sa.ideas_markdown(title, got, found, day=day), "utf-8")
+            for n in sorted(got):
+                typer.echo(f"画面{n}：{got[n]}")
+            typer.echo(f"{ideas_path} に書きました。読んで直し、git add・commit・push する")
+        if missing := sa.missing_ideas(blocks, got):
+            why = answer.problem or "答えに行が無い"
+            typer.secho(f"画面{spans(missing)} の案がありません（{why}）", fg="red", err=True)
+            raise typer.Exit(3 if answer.full else 1)
+        return
+    have = sum(not found.issues(p) for p in found.pictures)
+    typer.echo(
+        f"新しく受け取った絵 {len(out.done)} 枚。そろったのは、画面 {len(found.pictures)} 枚のうち"
+        f" {have} 枚"
+    )
+    if out.failed:
+        typer.secho(f"受け取れなかった画面：{spans(list(out.failed))}", fg="yellow")
+    if out.left:
+        typer.echo(f"まだ頼んでいない画面：{spans(out.left)}（{out.stopped}）")
+    if out.done:
+        typer.echo(_to_push(found.folder))
+    if out.stopped == sa.FULL:
+        typer.secho("使用量の上限に届いたので止めた。ほかの入口から続けない", fg="red", err=True)
+        raise typer.Exit(3)
+    if out.failed or out.left:
+        typer.echo("もう一度同じコマンドを動かすと、残りの画面を頼む")
+        raise typer.Exit(1)
+
+
 @scenes_app.command("put")
 def scenes_put(
     pictures: Annotated[list[Path], typer.Argument(help="ChatGPT の絵を手で保存したファイル")],
