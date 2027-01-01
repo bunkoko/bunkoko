@@ -74,6 +74,12 @@ def test_a_row_that_differs_from_the_list_or_the_book_is_named(row, w, body, mes
     assert any(message in x and x.startswith("MG-soseki-1：") for x in found), found
 
 
+def test_a_first_printing_the_list_does_not_have_is_not_a_difference():
+    """一覧に初出が書いていない作品（漱石の講演「現代日本の開化」など）は、比べられない。"""
+    assert check(saying(), work(first_pub="")) == []
+    assert any("初出が違う（一覧は「" in x for x in check(saying(first_pub=""), work()))
+
+
 def test_the_list_writes_foreign_names_the_other_way_round():
     """一覧は、外国の人の姓と名が逆で、「龍」が「竜」。台帳はふつうの書き方でよい。"""
     for listed, mine in (("カフカフランツ", "フランツ・カフカ"), ("坂本竜馬", "坂本龍馬")):

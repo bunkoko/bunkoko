@@ -67,7 +67,7 @@ def check_sources(
         if s.person_id and s.person_id not in authors:
             found.append(f"人の番号が、この作品の人ではない（{s.person_id}）")
         for label, mine, theirs in (
-            ("初出", s.first_pub, w.first_pub),
+            ("初出", s.first_pub, w.first_pub or s.first_pub),  # 一覧に無ければ、比べられない
             ("底本", s.base_book, w.base_book),
             ("訳した人", s.translator_ja, NAME_BREAK.join(w.names("translator"))),
         ):
