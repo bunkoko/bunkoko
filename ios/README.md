@@ -22,7 +22,7 @@
 1. **Xcode** と **XcodeGen** を入れる（済み）。
 2. **Apple Developer Program**: 登録していなくても、無料の Apple ID で iPhone に入れられる（`KENKO_EDITION = Free`）。ただし無料のあいだは:
    - 通知（寝る前の確認・朝のレポート）とスクリーンタイムは使えない（Apple の決まりで、無料のチームでは使えないため）
-   - 7日ごとに、Xcode からもう一度入れ直す必要がある（入れ直してもデータは消えない）
+   - 7日ごとに、Xcode からもう一度入れ直す必要がある（入れ直してもデータは消えない）。「2. ビルドして iPhone に入れる」の自動の入れ直しを使えば、Mac が毎晩やってくれる
 
    登録したら `KENKO_EDITION = Paid` に変えて、ビルドし直す。
 3. **自分用の設定ファイルを作る**（`ios` フォルダで）:
@@ -46,6 +46,23 @@
 2. iPhone を Mac にケーブルでつなぐ。初めてのときは、iPhone の「設定」→「プライバシーとセキュリティ」→「デベロッパモード」をオンにする（iPhone が再起動する）。
 3. Xcode の上の方で、実行先にあなたの iPhone を選び、▶（Run）を押す。
 4. iPhone にアプリが入って開いたら、「3. はじめの設定」へ。
+
+### 7日ごとの入れ直しを自動にする（無料の Apple ID のとき）
+
+Mac が毎晩、iPhone へアプリを入れ直す（そのときの最新の中身にする）。最初の1回だけ、iPhone をケーブルでつないで、ロックを外してから実行する:
+
+```sh
+cd ~/Developer/bunkoko
+git pull
+bash ios/tools/auto-reinstall.sh setup
+```
+
+- 毎晩 21時・22時・23時・0時に動き、その夜に1回うまくいけば残りは何もしない。Mac がスリープ中なら、起きたときに1回動く（電源が切れていると動かない）
+- iPhone は Mac と同じ Wi-Fi にあればよい（ケーブルはいらない）。近くにない夜は、次の回にまた試す
+- 最初の1回で「codesign がキーチェーンの…にアクセスしようとしています」と出たら、Mac のパスワードを入れて「常に許可」を押す（夜に自動で動くとき、止まらないようにするため）
+- 何日も入れ直せていないときや、ビルドに失敗したときは、Mac の通知で知らせる
+- 様子を見る: `bash ios/tools/auto-reinstall.sh status`（最後にうまくいった時刻、署名の期限、最近の記録）
+- やめる: `bash ios/tools/auto-reinstall.sh remove`
 
 **ビルドのエラーが出たら**: Xcode の左の「Issue navigator」（⚠ のアイコン）に出た赤いエラーを、まとめてコピーして Claude に貼ってほしい（エラーを選んで右クリック →「Copy」）。コンパイルのエラーは、GitHub の Mac（`.github/workflows/ios-build.yml`）でも、push するたびに確かめている。
 
@@ -77,6 +94,7 @@
 | `App/Assets.xcassets/` | アイコン（ふつう・ダーク・色付きの3枚）。元の絵と作り直し方は `Design/README.md` |
 | `ActivityMonitor/` | スクリーンタイムの節目を受け取る拡張機能 |
 | `Shared/` | アプリと拡張機能の両方で使う（App Group でのデータの受け渡し） |
+| `tools/auto-reinstall.sh` | Mac から iPhone へ、毎晩アプリを入れ直す（無料の Apple ID の7日の期限のため） |
 
 ### 送るデータの細かさ
 docs/phase1-design.md の 3.1 のとおり。測った値（睡眠ステージ・HRV など）はそのまま、心拍数は5分ごと、歩数などは1時間ごとに集計して送る。このアプリが HealthKit に書き込んだカフェイン・お酒は、記録の方で送っているので、HealthKit からは送らない。
