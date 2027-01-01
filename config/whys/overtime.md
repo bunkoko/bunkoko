@@ -11,6 +11,8 @@ titles:
 title: {pick: 1, by: オーナー, at: 2026-12-30}
 proposals:
   - text: 昼休みは、仕事の手を止めて、ゆっくり休む。むずかしい日は、昼ごはんを食べおわるまで
+    by: オーナー
+    at: 2027-01-01
 numbers:
   evening_2021: {calc: "[shakai_work1800_2021]", unit: "%", say: 四十二パーセント}
   noon_2021: {calc: "[shakai_work1230_2021]", unit: "%", say: 四十二パーセント}
