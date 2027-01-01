@@ -81,6 +81,13 @@ def test_the_stages_must_come_in_order():
         parse_why("t", HEAD + MORE + swapped)
 
 
+def test_a_reason_may_come_after_the_estimate():
+    parts = BODY.split("## ")
+    later = "## ".join([*parts[:3], parts[4], parts[3], *parts[5:]])
+    roles = [c.role for c in parse_why("t", HEAD + MORE + later).chapters]
+    assert roles.index("guess") < roles.index("reason") < roles.index("words")
+
+
 def test_a_file_without_an_estimate_is_fine():
     parts = BODY.split("## ")
     without = "## ".join([*parts[:4], *parts[5:]])

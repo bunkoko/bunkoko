@@ -22,7 +22,8 @@ from koten.why.numbers import Number, NumberError, read_numbers
 
 WHYS_DIR = "whys"
 NAME = re.compile(r"[a-z][a-z0-9-]*$")
-# 段の名前 → 章の役（台本の並びもこの順。ほんとうか・理由・推定・言葉は 1 章より多くてよい）
+# 段の名前 → 章の役（台本の並びもこの順。ただし理由と推定は、どちらが先でもよい。
+# ほんとうか・理由・推定・言葉は 1 章より多くてよい）
 STAGES = {
     "なぜ": "why",
     "ほんとうか": "truth",
@@ -287,12 +288,19 @@ def _parse_body(body: str) -> tuple[list[Chapter], list[str]]:
 
 
 def _order_problems(chapters: list[Chapter]) -> list[str]:
-    """段の順：七つの段が、この順に、足りない段なく並ぶ（推定は無くてもよい）。"""
+    """段の順：七つの段が、この順に、足りない段なく並ぶ（推定は無くてもよい）。
+
+    理由と推定は、どちらが先でもよい（推定のあとに残った疑問に、別の理由で答える回がある）。
+    """
     roles = [c.role for c in chapters]
     order = list(STAGES.values())
+    rank = {**{r: i for i, r in enumerate(order)}, "guess": order.index("reason")}
     out = []
-    if roles != sorted(roles, key=order.index):
-        out.append("段の順は「なぜ・ほんとうか・理由・推定・言葉・明日ひとつ・答え」")
+    if roles != sorted(roles, key=lambda r: rank[r]):
+        out.append(
+            "段の順は「なぜ・ほんとうか・理由・推定・言葉・明日ひとつ・答え」"
+            "（理由と推定は、どちらが先でもよい）"
+        )
     out += [
         f"「{STAGE_NAMES[r]}」の段が無い" for r in order if r not in roles and r not in OPTIONAL
     ]
