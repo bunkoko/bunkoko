@@ -120,6 +120,7 @@ def why_check(
     typer.echo(f"{got.why.question}（config/whys/{name}.md）")
     if got.script:
         typer.echo(f"長さ：{_length(got, cfg)}")
+        typer.echo("見る人が得るもの：" + "／".join(got.why.viewer.gets))
     _show("直す所", got.problems, "red")
     _show("オーナーの返事を待つこと", got.waiting, "yellow")
     if told:

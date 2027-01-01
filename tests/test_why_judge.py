@@ -248,6 +248,7 @@ def test_commands_from_the_file_to_the_episode(cli, config):
     code, out = call("list")
     assert code == 0 and "直す所 0・返事を待つこと 0・判定で止まる所 1" in out
     code, out = call("check", "--id", "test", "--show")
+    assert "見る人が得るもの：自分のせいにしなくてすむ／明日のひと息を先に取っておける" in out
     assert code == 0 and "■ 1　" in out and "uv run koten why judge --id test" in out
     conn = _ledger_db(s.ssd_root, read_why(config, "test"), config)
     conn.close()

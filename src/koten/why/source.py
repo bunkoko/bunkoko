@@ -59,10 +59,11 @@ STUDY = re.compile(r"FN-[A-Za-z0-9-]+$")
 SAYING = re.compile(r"\{\{saying:([^{}]+)\}\}$")
 KEYS = frozenset(
     "worry persona people theme question answer titles title proposals numbers plain speech words"
-    " thumbs feel comment".split()
+    " thumbs feel viewer comment".split()
 )
 NEEDED = ("worry", "persona", "theme", "question", "titles")
 TITLES = 3
+GETS = 3  # 見る人が得るものは、大事な順に三つまで
 OTHER_PERSON = re.compile(r"[B-Z]さん")  # 例え話の人物（Aさん）のほかに、話に出てくる人の呼び名
 WHY_FORM = re.compile("なぜ|どうして")
 
@@ -105,6 +106,15 @@ class Agreed:
 
 
 @dataclass(frozen=True)
+class Viewer:
+    """見る人が得るもの。本文を書く前に、見る人の言葉で決める（2027-01-01 オーナー）。"""
+
+    before: str = ""  # 見る前の考え
+    after: str = ""  # 見たあとの考え
+    gets: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class Why:
     name: str
     worry: str
@@ -124,6 +134,7 @@ class Why:
     comment: str
     chapters: tuple[Chapter, ...] = field(default=())
     people: dict[str, str] = field(default_factory=dict)  # Aさんのほかの人の呼び名 → どんな人か
+    viewer: Viewer = field(default=Viewer())
 
 
 def whys_dir(config_dir: Path) -> Path:
@@ -155,6 +166,15 @@ def _texts(raw: Any) -> tuple[str, ...]:
 def people_line(people: Mapping[str, str]) -> str:
     """話に出てくる、ほかの人の説明（判定役と、画面の場面を書く役に渡す 1 行）。"""
     return "・".join(f"{name}（{who}）" for name, who in people.items())
+
+
+def _viewer(raw: Any) -> Viewer | None:
+    """見る人が得るものの欄を読む。足りない所や、知らない欄があれば None。"""
+    if not isinstance(raw, dict) or set(raw) != {"before", "after", "gets"}:
+        return None
+    before, after = (str(raw[k] or "").strip() for k in ("before", "after"))
+    gets = _texts(raw["gets"])
+    return Viewer(before, after, gets) if before and after and 0 < len(gets) <= GETS else None
 
 
 def _agreed(text: str, raw: Mapping[str, Any]) -> Agreed:
@@ -210,6 +230,11 @@ def parse_why(name: str, text: str) -> Why:
         people = {}
     chapters, body_bad = _parse_body(m[2])
     bad += body_bad
+    viewer = _viewer(head.get("viewer"))
+    if viewer is None and (chapters or "viewer" in head):
+        bad.append(
+            "viewer に、見る前（before）・見たあと（after）・得るもの（gets。三つまで）を書く"
+        )
     if chapters:
         bad += _order_problems(chapters)
         bad += [f"{k} が無い" for k in ("answer", "comment", "feel") if not head.get(k)]
@@ -234,6 +259,7 @@ def parse_why(name: str, text: str) -> Why:
         comment=str(head.get("comment") or "").strip(),
         chapters=tuple(chapters),
         people={str(k): str(v).strip() for k, v in people.items()},
+        viewer=viewer or Viewer(),
     )
 
 

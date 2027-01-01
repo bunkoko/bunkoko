@@ -16,6 +16,7 @@ from pathlib import Path
 from koten.config import DEFAULT_CONFIG_DIR, load_settings
 from koten.script.gates import resolver_for
 from koten.script.graphs import CHANGE, change_text, read_graph
+from koten.script.run import length_estimate
 from koten.script.writer import ScriptConfig
 from koten.why.run import check
 
@@ -29,13 +30,13 @@ r = resolver_for(got.data, got.script)
 with (DEFAULT_CONFIG_DIR / "stats.csv").open(encoding="utf-8", newline="") as f:
     STATS = {x["stat_id"]: x for x in csv.DictReader(f)}
 STEPS = (
-    ("なぜ", "昼の十二時半の休憩室で、Aさんはおにぎりを片手に、スマホで仕事のメールを返している。昼の十二時半に働く正社員の割合は、夕方の六時とほとんど同じだった。早く帰れるようになったのに、Aさんは「最近、早くていいね」にうなずけない"),
-    ("ほんとうか", "夕方の六時に働く人は、十年で減った。一方で、昼休みの時間に働く人だけが、はっきり増えていた。その分、昼にひと休みする人が減っていた。名前を付けるなら「片手の昼休み」である"),
-    ("理由", "残業は減っても、仕事があふれていると感じる人は、ほとんど減っていない"),
+    ("なぜ", "昼の十二時半の休憩室で、Aさんはおにぎりを片手に、スマホで仕事のメールを返している。昼の十二時半に働く正社員の割合は、夕方の六時と同じだった。早く帰れるようになったのに、Aさんは「疲れた」と言いにくい"),
+    ("ほんとうか", "夕方の六時に働く人は、十年で減った。一方で、昼休みの時間に働く人だけが、はっきり増えていた。その分、昼にひと息つく人が減っていた。名前を付けるなら「片手の昼休み」である"),
+    ("理由", "残業は減っても、仕事があふれていると感じる人は、ほとんど減っていない。AIで早く片づけても、浮いた時間の六割は、また仕事に使われていた"),
     ("推定", "夕方に片づけていた仕事の一部が、昼休みに引っ越してきたのではないか。自分の昼休みなら、誰にも断らずに、けずれてしまう"),
-    ("言葉", "息つくひまを取りもどす方法を、AIと夏目漱石に聞いてみる。AIで空いた時間には、次の仕事が来た。漱石も「私には名案も何もない」と打ち明けている"),
-    ("明日ひとつ", "時間が空いても、手が空いても、仕事が入ってくる。黒い猫の「お仕事は、待ってくれないの？」から、仕事に待ってもらって昼休みはゆっくり休む、という答えが見つかる"),
-    ("答え", "仕事の山は低くならないまま、夕方の仕事の一部が昼休みへ引っ越してきたのだろう（推定）。次の日の昼、Aさんはスマホを置き、隣の席の人と話しながらおにぎりを食べる"),
+    ("言葉", "帰りの電車で、疲れている自分をだらしなく思うAさん。百年以上前の石川啄木の歌は、電車の隅で小さくなっている自分を「いとしい」と言っている"),
+    ("明日ひとつ", "人の昼休みには遠慮するのに、自分の昼休みには遠慮がない。休んでいる隣の人に頼まないことなら、自分にも頼まず、昼休みはゆっくり休む"),
+    ("答え", "夕方の仕事の一部が昼休みへ引っ越してきて、一日のまんなかで休めなくなっていた（推定）。次の日の昼、Aさんはスマホを置いてゆっくり休み、家で「うん。疲れた」と言える"),
 )
 
 
@@ -44,12 +45,22 @@ SCENES = (
     ("Aさんが、昼休みの休憩室で、おにぎりを片手に、スマホで仕事のメールを返している", "おにぎりの中身は、なに？"),
     ("夕方の六時に働く人が、十年で減ったと、語り手が話す", "お仕事、おうちに持って帰ったんじゃないの？"),
     ("昼の十二時半に、ごはんを食べている人より、働いている人のほうが多いと、語り手が話す", "Aさんは、食べてるの？ 働いてるの？"),
-    ("Aさんと隣の席の人が、片手で昼ごはんを食べながら、黙ってスマホの画面へ戻る", "お昼休みって仕事を休む時間じゃないの？"),
-    ("「そろそろ帰ろう」と言った上司だけが、席に残っている", "帰ろうって言った人は、帰らないの？"),
-    ("誰も来ていないのに、Aさんの右手が、次の仕事の資料を開いている", "きょうのお仕事は、だれが持ってきたの？"),
-    ("時間が空いても、手が空いても、仕事が入ってくる、と語り手が話す", "お仕事は、待ってくれないの？"),
-    ("次の日の昼、スマホを置いたAさんが、おにぎりをひと口かじる。動画の終わり", "おいしい？"),
+    ("Aさんと隣の同僚が、片手で昼ごはんを食べながら、黙ってスマホの画面へ戻る", "お昼休みって仕事を休む時間じゃないの？"),
+    ("AIに手伝ってもらって、Aさんの会議の記録が、いつもより早く片づく", "早くおわったら、なにするの？"),
+    ("石川啄木の歌を読み終えたあと", "いとしいって、どんな気持ち？"),
+    ("次の日の昼、ゆっくり休もうと思っていたのに、Aさんの右手が仕事のメールを開いている", "そのお仕事は、だれが持ってきたの？"),
+    ("人の昼休みなら、そっとしておける、と語り手が話す", "Aさんは、自分に「すみません」って言わないの？"),
+    ("スマホを置いたAさんが、おにぎりをひと口かじる", "おいしい？"),
+    ("動画の終わり。「あなたは、どうだろう。」のあと", "きょうは、いつ休んだの？"),
 )
+# 案イ（夏目漱石）の文。2027-01-01 の、漱石を使っていた版から
+SOSEKI = (
+    ("text", "早く片づけても休めないのは、なぜだろう。百年以上前にも、よく似たことを不思議に思った人がいる。『吾輩は猫である』を書いた、夏目漱石である。1911年の8月、日本じゅうが西洋に追いつこうと急いでいたころに、漱石は和歌山で、こう話した。お使いに行くなら、なるべく楽に行って、早く帰りたい。電話も、自動車も、そんな気持ちから生まれたものだ。それなのに、正直に言えば、暮らしはとても苦しい。便利な物がひとつ現れるたびに、みんなが、負けまいと急ぐことになるからだ、と漱石は言う。"),
+    ("text", "では、急いでばかりの日本は、どうすればいいのか。話の終わりに、漱石はこう打ち明けている。"),
+    ("quote", "私には名案も何もない。"),
+    ("text", "聞きに来た人たちは、さぞ困っただろう。けれど、私は少しほっとした。あの漱石でも、思いつかなかったのだ。それでも、ひとつ分かったことがある。仕事が片づくのを待っていたら、なかなか休めない。"),
+)
+SPOKEN = 0.916  # 声で読んだ長さ ÷ 見積もり（前の版を声にしたとき、見積もり 14 分 33 秒が 13 分 20 秒になった）
 
 
 def cats(talk: list) -> str:
@@ -70,12 +81,12 @@ def value(key: str) -> float:
     return float(STATS[key]["value"])
 
 
-def para(kind: str, text: str) -> str:
+def para(kind: str, text: str, credit: str = "石川啄木『一握の砂』（1910年）") -> str:
     t = escape(text)
     if kind == "cat":
         return f'<div class="cat"><i role="img" aria-label="黒い猫"></i><p>{t}</p></div>'
     if kind == "quote":
-        return f"<blockquote>{t}<small>夏目漱石「現代日本の開化」から、声で読む言葉</small></blockquote>"
+        return f"<blockquote>{t.replace(chr(0x3000), '<br>')}<small>{credit}</small></blockquote>"
     return f"<p>{t}</p>"
 
 
@@ -206,10 +217,9 @@ sources = "".join(
         ("https://www.e-stat.go.jp/dbview?sid=0003037314", "総務省「労働力調査」", "週60時間以上働いた人の割合"),
         (STATS["works_2019_overload_regular"]["url"], "リクルートワークス研究所「全国就業実態パネル調査2019」", "仕事であふれていた職場（2018年）"),
         (STATS["works_2026_overload_regular"]["url"], "リクルートワークス研究所「全国就業実態パネル調査2026」", "仕事であふれていた職場（2025年）"),
-        (STATS["persol_2026_only_overtime_boss"]["url"], "パーソル総合研究所「働き方改革による就業と意識の変化に関する定量調査」", "部下のいる上司の答え"),
-        (STATS["persol_ai_2025_before"]["url"], "パーソル総合研究所「生成AIとはたらき方に関する実態調査」", "生成AIで浮いた時間と、その使い道"),
-        ("https://www.aozora.gr.jp/cards/000148/files/759_44901.html", "夏目漱石「現代日本の開化」（青空文庫）", "1911年の講演"),
-        ("https://www.aozora.gr.jp/cards/000148/card789.html", "青空文庫の図書カード「吾輩は猫である」", "漱石が書いた本の題と、書いた時期"),
+        (STATS["persol_ai_2025_to_work"]["url"], "パーソル総合研究所「生成AIとはたらき方に関する実態調査」", "生成AIで浮いた時間と、その使い道"),
+        ("https://www.aozora.gr.jp/cards/000153/card816.html", "石川啄木『一握の砂』（青空文庫）", "1910年の歌集"),
+        ("https://www.aozora.gr.jp/cards/000148/files/759_44901.html", "夏目漱石「現代日本の開化」（青空文庫）", "1911年の講演。案イの言葉"),
     )
 )
 NAMES = {"cat": "（黒い猫）", "quote": "（引用）"}
@@ -222,10 +232,25 @@ stages = [c.stage for c in got.why.chapters]
 assert [k for k, _ in STEPS] == [x for n, x in enumerate(stages) if n == 0 or stages[n - 1] != x], stages
 # 台本を先に読ませ、聞きたいことを終わりに置く（台本の章と猫の問いの数は、質問の文と合っているかを確かめる）
 head, tail = ((HERE / f"ask_{part}.txt").read_text("utf-8").strip() for part in ("head", "tail"))
-assert f"全部で {len(parts)} 章" in head and f"{len(SCENES)} つの問い" in tail, "章か猫の問いの数が変わった"
+assert f"全部で {len(parts)} 章" in head and f"{len(SCENES)} 個の問い" in tail, "章か猫の問いの数が変わった"
 ask = "\n\n".join((head, plain, tail))
+words = stages.index("言葉")
+est = length_estimate(got.script, r, s.chars_per_min())
+spoken = lambda sec: sec * SPOKEN  # noqa: E731
+part = est["chapters"][got.script["chapters"][words]["chapter_id"]]["est_sec"]
+tens = lambda sec: round(spoken(sec) / 10) * 10  # noqa: E731
+clock = lambda sec: f"{tens(sec) // 60} 分 {tens(sec) % 60} 秒"  # noqa: E731
+assert spoken(est["est_sec"]) >= 600 > spoken(est["est_sec"] - part), "10 分に届くか、の説明が合わない"
+assert len(got.why.proposals) == 1
 fill = {
     "QUESTION": escape(got.why.question),
+    "PROPOSAL": escape(got.why.proposals[0].text),
+    "POEM": str(round(spoken(part))),
+    "SOSEKI_SEC": str(round(spoken(sum(len(x) for _, x in SOSEKI) * 60 / s.chars_per_min()))),
+    "SHORT": clock(est["est_sec"] - part),
+    "MINUTES": clock(est["est_sec"]),
+    "SAMPLE": "\n".join(para(*x) for x in talk[words]),
+    "SOSEKI": "\n".join(para(k, x, "夏目漱石の講演「現代日本の開化」（1911年）") for k, x in SOSEKI),
     "STEPS": "".join(f"<li><b>{k}</b><span>{escape(v)}</span></li>" for k, v in STEPS),
     "LINES": two_lines(),
     "BARS": day_bars(),

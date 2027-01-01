@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from koten.why.source import Item, WhyError, parse_why, read_why, why_names
-from tests.why_fixture import ANSWER, BODY, HEAD, MORE, TITLES_ONLY, WHY
+from tests.why_fixture import ANSWER, BODY, HEAD, MORE, TITLES_ONLY, VIEWER, WHY
 
 
 def test_a_script_file_becomes_chapters_with_talk_cat_and_quotes():
@@ -58,6 +58,31 @@ def test_a_broken_file_says_what_to_fix(old, new, why):
     with pytest.raises(WhyError) as e:
         parse_why("t", WHY.replace(old, new, 1))
     assert why in str(e.value)
+
+
+def test_what_the_viewer_gains_is_decided_before_the_script():  # 2027-01-01 オーナー
+    viewer = parse_why("t", WHY).viewer
+    assert viewer.before == "余裕が無いのは、自分の段取りが悪いからだ"
+    assert viewer.after == "ひと息つく時間を削って、早く帰っていたのだ"
+    assert viewer.gets == ("自分のせいにしなくてすむ", "明日のひと息を先に取っておける")
+    assert parse_why("t", TITLES_ONLY).viewer.gets == ()  # 題名を選んでもらう前は、まだ無くてよい
+
+
+@pytest.mark.parametrize(
+    "viewer",
+    [
+        "",
+        "viewer: 得をする\n",
+        "viewer: {after: 見たあと, gets: [得るもの]}\n",
+        "viewer: {before: 見る前, after: , gets: [得るもの]}\n",
+        "viewer: {before: 見る前, after: 見たあと, gets: []}\n",
+        "viewer: {before: 見る前, after: 見たあと, gets: [a, b, c, d]}\n",
+        "viewer: {before: 見る前, after: 見たあと, get: [得るもの]}\n",
+    ],
+)
+def test_a_script_cannot_be_written_without_what_the_viewer_gains(viewer):
+    with pytest.raises(WhyError, match="viewer に、見る前（before）・見たあと（after）・得るもの"):
+        parse_why("t", WHY.replace(VIEWER, viewer, 1))
 
 
 def test_another_person_in_the_story_has_a_letter_and_a_line():

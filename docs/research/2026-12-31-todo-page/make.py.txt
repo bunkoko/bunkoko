@@ -1,7 +1,7 @@
 """ページ「あなたのやること」を作る（オーナーのすることの一覧。docs/tasks.md の「オーナーがすること」と同じ中身）。
 
 動かし方：.venv/bin/python docs/research/2026-12-31-todo-page/make.py.txt 書き出すフォルダ [回の ID] [--with-voice=声の長さ] [--with-screens] [--by-hand]
-- --with-voice=「10 分 15 秒」のように付けると、語りの声を聞く項目を「いますぐできるもの」に入れる。付けなければ、台本の質問1 に答える項目が入る
+- --with-voice=「10 分 15 秒」のように付けると、語りの声を聞く項目を「いますぐできるもの」に入れる。付けなければ、台本の質問に答える項目が入る
 - --with-screens を付けると、サムネイルの絵を頼む文を「いますぐできるもの」に入れる。付けなければ「Claude が知らせたあとにするもの」に入る。台本を直したあとは、docs/screens の文を作り直してから付ける
 - 動画の画面の絵は、Claude が Mac から ChatGPT に頼む（2027-01-01 オーナー「はい」）。オーナーが手で頼むことになったときだけ --by-hand も付けると、画面の絵を頼む文も並ぶ
 - 項目の文は、となりの page.html に書く。ChatGPT に貼る文は docs/screens、チャンネルの説明は config/how_made.yaml から入る
@@ -23,7 +23,7 @@ READY = "--with-screens" in sys.argv  # docs/screens の文が、いまの台本
 HAND = READY and "--by-hand" in sys.argv  # 画面の絵を、オーナーが手で頼む
 VOICE = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--with-voice=")), "")  # いまの台本で作った声の長さ
 LEAD = ("台本が確定しました。次は、語りの声を Mac で通して聞いてください。聞き終わったら、画面の絵を、Claude が ChatGPT に頼みます。" if VOICE else
-        "声を聞いたあなたの指摘を入れて、台本を直しました。次は、章を 1 つ外してよいかに答えてください。答えが決まると、Claude が声を作り直します。")
+        "「見る人は何を得るか」から考え直して、台本を書き直しました。次は、質問 2 つに答えてください。答えが決まると、Claude が声を作り直します。")
 EP = args[1] if len(args) > 1 else "E20261231-01"
 md = (REPO / f"docs/screens/{EP}.md").read_text("utf-8")
 blocks = re.findall(r"^## (.+?)\n\n```text\n(.*?)\n```", md, re.M | re.S)
