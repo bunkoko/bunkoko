@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>1 本目の台本</title>
-<meta name="claude:search" content="1 本目の動画「残業は減ったのに、なぜ息つくひまもないのか」の台本。オーナーへの質問 2 つ（仕事を頼む人への一言の終わりの一文を外してよいか、台本を確定してよいか）、ChatGPT の 2 回目の感想と直した所の表、黒い猫の 8 つの問い、話の流れ、2 つのグラフ、言い切っていない所、台本の全文、出典、ChatGPT に貼る文のコピーのボタン。">
+<meta name="claude:search" content="1 本目の動画「残業は減ったのに、なぜ息つくひまもないのか」の台本。仮定を重ねていたくだりを外し、流れから作り直した版。オーナーへの質問 2 つ（台本を確定してよいか、画面の絵を Claude が Mac から ChatGPT に直接頼んでよいか）、ChatGPT への 2 回の相談と直した所の表、黒い猫の 6 つの問い、話の流れ、2 つのグラフ、台本の全文と出典">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
 :root{color-scheme:dark;--bg:#1c2024;--up:#262b31;--ink:#eee7d8;--soft:#b9b3a6;--line:#5a6068;--key:#86cff5;--sun:#f0c46a}
@@ -62,12 +62,15 @@ line{stroke:var(--line);stroke-width:1.5}
 .ask .where+dl{margin-top:14px}
 .ask a{color:#0b5a86}
 .ask+.ask{margin-top:22px}
-.show del{text-decoration-color:var(--sun);text-decoration-thickness:2px;color:var(--soft)}
-.new{border-left:4px solid var(--sun);padding-left:14px}
-.new b{display:block;color:var(--sun);font-size:14px}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin:16px 0 20px}
+.two>div{background:var(--bg);color:var(--ink);border-radius:10px;padding:16px 16px 8px}
+.two .h{font-weight:700;margin:0 0 6px}
+.way{list-style:none;margin:0;padding:0;font-size:16px;line-height:1.7}
+.way li{border-top:1px solid var(--line);padding:9px 0 10px}
+.way b{display:block;font-size:14px;line-height:1.6}
+.way .fact{color:var(--key)}.way .guess{color:var(--sun)}.way .worry{color:var(--soft)}
+.pic{display:block;width:100%;height:auto;border-radius:10px;margin:16px 0 18px}
 .ask .show a{color:var(--key)}
-.changed{margin:8px 0 10px;padding-left:1.15em}
-.changed li+li{margin-top:.4em}
 dl{display:grid;grid-template-columns:4em minmax(0,1fr);gap:8px 12px;margin:0;line-height:1.7}
 dt{font-weight:700}dd{margin:0}
 .ch{padding-top:44px}
@@ -89,7 +92,7 @@ output{color:var(--key);font-size:15px}
 pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#14171a;border-radius:8px;padding:14px 16px;margin:8px 0 0;font:15px/1.75 inherit;font-family:inherit;max-height:360px;overflow-y:auto}
 footer{padding-top:36px;padding-bottom:70px;color:var(--soft);font-size:15px}
 @media(max-width:640px){
-.facts{grid-template-columns:minmax(0,1fr)}
+.facts,.two{grid-template-columns:minmax(0,1fr)}
 .steps li,.asks li{grid-template-columns:minmax(0,1fr)}
 .ask{padding:22px 18px 18px}
 .diff thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
@@ -102,41 +105,53 @@ footer{padding-top:36px;padding-bottom:70px;color:var(--soft);font-size:15px}
 </head>
 <body>
 <header>
-<h1>「{{QUESTION}}」の台本を、ChatGPT の 2 回目の感想で直しました</h1>
+<h1>「{{QUESTION}}」の台本を、流れから作り直しました</h1>
 <p class="lead">1 本目の動画の台本です。長さは 14 分ほどです（プログラムの見積もり）。<b>質問が 2 つあります。</b>「1.はい 2.はい」のように番号で、Claude の会話に返してください。</p>
 </header>
 <main>
 <h2 id="ask">質問</h2>
 <section class="ask" id="q1">
-<h3>質問1　仕事を頼む人への一言から、終わりの一文を外してよいですか？</h3>
-<p>動画の終わりに近い、{{CH7}}の文です。Aさんが頼まれていない表紙を作るのをやめたあと、語り手が、仕事を頼む側の人に話しかけます。</p>
-<div class="show"><p>もし、あなたが仕事を頼む側なら、「表紙は要らないよ」と先に言っておくのはどうだろう。頼まれた人は、無くてもよさそうだと思っても、自分からはやめにくい。<del>要らないと言い切れるのは、頼んだ人だけである。</del></p></div>
-<p>線を引いた一文は、前に「はい」をもらった文なので、外す前に尋ねます。ChatGPT は、言い切りが強くて説教に聞こえ、Aさんが自分で表紙をやめた話とも食い違う、と書いていました。台本を見直す別の AI も、食い違いを挙げています。Claude も、外すほうがよいと考えます。</p>
-<dl><dt>はい</dt><dd>線を引いた一文だけを外します。前の 2 つの文は残ります</dd><dt>いいえ</dt><dd>3 つの文とも、いまのまま残します</dd></dl>
+<h3>質問1　1 本目の動画の台本を、直した全文のとおりに確定してよいですか？</h3>
+<p>仮定が重なって分かりにくかったくだりを外し、話の流れを組み直しました。三つあった推定は、一つになっています。</p>
+<div class="two">
+<div><p class="h">前の台本</p><ol class="way">
+<li><b class="fact">調査の数字</b>昼休みに働く人が増えた</li>
+<li><b class="guess">推定</b>残業の仕事が、昼休みへ移った</li>
+<li><b class="guess">推定</b>昼休みに入りきらない仕事が、仕事のすきまに入った</li>
+<li><b class="guess">推定</b>伸びのような小さな休みも減った（数えた調査は無い）</li>
+</ol></div>
+<div><p class="h">今の台本</p><ol class="way">
+<li><b class="fact">調査の数字</b>昼休みに働く人が増えた</li>
+<li><b class="fact">調査の数字</b>昼に、ひと休みする人が減った</li>
+<li><b class="guess">推定</b>夕方の仕事の一部が、昼休みへ移った</li>
+<li><b class="worry">語り手の困りごと</b>早く帰りたければ、昼ごはんを急ぐしかないのか</li>
+</ol></div>
+</div>
+<p>外したくだりの代わりに入れたのは、「はじめに、私はおかしな話だと言った。」で始まる語りです。夕方の仕事の一部が昼へ移ったのだろう、と推定したすぐあとで話します。答えに困った語り手は、夏目漱石の言葉に助けを求めます。</p>
+<div class="show">{{END}}</div>
+<p class="where">読む所：<a href="#script">台本の全文</a>（約 {{CHARS}} 字）</p>
+<dl><dt>はい</dt><dd>台本を確定し、動画の声と画面を作り始めます。あとから直すこともできます。直す場合は、文が変わった画面の絵を作り直します</dd><dt>いいえ</dt><dd>直してほしい文か、分かりにくい所を書いてください。その所を直して、もう一度見せます</dd></dl>
 </section>
 <section class="ask" id="q2">
-<h3>質問2　1 本目の動画の台本を、「台本の全文」のとおりに確定してよいですか？</h3>
-<p class="where">読む所：<a href="#script">台本の全文</a>（約 {{CHARS}} 字）</p>
-<p>前の台本を読んでくださっていれば、<a href="#gpt-notes">ChatGPT の 2 回目の感想と直した所の表</a>と、<a href="#cat">黒い猫の 8 つの問い</a>だけで足ります。</p>
-<dl><dt>はい</dt><dd>動画の声と画面を作り始めます。質問1も「はい」なら、その一文だけを外して確定します。あとから直すこともできます。直す場合は、文が変わった画面の絵だけ、もう一度 ChatGPT に頼んでもらいます</dd><dt>いいえ</dt><dd>直してほしい所を、一言で教えてください。猫の問いなら、「3 番目の問い」のように番号でも分かります</dd></dl>
+<h3>質問2　動画の画面の絵を、Claude があなたの Mac から ChatGPT に直接頼んでよいですか？</h3>
+<p>試しに 1 枚だけ頼んで、できた絵です。動画のいちばん始めに、「{{FIRST}}」と話す所で出す画面です。場面は ChatGPT が考えました。左下の黒い猫は、動画を作るときにプログラムが重ねます。</p>
+<img class="pic" src="picture-1.jpg" width="1600" height="900" alt="大きなノートパソコンのキーボードが、ぜんぶおにぎりになっている。Aさんが片手でおにぎりを食べながら、もう片方の手でキーのおにぎりを押している。画面には水色の封筒。左下に黒い猫">
+<p>Mac に新しく入れる物も、サインインも要りませんでした。試しの絵を動画に使うかどうかは、残りの絵と一緒に、あとで尋ねます。</p>
+<dl><dt>はい</dt><dd>台本が決まったあと、残りの絵（前の台本では全部で 40 枚でした）を、Claude が頼みます。できた絵はページに並べるので、1 枚ずつ見て、使うかどうかを決めてください。頼んだ分は、あなたの ChatGPT のプランの使用量に入ります。上限に届いたら、止めて知らせます</dd><dt>いいえ</dt><dd>今までどおり、頼む文を Claude が用意します。その文を ChatGPT に貼り、できた絵を Claude の会話に添付してください</dd></dl>
 </section>
 
-<h2 id="gpt-notes">ChatGPT の 2 回目の感想と、直した所</h2>
-<table class="diff"><thead><tr><th scope="col">ChatGPT の感想</th><th scope="col">直した所</th></tr></thead><tbody>
-<tr><td data-l="感想">推定の章に入るまでが長い。AI の章を短くして、仕事と仕事のすきまが消えていく話に時間を使ってほしい</td><td data-l="直した所">AI の章を、ほぼ半分（493 字→258 字）にした。すきまの話には、前はあったひまと、いまの様子をくらべる場面を二つ足した（廊下で隣の人と話す・椅子にもたれて伸びをする）</td></tr>
-<tr><td data-l="感想">残業が減っていると、なぜおかしな話になるのか分からない</td><td data-l="直した所">「早く帰れるようになったのなら、昼ごはんくらい、ゆっくり食べられそうなものだ」と、おかしいと思うわけを言う</td></tr>
-<tr><td data-l="感想">昼と夕方の人数が同じことより、昔は昼のほうが少なかったことに驚いた</td><td data-l="直した所">動画の始めで、十年前は、昼に働く人が夕方よりずっと少なかったと話す</td></tr>
-<tr><td data-l="感想">昼休みをずらして取る会社が増えただけでは</td><td data-l="直した所">昼の前とあとに食事をした時間を、国の調査で調べた。ほとんど増えていなかったので、「昼休みは、ずれたというより、縮んだように見える」と話す（{{CH2}}）</td></tr>
-<tr><td data-l="感想">夕方に働く人が減ったのは、始業が早くなったからでは</td><td data-l="直した所">朝早くに働く時間も増えていないことを、語りで言う</td></tr>
-<tr><td data-l="感想">昼に忙しい業種の正社員が増えただけでは</td><td data-l="直した所">打ち消せる数字は、まだ調べていない。語り手が「お店のように、昼が忙しい仕事の人が増えただけかもしれない」「昼に増えた分が、ぜんぶ残業から来たとは、とても言えない」と先に認める</td></tr>
-<tr><td data-l="感想">話が止まる文が 4 つある（「疑った私の負けである」「読むものまで増えた気がする」「名案ではない話をしたい」「思わず笑ってしまった」）</td><td data-l="直した所">「疑った私の負けである」は「疑って、悪かった」に替え、ほかの 3 つは外した</td></tr>
-<tr><td data-l="感想">猫の問いのうち 2 つがわざとらしい（「あふれたお仕事は、どこに行くの？」「お昼休みの残業は、なんていう名前なの？」）</td><td data-l="直した所">1 つ目は外した。2 つ目は「お昼休みのお仕事は、残業っていわないの？」に替えた</td></tr>
-<tr><td data-l="感想">表紙をやめても、伸び一回分しか取り戻せないのは物足りない</td><td data-l="直した所">変えていない。効き目を約束しないため。「仕事の山はほとんど動かない」と、語り手が先に認めている</td></tr>
-<tr><td data-l="感想">「ほっとして、少しさびしかった」がいちばん心に残った</td><td data-l="直した所">そのまま残した</td></tr>
+<h2 id="gpt-notes">ChatGPT に 2 回相談して、直した所</h2>
+<table class="diff"><thead><tr><th scope="col">ChatGPT の指摘</th><th scope="col">直した所</th></tr></thead><tbody>
+<tr><td data-l="指摘">「仕事が昼へ移った」「昼に入りきらない分がある」「それが仕事のすきまに入った」と、三つの推測を続けて信じることになる</td><td data-l="直した所">推定は一つ目だけにした。すきまの話と「きょう、伸びした？」は外した</td></tr>
+<tr><td data-l="指摘">「残業で片づけていた仕事は、どこかへ行くしかないはずだ」は言いすぎ</td><td data-l="直した所">外した</td></tr>
+<tr><td data-l="指摘">昼に働く人が増えただけでは、昼のひと息が消えたとは言えない</td><td data-l="直した所">国の調査を調べ直した。昼の十二時半に「休養・くつろぎ」をしていた正社員は、2011年の {{REST_2011}}% から 2021年の {{REST_2021}}% に減っていた。昼のひと息が減ったと言える数字として、{{CH2}}に足した</td></tr>
+<tr><td data-l="指摘">仕事の山から AI の話へ、推定から漱石の話へ移る所で、流れが途切れる</td><td data-l="直した所">「早く帰れと言われたら、どうやって仕事を片づければいいのだろう」などの、つなぎの文を足した</td></tr>
+<tr><td data-l="指摘">最後の答えは、夕方に働く人が減ったことと、昼に働く人が増えたことを分けて言うほうが分かりやすい</td><td data-l="直した所">分けて言い、昼にひと休みする人が減ったことも続けた</td></tr>
+<tr><td data-l="指摘">語り手のおかしみが減ったので、「伸びのほうが、間に合わなかった」という文を入れてはどうか</td><td data-l="直した所">入れていない。似た文を別の AI 8 人に読ませると、全員が「何のことか分からない」と答えた</td></tr>
 </tbody></table>
 
-<h2 id="cat">黒い猫の 8 つの問い</h2>
-<p>前に見てもらった 9 つのうち、「あふれたお仕事は、どこに行くの？」を外しました。新しくしたのは 2 番目と 4 番目です。動画の終わりの一つのほかは、語り手がすぐに答えます。</p>
+<h2 id="cat">黒い猫の 6 つの問い</h2>
+<p>前の 8 つから、「きょう、伸びした？」と「お昼休みのお仕事は、残業っていわないの？」を外しました。どちらも、外したくだりの中の問いです。動画の終わりの一つのほかは、語り手がすぐに答えます。</p>
 <ol class="asks">{{CATS}}</ol>
 
 <h2 id="flow">話の流れ</h2>
@@ -151,8 +166,8 @@ footer{padding-top:36px;padding-bottom:70px;color:var(--soft);font-size:15px}
 <h2 id="limits">言い切っていない所</h2>
 <ul class="plain">
 <li>残業の仕事が昼休みに移った、という証拠はありません。同じ人を追いかけた数字ではないので、動画でも「推定」と言います</li>
-<li>昼に働く人が増えはじめたのは、夕方の六時に働く人が大きく減るより先でした。語り手もそう話し、くわしい数字は画面に出します</li>
-<li>仕事と仕事のすきまの休みが減った、という数字は見つかっていません。語り手も、調査には出てこないと話します</li>
+<li>昼に働く人が増えはじめたのは、夕方の六時に働く人が大きく減るより先でした。推定に合わない点なので、くわしい数字を画面に出します。語りでは「引っ越しだけで、ぜんぶの説明が付くわけではない」と話します</li>
+<li>減ったのは、昼のひと休みです。夜にくつろぐ時間は、テレビなどを見る時間と合わせると、十年でほとんど変わっていません。「一日の休みが減った」とは言わず、「仕事のあいだのひと息」と話します</li>
 <li>食事の時間は、食べなかった人も入れた平均です。一人ひとりの昼休みをはかった数字ではありません</li>
 <li>「仕事であふれていた」という答えは、働く人の感じ方です。仕事の量をはかった数字ではありません</li>
 <li>時刻ごとの数字は、2021 年の調査がいちばん新しいものです。2026 年の調査の結果は、2027 年 9 月末に出る予定です</li>
@@ -166,7 +181,7 @@ footer{padding-top:36px;padding-bottom:70px;color:var(--soft);font-size:15px}
 <ul class="src">{{SOURCES}}</ul>
 
 <h2 id="gpt">ChatGPT にもう一度聞くとき</h2>
-<p>しなくてもかまいません。もう一度感想を聞きたいときのために、直した台本の全文と、聞きたいこと 8 つを 1 つの文にまとめてあります。ChatGPT の新しいチャットに貼り、返事を Claude の会話に貼ってください。</p>
+<p>しなくてもかまいません。もう一度感想を聞きたいときのために、台本の全文と、聞きたいこと 8 つを 1 つの文にまとめてあります。ChatGPT の新しいチャットに貼り、返事を Claude の会話に貼ってください。</p>
 <p><button type="button" id="copy">ChatGPT に貼る文をコピー</button> <output id="said" role="status"></output></p>
 <details><summary>貼る文の中身を見る</summary><pre id="ask-text" tabindex="0">{{ASK}}</pre></details>
 </main>
