@@ -16,7 +16,6 @@ from pathlib import Path
 from koten.config import DEFAULT_CONFIG_DIR, load_settings
 from koten.script.gates import resolver_for
 from koten.script.graphs import CHANGE, change_text, read_graph
-from koten.script.run import length_estimate
 from koten.script.writer import ScriptConfig
 from koten.why.run import check
 
@@ -53,14 +52,7 @@ SCENES = (
     ("スマホを置いたAさんが、おにぎりをひと口かじる", "おいしい？"),
     ("動画の終わり。「あなたは、どうだろう。」のあと", "きょうは、いつ休んだの？"),
 )
-# 案イ（夏目漱石）の文。2027-01-01 の、漱石を使っていた版から
-SOSEKI = (
-    ("text", "早く片づけても休めないのは、なぜだろう。百年以上前にも、よく似たことを不思議に思った人がいる。『吾輩は猫である』を書いた、夏目漱石である。1911年の8月、日本じゅうが西洋に追いつこうと急いでいたころに、漱石は和歌山で、こう話した。お使いに行くなら、なるべく楽に行って、早く帰りたい。電話も、自動車も、そんな気持ちから生まれたものだ。それなのに、正直に言えば、暮らしはとても苦しい。便利な物がひとつ現れるたびに、みんなが、負けまいと急ぐことになるからだ、と漱石は言う。"),
-    ("text", "では、急いでばかりの日本は、どうすればいいのか。話の終わりに、漱石はこう打ち明けている。"),
-    ("quote", "私には名案も何もない。"),
-    ("text", "聞きに来た人たちは、さぞ困っただろう。けれど、私は少しほっとした。あの漱石でも、思いつかなかったのだ。それでも、ひとつ分かったことがある。仕事が片づくのを待っていたら、なかなか休めない。"),
-)
-SPOKEN = 0.916  # 声で読んだ長さ ÷ 見積もり（前の版を声にしたとき、見積もり 14 分 33 秒が 13 分 20 秒になった）
+VOICE = "10 分 15 秒"  # Mac で作った声の長さ（2027-01-01）
 
 
 def cats(talk: list) -> str:
@@ -219,7 +211,6 @@ sources = "".join(
         (STATS["works_2026_overload_regular"]["url"], "リクルートワークス研究所「全国就業実態パネル調査2026」", "仕事であふれていた職場（2025年）"),
         (STATS["persol_ai_2025_to_work"]["url"], "パーソル総合研究所「生成AIとはたらき方に関する実態調査」", "生成AIで浮いた時間と、その使い道"),
         ("https://www.aozora.gr.jp/cards/000153/card816.html", "石川啄木『一握の砂』（青空文庫）", "1910年の歌集"),
-        ("https://www.aozora.gr.jp/cards/000148/files/759_44901.html", "夏目漱石「現代日本の開化」（青空文庫）", "1911年の講演。案イの言葉"),
     )
 )
 NAMES = {"cat": "（黒い猫）", "quote": "（引用）"}
@@ -234,23 +225,11 @@ assert [k for k, _ in STEPS] == [x for n, x in enumerate(stages) if n == 0 or st
 head, tail = ((HERE / f"ask_{part}.txt").read_text("utf-8").strip() for part in ("head", "tail"))
 assert f"全部で {len(parts)} 章" in head and f"{len(SCENES)} 個の問い" in tail, "章か猫の問いの数が変わった"
 ask = "\n\n".join((head, plain, tail))
-words = stages.index("言葉")
-est = length_estimate(got.script, r, s.chars_per_min())
-spoken = lambda sec: sec * SPOKEN  # noqa: E731
-part = est["chapters"][got.script["chapters"][words]["chapter_id"]]["est_sec"]
-tens = lambda sec: round(spoken(sec) / 10) * 10  # noqa: E731
-clock = lambda sec: f"{tens(sec) // 60} 分 {tens(sec) % 60} 秒"  # noqa: E731
-assert spoken(est["est_sec"]) >= 600 > spoken(est["est_sec"] - part), "10 分に届くか、の説明が合わない"
 assert len(got.why.proposals) == 1
 fill = {
     "QUESTION": escape(got.why.question),
     "PROPOSAL": escape(got.why.proposals[0].text),
-    "POEM": str(round(spoken(part))),
-    "SOSEKI_SEC": str(round(spoken(sum(len(x) for _, x in SOSEKI) * 60 / s.chars_per_min()))),
-    "SHORT": clock(est["est_sec"] - part),
-    "MINUTES": clock(est["est_sec"]),
-    "SAMPLE": "\n".join(para(*x) for x in talk[words]),
-    "SOSEKI": "\n".join(para(k, x, "夏目漱石の講演「現代日本の開化」（1911年）") for k, x in SOSEKI),
+    "VOICE": VOICE,
     "STEPS": "".join(f"<li><b>{k}</b><span>{escape(v)}</span></li>" for k, v in STEPS),
     "LINES": two_lines(),
     "BARS": day_bars(),
