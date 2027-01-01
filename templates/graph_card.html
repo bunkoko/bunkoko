@@ -5,7 +5,7 @@
 <!--
   いくつかの統計を 1 枚にまとめるグラフのカード（1920×1080 を基準に作る。koten.visuals.cards が値を
   差し込んで撮る）。題・グラフ・出典（「…を加工して作成」）・注を、上から順に置く。
-  グラフ（SVG）は koten.visuals.graphs が、統計の数から作る：折れ線（2 本まで。両端に名前と数）と、
+  グラフ（SVG）は koten.visuals.graphs が、統計の数から作る：折れ線（2 本まで。両端に名前と数、中ほどに数）と、
   増減の棒（増えた分は上、減った分は下）。黄色は 2 本目の線と増えた棒、水色は 1 本目の線と減った棒。
   外のフォント・画像・スクリプトは読まない。#fit の中が枠に収まるまで --fs を下げる
   （題・出典・注が小さくなる。グラフは残りの高さに収める）。
@@ -87,7 +87,7 @@
     stroke-width: 8px;
     stroke-linejoin: round;
   }
-  .graph .value { font-weight: 900; }
+  .graph .value, .graph .mid { font-weight: 900; }
   .graph .year, .graph .zero { fill: var(--quiet); }
   .graph .axis { stroke: var(--quiet); stroke-width: 3px; }
   .graph .line { fill: none; stroke-width: 9px; stroke-linejoin: round; stroke-linecap: round; }

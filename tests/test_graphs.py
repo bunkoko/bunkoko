@@ -226,6 +226,32 @@ def test_both_ends_have_a_name_and_a_number_and_the_middle_has_a_dot():
     assert size[2] > size[5] and size[:2] == size[3:5]
 
 
+def test_the_middle_has_a_number_on_the_open_side():
+    """語りで途中の年の数を言うとき、見る人が画面の数と照らせる（1 本目の 2016 年）。"""
+    root = drawn(LINE_STAT)
+    assert words(root, "mid") == ["49.2%", "36.8%"]
+    assert words(root, "mid", "two") == ["36.8%"]
+    dots = [float(x.get("cy")) for x in of(root, "circle", "dot")]
+    upper, lower = (float(x.get("y")) for x in of(root, "text", "mid"))
+    assert upper < dots[1] - 13 and lower > dots[4] + 13 + 30  # 上の線は点の上、下の線は点の下
+
+
+def test_middle_numbers_without_room_are_left_out():
+    many = {f"y{y}": "10" for y in range(2001, 2022)}
+    root = drawn({**LINE_STAT, "rows": [{"name": "甲", "points": points(**many)}]})
+    assert words(root, "mid") == []
+
+
+def test_a_middle_number_keeps_off_the_line_and_the_zero():
+    # 谷の点の数は、線の下へ。0 に近くて下に書けない谷には、書かない
+    valley = {"name": "甲", "points": points(y2011="50", y2016="20", y2021="50")}
+    root = drawn({**LINE_STAT, "rows": [valley]})
+    (at,) = (float(x.get("y")) for x in of(root, "text", "mid"))
+    assert at > float(of(root, "circle", "dot")[1].get("cy"))
+    low = {"name": "甲", "points": points(y2011="50", y2016="1", y2021="50")}
+    assert words(drawn({**LINE_STAT, "rows": [low]}), "mid") == []
+
+
 def test_years_too_close_to_write_are_left_out():
     near = {f"y{y}": "10" for y in (2001, 2020, 2021)}
     root = drawn({**LINE_STAT, "rows": [{"name": "甲", "points": points(**near)}]})

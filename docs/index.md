@@ -9,6 +9,7 @@ Obsidian で「docs」フォルダを開いたときの入口（2026-12-27 オ�
 | ブランドの手引き（名前・ねらい・語り方・見た目・背景） | [brand](brand/brand.md) |
 | ChatGPT にブランドを理解してもらう手順 | [for_chatgpt](brand/for_chatgpt.md) |
 | 残っている仕事（1 本目の公開まで・そのあと） | [tasks](tasks.md) |
+| 報告と相談の型（Claude が、結果を伝えるときと、選んでもらうときの書き方） | [report_format](report_format.md) |
 | 動画のネタ帳 | [video_ideas](video_ideas.md) |
 | ChatGPT にサムネイルを作ってもらう情報と指示文 | [chatgpt_thumbnails](chatgpt_thumbnails.md) |
 | 動画の画面に入れる要素（ChatGPT に画面を作ってもらうとき） | [chatgpt_screens](chatgpt_screens.md) |

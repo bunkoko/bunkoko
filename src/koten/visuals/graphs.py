@@ -1,6 +1,7 @@
 """いくつかの統計を 1 枚にまとめるグラフの形（SVG。templates/graph_card.html に入る）。
 
-- 折れ線（lines）：横は年の間隔どおり、縦の下の端は 0。線の名前と数は、線の両端のそばに書く
+- 折れ線（lines）：横は年の間隔どおり、縦の下の端は 0。線の名前と数は、線の両端のそばに書く。
+  中ほどの点の数は、書ける幅があるときだけ、線の外側に少し小さく書く
 - 増減（change）：0 の線から、増えた分は上へ、減った分は下へ。名前は、棒の反対の側に書く
 
 長さの単位は、幅 1000 の中の割合。画面の文字のいちばん狭い幅（700px）でも、字は 24px より大きい。
@@ -19,6 +20,7 @@ from koten.stats.series import to_decimal
 
 W, H = 1000, 500
 NAME, VALUE, SMALL = 38, 56, 36  # 名前・数・年（と 0 と、数のあとの単位）の字の大きさ
+MID = 42  # 中ほどの点の数の、字の大きさ
 GAP = 28  # 点と文字のあいだ
 FOOT = 66  # 年を書く高さ
 DOT = 13  # 点の大きさ
@@ -59,6 +61,26 @@ def _spread(ys: Sequence[float], low: float, high: float) -> list[float]:
             top = min(max(out[a] - short / 2, low), high - BLOCK)
             out[a], out[b] = top, top + BLOCK
     return out
+
+
+def _middle(
+    spots: Sequence[Sequence[tuple[float, float]]], n: int, i: int, room: float, floor: float
+) -> float | None:
+    """n 本目の線の、中ほどの i 番目の点の数を書く高さ。幅か高さが足りなければ None。
+
+    線が 2 本なら、上の線の数は点の上、下の線の数は点の下。1 本なら、谷の点だけ下に書く。
+    """
+    (x0, before), (x, y), (x1, after) = spots[n][i - 1 : i + 2]
+    if min(x - x0, x1 - x) < room:
+        return None
+    others = [s[i][1] for k, s in enumerate(spots) if k != n]
+    above = y <= min(others) if others else not (before < y and after < y)
+    half = room / 2
+    sides = (y + (before - y) * half / (x - x0), y + (after - y) * half / (x1 - x))
+    if above:
+        return min(y, *sides) - DOT - 10
+    at = max(y, *sides) + DOT + 10 + MID * 0.78
+    return at if at <= floor else None
 
 
 def _lines(stat: dict[str, Any]) -> str:
@@ -108,6 +130,13 @@ def _lines(stat: dict[str, Any]) -> str:
         ):
             out.append(_text("name", x, y - 14, html.escape(name), anchor, NAME))
             out.append(_text(f"value {cls}", x, y + 42, _figure(value, unit), anchor, VALUE))
+    for n, ((_, pts), cls) in enumerate(zip(rows, marks, strict=False)):
+        for i in range(1, len(pts) - 1):
+            room = width(pts[i][1].removesuffix(unit)) * MID + _tail(unit) + 16
+            at = _middle(spots, n, i, room, min(zero, bottom) - 10)
+            if at is not None:
+                x = spots[n][i][0]
+                out.append(_text(f"mid {cls}", x, at, _figure(pts[i][1], unit), "middle", MID))
     if all(abs(y - zero) > BLOCK for y in starts):  # 0 から始まる目盛りだと分かるように
         out.append(_text("zero", side - GAP, zero + 4, html.escape(f"0{unit}"), "end", SMALL))
     shown: list[float] = []
