@@ -13,6 +13,8 @@
 
 # スクリプトの実行中に git pull でこのファイルが書き換わっても大丈夫なように、全体を関数にして最後に呼ぶ。
 
+# Mac の /bin/bash は古い 3.2。「$変数」のすぐ後ろに日本語を書くと、変数の名前の続きと読まれるので、${変数} と書く。
+# 引数がないときの "$@" も set -u で止まるので、${1+"$@"} と書く。
 set -u
 # launchd から動くときは PATH が短いので、Homebrew（xcodegen）の場所を足す
 PATH="/opt/homebrew/bin:/usr/local/bin:${PATH:-/usr/bin:/bin}:/usr/bin:/bin:/usr/sbin:/sbin"
@@ -170,7 +172,7 @@ build_app() {
   fi
   log "ビルドに失敗した。エラー:"
   grep -E "error:|BUILD FAILED" "$BUILD_LOG" | head -20 | while IFS= read -r l; do log "  $l"; done
-  log "（全体: $BUILD_LOG）"
+  log "（全体: ${BUILD_LOG}）"
   return 1
 }
 
@@ -385,7 +387,7 @@ cmd_setup() {
   fi
   IFS=$'\t' read -r device_id device_name _ model _ <<<"$pick"
   printf '%s\t%s\n' "$device_id" "$device_name" >"$DEVICE_FILE"
-  echo "入れる先: $device_name（$model）"
+  echo "入れる先: ${device_name}（${model}）"
 
   write_plist
   launchctl bootout "gui/$(id -u)/$LABEL" >/dev/null 2>&1 || true
@@ -422,7 +424,7 @@ cmd_status() {
   if [ "$expires" -gt 0 ]; then echo "署名の期限: $(format_epoch "$expires")"; fi
   if [ -f "$LOG_FILE" ]; then
     echo
-    echo "最近の記録（$LOG_FILE）:"
+    echo "最近の記録（${LOG_FILE}）:"
     tail -n 20 "$LOG_FILE"
   fi
 }
@@ -438,7 +440,7 @@ main() {
     setup) cmd_setup ;;
     run)
       shift
-      cmd_run "$@"
+      cmd_run ${1+"$@"}
       ;;
     status) cmd_status ;;
     remove) cmd_remove ;;
@@ -449,4 +451,4 @@ main() {
   esac
 }
 
-main "$@"; exit $?
+main ${1+"$@"}; exit $?
