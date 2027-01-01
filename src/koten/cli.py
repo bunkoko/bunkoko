@@ -2276,6 +2276,12 @@ def facts_build(settings: SettingsOpt = None) -> None:
     typer.echo(
         f"人物 {r.persons}・作品 {r.works}・自動の事実 {r.auto}・人が確かめた事実 {r.curated}"
     )
+    if r.unlisted:
+        typer.secho(
+            f"書誌に無い人か作品の事実：{'、'.join(r.unlisted)}。「なぜ」の回ではそのまま使えます"
+            "（番号の書き間違いなら、config/facts.csv を直してください）。",
+            fg="yellow",
+        )
 
 
 @facts_app.command("list")
@@ -5284,6 +5290,39 @@ def voice_cmd(
 ) -> None:
     """台本を VOICEVOX で読み上げ、章ごとの音声と時刻を HDD の media/<回>/voice/ に作る（M6）。"""
     _run_steps(episode, ["voice"], settings)
+
+
+@app.command("listen")
+def listen_cmd(
+    episode: Annotated[str, typer.Option(help="回の ID（latest でいちばん新しい回）")] = "latest",
+    open_: Annotated[bool, typer.Option("--open/--no-open", help="ページをブラウザで開く")] = True,
+    settings: SettingsOpt = None,
+) -> None:
+    """語りの声を通しで聞くページを作って開く（SSD の listen/<回>/。HDD は要らない）。
+
+    台本が決まったら、画面の絵を頼む前に使う。回の状態は変えない。VOICEVOX を起動しておく。"""
+    import subprocess
+    import sys
+
+    from koten.db import connect
+    from koten.media import produce
+    from koten.runlock import BusyError, hold, lock_path
+
+    s = _settings(settings)
+    conn = connect(s.ssd_root)
+    eid = _episode_id(episode, conn)
+    try:
+        with hold(lock_path(s.ssd_root, f"produce-{eid}")):
+            out = produce.step_listen(s, conn, eid, log=typer.echo)
+    except BusyError as e:
+        typer.secho(f"{eid} の声か動画を、ほかのターミナルで作っています。", fg="red", err=True)
+        raise typer.Exit(1) from e
+    except _media_errors() as e:
+        typer.secho(str(e), fg="red", err=True)
+        raise typer.Exit(1) from e
+    typer.echo(f"声を聞くページ：{out}")
+    if open_ and sys.platform == "darwin":
+        subprocess.run(["open", str(out)], check=False)
 
 
 @app.command("visuals")

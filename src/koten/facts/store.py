@@ -18,7 +18,7 @@ import json
 import re
 import sqlite3
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -443,6 +443,7 @@ class BuildResult:
     works: int
     auto: int
     curated: int
+    unlisted: list[str] = field(default_factory=list)  # 人か作品が書誌に無い事実（止めない）
 
 
 def build_facts(
@@ -470,7 +471,7 @@ def build_facts(
         p["canonical_id"] = p.get("canonical_id") or p["person_id"]
     canon = {p["person_id"]: p["canonical_id"] for p in persons}
     auto, auto_src = derive_auto(works, persons, today)
-    curated, cur_src = _curated(
+    curated, cur_src, unlisted = _curated(
         config_dir, canon, {w["work_id"] for w in works}, {f.fact_id for f in auto}, blocked
     )
     with conn:
@@ -514,7 +515,7 @@ def build_facts(
             ],
         )
         insert_facts(conn, auto + curated, auto_src + cur_src)
-    return BuildResult(len(persons), len(works), len(auto), len(curated))
+    return BuildResult(len(persons), len(works), len(auto), len(curated), unlisted)
 
 
 def _curated(
@@ -523,16 +524,24 @@ def _curated(
     work_ids: set[str],
     auto_ids: set[str],
     blocked: Callable[[str], tuple[str, str] | None],
-) -> tuple[list[Fact], list[Source]]:
-    """確かめた事実を読み、書誌（canon は人物 ID → 代表の人物 ID）に合わせる。"""
+) -> tuple[list[Fact], list[Source], list[str]]:
+    """確かめた事実を読み、書誌（canon は人物 ID → 代表の人物 ID）に合わせる。
+
+    人か作品が書誌に無い事実は、止めずに終わりの一覧で返す：「なぜ」の回は書誌に無い人の話もできる
+    （番号の書き間違いなら、企画に自動で付かないだけ）。1 本の動画の行が、ほかの動画を止めない。"""
     known = set(canon) | set(canon.values()) | work_ids
-    curated, sources = read_curated(config_dir, known, blocked)
+    curated, sources = read_curated(config_dir, None, blocked)
+    unlisted = [
+        f"{f.fact_id}（{f.subject_id}）"
+        for f in curated
+        if f.subject_type != "era" and f.subject_id not in known
+    ]
     for f in curated:
         if f.subject_type == "person":
             f.subject_id = canon.get(f.subject_id, f.subject_id)  # 別名で書いても代表の人物に付ける
     if clash := auto_ids & {f.fact_id for f in curated}:
         raise FactsError(f"自動の事実と ID が重なる：{sorted(clash)}")
-    return curated, sources
+    return curated, sources, unlisted
 
 
 def _refresh_curated(
@@ -546,7 +555,7 @@ def _refresh_curated(
     if not work_ids:
         raise FactsError("SSD に書誌がありません。HDD をつないで koten facts build が先")
     auto_ids = {r[0] for r in conn.execute("SELECT fact_id FROM facts WHERE origin = 'auto'")}
-    curated, sources = _curated(config_dir, canon, work_ids, auto_ids, blocked)
+    curated, sources, unlisted = _curated(config_dir, canon, work_ids, auto_ids, blocked)
     with conn:
         conn.execute(
             "DELETE FROM fact_sources WHERE fact_id NOT IN "
@@ -554,7 +563,7 @@ def _refresh_curated(
         )
         conn.execute("DELETE FROM facts WHERE origin != 'auto'")
         insert_facts(conn, curated, sources)
-    return BuildResult(len(canon), len(work_ids), len(auto_ids), len(curated))
+    return BuildResult(len(canon), len(work_ids), len(auto_ids), len(curated), unlisted)
 
 
 def insert_facts(conn: sqlite3.Connection, facts: list[Fact], sources: list[Source]) -> None:

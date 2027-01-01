@@ -13,6 +13,7 @@ import shutil
 import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass, replace
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -416,26 +417,31 @@ def thumb_brief(s: Settings, conn: sqlite3.Connection, episode_id: str, *, day: 
     )
 
 
-def step_voice(
-    s: Settings,
-    conn: sqlite3.Connection,
-    episode_id: str,
-    *,
-    client: Any = None,
-    listener_client: Any = None,
-    log: Callable[[str], None] = print,
-) -> VoiceManifest:
-    from koten.script.s_listener import LISTENER_KIND
-    from koten.voice.synth import synthesize
-    from koten.voice.voicevox import VoiceError, VoicevoxClient
-
+def _ready_to_read(s: Settings, conn: sqlite3.Connection, episode_id: str) -> Episode:
+    """声を作れる回（台本のあと。台帳に問題が無い）。"""
     ep = load_episode(conn, s.ssd_root, episode_id, s.config_dir)
     if ep.state not in VOICE_STATES:
         raise ProduceError(f"{episode_id} は {ep.state}。台本（script_done）のあとで作ります")
     _require_ledgers(ep)
+    return ep
+
+
+def _read_aloud(
+    s: Settings,
+    conn: sqlite3.Connection,
+    ep: Episode,
+    out: Path,
+    client: Any,
+    listener_client: Any,
+    log: Callable[[str], None],
+) -> tuple[VoiceManifest, dict[str, Any]]:
+    """台本を VOICEVOX で読み、out の voice/ に書く。使った声（段の種類 → クライアント）も返す。"""
+    from koten.script.s_listener import LISTENER_KIND
+    from koten.voice.synth import synthesize
+    from koten.voice.voicevox import VoiceError, VoicevoxClient
+
     conf = s.section("voicevox")
     lines = spoken_lines(s, ep)
-    media = media_dir(s.require_hdd(), episode_id)  # HDD を先に確かめる（辞書を変える前に）
     if client is None:
         client = VoicevoxClient(
             conf.get("endpoint", "http://127.0.0.1:50021"), int(conf["speaker_id"])
@@ -468,16 +474,31 @@ def step_voice(
         log(f"読み上げの辞書に {added} 語を足しました（作品名・人名の読み）")
     manifest = synthesize(
         lines,
-        media,
+        out,
         client,
         listener_client=listener_client,
-        episode_id=episode_id,
+        episode_id=ep.episode_id,
         speed_scale=float(conf.get("speed_scale", 1.0)),
         pause_sentence=float(conf.get("pause_sentence", 0.25)),
         pause_segment=float(conf.get("pause_segment", 0.6)),
         pause_chapter=float(conf.get("pause_chapter", 1.2)),
         log=log,
     )
+    return manifest, {LISTENER_KIND: listener_client, "": client}
+
+
+def step_voice(
+    s: Settings,
+    conn: sqlite3.Connection,
+    episode_id: str,
+    *,
+    client: Any = None,
+    listener_client: Any = None,
+    log: Callable[[str], None] = print,
+) -> VoiceManifest:
+    ep = _ready_to_read(s, conn, episode_id)
+    media = media_dir(s.require_hdd(), episode_id)  # HDD を先に確かめる（辞書を変える前に）
+    manifest, _ = _read_aloud(s, conn, ep, media, client, listener_client, log)
     note = "" if voice_decided(ep.script.get("human_take") or {}) else "（人の一言なし）"
     _set_state(
         conn,
@@ -1666,6 +1687,49 @@ def step_review(
     build_review_html(bundle, out)
     log(f"確認画面：{out}")
     return out, blockers
+
+
+def step_listen(
+    s: Settings,
+    conn: sqlite3.Connection,
+    episode_id: str,
+    *,
+    client: Any = None,
+    listener_client: Any = None,
+    log: Callable[[str], None] = print,
+) -> Path:
+    """語りの声だけを作り、通しで聞くページを SSD の listen/<回>/ に書いて、ページの場所を返す。
+
+    台本が決まってから画面の絵を頼むまでのあいだに、オーナーが耳で確かめるため。HDD は要らない。
+    回の状態は変えない（動画に使う声は、HDD をつないで step_voice で作る）。kana.txt に、エンジンが
+    読んだかなを 1 文ずつ書く（聞いてもらう前に、読み違いを文字で探すため）。"""
+    from hashlib import sha256
+
+    from koten.review.listen_page import page
+
+    ep = _ready_to_read(s, conn, episode_id)
+    out = s.ssd_root / "listen" / episode_id
+    manifest, voices = _read_aloud(s, conn, ep, out, client, listener_client, log)
+    sound = join_voice(out, manifest)
+    kana = [
+        f"{x.display}\t{voices.get(seg.kind, voices['']).audio_query(x.reading).get('kana', '')}\n"
+        for ch in manifest.chapters
+        for seg in ch.segments
+        for x in seg.sentences
+    ]
+    (out / "kana.txt").write_text("".join(kana), "utf-8")
+    lines = transcript(manifest)
+    html = page(
+        ep.resolver.resolve(ep.script.get("title") or "") or episode_id,
+        lines,
+        sound=sound.relative_to(out).as_posix(),
+        seconds=manifest.total_sec,
+        key=f"koten-listen-{episode_id}-{sha256(repr(lines).encode()).hexdigest()[:12]}",
+        made_at=datetime.now(),
+    )
+    where = out / "index.html"
+    where.write_text(html, "utf-8")
+    return where
 
 
 def transcript(manifest: VoiceManifest) -> list[dict[str, Any]]:

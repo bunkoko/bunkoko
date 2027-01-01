@@ -291,6 +291,20 @@ def test_build_without_hdd_keeps_bibliography_and_refreshes_curated(env, tmp_pat
     assert "F-p1-001" in ids and "F-w001-001" not in ids  # 外した事実の出典も残さない
 
 
+@pytest.mark.parametrize("hdd", [True, False])
+def test_build_keeps_facts_about_people_outside_the_bibliography(env, tmp_path, hdd):
+    """書誌に無い人の事実（ほかの動画のために足した行など）は、知らせるだけで、全部を止めない。"""
+    conn = connect(env.ssd_root)
+    cfg = tmp_path / "facts_config"
+    stranger = {**FACTS[1], "fact_id": "F-p9-001", "subject_id": "aozora:person:p9"}
+    write_curated(cfg, facts=[FACTS[1], stranger])
+    r = build_facts(conn, env.require_hdd() if hdd else None, cfg, today=TODAY)
+    assert r.curated == 2 and r.unlisted == ["F-p9-001（aozora:person:p9）"]
+    assert _rows(conn, "SELECT fact_id FROM facts WHERE origin = 'curated' ORDER BY fact_id") == [
+        ("F-p1-001",), ("F-p9-001",),
+    ]  # fmt: skip
+
+
 def test_build_without_hdd_stops_when_ssd_has_no_bibliography(tmp_path):
     cfg = tmp_path / "facts_config"
     cfg.mkdir()
@@ -313,9 +327,11 @@ def test_cli_facts_build_without_hdd(settings_file, tmp_path):
     run = CliRunner().invoke
     assert run(app, ["facts", "build", *st]).exit_code == 0
     s.hdd_root.rename(s.hdd_root.with_name("外した HDD"))
-    write_curated(settings_file.parent)
+    stranger = {**FACTS[0], "fact_id": "F-w999-001", "subject_id": "aozora:999"}
+    write_curated(settings_file.parent, facts=[FACTS[1], stranger])
     r = run(app, ["facts", "build", *st])
     assert r.exit_code == 0, r.output
+    assert "書誌に無い人か作品の事実：F-w999-001（aozora:999）" in r.output
     assert "HDD が未接続なので" in r.output and "SSD にあるもの" in r.output
     assert "人が確かめた事実 2" in r.output and "自動の事実 1" in r.output
 
