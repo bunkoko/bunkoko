@@ -65,7 +65,6 @@ line{stroke:var(--line);stroke-width:1.5}
 .ask .where{font-weight:700;margin:0}
 .ask a{color:#0b5a86}
 .ask .say{font-weight:700;font-size:18px;line-height:1.75;margin:0 0 1em;padding:12px 16px;background:#fff;border-radius:8px}
-.ask td[data-l="今の文"]::before{content:"文："}
 .ask .sample{background:#fff;border-radius:8px;padding:16px 18px 4px;margin:0 0 14px}
 .ask .sample blockquote{background:#eee7d8;color:#1c2024}
 .ask .sample blockquote small{color:#4b5158}
@@ -106,6 +105,7 @@ footer{padding-top:36px;padding-bottom:70px;color:var(--soft);font-size:15px}
 .opts tr{display:block;border-top:1px solid #b9b3a6;padding:12px 0}
 .opts th,.opts td{display:block;border:0;padding:2px 0}
 .opts td::before{content:attr(data-l) "：";font-weight:700}
+.ask td[data-l="今の文"]::before{content:"文："}
 }
 </style>
 </head>
