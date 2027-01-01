@@ -108,26 +108,39 @@ run_with_timeout() {
   return "$rc"
 }
 
-# つながっている iPhone を探す。1行ごとに「識別子<TAB>名前<TAB>つながり方」
+# Mac とペアリングした本物の iPhone を探す（Xcode のシミュレーターは除く）。
+# 1行ごとに「識別子<TAB>名前<TAB>つながりの状態<TAB>機種<TAB>つなぎ方（wired はケーブル）」
 list_iphones() {
-  local json i id type name tunnel
+  local json i id type reality platform udid sims name tunnel model transport
   json="$(mktemp -t kenko-devices.XXXXXX)" || return 1
+  # シミュレーターの一覧（ここに載っている識別子は除く）
+  sims="$(xcrun simctl list devices 2>/dev/null)"
   if ! xcrun devicectl list devices --json-output "$json" >/dev/null 2>&1; then
     rm -f "$json"
     return 1
   fi
   i=0
   while id="$(plutil -extract "result.devices.$i.identifier" raw -o - "$json" 2>/dev/null)"; do
-    type="$(plutil -extract "result.devices.$i.hardwareProperties.deviceType" raw -o - "$json" 2>/dev/null)"
-    if [ "$type" = "iPhone" ]; then
-      name="$(plutil -extract "result.devices.$i.deviceProperties.name" raw -o - "$json" 2>/dev/null)"
-      tunnel="$(plutil -extract "result.devices.$i.connectionProperties.tunnelState" raw -o - "$json" 2>/dev/null)"
-      printf '%s\t%s\t%s\n' "$id" "${name:-iPhone}" "${tunnel:-unknown}"
-    fi
     i=$((i + 1))
+    type="$(dev_field "$json" $((i - 1)) hardwareProperties.deviceType)"
+    reality="$(dev_field "$json" $((i - 1)) hardwareProperties.reality)"
+    platform="$(dev_field "$json" $((i - 1)) hardwareProperties.platform)"
+    [ "$type" = "iPhone" ] || continue
+    if [ -n "$reality" ] && [ "$reality" != "physical" ]; then continue; fi
+    case "$platform" in *[Ss]imulator*) continue ;; esac
+    udid="$(dev_field "$json" $((i - 1)) hardwareProperties.udid)"
+    case "$sims" in *"$id"* | *"${udid:-no-udid}"*) continue ;; esac
+    name="$(dev_field "$json" $((i - 1)) deviceProperties.name)"
+    tunnel="$(dev_field "$json" $((i - 1)) connectionProperties.tunnelState)"
+    transport="$(dev_field "$json" $((i - 1)) connectionProperties.transportType)"
+    model="$(dev_field "$json" $((i - 1)) hardwareProperties.marketingName)"
+    if [ -z "$model" ]; then model="$(dev_field "$json" $((i - 1)) hardwareProperties.productType)"; fi
+    printf '%s\t%s\t%s\t%s\t%s\n' "$id" "${name:-iPhone}" "${tunnel:-unknown}" "${model:--}" "${transport:--}"
   done
   rm -f "$json"
 }
+
+dev_field() { plutil -extract "result.devices.$2.$3" raw -o - "$1" 2>/dev/null; }
 
 # 組み込まれた署名のプロファイルの「期限（秒）<TAB>UUID」
 profile_info() {
@@ -216,7 +229,7 @@ cmd_run() {
 
   found=0
   tunnel="unknown"
-  while IFS=$'\t' read -r line_id _ line_tunnel; do
+  while IFS=$'\t' read -r line_id _ line_tunnel _; do
     if [ "$line_id" = "$device_id" ]; then
       found=1
       tunnel="$line_tunnel"
@@ -322,7 +335,7 @@ EOF
 }
 
 cmd_setup() {
-  local iphones device_id device_name
+  local iphones wired pick n device_id device_name model
   mkdir -p "$STATE_DIR" "$(dirname "$LOG_FILE")"
 
   case "$REPO_DIR$SCRIPT" in
@@ -346,16 +359,33 @@ cmd_setup() {
 
   iphones="$(list_iphones)"
   if [ -z "$iphones" ]; then
-    echo "iPhone が見つかりません。ケーブルでつないで、ロックを外してから、もう一度実行してください。"
+    echo "iPhone が見つかりません。ケーブルでつないで、iPhone のロックを外してください。"
+    echo "iPhone に「このコンピュータを信頼しますか？」と出たら「信頼」を押して、もう一度実行してください。"
     return 1
   fi
-  # 今つながっている iPhone を先に選ぶ
-  IFS=$'\t' read -r device_id device_name _ <<<"$(printf '%s\n' "$iphones" | awk -F'\t' '$3 != "unavailable"' | head -1)"
-  if [ -z "$device_id" ]; then
-    IFS=$'\t' read -r device_id device_name _ <<<"$(printf '%s\n' "$iphones" | head -1)"
+  # ケーブルでつないだ iPhone が1台だけなら、それにする。そうでなければ番号で選んでもらう
+  wired="$(printf '%s\n' "$iphones" | awk -F'\t' '$5 == "wired"')"
+  if [ -n "$wired" ] && [ "$(printf '%s\n' "$wired" | wc -l | tr -d ' ')" = "1" ]; then
+    pick="$wired"
+  else
+    echo "見つかった iPhone です。入れる先の番号を入れて Enter を押してください:"
+    printf '%s\n' "$iphones" | awk -F'\t' '{
+      c = "Wi-Fi"
+      if ($5 == "wired") c = "ケーブル"
+      else if ($3 == "unavailable") c = "今はつながっていない"
+      printf "  %d. %s（%s、%s）\n", NR, $2, $4, c
+    }'
+    read -r n || return 1
+    case "$n" in '' | *[!0-9]*) n=0 ;; esac
+    pick="$(printf '%s\n' "$iphones" | sed -n "${n}p")"
+    if [ "$n" -eq 0 ] || [ -z "$pick" ]; then
+      echo "番号が違います。もう一度 setup を実行してください。"
+      return 1
+    fi
   fi
+  IFS=$'\t' read -r device_id device_name _ model _ <<<"$pick"
   printf '%s\t%s\n' "$device_id" "$device_name" >"$DEVICE_FILE"
-  echo "入れる先: $device_name"
+  echo "入れる先: $device_name（$model）"
 
   write_plist
   launchctl bootout "gui/$(id -u)/$LABEL" >/dev/null 2>&1 || true
